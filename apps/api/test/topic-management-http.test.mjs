@@ -87,6 +87,8 @@ test("missing topic and store failures map to 404 and stable 503", async (t) => 
   const { app, store } = await setup(t);
   const missing = await inject(app, "PATCH", "/topics/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { archived: true });
   assert.equal(missing.statusCode, 404);
+  const missingTitle = await inject(app, "PATCH", "/topics/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { title: "Sunset" });
+  assert.equal(missingTitle.statusCode, 404);
   const list = store.list;
   store.list = async () => { throw new Error("secret connection detail"); };
   const unavailable = await inject(app, "GET", "/topics?archived=true");
