@@ -1,20 +1,23 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
 import type { Topic, TopicInput } from "@veyra/contracts";
-import { TopicStoreProvider } from "./topic-store.provider";
-import { TopicStorageUnavailableError } from "./topic-store";
+import {
+  TOPIC_STORE,
+  type TopicStore,
+  TopicStorageUnavailableError,
+} from "./topic-store";
 
 @Injectable()
 export class TopicsService {
   constructor(
-    private readonly storage: TopicStoreProvider,
+    @Inject(TOPIC_STORE) private readonly store: TopicStore,
     private readonly events: EventEmitter2,
   ) {}
 
   /** Newest topic first, read from the store selected at startup. */
   list(): Promise<Topic[]> {
-    return this.callStore(() => this.storage.store.list());
+    return this.callStore(() => this.store.list());
   }
 
   async create(input: TopicInput): Promise<Topic> {
@@ -24,7 +27,7 @@ export class TopicsService {
       format: input.format,
       ...(input.format === "Post" ? {} : { style: input.style }),
     };
-    const store = this.storage.store;
+    const store = this.store;
     const titleError = store.titleValidationError?.(topic.title);
     if (titleError) {
       throw new BadRequestException(titleError);

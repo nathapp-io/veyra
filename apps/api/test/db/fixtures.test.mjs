@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
-import { PostgresTopicStore } from "../../dist/modules/topics/postgres-topic-store.js";
+import { openStorage } from "../storage-context.mjs";
 import {
   createTopicFixture,
+  dropOwnedSchema,
   databaseSkipReason,
   requireTestDatabaseUrl,
 } from "./fixtures.mjs";
@@ -24,8 +25,7 @@ databaseCase("AC-12 independent fixtures use distinct empty schemas", async () =
   assert.equal(first.tableCountBeforeMigration, 0);
   assert.equal(second.tableCountBeforeMigration, 0);
 
-  const store = new PostgresTopicStore(first.url);
-  cleanup.defer(() => store.onModuleDestroy());
+  const store = await openStorage(first.url, cleanup);
   await store.insert({
     id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a08",
     title: "Only in the first schema",
@@ -53,7 +53,30 @@ databaseCase("failed migration drops the schema even after losing the admin sess
   await checkMigrationCleanup(t, true);
 });
 
-async function checkMigrationCleanup(t, disconnect) {
+databaseCase("cleanup rolls back an unfinished migration transaction", async (t) => {
+  await checkMigrationCleanup(t, false, true);
+});
+
+databaseCase("a schema replaced during cleanup survives the conditional drop", async (t) => {
+  const original = await createTopicFixture();
+  const observer = await original.connectObserver();
+  t.after(() => observer.end());
+  let replacement;
+  const query = pg.Client.prototype.query;
+  t.mock.method(pg.Client.prototype, "query", async function (sql, ...args) {
+    if (!replacement && sql.startsWith(`ALTER SCHEMA "${original.schema}"`)) {
+      await observer.query(`DROP SCHEMA "${original.schema}" CASCADE`);
+      replacement = await createTopicFixture({ schema: original.schema });
+      t.after(() => replacement.close());
+    }
+    return query.call(this, sql, ...args);
+  });
+  await original.close();
+  assert.ok(replacement);
+  await replacement.query("SELECT id FROM topics");
+});
+
+async function checkMigrationCleanup(t, disconnect, openTransaction = false) {
   await using cleanup = new AsyncDisposableStack();
   const observer = new pg.Client({ connectionString: requireTestDatabaseUrl() });
   await observer.connect();
@@ -75,7 +98,9 @@ async function checkMigrationCleanup(t, disconnect) {
     schema = name;
     pid = admin.processID;
     // Even a regression in fixture cleanup must not leak test resources.
-    cleanup.defer(() => observer.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`));
+    const { rows } = await observer.query("SELECT oid FROM pg_namespace WHERE nspname = $1", [schema]);
+    cleanup.defer(() => dropOwnedSchema(observer, schema, rows[0].oid));
+    if (openTransaction) await admin.query("BEGIN");
     cleanup.defer(() => admin.end());
     assert.deepEqual(await resources(), { schema_exists: true, connected: true });
     if (disconnect) {
@@ -201,7 +226,8 @@ databaseCase("lost CREATE responses preserve existing schemas and roll back new 
       await query.call(this, sql, ...args);
       // Only an accidentally auto-committed CREATE would need manual cleanup.
       if (this.getTransactionStatus() === "I") {
-        cleanup.defer(() => existing.query(`DROP SCHEMA IF EXISTS "${fresh}" CASCADE`));
+        const { rows } = await existing.query("SELECT oid FROM pg_namespace WHERE nspname = $1", [fresh]);
+        cleanup.defer(() => dropOwnedSchema(existing, fresh, rows[0].oid));
       }
     }
     await this.end();
