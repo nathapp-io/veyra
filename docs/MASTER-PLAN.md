@@ -18,12 +18,12 @@ The Next.js studio creates and lists topics through a local NestJS API. V01 has 
 
 ## Delivery map
 
-Every row owns one spec, one PRD, one nax workflow and one reviewable branch. IDs are stable. Dependencies mean the upstream change has merged before planning the consumer. Only the linked spec has been drafted. Remaining rows are proposed scopes and story estimates. Draft each against its merged prerequisites.
+Every row owns one spec, one PRD, one nax workflow and one reviewable branch. IDs are stable. Dependencies mean the upstream change has merged before planning the consumer. Linked rows have a drafted spec. Remaining rows are proposed scopes and story estimates. Draft each against its merged prerequisites.
 
 | ID | Capability | Needs | Stories | Evidence at completion |
 | --- | --- | --- | ---: | --- |
 | V01 | [Durable topics](specs/SPEC-001-topic-persistence.md) | Scaffold | 4 | Restarting the API preserves IDs and order in PostgreSQL. An unconfigured demo still works. |
-| V02 | Topic management | V01 | 4–6 | Open, retitle, filter, archive and restore a topic without losing its identity. |
+| V02 | [Topic management](specs/SPEC-002-topic-management.md) | V01 | 5 | Open, retitle, filter, archive and restore a topic without losing its identity. |
 | V03 | Sources and claims | V02 | 5–7 | Attach a URL or manual citation and record which claims are verified, disputed or open. |
 | V04 | Evidence brief | V03 | 4–6 | Freeze a brief with source references. A revised claim marks the linked brief for review. |
 | V05 | Independent output revisions | V04 | 5–7 | Post and Video each point to their own revision history. Editing one keeps the other intact. |

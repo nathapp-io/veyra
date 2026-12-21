@@ -1,0 +1,515 @@
+{
+  "project": "veyra",
+  "feature": "topic-management",
+  "branchName": "feat/topic-management",
+  "createdAt": "2026-12-21T15:26:26.239Z",
+  "updatedAt": "2026-12-21T15:30:57.059Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Persist reversible topic changes",
+      "description": "**Goal** — Extend both selected topic stores with reversible archive membership and atomic single-field updates while preserving public identity and insertion order.\n\n**Motivation** — Creators need to correct a title and put finished work away without starting over.\n\n**Approach** — Keep the V01 public Topic shape. Read one collection at a time and open a topic from the loaded rows by UUID. The active and archived collections are disjoint. Use explicit archive targets rather than a toggle. Each write changes a single field atomically. Concurrent edits to distinct fields compose. For the same field, the last applied write wins.\n\nAdd internal archived Boolean with default false in a forward migration preserving existing rows and seq. Implement apps/api/prisma/migrations/0002_topic_archive/migration.sql without changing 0001_topics. Extend topic-store.ts, MemoryTopicStore in topic-storage.module.ts and PrismaTopicRepository; list defaults to active, filters one collection and retains newest insertion first. Archive state stays internal and public Post objects must still omit style. Preserve the selected-store wiring and PostgreSQL public mapper.\n\nExample store operation inside the existing Nathapp repository. A narrow write avoids overwriting another field from a stale read. Keep the existing transaction context and public mapper. A missing record maps to null before the service translates transport failures.\n\n```ts\nconst rows = await this.tx.getClient<PrismaClient>().topic.updateManyAndReturn({\n  where: { id },\n  data: change,\n});\nreturn rows.length ? this.toDomain(rows[0]) : null;\n```\n\nThe memory equivalent updates by ID in the original insertion position and returns a public copy. Collection reads exclude the other state. A repeated archive or restore succeeds with the same membership. Archive state stays internal. The editor offers retitling on active topics. Field writes by ID remain valid in either state.\n\n**Scope** — In: filtered reads and atomic patch operations in both selected stores, additive migration, upgrade preservation, same-field last-applied semantics, distinct-field composition, transaction rollback, PostgreSQL restart persistence and demo isolation. Add separate management behavior suites using synthetic data and disposable schemas, with the fixture's custom migration hook for the upgrade. Out: controller/service transport validation and HTTP errors belong to US-002; studio and browser tooling belong to US-003–US-005. Permanent deletion and retention timers are excluded. Archived topics remain recoverable indefinitely. Changing format or video treatment after creation is excluded. V02 edits title and archive membership only. US-001 only: Optimistic version checks and conflict prompts for concurrent changes to the same field are deferred because each field uses last applied write wins. Version conflict prompts for same-field edits are deferred because the store applies individual field writes in database or memory order.\n\n**Interface**\n```ts\nlist(archived?: boolean): Promise<Topic[]>;\npatchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;\n```\nThese operations extend the existing TopicStore and both implementations. Preserve insert and all existing public shapes. Producer S1: US-002 will spy on TOPIC_STORE in an initialized application to verify selected arguments.",
+      "acceptanceCriteria": [
+        "[integration] When 0001_topics is applied, a fixture is inserted and 0002_topic_archive is then applied in that schema, the original topic's archived value is false.",
+        "[integration] When 0002_topic_archive upgrades that fixture, the migration preserves the existing fixture's original id and seq pair exactly.",
+        "[integration] In both TOPIC_STORE implementations, patchTopic(A.id, {title:\"Sunset\"}) returns exactly A with title Sunset, including the original Both format and Color style.",
+        "[integration] For a Post in each store, patchTopic with archived true returns the original public Post object exactly.",
+        "[integration] In each store, list() after archiving A from a newest-first collection [B,A] returns [B].",
+        "[integration] In each store, list(true) after archiving A then B returns [B,A] in insertion order with the newest insertion first.",
+        "[integration] When archived true is applied twice to A in each store, list(true) remains equal to [A].",
+        "[integration] When archived false is applied twice to archived A in each store, the active list returns to [B,A] when B was inserted later.",
+        "[integration] For either supported change to a missing UUID, patchTopic returns null in each store.",
+        "[integration] When title and archive changes overlap on A in each store, list(true) equals [A with the new title].",
+        "[integration] When two successive title changes are applied to A in each store, list() contains the second title.",
+        "[integration] When patchTopic(A.id, {archived:true}) is forced to roll back in the Nathapp transaction manager, A remains active.",
+        "[integration] When the writing PostgreSQL application retitles and archives A and closes, a new application on the same schema reads the retitled A from list(true).",
+        "[integration] When one demo application archives A, a fresh demo application sees an empty archive."
+      ],
+      "tags": [
+        "topic-management",
+        "api",
+        "storage",
+        "prisma",
+        "migration"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Adds a Boolean/default migration and narrow list/patch extensions to two existing stores using the established Nathapp transaction and fixture patterns; no new storage abstraction is needed, so single-session TDD is sufficient.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/api/prisma/schema.prisma",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/test/db/fixtures.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/prisma/migrations/0002_topic_archive/migration.sql",
+        "apps/api/test/db/topic-management.test.mjs",
+        "apps/api/test/memory-topic-management.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.9,
+        "answers": {
+          "difficulty": 2.1,
+          "config_or_rename": 0,
+          "new_subsystem": 0.92,
+          "security_critical": 0.02,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.09
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1298,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000054516,
+        "decidedAt": "2026-12-21T15:30:34.383Z"
+      },
+      "storyGitRef": "052d6f3153434acd4d4201b974abe2284f55507a581485b13788c3d40079a0ed",
+      "outOfScope": [
+        "Version conflict prompts for same-field edits are deferred because the store applies individual field writes in database or memory order."
+      ]
+    },
+    {
+      "id": "US-002",
+      "title": "Manage collections through Fastify",
+      "description": "**Goal** — Expose strict collection selection and single-field topic PATCH operations through the existing Nest/Fastify controller, service and selected store.\n\n**Motivation** — V03 needs a stable topic to own its sources.\n\n**Approach** — Keep the V01 public Topic shape. Read one collection at a time and open a topic from the loaded rows by UUID. The active and archived collections are disjoint. Use explicit archive targets rather than a toggle. Each write changes a single field atomically. Concurrent edits to distinct fields compose. For the same field, the last applied write wins.\n\nTopicsService: list(archived?: boolean) preserves the zero-argument active call. Add patchTopic with a validated single-field change and missing-record handling. TopicsController: list accepts an optional archived selector. Add PATCH /topics/:id and return the saved public Topic. Continue wrapping successful data with ret through JsonResponse.Ok. GET /topics must call the selected store's list with no arguments, not an explicit undefined; GET /topics?archived=false selects active and GET /topics?archived=true selects archive. Reject every supplied selector other than one literal true or false, including repeated selectors, before storage.\n\nWire example for topic A, UUID `5a377351-ae29-4951-8656-570e22935f24`, a Both topic with Color treatment. PATCH /topics/5a377351-ae29-4951-8656-570e22935f24 accepts exactly one of `{\"title\":\"  Sunset  \"}`, `{\"archived\":true}` or `{\"archived\":false}`. Validate the raw title length against 1–160 characters before trimming. For example, 159 ASCII letters between two spaces is invalid. A successful retitle yields HTTP 200 with `{\"ret\":0,\"data\":{\"id\":\"5a377351-ae29-4951-8656-570e22935f24\",\"title\":\"Sunset\",\"format\":\"Both\",\"style\":\"Color\"}}`. GET /topics?archived=true reads the archive. GET /topics and GET /topics?archived=false read active rows. Browser paths add /api.\n\nValidate UUID and the exact body shape before invoking patchTopic: reject empty/non-object bodies, mixed or unknown fields, non-boolean archived, non-string title, empty/whitespace-only/NUL-bearing/unpaired-surrogate titles and excessive raw length in both modes. Normalize valid titles after validation. Field writes by ID remain valid in either state. Missing store results become HTTP 404, not 503. Store read/write rejection becomes the stable public HTTP 503 with manual retry: {\"ret\":-503,\"message\":\"Topic database unavailable\"}; discard synthetic connection details. Preserve HTTP 400 before storage for invalid inputs and existing framework conventions for 400/404 text. Keep existing POST behavior and its single topic.created event. PATCH title, archive and restore emit no topic.created events or new event types.\n\n**Scope** — In: controller/service wiring, strict selector and patch validation, normalization, public envelopes, missing-record handling, stable infrastructure failure translation, selected-store spies and real Fastify behavior in isolated demo and disposable PostgreSQL applications. Out: storage implementation and migration belong to US-001; Next rewriting and UI behavior belong to US-004/US-005. Custom error text for HTTP 400 and 404 is deferred to existing framework conventions. Status codes remain binding. New event types, request deduplication and automatic replay after an ambiguous write are deferred. The creator can reload confirmed state.\n\n**Interface**\n```ts\nlist(archived?: boolean): Promise<Topic[]>;\npatchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic>;\n```\nService patchTopic returns the saved Topic or raises the required HTTP exception; the S1 store counterpart returns Topic | null. HTTP interfaces: GET /topics[?archived=true|false] and PATCH /topics/:id with exactly one field. Consumer S1: spy on TOPIC_STORE from an initialized application, entering through collection GET and PATCH. Producer S2: web stories consume these collection queries, exact single-field request bodies and confirmed Result responses. Add separate management HTTP suites without weakening existing assertions, especially the argument-free active read.",
+      "acceptanceCriteria": [
+        "[integration] With a spy on the injected store, Fastify GET /topics?archived=true calls list once with true (S1).",
+        "[integration] GET /topics?archived=false returns the same active Result envelope as GET /topics in both modes.",
+        "[integration] After archiving A, the JSON response to GET /topics?archived=true equals {\"ret\":0,\"data\":[A]} in either storage mode.",
+        "[integration] GET /topics rejects any supplied archived selector except a single literal true or false with HTTP 400, including blank, 1 and repeated selectors.",
+        "[integration] With a store spy, PATCH /topics/5a377351-ae29-4951-8656-570e22935f24 with {\"title\":\"  Sunset  \"} calls patchTopic once with A.id and {\"title\":\"Sunset\"} (S1).",
+        "[integration] For each boolean target, PATCH /topics/5a377351-ae29-4951-8656-570e22935f24 calls the selected store's patchTopic once with A.id and the exact {\"archived\":true} or {\"archived\":false} request (S1).",
+        "[integration] For each valid PATCH example on a freshly created Both topic in either mode, the complete result equals (200, {\"ret\":0,\"data\":expectedTopic}), using the assigned UUID; expectedTopic is A with title Sunset for the title case and A unchanged for either boolean.",
+        "[integration] In both modes, PATCH with archived true followed by archived false restores the original public record to GET /topics.",
+        "[integration] In both modes, after archiving A via PATCH and then PATCHing its ID with {\"title\":\"Sunset\"}, GET /topics?archived=true returns the single archived record A with title Sunset.",
+        "[integration] For each malformed request fixture, Fastify returns HTTP 400: PATCH /topics/bad-id with {\"archived\":true}, and PATCH to a valid ID with empty or non-object body, mixed fields, any unknown field, non-boolean archived or non-string title.",
+        "[integration] PATCH for an existing topic returns HTTP 400 for each invalid raw title, including empty, whitespace-only, NUL-bearing, unpaired surrogate and 161 characters made of 159 letters surrounded by two spaces.",
+        "[integration] In each invalid request fixture, a spy on the relevant store method records zero calls (patchTopic for PATCH or list for an invalid archived selector).",
+        "[integration] PATCH of either change to an unknown valid UUID returns HTTP 404.",
+        "[integration] For either list(true) or patchTopic rejecting with a synthetic connection detail, the complete Fastify response tuple equals (503, {\"ret\":-503,\"message\":\"Topic database unavailable\"}).",
+        "[integration] An EventEmitter2 listener registered after creation observes zero topic.created events across title edit, archive and restore."
+      ],
+      "tags": [
+        "topic-management",
+        "api",
+        "fastify",
+        "validation"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Extends the existing controller/service with strict validation and selected-store delegation, reusing the stable error filter and Fastify injection fixtures; the established transport patterns support single-session TDD without new architecture."
+      },
+      "contextFiles": [
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/topics.service.ts",
+        "apps/api/src/modules/topics/topics.controller.ts",
+        "apps/api/src/modules/topics/create-topic.dto.ts",
+        "apps/api/test/db/topics-http.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/test/topic-management-http.test.mjs",
+        "apps/api/test/db/topic-management-http.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.88,
+        "answers": {
+          "difficulty": 2.12,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.14,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.06
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1598,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000067116,
+        "decidedAt": "2026-12-21T15:30:34.383Z"
+      },
+      "outOfScope": [
+        "Framework wording for bad requests and missing topics is left open because the web uses HTTP status for recovery."
+      ]
+    },
+    {
+      "id": "US-003",
+      "title": "Prepare browser verification",
+      "description": "**Goal** — Supply shared Playwright and Chromium setup for the existing web Node test suite through root dependency metadata, CI provisioning and contributor setup instructions.\n\n**Motivation** — Creators need to correct a title and put finished work away without starting over.\n\n**Approach** — Declare Playwright at the workspace root, refresh the Bun lock and provision Chromium before the existing check job runs tests. Document the local setup and build prerequisite in the root README.\n\nFor browser verification the existing web Node test glob can launch the built Next app on a free loopback port and intercept requests in Chromium. An isolated loopback upstream can exercise the actual Next rewrite. The root test task already builds first. A root development dependency and browser setup in the check job keep web stories within apps/web.\n\nUpdate package.json root devDependencies and regenerate bun.lock using the repository's Bun version so frozen installs match. In .github/workflows/ci.yml, install Chromium and its Linux dependencies using the installed Playwright version after dependency installation and before the existing check job's web tests. Keep the provisioning step required: if it fails, the test step must not run. Preserve existing check and database jobs and turbo.json's build-before-test dependency. Extend README.md local setup with Chromium installation and building the web app before direct workspace test execution.\n\n**Scope** — In: root dependency metadata, Bun lock refresh, check-job browser provisioning and contributor instructions. This story is the spec's explicit no-test tooling story and does not change runtime behavior. Out: browser scenarios and application changes belong to US-004/US-005; API and migration changes belong to US-001/US-002. Changes to nax configuration and rule stores are outside the workflow. Any required adjustments are manual follow-up.\n\n**Interface** — Producer S3: Browser coverage consumes the root installation and hosted Chromium setup. No new application symbol crosses this tooling boundary. The existing apps/web test command remains node --test test/*.test.mjs; no separate browser runner or web-workspace dependency is required.",
+      "acceptanceCriteria": [
+        "[review] The root package.json devDependencies declares playwright as shared browser tooling.",
+        "[review] The root workspace entry in bun.lock records the matching playwright dependency for frozen installs.",
+        "[review] The check job in .github/workflows/ci.yml provisions Chromium and its Linux dependencies from the installed Playwright version before web tests.",
+        "[review] The local setup section of README.md describes installing Chromium and building the web app before running its workspace tests directly.",
+        "[review] When Chromium provisioning fails in the check job, the job does not run its test step."
+      ],
+      "tags": [
+        "topic-management",
+        "tooling",
+        "ci",
+        "browser"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "no-test",
+        "reasoning": "A small coordinated change across root dependency, lockfile, CI and documentation files with standard Playwright installation conventions; spans root tooling rather than one package.",
+        "noTestJustification": "The binding spec explicitly designates US-003 no-test: only root dependency metadata, Bun lockfile, CI browser setup and contributor instructions change; application runtime behavior is unchanged and the acceptance criteria are review checks."
+      },
+      "contextFiles": [
+        "package.json",
+        "bun.lock",
+        ".github/workflows/ci.yml",
+        "turbo.json",
+        "README.md"
+      ],
+      "workdirSource": "defaulted",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.48,
+        "answers": {
+          "difficulty": 0.53,
+          "config_or_rename": 0.97,
+          "new_subsystem": 0.94,
+          "security_critical": 0.03,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.17
+        },
+        "fallback": "low-confidence",
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1043,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004380600000000001,
+        "decidedAt": "2026-12-21T15:30:34.383Z"
+      }
+    },
+    {
+      "id": "US-004",
+      "title": "Browse and create in the studio",
+      "description": "**Goal** — Replace the single-column backlog with the approved responsive Topics and Archive studio, searchable collections and confirmed creation dialog.\n\n**Motivation** — V01 preserves a backlog but offers only creation and listing.\n\n**Approach** — Follow [Topics](docs/ui/topics.png) and the [studio guide](docs/ui/README.md). Show genuine title, format, optional treatment and visible count. The API has insertion order but no modification time, so offer Newest first, Oldest first and Title A–Z. Select collection, then intersect a trimmed case-insensitive literal title substring with format membership, then sort. Both participates in Post and Video. The Both filter selects only dual outputs.\n\nKeep the V01 public Topic shape. Read one collection at a time and open a topic from the loaded rows by UUID. The active and archived collections are disjoint.\n\nModify apps/web/app/page.tsx and studio.css. Use docs/ui/studio.css for the shell, palette and responsive hierarchy: desktop rail and header, drawer at 900px and below, four grid columns from 1650px, three from 1111px, two from 701px and one below. Implement both Topics and Archive navigation, search, format tabs, sort controls, grid/list, visible filtered count, empty/loading/error states and New topic dialog. Retain the approved brand mark in apps/web/app/icon.svg and Veyra in system sans. Use neutral illustrated covers when no media exists; omit unavailable metadata and future destinations. Preserve visible focus, descriptive control names, Escape dismissal, reduced motion and application touch targets of at least 44px. Keep long titles inside the viewport.\n\nCollection load failures display a visible alert and Retry for that collection; the failure must not masquerade as an empty demo backlog. Track requests by selected collection so a late active response cannot overwrite Archive. Creation has its own busy/error state; retain the entered title after POST failure for correction and manual resubmission. Include style only for Video/Both; switching from a treatment-bearing format to Post sends no style field. After success use the returned Topic, not unconfirmed form values, for the title/format/treatment summary and insertion-first default presentation. Preserve the literal static footer in page.tsx: Demo topics clear on API restart; configured PostgreSQL storage preserves topics. Do not weaken studio-footer.test.mjs.\n\n**Scope** — In: approved shell, collection fetching and recovery, local filtering/sorting, grid/list/mobile controls, creation dialog and built-app Chromium scenarios under apps/web/test/studio-browser.test.mjs. Keep component-local confirmed collection state reusable for opening loaded rows in US-005. Out: detail/editor, Rename, archive/restore writes and individual proxy routing belong to US-005; server validation/storage belong to US-001/US-002; shared Playwright setup belongs to US-003. Exact pixel parity, animation and saved layout preferences are deferred. The approved responsive hierarchy and functional controls remain in scope. Per-topic URLs, server-side search, pagination and modification timestamps are deferred. This release opens loaded rows in the studio. Source counts, approval states, research and production controls belong to V03–V20. Omit unavailable data and future navigation destinations.\n\n**Interface** — Browser GET /api/topics reads active rows and GET /api/topics?archived=true reads Archive; responses are Result<Topic[]> with ret:0. POST /api/topics accepts the existing TopicInput, omitting style for Post, and confirms Result<Topic>. Extend the existing topics<T> collection helper as needed without changing public contracts. Consumer S2: browser navigation and confirmed creation exercise the collection queries and existing POST. Consumer S3: use the root Playwright installation and Chromium provisioning. Producer S4: Open rows by ID in both views. Reuse the same component-local collection state. Verify user actions at the network boundary with duplication and failure cases.\n\nFor browser verification the existing web Node test glob can launch the built Next app on a free loopback port and intercept requests in Chromium. An isolated loopback upstream can exercise the actual Next rewrite. The root test task already builds first. A root development dependency and browser setup in the check job keep web stories within apps/web. Use interception for deterministic collection, stale-response and creation scenarios; US-005 adds the upstream rewrite checks.",
+      "acceptanceCriteria": [
+        "[integration] Opening / in Chromium with an intercepted GET /api/topics yields the server-ordered sequence of active topic IDs in the default grid (S2).",
+        "[integration] For six topics, the first grid row measured in Chromium has three cards at 1440 px and one at 390 px.",
+        "[integration] At 390 px with a 160-character title in Topics, the page scroll width stays within the viewport.",
+        "[integration] Selecting List view for six topics at 1440 px yields six distinct row positions.",
+        "[integration] For the same Post P, Video V and Both A fixture in server order, the visible ID sequence is All topics → [P,V,A], Post → [P,A], Video → [V,A] and Both → [A] for the corresponding format filter.",
+        "[integration] Searching for \"  SUN.  \" under Post returns only Post and Both titles with the literal substring \"sun.\" regardless of case.",
+        "[integration] For the filtered matches, selecting Newest first yields ordered titles [Zulu, Alpha, Delta], Oldest first yields [Delta, Alpha, Zulu] and Title A–Z yields [Alpha, Delta, Zulu].",
+        "[integration] Clicking Archive from the visible desktop rail at 1440 px or the opened studio drawer at 390 px records one GET /api/topics?archived=true on the browser network spy (S2).",
+        "[integration] In Archive, the visible count equals the intersection of archived rows, the search term and the selected format.",
+        "[integration] An older active response delivered after the archive response leaves only the archive rows visible.",
+        "[integration] When the active GET /api/topics fails, the collection status region shows the load alert as its sole state.",
+        "[integration] Clicking Retry after a failed archive load renders the recovered archive response.",
+        "[integration] Submitting New topic for a Post titled Shore after choosing a video treatment then switching to Post sends exactly {\"title\":\"Shore\",\"format\":\"Post\"} to POST /api/topics.",
+        "[integration] For a Video or Both submission titled Shore with Documentary selected, the first card in the default grid shows the confirmed summary “Shore · Video · Documentary” or “Shore · Both · Documentary” for the corresponding fixture.",
+        "[integration] A failed POST /api/topics leaves the title Shore available in the creation dialog for another attempt."
+      ],
+      "tags": [
+        "topic-management",
+        "web",
+        "studio",
+        "responsive",
+        "browser"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Introduces responsive studio surfaces, collection request race handling, multiple client-side derivations and creation state, plus built-Next Chromium integration through shared tooling."
+      },
+      "contextFiles": [
+        "docs/ui/README.md",
+        "docs/ui/studio.css",
+        "apps/web/app/page.tsx",
+        "apps/web/app/studio.css",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/web/test/studio-browser.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.61,
+        "answers": {
+          "difficulty": 2.39,
+          "config_or_rename": 0,
+          "new_subsystem": 0.96,
+          "security_critical": 0.02,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.51
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1537,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000064554,
+        "decidedAt": "2026-12-21T15:30:34.383Z"
+      },
+      "outOfScope": [
+        "Exact pixel matching and persisted view preferences are deferred. Verify the approved layout at representative desktop and phone widths."
+      ]
+    },
+    {
+      "id": "US-005",
+      "title": "Open and manage a topic",
+      "description": "**Goal** — Open loaded topics by UUID and provide confirmed Rename, Archive and Restore actions with manual failure recovery and matching individual Next proxy routing.\n\n**Motivation** — Creators need to correct a title and put finished work away without starting over.\n\n**Approach** — Keep the V01 public Topic shape. Read one collection at a time and open a topic from the loaded rows by UUID. The active and archived collections are disjoint. Use explicit archive targets rather than a toggle. Each write changes a single field atomically. Concurrent edits to distinct fields compose. For the same field, the last applied write wins.\n\nThe editor offers retitling on active topics. Field writes by ID remain valid in either state. Archive state stays internal; the UI uses the selected collection and confirmed explicit archive target rather than an archived property on Topic. Store implementations belong to US-001 and HTTP validation belongs to US-002.\n\nBuild on the US-004 page.tsx and studio.css surfaces and the same component-local confirmed collection state. Open rows by ID in both views. Reuse the same component-local collection state. Verify user actions at the network boundary with duplication and failure cases. A topic detail view must show the loaded topic's genuine title, format and optional style even when another row has the same title. Offer Rename on active topics and explicit Archive topic or Restore topic confirmation based on the current collection. Cancelling Rename sends no request. Each confirmation sends exactly one supported field, not a full Topic; disable or guard repeat confirmation while pending. Apply only the successful server-returned title or confirmed membership change to the matching UUID; never replace/remove rows by title. No optimistic mutation of confirmed data. Keep insertion order when collections reload after restoration.\n\nA failed Rename, Archive topic or Restore topic request, whether network failure or HTTP 400, 404 or 503, retains confirmed data and shows an alert with a manual recovery path. Every failed management write offers Reload, which fetches the current collection again; do not automatically replay ambiguous writes. The detail and collection must remain consistent with the last confirmed state.\n\napps/web/next.config.mjs: Preserve collection queries and also forward /api/topics/:id to the matching loopback API path. Extend the existing topics<T> helper to address collection and individual requests. PATCH /api/topics/5a377351-ae29-4951-8656-570e22935f24 forwards to PATCH /topics/5a377351-ae29-4951-8656-570e22935f24, preserving the exact single-field JSON body. GET /api/topics?archived=true must still deliver GET /topics?archived=true upstream. Keep the loopback API target and existing collection rewrite.\n\n**Scope** — In: UUID-based opening in Grid/List and Topics/Archive, active title editing, explicit archive/restore confirmations, pending suppression, confirmed state replacement/removal, recovery alert/Reload, helper addressing and individual proxy routing, plus browser and real upstream HTTP verification in topic-actions.test.mjs. Use US-004's surfaces rather than another collection store or per-topic route. Out: collection shell, filters, sort and creation belong to US-004; server validation/persistence belong to US-001/US-002; shared browser tooling belongs to US-003. US-005 only: Cross-tab synchronization is deferred. Another tab can reload its collection. Synchronizing other tabs is deferred because the collection is refreshed explicitly. Authentication, tenant isolation and remote exposure require a separate access design. Preserve loopback access. Changing format or video treatment after creation is excluded. V02 edits title and archive membership only. Per-topic URLs, server-side search, pagination and modification timestamps are deferred. This release opens loaded rows in the studio. New event types, request deduplication and automatic replay after an ambiguous write are deferred. The creator can reload confirmed state.\n\n**Interface** — Consumer S2: PATCH /api/topics/:id accepts exactly {\"title\":\"Sunset\"}, {\"archived\":true} or {\"archived\":false}, returning HTTP 200 Result<Topic> with unchanged id/format/style. Collection reloads use GET /api/topics or GET /api/topics?archived=true. Consumer S4: use US-004's confirmed collection state and open loaded rows by UUID, with no GET-one API or per-topic URL. Browser interception verifies exact requests and duplicate/failure behavior. Verify the Next proxy separately at its upstream HTTP boundary using the built app and an isolated loopback upstream; mocked browser requests alone do not prove rewriting.",
+      "acceptanceCriteria": [
+        "[integration] In Grid and List fixtures, opening the second of two same-title topics presents its unique “Video · Simple” summary in the detail view (S4).",
+        "[integration] Selecting Rename for A and confirming Sunset sends exactly one PATCH /api/topics/5a377351-ae29-4951-8656-570e22935f24 with {\"title\":\"Sunset\"} through the browser network spy (S2).",
+        "[integration] A successful edit replaces only A's visible title with the server-returned title when another topic shares its old title.",
+        "[integration] Cancelling Rename leaves the browser PATCH request count at zero.",
+        "[integration] Confirming Archive topic on A sends exactly one PATCH /api/topics/5a377351-ae29-4951-8656-570e22935f24 with {\"archived\":true} (S2).",
+        "[integration] After successfully archiving A from [A,B] with identical titles, the visible active ID sequence equals [B].",
+        "[integration] Confirming Restore topic on archived A sends exactly one PATCH /api/topics/5a377351-ae29-4951-8656-570e22935f24 with {\"archived\":false} (S2).",
+        "[integration] After restoring retitled A and reloading Topics, the active collection equals [B,A with title Sunset] for a later-inserted B.",
+        "[integration] Re-triggering the same confirmation while a title or membership request is pending leaves the PATCH count at one.",
+        "[integration] A failed PATCH from Rename, Archive topic or Restore topic preserves the last confirmed collection for a network failure, HTTP 400, 404 or 503.",
+        "[integration] Each failed PATCH presents a recovery alert offering Reload.",
+        "[integration] Clicking Reload in the recovery alert requests the current collection again.",
+        "[integration] With an upstream HTTP spy at the loopback API, PATCH /api/topics/5a377351-ae29-4951-8656-570e22935f24 through Next forwards the corresponding PATCH /topics/5a377351-ae29-4951-8656-570e22935f24 with {\"archived\":true} unchanged.",
+        "[integration] With the upstream HTTP spy, opening Archive through the built Next app delivers GET /topics?archived=true to the API."
+      ],
+      "tags": [
+        "topic-management",
+        "web",
+        "studio",
+        "proxy",
+        "browser"
+      ],
+      "dependencies": [
+        "US-002",
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Coordinates UUID-based details, asynchronous confirmed-data writes and failure recovery with Next proxy integration and duplicate-title/pending-request behavior across existing collection surfaces."
+      },
+      "contextFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/next.config.mjs",
+        "apps/web/test/studio-browser.test.mjs",
+        "docs/ui/README.md"
+      ],
+      "expectedFiles": [
+        "apps/web/test/topic-actions.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.88,
+        "answers": {
+          "difficulty": 2.12,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.05,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.22
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1624,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006820800000000001,
+        "decidedAt": "2026-12-21T15:30:34.383Z"
+      },
+      "outOfScope": [
+        "Synchronizing other tabs is deferred because the collection is refreshed explicitly."
+      ]
+    }
+  ],
+  "analysis": "FEATURE AND COMPLETION. V02 extends the existing local V01 backlog, not a greenfield application. The creator must browse one searchable collection, open loaded rows by UUID, retitle active topics, archive and restore without changing identity, format, optional treatment or insertion position. PostgreSQL and the application-local demo must expose identical public Topic/Result shapes. Done means all five binding stories and their acceptance criteria are satisfied, existing assertions remain unchanged, responsive browser interactions use confirmed server data, and both actual Nest/Fastify wiring and the Next proxy are verified at their boundaries. The spec grounds integration at 052d6f3; the examined files match the described baseline. Preserve the existing implementation conventions rather than building a separate topic subsystem.\n\nPUBLIC CONTRACT AND DEPENDENCIES. packages/contracts/src/index.ts:1-14 defines Format, Style, TopicInput, Topic and Result<T>; Topic contains title, format, optional style and id, with no archive flag, sequence or timestamp. Do not add archive membership to the public shape. apps/api/src/modules/topics/topic-store.ts:4-12 defines the injected TOPIC_STORE token, optional titleValidationError, insert and the current argument-free list. Both MemoryTopicStore and PrismaTopicRepository implement this interface (apps/api/src/modules/topics/topic-storage.module.ts:13; apps/api/src/modules/topics/prisma-topic.repository.ts:30-32). TopicsService consumes the selected token (apps/api/src/modules/topics/topics.service.ts:12-20); TopicsController consumes the service (apps/api/src/modules/topics/topics.controller.ts:9-14); TopicsModule registers both and imports the dynamically configured storage module (apps/api/src/modules/topics/topics.module.ts:7-17). Tests also consume the token and repository directly, so the S1 API must be implemented in both stores before the service/controller consumer. No shared contract changes are needed.\n\nUS-001 STORAGE IMPACT. Modify apps/api/prisma/schema.prisma, apps/api/src/modules/topics/topic-store.ts, topic-storage.module.ts and prisma-topic.repository.ts. The current schema defines UUID id, title, format, nullable style and a unique autoincrement seq (apps/api/prisma/schema.prisma:16-24). The original SQL creates topics and topics_seq_key (apps/api/prisma/migrations/0001_topics/migration.sql:5-16). Add only the internal archived Boolean default false through the new 0002_topic_archive migration; never edit 0001, rebuild rows, reassign UUIDs or reset seq. Existing rows must become active and keep the exact id/seq pair. Builds generate Prisma first (apps/api/package.json:6-11); regenerate through the existing command, not a parallel client. Migration deployment is explicit, not startup-driven (README.md:19-42). The repository extends Nathapp AbstractPrismaRepository, injects TRANSACTION_MANAGER, maps public fields explicitly, and omits null style (apps/api/src/modules/topics/prisma-topic.repository.ts:30-82). Its current list uses tx.getClient<PrismaClient>() and seq descending (apps/api/src/modules/topics/prisma-topic.repository.ts:111-117). Extend list(archived?: boolean) with an active default and state predicate, preserving seq ordering; use the same transaction context for narrow single-field patchTopic writes. Avoid read/merge/full-row persistence: an archive operation must not undo a concurrent title edit. updateManyAndReturn with data: change can return null without turning absence into a transport failure. Preserve the existing mapper instead of returning Prisma rows. The memory store currently unshifts public Topic objects and returns an array slice (apps/api/src/modules/topics/topic-storage.module.ts:13-23); introduce internal membership and public copies without moving entries during patch. Its provider is application-scoped, not global (apps/api/src/modules/topics/topic-storage.module.ts:27-48). Repeated target writes are idempotent for membership, distinct-field writes compose, and successive same-field writes use last applied write wins. No optimistic versioning is required.\n\nSTORAGE VERIFICATION AND UPGRADE PATH. apps/api/test/storage-context.mjs:5-12 opens a selected store via a real Nest application context. apps/api/test/db/topic-store.test.mjs:52-112 checks existing public objects and newest insertion ordering; :218-238 demonstrates TRANSACTION_MANAGER.run and rollback. apps/api/test/db/fixtures.mjs:71-128 provides disposable per-schema fixtures with a custom migrate hook, and :228-244 discovers and applies sorted migration directories. The existing migration assertion checks includes(0001_topics), not an exact single-migration list (apps/api/test/db/topic-store.test.mjs:55-56), so an additive migration does not require weakening it. Use the fixture hook to apply 0001, insert synthetic data and then apply 0002; independently assert archived=false and preserved id/seq. Add the two specified management suites for database and memory, covering preservation, idempotence, missing UUIDs, concurrency, rollback, restart persistence and application isolation. Never point these tests at the developer database.\n\nUS-002 TRANSPORT IMPACT. Modify TopicsService and TopicsController, consuming the S1 signatures; keep CreateTopicDto's existing POST behavior. apps/api/src/modules/topics/create-topic.dto.ts:4-8 validates raw title length 1-160 and a non-whitespace character, supported formats and conditional style. TopicsService currently generates UUIDs, trims titles, drops style for Post, checks store-specific title limitations, inserts and emits exactly one topic.created after confirmation (apps/api/src/modules/topics/topics.service.ts:23-39). PATCH must validate its raw body independently and uniformly in both modes: exactly one title or archived field, no unknown keys, correct primitive types, valid UUID, raw title length before trim, no whitespace-only, NUL or malformed Unicode. PostgreSQL currently rejects NUL and unpaired surrogates through titleValidationError (apps/api/src/modules/topics/prisma-topic.repository.ts:84-93), but demo PATCH must reject these too; do not change the legacy POST policy incidentally. Strictly accept an optional single literal query value true or false, rejecting blanks, numeric spellings and duplicates before any store call. Preserve GET /topics -> service.list() -> store.list() with genuinely zero arguments, not list(undefined); this is an existing regression anchor. Explicit false selects active and explicit true selects archive. Extend the service's callStore translation (apps/api/src/modules/topics/topics.service.ts:46-52), then translate a null patch result to NotFoundException outside that catch so 404 is not swallowed into 503. The existing controller filter produces the exact public 503 envelope (apps/api/src/modules/topics/topic-storage-unavailable.filter.ts:16-27). Keep successful writes wrapped with JsonResponse.Ok and PATCH status 200. Do not emit creation or new management events on patches. The application uses the real Nathapp Fastify factory and global pipes/filters (apps/api/src/app-wiring.ts:6-18), so validate query coercion, repeated selectors, bodies and status behavior through this wiring, not only unit mocks.\n\nHTTP REGRESSION AND SEAMS. apps/api/test/db/topics-http.test.mjs:33-70 demonstrates initialized applications, selected-store spies and Fastify injection; :118-129 binds GET /topics to a zero-argument store call. Its existing exact public response and event assertions must remain. apps/api/test/topics.test.mjs:19-54 covers demo validation, style removal, ordering and events; apps/api/test/topic-storage.test.mjs:315-407 covers application isolation and stable 503 behavior. Add separate management HTTP suites in test/ and test/db/, exercising selected-store arguments for S1 and exact Result responses in both storage modes. Ordinary API tests run only test/*.test.mjs and remain database-free; test:db is a guarded serial suite (apps/api/package.json:13-14). Restore environment changes and close applications/fixtures using the existing patterns. Synthetic connection errors must never appear in public 503 bodies.\n\nUS-003 ROOT TOOLING. package.json:4-6 pins Bun 1.4.5 and Node 24, and :19-25 has no browser dependency. bun.lock:4-14 has the root workspace dependency entry. Add playwright to root devDependencies and regenerate the matching Bun lock for frozen installs. The existing check job installs dependencies, lints, type-checks, tests and builds (.github/workflows/ci.yml:16-27); install Chromium with Linux dependencies from the installed Playwright version after the frozen install and before tests. The separate database job already provisions PostgreSQL and runs migration/build/test:db (.github/workflows/ci.yml:28-70); retain its workflow. turbo.json:9 already makes test depend on build, so do not redesign task ordering. apps/web/package.json:7-11 uses a built Next app and node --test test/*.test.mjs; the new web suites should use that existing glob and root Playwright installation rather than a new runner. README.md:7-18 and :61-71 are the local setup/check sections to extend with Chromium installation and the direct-workspace build prerequisite. This story changes only tooling/configuration/instructions, requires review rather than behavioral tests, spans root files, and therefore omits workdir.\n\nUS-004 UI BASELINE, DESIGN AND STATE. apps/web/app/page.tsx:5-11 has a collection-only fetch helper that checks both HTTP success and ret. :14-37 loads once using an effect-local active guard; :38-64 creates via POST and prepends only confirmed responses, retaining the title on failure. Replace the one-time loading/form layout with the approved shell, Topics/Archive switch, search, filters, supported ordering, grid/list and creation dialog while keeping component-local confirmed collection state reusable by US-005. A request generation or cancellation guard must prevent old collection responses from replacing the selected collection. Separate collection loading/error/empty/results from creation busy/error state: an HTTP failure is an alert, not an empty demo backlog, and Retry reloads that collection. The derivation is selected collection -> trimmed case-insensitive literal title substring intersected with format membership -> sort. Post and Video include Both; Both includes only Both. Default ordering preserves server order; oldest reverses insertion order, title sort uses the filtered titles, and no updated-time sort can be offered. Counts reflect the visible intersection. Use real title/format/optional style and neutral illustrated covers, never synthetic source/status/time metadata. Confirmed creates use the returned Topic and exclude style from Post request bodies even after treatment selection.\n\nAPPROVED VISUAL REFERENCES. docs/ui/topics.png is the approved 1440x960 visual hierarchy; docs/ui/README.md:21-27 restricts V01-V02 to stable-ID topic controls and hiding unavailable data. Its :34-44 specifies palette, the 226px rail/73px header, narrowing below 1251px, drawer at 900px, grid breakpoints at 1650/1111/701px, focus, Escape, reduced motion, touch targets and long-title verification. docs/ui/studio.css:82-123, :198-255, :400-418 and :770-950 illustrate the shell, card/grid/list, dialogs and responsive CSS. Implement the applicable responsive rules in apps/web/app/studio.css rather than copying future research/approval/editor features. apps/web/app/layout.tsx:1-13 already imports this stylesheet, so no new application entry is needed. Existing studio.css is a single-column backlog (apps/web/app/studio.css:16-49 and :141-151) and must be reworked. Preserve apps/web/app/icon.svg, system sans and Veyra branding. Keep the literal footer in page.tsx unchanged in substance and static markup: 'Demo topics clear on API restart; configured PostgreSQL storage preserves topics.' apps/web/test/studio-footer.test.mjs:5-20 reads that exact source element and verifies both explanations and absence of connection settings. Do not move the footer into an unreadable component/expression.\n\nUS-004 BROWSER SEAM. Create apps/web/test/studio-browser.test.mjs under the existing Node glob, launch the built Next server on a free loopback port and use Chromium interception for deterministic collection and POST results. Cover server-ordered IDs, actual card/row geometry at 1440 and 390, long-title containment, filtering/sorting/counts, desktop rail/mobile drawer, stale-load exclusion, failure/Retry and creation fidelity. Keep the UI/component-local collection state and opening hook keyed by UUID available to downstream US-005 (S4); do not create per-topic routes or a global cross-tab cache. Browser setup is provided by US-003 (S3), API envelope/selector semantics by US-002 (S2).\n\nUS-005 MANAGEMENT AND PROXY. Extend the same page.tsx and studio.css surfaces with loaded-row selection by UUID in both layouts and both collections, active-topic Rename, explicit archive/restore confirmations, per-action pending suppression and confirmed response application. Duplicate titles are not identity: patch and replace/remove only by id. Never optimistically mutate the last confirmed collection. Distinguish cancelled dialogs from writes, suppress a second confirmation while a write is pending, and use the server-returned title rather than the entered draft. On network failure or HTTP 400/404/503 retain confirmed data, show a recovery alert and offer Reload for the current collection. No automatic write replay is safe after an ambiguous failure; membership is not in the public Topic response, so use the confirmed explicit archive target and selected collection to update membership locally. The UI exposes retitling only on active topics, but the API/store must accept field writes by ID in either state. apps/web/next.config.mjs:3-6 currently rewrites only /api/topics to loopback :8080; add individual routing for /api/topics/:id without losing collection queries or changing the loopback upstream. Generalize the existing fetch helper to address collection and individual requests without adding GET-one or per-topic page URLs. Add topic-actions.test.mjs; reuse the upstream browser suite and surfaces. Browser interception verifies exact single-field PATCH bodies (S2/S4), while a separate isolated upstream HTTP server verifies the actual built Next rewrite, including unchanged PATCH payload and GET /topics?archived=true. Keep fixed-upstream-port tests isolated and close all servers/browsers to avoid collisions with parallel Node suites.\n\nORDER, VERIFICATION AND RISKS. Exactly US-001 -> US-002; independent US-003; US-004 depends on US-002 and US-003; US-005 depends on US-002 and US-004. The only new application storage is an internal reversible archive flag. Highest risks are leaking internal fields into exact V01 shapes, breaking the no-argument active read, full-row stale writes, reordering on restore, treating missing records as infrastructure failures, trimming before length validation, permissive query/body coercion, stale UI responses, same-title selection bugs, duplicate writes and source-based footer regression. Mitigate with narrow writes, public mappers, raw-input validation, selected-store spies, actual Nest and Next boundaries and confirmed local UI state. Run bun run lint, bun run type-check, bun run test and bun run build from root. Run bun run test:db from apps/api after its build with a disposable VEYRA_TEST_DATABASE_URL; ordinary tests require no database. This PRD adds the spec's separate behavior suites without editing or weakening existing assertions. Retitling is a data edit, not code removal or terminal cleanup. Do not change nax configuration or rule stores; any such adjustment is manual follow-up.\n\nREFINE AUDIT. All 62 acceptance criteria enumerated by the spec remain in their original stories: US-001 has 14, US-002 has 15, US-003 has 4, US-004 has 15 and US-005 has 14 original criteria. Identity/style preservation, assigned UUIDs, insertion-order qualifiers, unchanged public objects, exact upstream bodies and selected-collection failure cases remain attached to their assertions. Three additional criteria directly protect stated integration requirements: zero-argument GET /topics delegation (existing database AC-7), the existing visible storage footer, and mandatory successful Chromium provisioning before the CI test step. The last is review-only and supplies US-003's negative path without creating runtime behavior or a test suite. Each failure-table row is covered by its owning story's invalid-input, missing-record, infrastructure-error, collection-load, creation-retention or management-recovery criteria. All 11 feature exclusions and all five separate story-local deferrals remain verbatim at their respective levels. Context files match the spec's five recommended paths per application story; root tooling includes the four recommended paths plus bun.lock. Bound story IDs, workdirs and dependencies are unchanged. US-001 and US-002 use medium/tdd-simple because their implementation extends existing storage and transport seams with the specified standard operations, not new architecture. US-004 and US-005 retain complex/three-session-tdd-lite for responsive asynchronous UI and browser/upstream integration. No deprecated verification tags, invented statuses, new public fields or speculative helpers were added.",
+  "outOfScope": [
+    "Permanent deletion and retention timers are excluded. Archived topics remain recoverable indefinitely.",
+    "Changing format or video treatment after creation is excluded. V02 edits title and archive membership only.",
+    "Per-topic URLs, server-side search, pagination and modification timestamps are deferred. This release opens loaded rows in the studio.",
+    "Source counts, approval states, research and production controls belong to V03–V20. Omit unavailable data and future navigation destinations.",
+    "Authentication, tenant isolation and remote exposure require a separate access design. Preserve loopback access.",
+    "New event types, request deduplication and automatic replay after an ambiguous write are deferred. The creator can reload confirmed state.",
+    "US-001 only: Optimistic version checks and conflict prompts for concurrent changes to the same field are deferred because each field uses last applied write wins.",
+    "US-002 only: Custom error text for HTTP 400 and 404 is deferred to existing framework conventions. Status codes remain binding.",
+    "US-004 only: Exact pixel parity, animation and saved layout preferences are deferred. The approved responsive hierarchy and functional controls remain in scope.",
+    "US-005 only: Cross-tab synchronization is deferred. Another tab can reload its collection.",
+    "Changes to nax configuration and rule stores are outside the workflow. Any required adjustments are manual follow-up."
+  ],
+  "routingProfile": "native-codex-ds"
+}
