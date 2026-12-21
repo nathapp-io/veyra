@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import net from "node:net";
 import test, { after } from "node:test";
+import { promisify } from "node:util";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { createApp } from "../dist/app-wiring.js";
+import { PostgresTopicStore } from "../dist/modules/topics/postgres-topic-store.js";
 import { TopicStoreProvider } from "../dist/modules/topics/topic-store.provider.js";
 
 // Configuration and simulated failures only: this file never needs a database.
@@ -14,6 +16,37 @@ after(() => {
     delete process.env.VEYRA_DATABASE_URL;
   } else {
     process.env.VEYRA_DATABASE_URL = ambientDatabaseUrl;
+  }
+});
+
+/** Loopback destination for observing connections without a database. */
+async function listen(t, onConnection) {
+  const server = net.createServer(onConnection);
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return `postgresql://veyra:synthetic@127.0.0.1:${server.address().port}/veyra?sslmode=disable`;
+}
+
+test("US-001 AC-13 the Fastify fixture ignores an ambient database URL", async (t) => {
+  let attempts = 0;
+  const url = await listen(t, (socket) => {
+    attempts++;
+    socket.destroy();
+  });
+  const env = { ...process.env, VEYRA_DATABASE_URL: url };
+  delete env.NODE_TEST_CONTEXT;
+  try {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--test", "--test-reporter=tap", "test/topics.test.mjs"],
+      { cwd: new URL("..", import.meta.url), env, timeout: 15000 },
+    );
+    assert.match(stdout, /^ok \d+ - topic backlog via Fastify$/m);
+  } finally {
+    assert.equal(attempts, 0);
   }
 });
 
@@ -83,6 +116,10 @@ test("AC-3 a malformed, non-PostgreSQL, hostless or databaseless URL fails start
     "postgresql:///veyra",
     "postgresql://veyra:secret@127.0.0.1:5432",
     "postgres://veyra:secret@127.0.0.1:5432/",
+    "postgresql://user:synthetic@127.0.0.1:1/%",
+    "postgres://user:%GG@127.0.0.1:1/veyra",
+    "postgresql://%C3@127.0.0.1:1/veyra",
+    "postgresql://127.0.0.1:1/veyra?schema=%FF",
   ]) {
     const app = await openApp(t, value);
     await assert.rejects(
@@ -109,6 +146,56 @@ test("AC-4 initialization fails when the configured port refuses connections", a
       return true;
     },
   );
+});
+
+/** Keep the peer silent, but break the stall if the driver deadline regresses. */
+async function stalledDatabase(t, acceptStartup) {
+  let stalled = false;
+  let watchdogFired = false;
+  const url = await listen(t, (socket) => {
+    socket.setTimeout(8000, () => {
+      watchdogFired = true;
+      socket.destroy();
+    });
+    socket.once("data", () => {
+      if (!acceptStartup) {
+        stalled = true;
+        return;
+      }
+      // AuthenticationOk and ReadyForQuery: let pg send its first query.
+      socket.write(Buffer.from("5200000008000000005a0000000549", "hex"));
+      socket.once("data", () => {
+        stalled = true;
+      });
+    });
+  });
+  t.after(() => {
+    assert.ok(stalled, "the driver reached the intended stall");
+    assert.equal(watchdogFired, false, "the driver must time out before the peer closes");
+  });
+  return url;
+}
+
+test("a stalled PostgreSQL handshake fails startup with the public error", async (t) => {
+  const app = await openApp(t, await stalledDatabase(t, false));
+  await assert.rejects(app.init(), { message: "Topic database unavailable" });
+});
+
+test("an unanswered PostgreSQL query returns a sanitized 503 without an event", async (t) => {
+  // Skip only the readiness read; use the actual store, pool and query for POST.
+  t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
+  const app = await openApp(t, await stalledDatabase(t, true));
+  await app.init();
+  const events = [];
+  app.get(EventEmitter2).on("topic.created", (event) => events.push(event));
+  const response = await app.getHttpAdapter().getInstance().inject({
+    method: "POST",
+    url: "/topics",
+    payload: { title: "A", format: "Post" },
+  });
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.body, UNAVAILABLE_BODY);
+  assert.deepEqual(events, []);
 });
 
 test("AC-5 startup diagnostics for a failing connection exclude the password", async () => {
@@ -276,32 +363,16 @@ test("a listener failure is not reported as a database failure", async (t) => {
   );
 });
 
-test("a title containing U+0000 is rejected in memory mode before storage", async (t) => {
+test("memory mode preserves titles containing U+0000", async (t) => {
   const app = await openApp(t, undefined);
   await app.init();
-  const store = app.get(TopicStoreProvider).store;
-  const calls = [];
-  const original = store.insert.bind(store);
-  store.insert = async (topic) => {
-    calls.push(topic);
-    return original(topic);
-  };
+  const server = app.getHttpAdapter().getInstance();
+  const payload = { title: "A\u0000B", format: "Post" };
+  const response = await server.inject({ method: "POST", url: "/topics", payload });
 
-  const response = await app
-    .getHttpAdapter()
-    .getInstance()
-    .inject({
-      method: "POST",
-      url: "/topics",
-      payload: { title: "A\u0000B", format: "Post" },
-    });
-
-  assert.equal(response.statusCode, 400);
-  assert.equal(calls.length, 0, "invalid input must not reach the store");
-  assert.deepEqual(
-    (await app.getHttpAdapter().getInstance().inject("/topics")).json().data,
-    [],
-  );
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.json().data.title, payload.title);
+  assert.deepEqual((await server.inject("/topics")).json().data, [response.json().data]);
 });
 
 test("memory mode keeps the existing success envelope and event timing", async (t) => {

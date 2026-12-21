@@ -3,6 +3,8 @@ import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
+  /** Additional limits of the storage representation, if any. */
+  titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
   list(): Promise<Topic[]>;
   /**
