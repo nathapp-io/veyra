@@ -45,13 +45,13 @@ export function selectTopicStorage(
  * Accepts a nonblank absolute PostgreSQL URL with a host and a database name.
  * The value is kept as supplied apart from surrounding whitespace.
  */
-function requirePostgresUrl(raw: string): string {
+export function requirePostgresUrl(raw: string): string {
   const value = raw.trim();
-  if (value === "") {
-    throw invalidDatabaseUrl();
-  }
   let parsed: URL;
   try {
+    // URL tolerates malformed escapes that pg later fails to decode. Validate
+    // the encoding without changing the credentials or reserved delimiters.
+    decodeURI(value);
     parsed = new URL(value);
   } catch {
     throw invalidDatabaseUrl();

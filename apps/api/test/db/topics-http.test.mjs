@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import test, { after } from "node:test";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { createApp } from "../../dist/app-wiring.js";
@@ -80,24 +79,10 @@ databaseCase(
   "AC-4 initialization fails when the topic table is missing",
   async (t) => {
     const fixture = await openFixture(t);
-    const emptySchema = `veyra_unmigrated_${randomBytes(6).toString("hex")}`;
-    await fixture.query(`CREATE SCHEMA "${emptySchema}"`);
-    const url = new URL(fixture.url);
-    url.searchParams.set("schema", emptySchema);
-
-    process.env.VEYRA_DATABASE_URL = url.toString();
-    const app = await createApp();
-    t.after(async () => {
-      delete process.env.VEYRA_DATABASE_URL;
-      await app.close().catch(() => undefined);
+    await fixture.query("DROP TABLE topics");
+    await assert.rejects(openApp(t, fixture.url), {
+      message: "Topic database unavailable",
     });
-    await assert.rejects(
-      () => app.init(),
-      (error) => {
-        assert.equal(error.message, "Topic database unavailable");
-        return true;
-      },
-    );
   },
 );
 

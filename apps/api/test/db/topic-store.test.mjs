@@ -33,34 +33,18 @@ const BOTH_TOPIC = {
 
 async function openFixture(t) {
   const fixture = await createTopicFixture();
-  const stores = [];
-  t.after(async () => {
-    for (const store of stores) {
-      await store.onModuleDestroy();
-    }
-    await fixture.close();
-  });
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
+  cleanup.defer(() => fixture.close());
   return {
     fixture,
+    cleanup,
     openStore() {
       const store = new PostgresTopicStore(fixture.url);
-      stores.push(store);
+      cleanup.defer(() => store.onModuleDestroy());
       return store;
     },
   };
-}
-
-async function waitFor(predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await predicate()) {
-      return;
-    }
-    if (Date.now() > deadline) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
 }
 
 databaseCase("AC-1 list() is empty after the initial migration", async (t) => {
@@ -188,19 +172,18 @@ databaseCase("AC-9 a rejected duplicate leaves the original record", async (t) =
 });
 
 databaseCase("AC-10 closing the Nest application releases the store connections", async (t) => {
-  const { fixture } = await openFixture(t);
-  // Observed from a separate PostgreSQL session: the fixture's admin session
-  // and this observer are the only sessions that outlive the application, so
-  // the baseline is everything the store itself is not holding.
+  const { fixture, cleanup } = await openFixture(t);
+  const applicationName = new URL(fixture.url).searchParams.get("application_name");
   const observer = await fixture.connectObserver();
-  t.after(() => observer.end());
+  cleanup.defer(() => observer.end());
   const sessions = async () =>
     (
       await observer.query(
-        "SELECT count(*)::int AS sessions FROM pg_stat_activity WHERE datname = current_database()",
+        `SELECT count(*)::int AS sessions FROM pg_stat_activity
+         WHERE datname = current_database() AND application_name = $1`,
+        [applicationName],
       )
     ).rows[0].sessions;
-  const baseline = await sessions();
 
   class TopicStorageTestModule {}
   Module({
@@ -214,32 +197,30 @@ databaseCase("AC-10 closing the Nest application releases the store connections"
   const app = await NestFactory.createApplicationContext(TopicStorageTestModule, {
     logger: false,
   });
-  t.after(() => app.close());
+  cleanup.defer(() => app.close());
   const store = app.get(PostgresTopicStore);
   await store.insert(POST_TOPIC);
 
   assert.ok(
-    (await sessions()) > baseline,
+    (await sessions()) > 0,
     "the store holds a database session while the application is open",
   );
 
   await app.close();
-  await waitFor(async () => (await sessions()) === baseline);
-  assert.equal(await sessions(), baseline);
+  await t.waitFor(async () => assert.equal(await sessions(), 0), { timeout: 5000 });
 });
 
 databaseCase("closing the store more than once is safe", async (t) => {
-  const { fixture } = await openFixture(t);
-  const store = new PostgresTopicStore(fixture.url);
+  const { openStore } = await openFixture(t);
+  const store = openStore();
   await store.ready();
   await store.onModuleDestroy();
   await store.onModuleDestroy();
 });
 
 databaseCase("ready() reads the migrated table and rejects when it is missing", async (t) => {
-  const { fixture } = await openFixture(t);
-  const store = new PostgresTopicStore(fixture.url);
-  t.after(() => store.onModuleDestroy());
+  const { fixture, openStore } = await openFixture(t);
+  const store = openStore();
   await store.ready();
   await fixture.query("DROP TABLE topics");
   await assert.rejects(() => store.ready());

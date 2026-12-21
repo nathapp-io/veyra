@@ -39,10 +39,21 @@ export class PostgresTopicStore implements OnModuleDestroy {
    */
   constructor(url: string) {
     const schema = new URL(url).searchParams.get("schema")?.trim();
-    this.pool = new pg.Pool({ connectionString: url });
+    this.pool = new pg.Pool({
+      connectionString: url,
+      connectionTimeoutMillis: 3000,
+      query_timeout: 5000,
+    });
     this.prisma = new PrismaClient({
       adapter: new PrismaPg(this.pool, schema ? { schema } : undefined),
     });
+  }
+
+  /** PostgreSQL TEXT cannot represent a zero byte. */
+  titleValidationError(title: string): string | undefined {
+    return title.includes("\u0000")
+      ? "title must not contain NUL characters"
+      : undefined;
   }
 
   /**

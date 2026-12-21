@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
 import type { Topic, TopicInput } from "@veyra/contracts";
@@ -24,7 +24,12 @@ export class TopicsService {
       format: input.format,
       ...(input.format === "Post" ? {} : { style: input.style }),
     };
-    const saved = await this.callStore(() => this.storage.store.insert(topic));
+    const store = this.storage.store;
+    const titleError = store.titleValidationError?.(topic.title);
+    if (titleError) {
+      throw new BadRequestException(titleError);
+    }
+    const saved = await this.callStore(() => store.insert(topic));
     // A confirmed insert precedes delivery. A listener that throws is not a
     // storage failure, so it is raised as it is.
     this.events.emit("topic.created", { id: saved.id });

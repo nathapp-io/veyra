@@ -12,6 +12,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { requirePostgresUrl } from "../../dist/config/topics.js";
 
 export const TEST_DATABASE_URL_ENV = "VEYRA_TEST_DATABASE_URL";
 
@@ -28,7 +29,7 @@ const migrationsRoot = path.join(apiRoot, "prisma", "migrations");
 
 /**
  * Returns the disposable database URL, or throws before anything tries to
- * connect when it is absent or blank.
+ * connect when it is absent, blank or incomplete.
  */
 export function requireTestDatabaseUrl(env = process.env) {
   const value = env[TEST_DATABASE_URL_ENV];
@@ -37,7 +38,14 @@ export function requireTestDatabaseUrl(env = process.env) {
       `${TEST_DATABASE_URL_ENV} is required to run the database suite; point it at a disposable PostgreSQL database.`,
     );
   }
-  return value.trim();
+  // Never let pg fill in a missing host or database from ambient PG* defaults.
+  try {
+    return requirePostgresUrl(value);
+  } catch {
+    throw new Error(
+      `${TEST_DATABASE_URL_ENV} must be a PostgreSQL URL with an explicit host and database name.`,
+    );
+  }
 }
 
 /**
@@ -59,7 +67,7 @@ export function databaseSkipReason(env = process.env) {
  * Creates a fresh schema, applies the versioned migrations to it and returns a
  * handle that exposes the schema-scoped URL plus cleanup.
  */
-export async function createTopicFixture() {
+export async function createTopicFixture({ migrate = applyMigrations } = {}) {
   const disposableDatabaseUrl = requireTestDatabaseUrl();
   const schema = `veyra_test_${randomBytes(6).toString("hex")}`;
   const admin = await connect(disposableDatabaseUrl, ADMIN_APPLICATION_NAME);
@@ -70,7 +78,7 @@ export async function createTopicFixture() {
     await admin.query(`CREATE SCHEMA "${schema}"`);
     schemaCreated = true;
     const tableCountBeforeMigration = await countTables(admin, schema);
-    const migrations = await applyMigrations(admin, schema);
+    const migrations = await migrate(admin, schema);
     // Inspection queries through this handle address the fixture's own schema.
     await admin.query(`SET search_path TO "${schema}"`);
 
@@ -79,7 +87,11 @@ export async function createTopicFixture() {
       migrations,
       tableCountBeforeMigration,
       /** URL for PostgresTopicStore: schema-scoped and clearly labelled. */
-      url: scopedUrl(disposableDatabaseUrl, schema, STORE_APPLICATION_NAME),
+      url: scopedUrl(
+        disposableDatabaseUrl,
+        schema,
+        `${STORE_APPLICATION_NAME}-${schema}`,
+      ),
       /** Runs a statement on the fixture's admin session (schema scoped). */
       query: (sql, params) => admin.query(sql, params),
       /** A separate PostgreSQL session for observing connections. */

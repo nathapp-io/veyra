@@ -15,6 +15,7 @@ function run(command, args, env) {
     const child = spawn(command, args, {
       cwd: apiRoot,
       env,
+      timeout: 15000,
     });
     let output = "";
     child.stdout.on("data", (chunk) => {
@@ -42,7 +43,12 @@ function runNodeTest(file, env) {
 }
 
 function runDatabaseSuite(env) {
-  return run("bun", ["run", "test:db"], env);
+  // If the guard regresses and reaches this file, never launch a grandchild.
+  assert.notEqual(env.VEYRA_DB_GUARD_CHILD, "1", "database guard was bypassed");
+  return run("bun", ["--no-env-file", "run", "test:db"], {
+    ...env,
+    VEYRA_DB_GUARD_CHILD: "1",
+  });
 }
 
 test("database test files skip instead of failing in a database-free run", async () => {
@@ -62,7 +68,7 @@ test("database test files skip instead of failing in a database-free run", async
 test("AC-11 the database suite fails before connecting without a test URL", async () => {
   const { code, output } = await runDatabaseSuite(databaseFreeEnv());
 
-  assert.notEqual(code, 0, "the database suite must not report success");
+  assert.equal(code, 1, "the guard must exit with an error, not time out");
   assert.match(
     output,
     /VEYRA_TEST_DATABASE_URL is required/,
@@ -78,6 +84,32 @@ test("AC-11 the database suite fails before connecting without a test URL", asyn
     /^# SKIP|skipped [1-9]/m,
     "the database command may not quietly skip every case",
   );
+});
+
+test("the guard requires an explicit PostgreSQL destination even with pg defaults", () => {
+  const env = { PGHOST: "ambient.invalid", PGDATABASE: "ambient" };
+  for (const value of [
+    "postgresql:///",
+    "postgres:///disposable",
+    "postgres://localhost",
+    "postgresql://localhost/",
+    "postgresql://localhost/%",
+    "mysql://localhost/disposable",
+    "disposable",
+  ]) {
+    assert.throws(
+      () => requireTestDatabaseUrl({ ...env, [TEST_DATABASE_URL_ENV]: value }),
+      /VEYRA_TEST_DATABASE_URL/,
+      value,
+    );
+  }
+});
+
+test("the guard accepts both PostgreSQL schemes with escaped credentials", () => {
+  for (const scheme of ["postgres", "postgresql"]) {
+    const url = `${scheme}://user:syn%25thetic@localhost/disposable`;
+    assert.equal(requireTestDatabaseUrl({ [TEST_DATABASE_URL_ENV]: url }), url);
+  }
 });
 
 test("the test URL guard rejects a missing or blank value", () => {
