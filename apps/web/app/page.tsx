@@ -138,7 +138,10 @@ export default function Studio() {
             </article>
           ))}
         </div>
-        <footer>Session only · Topics clear when the API restarts.</footer>
+        <footer>
+          Demo topics clear on API restart; configured PostgreSQL storage
+          preserves topics.
+        </footer>
       </section>
     </main>
   );
