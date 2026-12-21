@@ -24,3 +24,44 @@ jobs:
       - run: bun run type-check
       - run: bun run test
       - run: bun run build
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: veyra
+          POSTGRES_PASSWORD: veyra_test
+          POSTGRES_DB: veyra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U veyra -d veyra_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out the exact SHA-256 revision
+        run: |
+          git init --object-format=sha256
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Apply API database migration
+        run: bun run --filter @veyra/api db:migrate
+        env:
+          VEYRA_DATABASE_URL: postgresql://veyra:veyra_test@127.0.0.1:5432/veyra_test
+      - name: Build API
+        run: bun run --filter @veyra/api build
+      - name: Run isolated API database tests
+        run: bun run --filter @veyra/api test:db
+        env:
+          VEYRA_TEST_DATABASE_URL: postgresql://veyra:veyra_test@127.0.0.1:5432/veyra_test
