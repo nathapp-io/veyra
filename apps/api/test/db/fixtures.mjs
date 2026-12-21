@@ -78,13 +78,16 @@ export async function createTopicFixture({
   const admin = session.client;
   let closed = false;
   let schemaCreated = false;
+  // A lost acknowledgement means the server may have committed the schema
+  // even though this client never learned of it.
+  let createOutcomeUnknown = false;
 
   async function close() {
     if (closed) {
       return;
     }
     closed = true;
-    if (!schemaCreated) {
+    if (!schemaCreated && !createOutcomeUnknown) {
       return admin.end();
     }
     try {
@@ -97,8 +100,14 @@ export async function createTopicFixture({
   }
 
   try {
-    await admin.query(`CREATE SCHEMA ${quotedSchema}`);
-    schemaCreated = true;
+    try {
+      await admin.query(`CREATE SCHEMA ${quotedSchema}`);
+      schemaCreated = true;
+    } catch (error) {
+      // Only a server-reported SQLSTATE proves no schema was created.
+      createOutcomeUnknown = !hasSqlState(error);
+      throw error;
+    }
     const tableCountBeforeMigration = await countTables(admin, schema);
     const migrations = await migrate(admin, schema);
     // Inspection queries through this handle address the fixture's own schema.
@@ -132,6 +141,13 @@ export async function createTopicFixture({
     }
     throw error;
   }
+}
+
+/** A server-reported PostgreSQL error carries a five-character SQLSTATE. */
+function hasSqlState(error) {
+  return (
+    typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)
+  );
 }
 
 /** PostgreSQL quoted identifier: doubling embedded quotes keeps the name exact. */

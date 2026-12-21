@@ -15,11 +15,19 @@ const DEFAULT_POSTGRES_PORT = "5432";
 const MAX_IDENTIFIER_BYTES = 63;
 
 /**
- * Query parameters node-postgres turns into connection settings that the
- * Prisma CLI would not honour, which would let a migration and the running API
- * address different servers or roles.
+ * Query parameters node-postgres copies over the store's own settings. The
+ * first group would let a migration and the running API address different
+ * servers or roles; the second would replace the pool's connect and query
+ * deadlines with whatever the URL names.
  */
-const REJECTED_OVERRIDE_PARAMS = ["host", "hostaddr", "user", "password"];
+const REJECTED_OVERRIDE_PARAMS = [
+  "host",
+  "hostaddr",
+  "user",
+  "password",
+  "query_timeout",
+  "connectionTimeoutMillis",
+];
 
 /**
  * The schema named by the URL's optional `schema` parameter. The decoded value
@@ -32,10 +40,11 @@ export function topicSchemaFromUrl(url: string): string | undefined {
   return schema === null || schema === "" ? undefined : schema;
 }
 
-function isUsableSchemaName(schema: string): boolean {
+/** A name PostgreSQL can hold whole: no NUL, no silent truncation past 63 bytes. */
+function isUsableIdentifier(name: string): boolean {
   return (
-    !schema.includes("\u0000") &&
-    Buffer.byteLength(schema, "utf8") <= MAX_IDENTIFIER_BYTES
+    !name.includes("\u0000") &&
+    Buffer.byteLength(name, "utf8") <= MAX_IDENTIFIER_BYTES
   );
 }
 
@@ -49,11 +58,14 @@ export function requirePostgresUrl(raw: string): string {
   const value = raw.trim();
   let parsed: URL;
   let decoded: string;
+  let database: string;
   try {
     // URL tolerates malformed escapes that pg later fails to decode. Validate
     // the encoding without changing the credentials or reserved delimiters.
     decoded = decodeURI(value);
     parsed = new URL(value);
+    // node-postgres decodes the pathname the same way to name the database.
+    database = decodeURI(parsed.pathname.slice(1));
   } catch {
     throw invalidDatabaseUrl();
   }
@@ -66,11 +78,11 @@ export function requirePostgresUrl(raw: string): string {
   if (parsed.hostname === "") {
     throw invalidDatabaseUrl();
   }
-  if (parsed.pathname.replace(/^\//, "") === "") {
+  if (database === "" || !isUsableIdentifier(database)) {
     throw invalidDatabaseUrl();
   }
   const schema = topicSchemaFromUrl(value);
-  if (schema !== undefined && !isUsableSchemaName(schema)) {
+  if (schema !== undefined && !isUsableIdentifier(schema)) {
     throw invalidDatabaseUrl();
   }
   for (const name of REJECTED_OVERRIDE_PARAMS) {
