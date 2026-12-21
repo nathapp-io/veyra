@@ -1,6 +1,6 @@
 # Veyra
 
-A local studio for planning posts and videos around the same topic. See the [master plan](docs/MASTER-PLAN.md).
+A local studio for planning posts and videos around the same topic. See the [master plan](docs/MASTER-PLAN.md) and [interactive studio UI reference](docs/ui/README.md).
 
 Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary for video. Topics appear newest first. Without `VEYRA_DATABASE_URL`, the demo keeps topics in API memory and resets them when the API process restarts.
 

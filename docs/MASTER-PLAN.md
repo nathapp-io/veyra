@@ -4,7 +4,9 @@ Veyra is a self-hosted studio for turning one researched idea into a written pos
 
 ## Starting point
 
-The Next.js studio creates and lists topics through a local NestJS API. Restarting the API clears the list. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
+Use the [studio UI reference](ui/README.md) and [clickable mockup](ui/index.html) when writing web stories. The mockup shows the proposed release experience. Deliver each screen in step with its API dependencies.
+
+The Next.js studio creates and lists topics through a local NestJS API. V01 has merged. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
 
 ## A creator's first complete project
 
