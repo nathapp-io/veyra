@@ -4,6 +4,7 @@ import net from "node:net";
 import test, { after } from "node:test";
 import { promisify } from "node:util";
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import pg from "pg";
 import { createApp } from "../dist/app-wiring.js";
 import {
   requirePostgresUrl,
@@ -134,6 +135,20 @@ test("AC-3 a malformed, non-PostgreSQL, hostless or databaseless URL fails start
       },
       `expected ${JSON.stringify(value)} to be rejected`,
     );
+  }
+});
+
+test("AC-3 invalid port overrides fail startup before a readiness probe", async (t) => {
+  const ready = t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
+  const base = "postgresql://user:synthetic@127.0.0.1:1/veyra";
+  for (const query of ["port=nope", "port=0", "port=65536", "port=-1", "port=5432&port=1.5"]) {
+    const app = await openApp(t, `${base}?${query}`);
+    await assert.rejects(app.init(), { message: "Invalid topic database URL" }, query);
+  }
+  assert.equal(ready.mock.callCount(), 0);
+  for (const port of [1, 5432, 65535]) {
+    const url = `${base}?port=${port}`;
+    assert.equal(requirePostgresUrl(url), url);
   }
 });
 
@@ -400,6 +415,31 @@ test("memory mode keeps the existing success envelope and event timing", async (
     ret: 0,
     data: [topic],
   });
+});
+
+test("database mode rejects unpaired surrogates before insertion", async (t) => {
+  t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
+  const insert = t.mock.method(PostgresTopicStore.prototype, "insert", async (topic) => topic);
+  const app = await openApp(t, "postgresql://127.0.0.1:1/veyra");
+  await app.init();
+  const server = app.getHttpAdapter().getInstance();
+  for (const title of ["A\ud800B", "A\udc00B"]) {
+    const response = await server.inject({
+      method: "POST",
+      url: "/topics",
+      payload: { title, format: "Post" },
+    });
+    assert.equal(response.statusCode, 400);
+  }
+  assert.equal(insert.mock.callCount(), 0);
+});
+
+test("Prisma escapes every embedded quote in a schema identifier", async (t) => {
+  const query = t.mock.method(pg.Pool.prototype, "query", async () => ({ fields: [], rows: [] }));
+  const store = new PostgresTopicStore("postgresql://127.0.0.1:1/veyra?schema=one%22%22two");
+  t.after(() => store.onModuleDestroy());
+  await store.ready();
+  assert.match(query.mock.calls[0].arguments[0].text, /FROM "one""""two"\."topics"/);
 });
 
 test("a schema parameter keeps the decoded identifier exactly", () => {

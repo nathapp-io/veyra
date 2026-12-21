@@ -94,6 +94,10 @@ test("the guard requires an explicit PostgreSQL destination even with pg default
     "postgres://localhost",
     "postgresql://localhost/",
     "postgresql://localhost/%",
+    "postgresql://localhost:5432/disposable?port=nope",
+    "postgresql://localhost/disposable?port=0",
+    "postgresql://localhost/disposable?port=65536",
+    "postgresql://localhost/disposable?port=5432&port=1.5",
     "mysql://localhost/disposable",
     "disposable",
   ]) {

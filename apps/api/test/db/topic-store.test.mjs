@@ -227,6 +227,20 @@ databaseCase("ready() reads the migrated table and rejects when it is missing", 
   await assert.rejects(() => store.ready());
 });
 
+databaseCase("embedded quotes address distinct schemas", async () => {
+  await using cleanup = new AsyncDisposableStack();
+  const prefix = `veyra_${randomBytes(4).toString("hex")}`;
+  for (const suffix of ['one"two', 'one""two']) {
+    const fixture = await createTopicFixture({ schema: prefix + suffix });
+    cleanup.defer(() => fixture.close());
+    const store = new PostgresTopicStore(fixture.url);
+    cleanup.defer(() => store.onModuleDestroy());
+    await store.insert(POST_TOPIC);
+    const { rows } = await fixture.query('SELECT title FROM "topics"');
+    assert.deepEqual(rows, [{ title: POST_TOPIC.title }]);
+  }
+});
+
 databaseCase("the schema parameter addresses that exact quoted identifier", async (t) => {
   const name = `veyra_quoted_${randomBytes(4).toString("hex")}`;
   const trimmed = await createTopicFixture({ schema: name });

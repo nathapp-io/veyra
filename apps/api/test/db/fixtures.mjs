@@ -73,10 +73,28 @@ export async function createTopicFixture({
   schema = `veyra_test_${randomBytes(6).toString("hex")}`,
 } = {}) {
   const disposableDatabaseUrl = requireTestDatabaseUrl();
-  const admin = await connect(disposableDatabaseUrl, ADMIN_APPLICATION_NAME);
   const quotedSchema = quoteIdentifier(schema);
+  const session = await openAdminSession(disposableDatabaseUrl);
+  const admin = session.client;
   let closed = false;
   let schemaCreated = false;
+
+  async function close() {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    if (!schemaCreated) {
+      return admin.end();
+    }
+    try {
+      await session.dropAndClose(quotedSchema);
+    } catch {
+      // Retry once against the validated destination, not ambient settings.
+      const retry = await openAdminSession(disposableDatabaseUrl);
+      await retry.dropAndClose(quotedSchema);
+    }
+  }
 
   try {
     await admin.query(`CREATE SCHEMA ${quotedSchema}`);
@@ -101,26 +119,17 @@ export async function createTopicFixture({
       /** A separate PostgreSQL session for observing connections. */
       connectObserver: () =>
         connect(disposableDatabaseUrl, OBSERVER_APPLICATION_NAME),
-      async close() {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        try {
-          await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
-        } finally {
-          await admin.end();
-        }
-      },
+      close,
     };
   } catch (error) {
-    // A setup failure must not leak the schema the caller can no longer drop.
-    if (schemaCreated) {
-      await admin
-        .query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`)
-        .catch(() => {});
+    try {
+      await close();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        `Topic fixture setup and cleanup failed for schema ${quotedSchema}`,
+      );
     }
-    await admin.end().catch(() => {});
     throw error;
   }
 }
@@ -128,6 +137,28 @@ export async function createTopicFixture({
 /** PostgreSQL quoted identifier: doubling embedded quotes keeps the name exact. */
 function quoteIdentifier(name) {
   return `"${String(name).replaceAll('"', '""')}"`;
+}
+
+async function openAdminSession(url) {
+  const client = await connect(url, ADMIN_APPLICATION_NAME);
+  // pg can also signal a lost connection between queries via an error event.
+  let connectionError;
+  client.on("error", (error) => {
+    connectionError = error;
+  });
+  return {
+    client,
+    async dropAndClose(quotedSchema) {
+      try {
+        if (connectionError) {
+          throw connectionError;
+        }
+        await client.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
+      } finally {
+        await client.end();
+      }
+    },
+  };
 }
 
 async function connect(url, applicationName) {
