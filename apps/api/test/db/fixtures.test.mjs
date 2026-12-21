@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PostgresTopicStore } from "../../dist/modules/topics/postgres-topic-store.js";
-import { createTopicFixture, requireTestDatabaseUrl } from "./fixtures.mjs";
+import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
-requireTestDatabaseUrl();
+// Cases need the disposable database: a database-free runner reports them as
+// skipped, while `bun run test:db` refuses to start without the URL.
+const databaseCase = (name, fn) =>
+  test(name, { skip: databaseSkipReason() }, fn);
 
-test("AC-12 independent fixtures use distinct empty schemas", async (t) => {
+databaseCase("AC-12 independent fixtures use distinct empty schemas", async (t) => {
   const first = await createTopicFixture();
   const second = await createTopicFixture();
   const stores = [];

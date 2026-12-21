@@ -10,9 +10,9 @@ import {
 
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-function runSuite(file, env) {
+function run(command, args, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", file], {
+    const child = spawn(command, args, {
       cwd: apiRoot,
       env,
     });
@@ -28,14 +28,39 @@ function runSuite(file, env) {
   });
 }
 
-test("AC-11 the database suite fails before connecting without a test URL", async () => {
+function databaseFreeEnv() {
   const env = { ...process.env };
   delete env[TEST_DATABASE_URL_ENV];
   // The child is a fresh runner, not a subtest of the runner that is already
   // executing this file.
   delete env.NODE_TEST_CONTEXT;
+  return env;
+}
 
-  const { code, output } = await runSuite("test/db/topic-store.test.mjs", env);
+function runNodeTest(file, env) {
+  return run(process.execPath, ["--test", file], env);
+}
+
+function runDatabaseSuite(env) {
+  return run("bun", ["run", "test:db"], env);
+}
+
+test("database test files skip instead of failing in a database-free run", async () => {
+  const { code, output } = await runNodeTest(
+    "test/db/fixtures.test.mjs",
+    databaseFreeEnv(),
+  );
+
+  assert.equal(code, 0, output);
+  assert.match(
+    output,
+    /skipped [1-9]/,
+    "a database-free runner must report the case as skipped",
+  );
+});
+
+test("AC-11 the database suite fails before connecting without a test URL", async () => {
+  const { code, output } = await runDatabaseSuite(databaseFreeEnv());
 
   assert.notEqual(code, 0, "the database suite must not report success");
   assert.match(
@@ -47,6 +72,11 @@ test("AC-11 the database suite fails before connecting without a test URL", asyn
     output,
     /ECONNREFUSED|ENOTFOUND|getaddrinfo|password authentication failed|does not exist/i,
     "no connection attempt may be made before the guard fails",
+  );
+  assert.doesNotMatch(
+    output,
+    /^# SKIP|skipped [1-9]/m,
+    "the database command may not quietly skip every case",
   );
 });
 

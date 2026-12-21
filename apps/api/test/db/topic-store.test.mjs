@@ -6,11 +6,12 @@ import {
   PostgresTopicStore,
   TopicConflictError,
 } from "../../dist/modules/topics/postgres-topic-store.js";
-import { createTopicFixture, requireTestDatabaseUrl } from "./fixtures.mjs";
+import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
-// Fails the file before any connection attempt when the disposable database is
-// not configured; the database suite never falls back to developer data.
-requireTestDatabaseUrl();
+// Cases need the disposable database: a database-free runner reports them as
+// skipped, while `bun run test:db` refuses to start without the URL.
+const databaseCase = (name, fn) =>
+  test(name, { skip: databaseSkipReason() }, fn);
 
 const POST_TOPIC = {
   id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a01",
@@ -62,7 +63,7 @@ async function waitFor(predicate, timeoutMs = 5000) {
   }
 }
 
-test("AC-1 list() is empty after the initial migration", async (t) => {
+databaseCase("AC-1 list() is empty after the initial migration", async (t) => {
   const { fixture, openStore } = await openFixture(t);
   assert.ok(
     fixture.migrations.includes("0001_topics"),
@@ -71,14 +72,14 @@ test("AC-1 list() is empty after the initial migration", async (t) => {
   assert.deepEqual(await openStore().list(), []);
 });
 
-test("AC-2 insert returns the original public Post topic", async (t) => {
+databaseCase("AC-2 insert returns the original public Post topic", async (t) => {
   const { openStore } = await openFixture(t);
   const saved = await openStore().insert(POST_TOPIC);
   assert.deepEqual(saved, POST_TOPIC);
   assert.deepEqual(Object.keys(saved).sort(), ["format", "id", "title"]);
 });
 
-test("AC-3 a second store instance reads the stored topic", async (t) => {
+databaseCase("AC-3 a second store instance reads the stored topic", async (t) => {
   const { openStore } = await openFixture(t);
   await openStore().insert(POST_TOPIC);
   const listed = await openStore().list();
@@ -88,21 +89,21 @@ test("AC-3 a second store instance reads the stored topic", async (t) => {
   assert.deepEqual(Object.keys(listed[0]).sort(), ["format", "id", "title"]);
 });
 
-test("AC-4 a Video with style Simple round-trips", async (t) => {
+databaseCase("AC-4 a Video with style Simple round-trips", async (t) => {
   const { openStore } = await openFixture(t);
   const store = openStore();
   assert.deepEqual(await store.insert(VIDEO_TOPIC), VIDEO_TOPIC);
   assert.deepEqual(await store.list(), [VIDEO_TOPIC]);
 });
 
-test("AC-5 a Both topic with style Documentary round-trips", async (t) => {
+databaseCase("AC-5 a Both topic with style Documentary round-trips", async (t) => {
   const { openStore } = await openFixture(t);
   const store = openStore();
   assert.deepEqual(await store.insert(BOTH_TOPIC), BOTH_TOPIC);
   assert.deepEqual(await store.list(), [BOTH_TOPIC]);
 });
 
-test("AC-6 sequential inserts with equal titles list newest first", async (t) => {
+databaseCase("AC-6 sequential inserts with equal titles list newest first", async (t) => {
   const { openStore } = await openFixture(t);
   const store = openStore();
   const first = {
@@ -123,7 +124,7 @@ test("AC-6 sequential inserts with equal titles list newest first", async (t) =>
   );
 });
 
-test("AC-7 simultaneous inserts store exactly one row per id", async (t) => {
+databaseCase("AC-7 simultaneous inserts store exactly one row per id", async (t) => {
   const { fixture, openStore } = await openFixture(t);
   const store = openStore();
   const first = {
@@ -154,7 +155,7 @@ test("AC-7 simultaneous inserts store exactly one row per id", async (t) => {
   );
 });
 
-test("AC-8 re-inserting an existing id rejects as a conflict", async (t) => {
+databaseCase("AC-8 re-inserting an existing id rejects as a conflict", async (t) => {
   const { openStore } = await openFixture(t);
   const store = openStore();
   await store.insert(POST_TOPIC);
@@ -174,7 +175,7 @@ test("AC-8 re-inserting an existing id rejects as a conflict", async (t) => {
   );
 });
 
-test("AC-9 a rejected duplicate leaves the original record", async (t) => {
+databaseCase("AC-9 a rejected duplicate leaves the original record", async (t) => {
   const { openStore } = await openFixture(t);
   const store = openStore();
   await store.insert(POST_TOPIC);
@@ -184,7 +185,7 @@ test("AC-9 a rejected duplicate leaves the original record", async (t) => {
   assert.deepEqual(await store.list(), [POST_TOPIC]);
 });
 
-test("AC-10 closing the Nest application releases the store connections", async (t) => {
+databaseCase("AC-10 closing the Nest application releases the store connections", async (t) => {
   const { fixture } = await openFixture(t);
   // Observed from a separate PostgreSQL session: the fixture's admin session
   // and this observer are the only sessions that outlive the application, so
@@ -225,7 +226,7 @@ test("AC-10 closing the Nest application releases the store connections", async 
   assert.equal(await sessions(), baseline);
 });
 
-test("closing the store more than once is safe", async (t) => {
+databaseCase("closing the store more than once is safe", async (t) => {
   const { fixture } = await openFixture(t);
   const store = new PostgresTopicStore(fixture.url);
   await store.ready();
@@ -233,7 +234,7 @@ test("closing the store more than once is safe", async (t) => {
   await store.onModuleDestroy();
 });
 
-test("ready() reads the migrated table and rejects when it is missing", async (t) => {
+databaseCase("ready() reads the migrated table and rejects when it is missing", async (t) => {
   const { fixture } = await openFixture(t);
   const store = new PostgresTopicStore(fixture.url);
   t.after(() => store.onModuleDestroy());

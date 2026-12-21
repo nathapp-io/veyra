@@ -41,6 +41,21 @@ export function requireTestDatabaseUrl(env = process.env) {
 }
 
 /**
+ * Returns `false` when the disposable database is configured, or the reason to
+ * skip a database case when it is not. Plain `node --test` runs (a repository
+ * wide gate, an editor run) must stay database-free, so they report the case as
+ * skipped; the dedicated `bun run test:db` command refuses to start without the
+ * URL (see test/db/suite-guard.mjs) and therefore never skips silently.
+ */
+export function databaseSkipReason(env = process.env) {
+  const value = env[TEST_DATABASE_URL_ENV];
+  if (typeof value === "string" && value.trim() !== "") {
+    return false;
+  }
+  return `${TEST_DATABASE_URL_ENV} is not set; run bun run test:db against a disposable PostgreSQL database`;
+}
+
+/**
  * Creates a fresh schema, applies the versioned migrations to it and returns a
  * handle that exposes the schema-scoped URL plus cleanup.
  */
