@@ -5,6 +5,10 @@ import test, { after } from "node:test";
 import { promisify } from "node:util";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { createApp } from "../dist/app-wiring.js";
+import {
+  requirePostgresUrl,
+  topicSchemaFromUrl,
+} from "../dist/config/topics.js";
 import { PostgresTopicStore } from "../dist/modules/topics/postgres-topic-store.js";
 import { TopicStoreProvider } from "../dist/modules/topics/topic-store.provider.js";
 
@@ -396,4 +400,35 @@ test("memory mode keeps the existing success envelope and event timing", async (
     ret: 0,
     data: [topic],
   });
+});
+
+test("a schema parameter keeps the decoded identifier exactly", () => {
+  const base = "postgresql://user:secret@127.0.0.1:1/veyra";
+  assert.equal(topicSchemaFromUrl(`${base}?schema=team%20`), "team ");
+  assert.equal(topicSchemaFromUrl(`${base}?schema=%20`), " ");
+  assert.equal(topicSchemaFromUrl(`${base}?schema=Team%2BMix`), "Team+Mix");
+  assert.equal(topicSchemaFromUrl(base), undefined);
+  assert.equal(topicSchemaFromUrl(`${base}?schema=`), undefined);
+});
+
+test("a schema name PostgreSQL cannot hold fails URL validation", () => {
+  const long = "a".repeat(64);
+  for (const value of [
+    "postgresql://user:secret@127.0.0.1:1/veyra?schema=%00",
+    `postgresql://user:secret@127.0.0.1:1/veyra?schema=${long}`,
+    "postgresql://user:secret@127.0.0.1:1/vey%00ra",
+    "postgresql://user:secret@127.0.0.1:1/veyra?schema=%FF",
+  ]) {
+    assert.throws(
+      () => requirePostgresUrl(value),
+      /Invalid topic database URL/,
+      `expected ${JSON.stringify(value)} to be rejected`,
+    );
+  }
+  const accepted = "postgresql://user:secret@127.0.0.1:1/veyra?schema=team%20";
+  assert.equal(requirePostgresUrl(accepted), accepted);
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/veyra?schema="),
+    "postgresql://user:secret@127.0.0.1:1/veyra?schema=",
+  );
 });

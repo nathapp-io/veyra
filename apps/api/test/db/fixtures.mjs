@@ -65,22 +65,26 @@ export function databaseSkipReason(env = process.env) {
 
 /**
  * Creates a fresh schema, applies the versioned migrations to it and returns a
- * handle that exposes the schema-scoped URL plus cleanup.
+ * handle that exposes the schema-scoped URL plus cleanup. Pass `schema` to
+ * exercise a specific identifier, spaces and quotes included.
  */
-export async function createTopicFixture({ migrate = applyMigrations } = {}) {
+export async function createTopicFixture({
+  migrate = applyMigrations,
+  schema = `veyra_test_${randomBytes(6).toString("hex")}`,
+} = {}) {
   const disposableDatabaseUrl = requireTestDatabaseUrl();
-  const schema = `veyra_test_${randomBytes(6).toString("hex")}`;
   const admin = await connect(disposableDatabaseUrl, ADMIN_APPLICATION_NAME);
+  const quotedSchema = quoteIdentifier(schema);
   let closed = false;
   let schemaCreated = false;
 
   try {
-    await admin.query(`CREATE SCHEMA "${schema}"`);
+    await admin.query(`CREATE SCHEMA ${quotedSchema}`);
     schemaCreated = true;
     const tableCountBeforeMigration = await countTables(admin, schema);
     const migrations = await migrate(admin, schema);
     // Inspection queries through this handle address the fixture's own schema.
-    await admin.query(`SET search_path TO "${schema}"`);
+    await admin.query(`SET search_path TO ${quotedSchema}`);
 
     return {
       schema,
@@ -103,7 +107,7 @@ export async function createTopicFixture({ migrate = applyMigrations } = {}) {
         }
         closed = true;
         try {
-          await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+          await admin.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
         } finally {
           await admin.end();
         }
@@ -113,12 +117,17 @@ export async function createTopicFixture({ migrate = applyMigrations } = {}) {
     // A setup failure must not leak the schema the caller can no longer drop.
     if (schemaCreated) {
       await admin
-        .query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+        .query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`)
         .catch(() => {});
     }
     await admin.end().catch(() => {});
     throw error;
   }
+}
+
+/** PostgreSQL quoted identifier: doubling embedded quotes keeps the name exact. */
+function quoteIdentifier(name) {
+  return `"${String(name).replaceAll('"', '""')}"`;
 }
 
 async function connect(url, applicationName) {
@@ -160,7 +169,7 @@ async function applyMigrations(client, schema) {
       path.join(migrationsRoot, directory, "migration.sql"),
       "utf8",
     );
-    await client.query(`SET search_path TO "${schema}"`);
+    await client.query(`SET search_path TO ${quoteIdentifier(schema)}`);
     await client.query(sql);
     applied.push(directory);
   }

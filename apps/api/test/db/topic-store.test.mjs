@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -224,4 +225,43 @@ databaseCase("ready() reads the migrated table and rejects when it is missing", 
   await store.ready();
   await fixture.query("DROP TABLE topics");
   await assert.rejects(() => store.ready());
+});
+
+databaseCase("the schema parameter addresses that exact quoted identifier", async (t) => {
+  const name = `veyra_quoted_${randomBytes(4).toString("hex")}`;
+  const trimmed = await createTopicFixture({ schema: name });
+  t.after(() => trimmed.close());
+  const spaced = await createTopicFixture({ schema: `${name} ` });
+  t.after(() => spaced.close());
+
+  const trimmedStore = new PostgresTopicStore(trimmed.url);
+  t.after(() => trimmedStore.onModuleDestroy());
+  const spacedStore = new PostgresTopicStore(spaced.url);
+  t.after(() => spacedStore.onModuleDestroy());
+
+  const inTrimmed = {
+    id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a21",
+    title: "Trimmed schema",
+    format: "Post",
+  };
+  const inSpaced = {
+    id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a22",
+    title: "Spaced schema",
+    format: "Post",
+  };
+  await trimmedStore.insert(inTrimmed);
+  await spacedStore.insert(inSpaced);
+
+  // Trimming the decoded name would send these queries to the shorter schema.
+  assert.deepEqual(await spacedStore.list(), [inSpaced]);
+  assert.deepEqual(await trimmedStore.list(), [inTrimmed]);
+  // Qualify the tables: a shared-search_path stand-in must not mask the target.
+  assert.deepEqual(
+    (await spaced.query(`SELECT title FROM "${name} "."topics"`)).rows,
+    [{ title: "Spaced schema" }],
+  );
+  assert.deepEqual(
+    (await trimmed.query(`SELECT title FROM "${name}"."topics"`)).rows,
+    [{ title: "Trimmed schema" }],
+  );
 });
