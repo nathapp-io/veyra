@@ -188,7 +188,7 @@ async function openStudio({
   await page.route(isTopicsPath, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if ((await intercept?.({ route, request, url })) === true) return;
+    if ((await intercept?.({ route, request, url, fixture })) === true) return;
     if (request.method() === "GET") {
       const which =
         url.searchParams.get("archived") === "true" ? "archived" : "active";
@@ -761,6 +761,184 @@ test("AC-12: clicking Reload in the recovery alert requests the current collecti
     } finally {
       await context.close();
     }
+  }
+});
+
+test("AC-12: a delayed recovery Reload blocks retry and dismissal until it applies", async () => {
+  let releaseGet;
+  const getGate = new Promise((resolve) => {
+    releaseGet = resolve;
+  });
+  let markReloadStarted;
+  const reloadStarted = new Promise((resolve) => {
+    markReloadStarted = resolve;
+  });
+  let activeGets = 0;
+  const confirmedTitle = "Confirmed after reload";
+  const { context, page, requests } = await openStudio({
+    active: [A],
+    intercept: async ({ route, request, url }) => {
+      if (
+        request.method() === "GET" &&
+        url.searchParams.get("archived") !== "true"
+      ) {
+        activeGets += 1;
+        if (activeGets === 1) return false;
+        markReloadStarted();
+        await getGate;
+        await route.fulfill(ok([{ ...A, title: confirmedTitle }]));
+        return true;
+      }
+      if (request.method() === "PATCH") {
+        await route.fulfill(httpError(503));
+        return true;
+      }
+      return false;
+    },
+  });
+  try {
+    await waitForCollection(page, [A.id]);
+    await openTopicCard(page, A.id);
+    await confirmRename(page, "Sunset");
+    const alert = detail(page).getByRole("alert");
+    await alert.waitFor();
+    assert.equal(patchRequests(requests).length, 1);
+
+    await alert.getByRole("button", { name: "Reload", exact: true }).click();
+    await reloadStarted;
+
+    assert.equal(
+      await detail(page)
+        .locator('[data-role="write-confirm"]')
+        .isDisabled(),
+      true,
+      "retry is unavailable while the recovery read is pending",
+    );
+    assert.equal(
+      await detail(page)
+        .getByRole("button", { name: "Close", exact: true })
+        .isDisabled(),
+      true,
+      "the detail stays open while the recovery read is pending",
+    );
+    await page.evaluate(() => {
+      document.querySelector('[data-role="write-confirm"]')?.click();
+    });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(50);
+    assert.equal(await detail(page).isVisible(), true);
+    assert.equal(patchRequests(requests).length, 1);
+    assert.equal(activeGets, 2);
+
+    releaseGet();
+    await page.waitForFunction(
+      (title) =>
+        document
+          .querySelector(
+            '[data-role="topic-detail"] [data-part="detail-title"]',
+          )
+          ?.textContent?.trim() === title,
+      confirmedTitle,
+    );
+    assert.equal(await alert.count(), 0, "the recovery clears the write alert");
+    assert.equal(
+      await detail(page).getByLabel("Topic title").inputValue(),
+      confirmedTitle,
+    );
+    assert.equal(patchRequests(requests).length, 1);
+
+    await page.keyboard.press("Escape");
+    await detail(page).waitFor({ state: "hidden" });
+  } finally {
+    releaseGet();
+    await context.close();
+  }
+});
+
+test("AC-12: a committed archive with a lost response is found after Reload", async () => {
+  const archivedOther = video(31, "Already archived", "Color");
+  const { context, page } = await openStudio({
+    active: [A, B],
+    archived: [archivedOther],
+    intercept: async ({ route, request, url, fixture }) => {
+      if (request.method() !== "PATCH") return false;
+      const topicId = decodeURIComponent(url.pathname.split("/").pop());
+      const change = JSON.parse(request.postData() ?? "{}");
+      fixture.patch(
+        topicId,
+        "title" in change
+          ? { title: String(change.title).trim() }
+          : { archived: change.archived === true },
+      );
+      await route.abort("failed");
+      return true;
+    },
+  });
+  try {
+    await waitForCollection(page, [A.id, B.id]);
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await waitForCollection(page, [archivedOther.id]);
+    await page.getByRole("button", { name: "Topics", exact: true }).click();
+    await waitForCollection(page, [A.id, B.id]);
+
+    await openTopicCard(page, A.id);
+    await confirmArchive(page);
+    const alert = detail(page).getByRole("alert");
+    await alert.waitFor();
+    await alert.getByRole("button", { name: "Reload", exact: true }).click();
+    await waitForCollection(page, [B.id]);
+    await detail(page).waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await waitForCollection(page, [A.id, archivedOther.id]);
+    assert.deepEqual(await visibleIds(page), [A.id, archivedOther.id]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("AC-12: a committed restore with a lost response is found after Reload", async () => {
+  const activeOther = video(32, "Still active", "Color");
+  const archivedOther = video(33, "Still archived", "Color");
+  const { context, page } = await openStudio({
+    active: [activeOther],
+    archived: [A, archivedOther],
+    intercept: async ({ route, request, url, fixture }) => {
+      if (request.method() !== "PATCH") return false;
+      const topicId = decodeURIComponent(url.pathname.split("/").pop());
+      const change = JSON.parse(request.postData() ?? "{}");
+      fixture.patch(
+        topicId,
+        "title" in change
+          ? { title: String(change.title).trim() }
+          : { archived: change.archived === true },
+      );
+      await route.abort("failed");
+      return true;
+    },
+  });
+  try {
+    await waitForCollection(page, [activeOther.id]);
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await waitForCollection(page, [A.id, archivedOther.id]);
+    await page.getByRole("button", { name: "Topics", exact: true }).click();
+    await waitForCollection(page, [activeOther.id]);
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await waitForCollection(page, [A.id, archivedOther.id]);
+
+    await openTopicCard(page, A.id);
+    await confirmRestore(page);
+    const alert = detail(page).getByRole("alert");
+    await alert.waitFor();
+    await alert.getByRole("button", { name: "Reload", exact: true }).click();
+    await waitForCollection(page, [archivedOther.id]);
+    await detail(page).waitFor({ state: "hidden" });
+
+    await page.getByRole("button", { name: "Topics", exact: true }).click();
+    await waitForCollection(page, [activeOther.id, A.id]);
+    assert.deepEqual(await visibleIds(page), [activeOther.id, A.id]);
+  } finally {
+    await context.close();
   }
 });
 

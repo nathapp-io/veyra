@@ -14,6 +14,9 @@ type LoadState =
   | { status: "ready"; rows: Topic[] };
 type DetailMode = "view" | "rename" | "confirm-archive" | "confirm-restore";
 type WriteKind = "title" | "archive" | "restore";
+type PendingKind = WriteKind | "reload";
+
+const TITLE_MAX_LENGTH = 160;
 
 const FORMAT_FILTERS: FormatFilter[] = ["All topics", "Post", "Video", "Both"];
 const SORT_ORDERS: SortOrder[] = ["Newest first", "Oldest first", "Title A–Z"];
@@ -47,6 +50,17 @@ function topicSummary(topic: Topic): string {
   return topic.style === undefined
     ? topic.format
     : `${topic.format} · ${topic.style}`;
+}
+
+/** Count Unicode characters, matching the API's 160-character contract. */
+function titleLength(title: string): number {
+  return Array.from(title).length;
+}
+
+/** The trimmed title must stay within the API's character limit. */
+function validDraftTitle(title: string): boolean {
+  const trimmed = title.trim();
+  return trimmed !== "" && titleLength(trimmed) <= TITLE_MAX_LENGTH;
 }
 
 /** Both outputs satisfy the Post and Video tabs; the Both tab keeps only them. */
@@ -103,9 +117,11 @@ export default function Studio() {
   const [detail, setDetail] = useState<Topic | null>(null);
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
   const [renameTitle, setRenameTitle] = useState("");
-  const [pending, setPending] = useState<WriteKind | null>(null);
+  const [pending, setPending] = useState<PendingKind | null>(null);
   const [writeError, setWriteError] = useState("");
   const pendingRef = useRef(false);
+  const recoveryToken = useRef(0);
+  const detailTopicRef = useRef<Topic | null>(null);
   const requests = useRef<Record<Collection, number>>({
     active: 0,
     archived: 0,
@@ -160,10 +176,16 @@ export default function Studio() {
     if (detail === null && dialog.open) dialog.close();
   }, [detail]);
 
+  function applyDetail(topic: Topic | null) {
+    detailTopicRef.current = topic;
+    setDetail(topic);
+  }
+
   function openTopic(topic: Topic) {
     pendingRef.current = false;
+    recoveryToken.current += 1;
     setPending(null);
-    setDetail(topic);
+    applyDetail(topic);
     setDetailMode("view");
     setRenameTitle(topic.title);
     setWriteError("");
@@ -171,7 +193,8 @@ export default function Studio() {
 
   function closeDetail() {
     if (pendingRef.current) return;
-    setDetail(null);
+    recoveryToken.current += 1;
+    applyDetail(null);
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
@@ -180,18 +203,32 @@ export default function Studio() {
   /** Reload the collection behind a failed write and sync the detail to it. */
   async function reloadCurrent() {
     if (pendingRef.current || detail === null) return;
+    // Serialize the recovery read with writes and detail changes, and ignore
+    // its result if the detail, selection or dialog identity moved on.
+    const token = ++recoveryToken.current;
     const topicId = detail.id;
-    const rows = await load(collection);
-    if (rows === null) return;
-    setWriteError("");
-    const confirmed = rows.find((row) => row.id === topicId);
-    if (confirmed === undefined) {
-      setDetail(null);
-      setDetailMode("view");
-      return;
+    const which = collection;
+    pendingRef.current = true;
+    setPending("reload");
+    try {
+      const rows = await load(which);
+      if (recoveryToken.current !== token) return;
+      if (rows === null) return;
+      if (detailTopicRef.current?.id !== topicId) return;
+      setWriteError("");
+      const confirmed = rows.find((row) => row.id === topicId);
+      if (confirmed === undefined) {
+        applyDetail(null);
+        setDetailMode("view");
+        setRenameTitle("");
+        return;
+      }
+      applyDetail(confirmed);
+      setRenameTitle(confirmed.title);
+    } finally {
+      pendingRef.current = false;
+      setPending(null);
     }
-    setDetail(confirmed);
-    setRenameTitle(confirmed.title);
   }
 
   async function submitWrite(
@@ -223,10 +260,10 @@ export default function Studio() {
               })
             : prev,
         );
-        setDetail((current) =>
-          current !== null && current.id === saved.id ? saved : current,
-        );
-        setRenameTitle(saved.title);
+        if (detailTopicRef.current?.id === saved.id) {
+          applyDetail(saved);
+          setRenameTitle(saved.title);
+        }
         setDetailMode("view");
       } else {
         const from: Collection = kind === "archive" ? "active" : "archived";
@@ -245,10 +282,17 @@ export default function Studio() {
               : prev;
           return invalidate(updated, other);
         });
-        setDetail(null);
+        applyDetail(null);
         setDetailMode("view");
       }
     } catch {
+      if (kind !== "title") {
+        // The membership change may have committed before its response was
+        // lost, so the opposite collection is no longer confirmed.
+        const other: Collection = kind === "archive" ? "archived" : "active";
+        requests.current[other] += 1;
+        setCollections((prev) => invalidate(prev, other));
+      }
       setWriteError(
         kind === "title"
           ? "Could not save the title. Reload the collection and try again."
@@ -263,6 +307,7 @@ export default function Studio() {
   function selectCollection(which: Collection) {
     setDrawerOpen(false);
     if (which === collection) return;
+    recoveryToken.current += 1;
     setCollection(which);
     const state = collections[which];
     if (state.status === "idle" || state.status === "error") void load(which);
@@ -278,7 +323,7 @@ export default function Studio() {
 
   async function create() {
     const title = draftTitle.trim();
-    if (title === "" || saving) return;
+    if (!validDraftTitle(draftTitle) || saving) return;
     setSaving(true);
     setSaveError("");
     try {
@@ -532,8 +577,13 @@ export default function Studio() {
         ref={dialogRef}
         className="dialog"
         aria-labelledby="new-topic-heading"
-        onCancel={() => setDialogOpen(false)}
-        onClose={() => setDialogOpen(false)}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!saving) setDialogOpen(false);
+        }}
+        onClose={() => {
+          if (!saving) setDialogOpen(false);
+        }}
       >
         <form
           onSubmit={(event) => {
@@ -548,7 +598,6 @@ export default function Studio() {
               id="topic-title"
               value={draftTitle}
               onChange={(event) => setDraftTitle(event.target.value)}
-              maxLength={160}
               placeholder="What do you want to explore?"
               disabled={saving}
               required
@@ -603,7 +652,7 @@ export default function Studio() {
             <button
               type="submit"
               className="primary"
-              disabled={saving || draftTitle.trim() === ""}
+              disabled={saving || !validDraftTitle(draftTitle)}
             >
               {saving ? "Creating…" : "Create topic"}
             </button>
@@ -694,7 +743,7 @@ export default function Studio() {
                 onSubmit={(event) => {
                   event.preventDefault();
                   const title = renameTitle.trim();
-                  if (title === "") return;
+                  if (!validDraftTitle(renameTitle)) return;
                   void submitWrite("title", { title });
                 }}
               >
@@ -704,7 +753,6 @@ export default function Studio() {
                     id="detail-topic-title"
                     value={renameTitle}
                     onChange={(event) => setRenameTitle(event.target.value)}
-                    maxLength={160}
                     disabled={pending !== null}
                     required
                   />
@@ -722,7 +770,7 @@ export default function Studio() {
                     type="submit"
                     className="primary"
                     data-role="write-confirm"
-                    disabled={pending !== null || renameTitle.trim() === ""}
+                    disabled={pending !== null || !validDraftTitle(renameTitle)}
                   >
                     {pending === "title" ? "Saving…" : "Save title"}
                   </button>

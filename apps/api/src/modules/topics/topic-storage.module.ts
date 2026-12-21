@@ -23,7 +23,8 @@ class MemoryTopicStore implements TopicStore {
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
-    const entry = this.topics.find(({ topic }) => topic.id === id);
+    const canonical = id.toLowerCase();
+    const entry = this.topics.find(({ topic }) => topic.id.toLowerCase() === canonical);
     if (!entry) return null;
     if ("title" in change) entry.topic = { ...entry.topic, title: change.title };
     else entry.archived = change.archived;

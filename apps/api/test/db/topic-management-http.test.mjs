@@ -11,11 +11,22 @@ const server = (app) => app.getHttpAdapter().getInstance();
 const inject = (app, method, url, payload) => server(app).inject({ method, url, payload });
 
 async function setup(t) {
+  const previousDatabaseUrl = process.env.VEYRA_DATABASE_URL;
   const fixture = await createTopicFixture();
   t.after(() => fixture.close());
   process.env.VEYRA_DATABASE_URL = fixture.url;
   const app = await createApp();
-  t.after(async () => { delete process.env.VEYRA_DATABASE_URL; await app.close().catch(() => undefined); });
+  t.after(async () => {
+    try {
+      await app.close().catch(() => undefined);
+    } finally {
+      if (previousDatabaseUrl === undefined) {
+        delete process.env.VEYRA_DATABASE_URL;
+      } else {
+        process.env.VEYRA_DATABASE_URL = previousDatabaseUrl;
+      }
+    }
+  });
   await app.init();
   const store = app.get(TOPIC_STORE);
   assert.ok(store instanceof PrismaTopicRepository);
@@ -62,4 +73,135 @@ databaseCase("AC-3, AC-7, AC-8 and AC-9 PostgreSQL PATCH responses and collectio
   assert.deepEqual((await inject(app, "GET", "/topics?archived=true")).json(), { ret: 0, data: [archivedRenamed] });
   await inject(app, "PATCH", `/topics/${original.id}`, { archived: false });
   assert.deepEqual((await inject(app, "GET", "/topics")).json(), { ret: 0, data: [archivedRenamed] });
+});
+
+for (const example of [
+  { name: "title", change: { title: "  Sunset  " }, expectedTitle: "Sunset" },
+  { name: "archived true", change: { archived: true }, expectedTitle: "Fresh topic" },
+  { name: "archived false", change: { archived: false }, expectedTitle: "Fresh topic" },
+]) {
+  databaseCase(`AC-7 fresh Both/Color PATCH ${example.name} returns the complete Result`, async (t) => {
+    const { app, store } = await setup(t);
+    const calls = [];
+    const patchTopic = store.patchTopic.bind(store);
+    store.patchTopic = async (...args) => { calls.push(args); return patchTopic(...args); };
+    const created = await inject(app, "POST", "/topics", {
+      title: "Fresh topic",
+      format: "Both",
+      style: "Color",
+    });
+    assert.equal(created.statusCode, 201);
+    const original = created.json().data;
+    assert.deepEqual(original, {
+      id: original.id,
+      title: "Fresh topic",
+      format: "Both",
+      style: "Color",
+    });
+    const response = await inject(app, "PATCH", `/topics/${original.id}`, example.change);
+    assert.deepEqual([response.statusCode, response.json()], [
+      200,
+      { ret: 0, data: { ...original, title: example.expectedTitle } },
+    ]);
+    assert.deepEqual(calls, [
+      [
+        original.id,
+        "title" in example.change
+          ? { title: example.expectedTitle }
+          : example.change,
+      ],
+    ]);
+  });
+}
+
+databaseCase("AC-8 archiving and restoring a fresh Both topic returns the original record through GET", async (t) => {
+  const { app } = await setup(t);
+  const created = await inject(app, "POST", "/topics", {
+    title: "Fresh topic",
+    format: "Both",
+    style: "Color",
+  });
+  const original = created.json().data;
+  const archived = await inject(app, "PATCH", `/topics/${original.id}`, { archived: true });
+  assert.deepEqual([archived.statusCode, archived.json()], [
+    200,
+    { ret: 0, data: original },
+  ]);
+  assert.deepEqual((await inject(app, "GET", "/topics?archived=true")).json(), {
+    ret: 0,
+    data: [original],
+  });
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [],
+  });
+  const restored = await inject(app, "PATCH", `/topics/${original.id}`, { archived: false });
+  assert.deepEqual([restored.statusCode, restored.json()], [
+    200,
+    { ret: 0, data: original },
+  ]);
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [original],
+  });
+  assert.deepEqual((await inject(app, "GET", "/topics?archived=true")).json(), {
+    ret: 0,
+    data: [],
+  });
+});
+
+databaseCase("AC-11 PATCH counts supplementary characters as single title characters", async (t) => {
+  const { app } = await setup(t);
+  const created = await inject(app, "POST", "/topics", {
+    title: "Fresh topic",
+    format: "Both",
+    style: "Color",
+  });
+  const original = created.json().data;
+  for (const characters of [81, 160]) {
+    const title = "🚀".repeat(characters);
+    const response = await inject(app, "PATCH", `/topics/${original.id}`, { title });
+    assert.equal(response.statusCode, 200, `${characters} supplementary characters`);
+    assert.deepEqual(response.json(), {
+      ret: 0,
+      data: { ...original, title },
+    });
+  }
+  const rejected = await inject(app, "PATCH", `/topics/${original.id}`, {
+    title: "🚀".repeat(161),
+  });
+  assert.equal(rejected.statusCode, 400);
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [{ ...original, title: "🚀".repeat(160) }],
+  });
+});
+
+databaseCase("AC-7 PATCH resolves uppercase and mixed-case UUIDs like the canonical form", async (t) => {
+  const { app, store } = await setup(t);
+  const calls = [];
+  const patchTopic = store.patchTopic.bind(store);
+  store.patchTopic = async (...args) => { calls.push(args); return patchTopic(...args); };
+  const created = await inject(app, "POST", "/topics", {
+    title: "Fresh topic",
+    format: "Both",
+    style: "Color",
+  });
+  const original = created.json().data;
+  const uppercase = original.id.toUpperCase();
+  const mixed = `${original.id.slice(0, 8).toUpperCase()}${original.id.slice(8)}`;
+  const renamed = await inject(app, "PATCH", `/topics/${uppercase}`, { title: "Upper" });
+  assert.deepEqual([renamed.statusCode, renamed.json()], [
+    200,
+    { ret: 0, data: { ...original, title: "Upper" } },
+  ]);
+  const archived = await inject(app, "PATCH", `/topics/${mixed}`, { archived: true });
+  assert.deepEqual([archived.statusCode, archived.json()], [
+    200,
+    { ret: 0, data: { ...original, title: "Upper" } },
+  ]);
+  assert.deepEqual(calls, [
+    [original.id, { title: "Upper" }],
+    [original.id, { archived: true }],
+  ]);
 });

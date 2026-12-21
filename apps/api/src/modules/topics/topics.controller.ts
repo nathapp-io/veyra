@@ -26,7 +26,9 @@ export class TopicsController {
       throw new BadRequestException();
     }
     const change = "title" in body ? { title: body.title.trim() } : { archived: body.archived };
-    return JsonResponse.Ok(await this.topics.patchTopic(id, change));
+    // PostgreSQL stores UUIDs canonically, so lowercase before either store
+    // performs the lookup; the memory store compares canonically as well.
+    return JsonResponse.Ok(await this.topics.patchTopic(id.toLowerCase(), change));
   }
 
   @Post()
@@ -50,14 +52,20 @@ function isPatchChange(value: unknown): value is { title: string } | { archived:
 }
 
 function validTitle(title: string): boolean {
-  if (title.length < 1 || title.length > 160 || title.trim().length === 0 || title.includes("\0")) return false;
+  if (title.includes("\0")) return false;
+  // Count Unicode characters, not UTF-16 code units, so supplementary
+  // characters follow the creation DTO's 160-character @Length contract.
+  let characters = 0;
   for (let i = 0; i < title.length; i += 1) {
     const code = title.charCodeAt(i);
     if (code >= 0xd800 && code <= 0xdbff) {
       const next = title.charCodeAt(i + 1);
       if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
       i += 1;
-    } else if (code >= 0xdc00 && code <= 0xdfff) return false;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+    characters += 1;
   }
-  return true;
+  return characters >= 1 && characters <= 160 && title.trim().length > 0;
 }

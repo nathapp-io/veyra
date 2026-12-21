@@ -774,3 +774,56 @@ test("AC-15: a failed creation leaves the title available for another attempt", 
   );
   await context.close();
 });
+
+test("AC-15: Escape during a pending creation keeps the dialog and draft for correction", async () => {
+  let releasePost;
+  const postGate = new Promise((resolve) => {
+    releasePost = resolve;
+  });
+  let markStarted;
+  const postStarted = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  let posts = 0;
+  const { context, page } = await openStudio({
+    active: [],
+    intercept: async ({ route, request }) => {
+      if (request.method() !== "POST") return false;
+      posts += 1;
+      markStarted();
+      await postGate;
+      await route.fulfill(
+        posts === 1
+          ? unavailable()
+          : ok({ id: id(31), title: "Shore", format: "Post" }),
+      );
+      return true;
+    },
+  });
+  try {
+    await waitForStatus(page, "ready");
+    await page.getByRole("button", { name: "New topic" }).click();
+    await page.getByLabel("Title").fill("Shore");
+    await page.getByRole("button", { name: "Create topic" }).click();
+    await postStarted;
+    assert.equal(await page.getByLabel("Title").isDisabled(), true);
+
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(50);
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    assert.equal(await page.getByLabel("Title").inputValue(), "Shore");
+
+    releasePost();
+    await page.locator("dialog").getByRole("alert").waitFor();
+    assert.equal(await page.locator("dialog[open]").count(), 1);
+    assert.equal(await page.getByLabel("Title").inputValue(), "Shore");
+    assert.equal(posts, 1);
+
+    await page.getByRole("button", { name: "Create topic" }).click();
+    await waitForCollection(page, [id(31)]);
+    assert.equal(posts, 2);
+  } finally {
+    releasePost();
+    await context.close();
+  }
+});

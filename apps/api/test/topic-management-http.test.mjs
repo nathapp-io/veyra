@@ -7,13 +7,24 @@ import { TOPIC_STORE } from "../dist/modules/topics/topic-store.js";
 const id = "5a377351-ae29-4951-8656-570e22935f24";
 const topic = { id, title: "Topic A", format: "Both", style: "Color" };
 
-async function setup(t) {
+async function setup(t, { seed = topic } = {}) {
+  const previousDatabaseUrl = process.env.VEYRA_DATABASE_URL;
   delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
-  t.after(async () => { delete process.env.VEYRA_DATABASE_URL; await app.close(); });
+  t.after(async () => {
+    try {
+      await app.close();
+    } finally {
+      if (previousDatabaseUrl === undefined) {
+        delete process.env.VEYRA_DATABASE_URL;
+      } else {
+        process.env.VEYRA_DATABASE_URL = previousDatabaseUrl;
+      }
+    }
+  });
   await app.init();
   const store = app.get(TOPIC_STORE);
-  await store.insert(topic);
+  if (seed !== null) await store.insert(seed);
   const calls = { list: [], patchTopic: [] };
   const list = store.list.bind(store);
   const patch = store.patchTopic.bind(store);
@@ -101,4 +112,113 @@ test("missing topic and store failures map to 404 and stable 503", async (t) => 
   assert.equal(writeUnavailable.statusCode, 503);
   assert.deepEqual(writeUnavailable.json(), { ret: -503, message: "Topic database unavailable" });
   store.patchTopic = patch;
+});
+
+for (const example of [
+  { name: "title", change: { title: "  Sunset  " }, expectedTitle: "Sunset" },
+  { name: "archived true", change: { archived: true }, expectedTitle: "Fresh topic" },
+  { name: "archived false", change: { archived: false }, expectedTitle: "Fresh topic" },
+]) {
+  test(`AC-7 fresh Both/Color PATCH ${example.name} returns the complete Result`, async (t) => {
+    const { app, calls } = await setup(t, { seed: null });
+    const created = await inject(app, "POST", "/topics", {
+      title: "Fresh topic",
+      format: "Both",
+      style: "Color",
+    });
+    assert.equal(created.statusCode, 201);
+    const original = created.json().data;
+    assert.deepEqual(original, {
+      id: original.id,
+      title: "Fresh topic",
+      format: "Both",
+      style: "Color",
+    });
+    const response = await inject(app, "PATCH", `/topics/${original.id}`, example.change);
+    assert.deepEqual([response.statusCode, response.json()], [
+      200,
+      { ret: 0, data: { ...original, title: example.expectedTitle } },
+    ]);
+    assert.deepEqual(calls.patchTopic, [
+      [
+        original.id,
+        "title" in example.change
+          ? { title: example.expectedTitle }
+          : example.change,
+      ],
+    ]);
+  });
+}
+
+test("AC-8 archiving and restoring a fresh Both topic returns the original record through GET", async (t) => {
+  const { app } = await setup(t, { seed: null });
+  const created = await inject(app, "POST", "/topics", {
+    title: "Fresh topic",
+    format: "Both",
+    style: "Color",
+  });
+  const original = created.json().data;
+  const archived = await inject(app, "PATCH", `/topics/${original.id}`, { archived: true });
+  assert.deepEqual([archived.statusCode, archived.json()], [
+    200,
+    { ret: 0, data: original },
+  ]);
+  assert.deepEqual((await inject(app, "GET", "/topics?archived=true")).json(), {
+    ret: 0,
+    data: [original],
+  });
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [],
+  });
+  const restored = await inject(app, "PATCH", `/topics/${original.id}`, { archived: false });
+  assert.deepEqual([restored.statusCode, restored.json()], [
+    200,
+    { ret: 0, data: original },
+  ]);
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [original],
+  });
+  assert.deepEqual((await inject(app, "GET", "/topics?archived=true")).json(), {
+    ret: 0,
+    data: [],
+  });
+});
+
+test("AC-11 PATCH counts supplementary characters as single title characters", async (t) => {
+  const { app, calls } = await setup(t);
+  for (const characters of [81, 160]) {
+    const title = "🚀".repeat(characters);
+    const response = await inject(app, "PATCH", `/topics/${id}`, { title });
+    assert.equal(response.statusCode, 200, `${characters} supplementary characters`);
+    assert.deepEqual(response.json(), {
+      ret: 0,
+      data: { ...topic, title },
+    });
+  }
+  const tooLong = "🚀".repeat(161);
+  const rejected = await inject(app, "PATCH", `/topics/${id}`, { title: tooLong });
+  assert.equal(rejected.statusCode, 400);
+  assert.equal(calls.patchTopic.length, 2);
+});
+
+test("AC-7 PATCH resolves uppercase and mixed-case UUIDs like the canonical form", async (t) => {
+  const { app, calls } = await setup(t);
+  const uppercase = id.toUpperCase();
+  const mixed = "5A377351-ae29-4951-8656-570E22935F24";
+  const renamed = await inject(app, "PATCH", `/topics/${uppercase}`, { title: "Upper" });
+  assert.deepEqual([renamed.statusCode, renamed.json()], [
+    200,
+    { ret: 0, data: { ...topic, title: "Upper" } },
+  ]);
+  const archived = await inject(app, "PATCH", `/topics/${mixed}`, { archived: true });
+  assert.deepEqual([archived.statusCode, archived.json()], [
+    200,
+    { ret: 0, data: { ...topic, title: "Upper" } },
+  ]);
+  assert.deepEqual(calls.patchTopic, [
+    [id, { title: "Upper" }],
+    [id, { archived: true }],
+  ]);
 });

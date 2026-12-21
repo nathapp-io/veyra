@@ -48,10 +48,30 @@ databaseCase("US-001 AC-3..13 PostgreSQL store patches atomic fields and survive
   await store.patchTopic(b.id, { archived: false });
   assert.deepEqual(await store.list(), [b, { ...a, title: "Sunset" }]);
   assert.equal(await store.patchTopic("33333333-3333-4333-8333-333333333333", { archived: true }), null);
+  assert.equal(await store.patchTopic("33333333-3333-4333-8333-333333333333", { title: "missing" }), null);
   await store.patchTopic(a.id, { title: "First" });
   await store.patchTopic(a.id, { title: "Final" });
   assert.equal((await store.list())[1].title, "Final");
  });
+
+databaseCase("US-001 AC-10 overlapping title and archive changes compose", async (t) => {
+  const fixture = await createTopicFixture();
+  t.after(() => fixture.close());
+  const cleanup = new AsyncDisposableStack();
+  t.after(() => cleanup.disposeAsync());
+  const store = await openStorage(fixture.url, cleanup);
+  const fresh = {
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Later",
+    format: "Both",
+    style: "Color",
+  };
+  await store.insert(fresh);
+  const titleWrite = store.patchTopic(fresh.id, { title: "Sunset" });
+  const archiveWrite = store.patchTopic(fresh.id, { archived: true });
+  await Promise.all([titleWrite, archiveWrite]);
+  assert.deepEqual(await store.list(true), [{ ...fresh, title: "Sunset" }]);
+});
 
 databaseCase("US-001 AC-12 rollback leaves an archive patch active", async (t) => {
   const fixture = await createTopicFixture();

@@ -50,3 +50,17 @@ test("US-001 AC-14 a fresh memory store has no archived members", async (t) => {
   await second.init();
   assert.deepEqual(await second.get(TOPIC_STORE).list(true), []);
  });
+
+test("US-001 AC-10 overlapping title and archive changes compose in memory", async (t) => {
+  delete process.env.VEYRA_DATABASE_URL;
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const store = app.get(TOPIC_STORE);
+  const fresh = { ...A, id: "44444444-4444-4444-8444-444444444444", title: "Later" };
+  await store.insert(fresh);
+  const titleWrite = store.patchTopic(fresh.id, { title: "Sunset" });
+  const archiveWrite = store.patchTopic(fresh.id, { archived: true });
+  await Promise.all([titleWrite, archiveWrite]);
+  assert.deepEqual(await store.list(true), [{ ...fresh, title: "Sunset" }]);
+});
