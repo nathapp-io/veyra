@@ -94,6 +94,9 @@ test("the guard requires an explicit PostgreSQL destination even with pg default
     "postgres://localhost",
     "postgresql://localhost/",
     "postgresql://localhost/%",
+    "postgresql://localhost/dispo\nsable",
+    "postgresql://local\thost/disposable",
+    "postgresql://localhost/dispo\rsable",
     "postgresql://localhost:5432/disposable?port=nope",
     "postgresql://localhost/disposable?port=0",
     "postgresql://localhost/disposable?port=65536",
@@ -113,7 +116,7 @@ test("the guard accepts both PostgreSQL schemes with escaped credentials", () =>
   for (const scheme of ["postgres", "postgresql"]) {
     const url = `${scheme}://user:syn%25thetic@localhost/disposable`;
     assert.equal(
-      requireTestDatabaseUrl({ [TEST_DATABASE_URL_ENV]: url }),
+      requireTestDatabaseUrl({ [TEST_DATABASE_URL_ENV]: `\t ${url} \r\n` }),
       `${scheme}://user:syn%25thetic@localhost:5432/disposable`,
     );
   }

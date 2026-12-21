@@ -49,11 +49,18 @@ export class PostgresTopicStore implements OnModuleDestroy {
       connectionTimeoutMillis: 3000,
       query_timeout: 5000,
     });
+    const adapter = new PrismaPg(
+      this.pool,
+      schema === undefined ? undefined : { schema },
+    );
+    // Prisma serializes the factory in debug logs. Expose only the runtime
+    // interface, keeping the pool and its connection string in the closure.
     this.prisma = new PrismaClient({
-      adapter: new PrismaPg(
-        this.pool,
-        schema === undefined ? undefined : { schema },
-      ),
+      adapter: {
+        provider: adapter.provider,
+        adapterName: adapter.adapterName,
+        connect: () => adapter.connect(),
+      },
     });
   }
 
@@ -74,6 +81,10 @@ export class PostgresTopicStore implements OnModuleDestroy {
    * record stays the one that was accepted first.
    */
   async insert(topic: Topic): Promise<Topic> {
+    const errorMessage = this.titleValidationError(topic.title);
+    if (errorMessage !== undefined) {
+      throw new TypeError(errorMessage);
+    }
     try {
       const row = await this.prisma.topic.create({
         data: {

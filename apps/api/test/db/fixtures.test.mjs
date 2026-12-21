@@ -93,7 +93,7 @@ async function checkMigrationCleanup(t, disconnect) {
   });
 }
 
-function mockFixtureSessions(t, drop) {
+function mockFixtureSessions(t, drop, currentOid = () => 123) {
   t.mock.property(process, "env", {
     ...process.env,
     VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
@@ -103,10 +103,28 @@ function mockFixtureSessions(t, drop) {
     if (sql.startsWith("DROP SCHEMA")) {
       return drop(this);
     }
+    if (sql.includes("pg_namespace")) {
+      return { rows: [{ oid: currentOid() }] };
+    }
     return { rows: [{ tables: 0 }] };
   });
   return t.mock.method(pg.Client.prototype, "end", async () => {});
 }
+
+test("cleanup does not drop a replacement schema after a lost DROP response", async (t) => {
+  let drops = 0;
+  mockFixtureSessions(
+    t,
+    () => {
+      drops++;
+      throw new Error("lost DROP response");
+    },
+    () => (drops === 0 ? 123 : 456),
+  );
+  const fixture = await createTopicFixture({ migrate: async () => [] });
+  await fixture.close();
+  assert.equal(drops, 1);
+});
 
 test("an idle pg error during migration triggers cleanup on a new session", async (t) => {
   const setup = new Error("migration failed");
@@ -145,33 +163,58 @@ test("fixture reports both setup and cleanup errors if a fresh session also fail
   assert.equal(end.mock.callCount(), 2);
 });
 
-test("a lost CREATE SCHEMA acknowledgement still cleans up the schema", async (t) => {
-  const dropped = [];
-  t.mock.property(process, "env", {
-    ...process.env,
-    VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
+for (const code of ["ECONNRESET", "EPIPE"]) {
+  test(`${code} during CREATE ends the transaction without dropping an existing schema`, async (t) => {
+    t.mock.property(process, "env", {
+      ...process.env,
+      VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
+    });
+    t.mock.method(pg.Client.prototype, "connect", async () => {});
+    const end = t.mock.method(pg.Client.prototype, "end", async () => {});
+    const statements = [];
+    t.mock.method(pg.Client.prototype, "query", async (sql) => {
+      statements.push(sql);
+      if (sql.startsWith("CREATE SCHEMA")) {
+        throw Object.assign(new Error("connection lost"), { code });
+      }
+    });
+    await assert.rejects(createTopicFixture({ schema: "veyra_existing" }), { code });
+    assert.deepEqual(statements, ["BEGIN", 'CREATE SCHEMA "veyra_existing"']);
+    assert.equal(end.mock.callCount(), 1);
   });
-  t.mock.method(pg.Client.prototype, "connect", async () => {});
-  t.mock.method(pg.Client.prototype, "end", async () => {});
-  t.mock.method(pg.Client.prototype, "query", async function (sql) {
-    if (sql.startsWith("CREATE SCHEMA")) {
-      const lost = new Error("Connection terminated unexpectedly");
-      lost.code = "ECONNRESET";
-      throw lost;
+}
+
+databaseCase("lost CREATE responses preserve existing schemas and roll back new ones", async (t) => {
+  await using cleanup = new AsyncDisposableStack();
+  const existing = await createTopicFixture();
+  cleanup.defer(() => existing.close());
+  const fresh = `${existing.schema}_new`;
+  const query = pg.Client.prototype.query;
+  t.mock.method(pg.Client.prototype, "query", async function (sql, ...args) {
+    if (!sql.startsWith("CREATE SCHEMA")) {
+      return query.call(this, sql, ...args);
     }
-    if (sql.startsWith("DROP SCHEMA")) {
-      dropped.push(sql);
-      return { rowCount: 0, rows: [] };
+    // Discard both a duplicate-schema rejection and a successful response.
+    if (sql === `CREATE SCHEMA "${existing.schema}"`) {
+      await assert.rejects(query.call(this, sql, ...args), { code: "42P06" });
+    } else {
+      await query.call(this, sql, ...args);
+      // Only an accidentally auto-committed CREATE would need manual cleanup.
+      if (this.getTransactionStatus() === "I") {
+        cleanup.defer(() => existing.query(`DROP SCHEMA IF EXISTS "${fresh}" CASCADE`));
+      }
     }
-    return { rows: [{ tables: 0 }] };
+    await this.end();
+    throw new Error("lost CREATE response");
   });
-  await assert.rejects(
-    createTopicFixture({ schema: "veyra_lost_ack" }),
-    /Connection terminated unexpectedly/,
+  for (const schema of [existing.schema, fresh]) {
+    await assert.rejects(createTopicFixture({ schema }), /lost CREATE response/);
+  }
+  const { rows } = await existing.query(
+    "SELECT nspname FROM pg_namespace WHERE nspname IN ($1, $2)",
+    [existing.schema, fresh],
   );
-  assert.deepEqual(dropped, [
-    'DROP SCHEMA IF EXISTS "veyra_lost_ack" CASCADE',
-  ]);
+  assert.deepEqual(rows, [{ nspname: existing.schema }]);
 });
 
 test("a server-rejected CREATE SCHEMA never touches an existing schema", async (t) => {
