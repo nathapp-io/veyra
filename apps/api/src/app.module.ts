@@ -1,0 +1,30 @@
+import { Controller, Get, Module } from "@nestjs/common";
+import { ConfigModule } from "@nestjs/config";
+import { LoggingModule } from "@nathapp/nestjs-logging";
+import { EventBusModule } from "@nathapp/nestjs-event-bus";
+import { JsonResponse } from "@nathapp/nestjs-common";
+import security from "./config/security";
+import { TopicsModule } from "./modules/topics/topics.module";
+
+@Controller()
+class StatusController {
+  @Get("liveness") live() {
+    return JsonResponse.Ok({ status: "ok" });
+  }
+}
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, load: [security] }),
+    LoggingModule.register({
+      type: "pino",
+      level: "info",
+      console: { enabled: true, json: true, prettyPrint: false },
+      autoLogging: { enabled: false, request: false, response: false },
+    }),
+    EventBusModule.register({ enableBridge: false }),
+    TopicsModule,
+  ],
+  controllers: [StatusController],
+})
+export class AppModule {}

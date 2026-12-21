@@ -1,0 +1,1 @@
+{ "extends": "@veyra/typescript-config/base.json", "include": ["src/**/*.ts"] }

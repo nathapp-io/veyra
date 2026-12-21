@@ -1,0 +1,14 @@
+{
+  "name": "@veyra/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "types": "src/index.ts",
+  "scripts": {
+    "type-check": "tsc --noEmit",
+    "lint": "oxlint -c ../../packages/oxlint-config/config.json src"
+  },
+  "devDependencies": {
+    "@veyra/typescript-config": "workspace:*",
+    "@veyra/oxlint-config": "workspace:*"
+  }
+}
