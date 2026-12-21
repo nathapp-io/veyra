@@ -1,6 +1,6 @@
 # Veyra
 
-A local studio for planning posts and videos around the same topic.
+A local studio for planning posts and videos around the same topic. See the [master plan](docs/MASTER-PLAN.md).
 
 Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary for video. Topics appear newest first. The backlog lives in API memory and resets when the process restarts.
 
