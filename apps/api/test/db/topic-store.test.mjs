@@ -172,6 +172,19 @@ databaseCase("AC-9 a rejected duplicate leaves the original record", async (t) =
   assert.deepEqual(await store.list(), [POST_TOPIC]);
 });
 
+databaseCase("direct inserts reject malformed Unicode without changing the backlog", async (t) => {
+  const { openStore } = await openFixture(t);
+  const store = openStore();
+  await store.insert(POST_TOPIC);
+  for (const title of ["A\ud800B", "A\udc00B"]) {
+    await assert.rejects(
+      store.insert({ ...VIDEO_TOPIC, title }),
+      /well-formed Unicode/,
+    );
+  }
+  assert.deepEqual(await store.list(), [POST_TOPIC]);
+});
+
 databaseCase("AC-10 closing the Nest application releases the store connections", async (t) => {
   const { fixture, cleanup } = await openFixture(t);
   const applicationName = new URL(fixture.url).searchParams.get("application_name");

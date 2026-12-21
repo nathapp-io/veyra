@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import net from "node:net";
 import test, { after } from "node:test";
 import { promisify } from "node:util";
@@ -125,6 +125,9 @@ test("AC-3 a malformed, non-PostgreSQL, hostless or databaseless URL fails start
     "postgres://user:%GG@127.0.0.1:1/veyra",
     "postgresql://%C3@127.0.0.1:1/veyra",
     "postgresql://127.0.0.1:1/veyra?schema=%FF",
+    "postgresql://127.0.0.1:1/vey\nra",
+    "postgresql://127.0.0.1:1/vey\tra",
+    "postgresql://127.0.0.1:1/vey\rra",
   ]) {
     const app = await openApp(t, value);
     await assert.rejects(
@@ -169,6 +172,22 @@ test("AC-4 initialization fails when the configured port refuses connections", a
       return true;
     },
   );
+});
+
+test("AC-4 a failed readiness probe ends its pool before initialization rejects", async (t) => {
+  const provider = new TopicStoreProvider({
+    databaseUrl: `postgresql://127.0.0.1:${await closedPort()}/veyra`,
+  });
+  const end = pg.Pool.prototype.end;
+  let ended = false;
+  t.mock.method(pg.Pool.prototype, "end", async function () {
+    await new Promise((resolve) => setImmediate(resolve));
+    await end.call(this);
+    ended = true;
+  });
+
+  await assert.rejects(provider.onModuleInit(), { message: "Topic database unavailable" });
+  assert.equal(ended, true);
 });
 
 /** Keep the peer silent, but break the stall if the driver deadline regresses. */
@@ -238,30 +257,18 @@ test("AC-5 startup diagnostics for a failing connection exclude the password", a
   `;
   const env = {
     ...process.env,
+    DEBUG: "prisma:*",
     VEYRA_DATABASE_URL: `postgresql://veyra:${password}@127.0.0.1:${port}/veyra`,
   };
   delete env.NODE_TEST_CONTEXT;
 
-  const output = await new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      ["--input-type=module", "-e", script],
-      {
-        cwd: new URL("..", import.meta.url).pathname,
-        env,
-      },
-    );
-    let text = "";
-    child.stdout.on("data", (chunk) => {
-      text += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      text += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", () => resolve(text));
-  });
-
+  const { stdout, stderr } = await promisify(execFile)(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    { cwd: new URL("..", import.meta.url), env, timeout: 15000 },
+  );
+  const output = stdout + stderr;
+  assert.match(output, /prisma:client/);
   assert.match(output, /Topic database unavailable/);
   assert.doesNotMatch(
     output,
@@ -269,6 +276,28 @@ test("AC-5 startup diagnostics for a failing connection exclude the password", a
     "the configured password must not appear in startup diagnostics",
   );
 });
+
+for (const command of ["db:generate", "db:migrate"]) {
+  test(`AC-5 ${command} loads Prisma config without logging credentials`, async () => {
+    const password = "distinctive-cli-secret-71ae";
+    // --help loads the real config without writing files or running migrations.
+    const { stdout, stderr } = await promisify(execFile)(
+      "bun",
+      ["run", command, "--help"],
+      {
+        cwd: new URL("..", import.meta.url),
+        env: {
+          ...process.env,
+          DEBUG: "prisma:*",
+          VEYRA_DATABASE_URL: `postgresql://veyra:${password}@127.0.0.1:1/veyra`,
+        },
+        timeout: 15000,
+      },
+    );
+    assert.match(stdout + stderr, /Loaded Prisma config/);
+    assert.doesNotMatch(stdout + stderr, new RegExp(password));
+  });
+}
 
 test("the memory store is per application, not a process-wide singleton", async (t) => {
   const first = await openApp(t, undefined);
@@ -436,6 +465,19 @@ test("database mode rejects unpaired surrogates before insertion", async (t) => 
     assert.equal(response.statusCode, 400);
   }
   assert.equal(insert.mock.callCount(), 0);
+});
+
+test("direct store inserts reject unrepresentable titles before querying pg", async (t) => {
+  const query = t.mock.method(pg.Pool.prototype, "query", async () => ({ fields: [], rows: [] }));
+  const store = new PostgresTopicStore("postgresql://127.0.0.1:1/veyra");
+  t.after(() => store.onModuleDestroy());
+  for (const title of ["A\ud800B", "A\udc00B", "A\u0000B"]) {
+    await assert.rejects(
+      store.insert({ id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a01", title, format: "Post" }),
+      { message: store.titleValidationError(title) },
+    );
+  }
+  assert.equal(query.mock.callCount(), 0);
 });
 
 test("Prisma escapes every embedded quote in a schema identifier", async (t) => {

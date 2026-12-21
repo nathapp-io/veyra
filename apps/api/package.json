@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy",
-    "type-check": "prisma generate && tsc --noEmit",
+    "db:generate": "DEBUG= prisma generate",
+    "db:migrate": "DEBUG= prisma migrate deploy",
+    "type-check": "bun run db:generate && tsc --noEmit",
     "lint": "oxlint -c ../../packages/oxlint-config/config.json src",
-    "build": "prisma generate && nest build",
-    "dev": "prisma generate && nest start --watch",
+    "build": "bun run db:generate && nest build",
+    "dev": "bun run db:generate && nest start --watch",
     "start": "node dist/main.js",
     "test": "node --test test/*.test.mjs",
     "test:db": "node test/db/suite-guard.mjs && node --test --test-concurrency=1 test/db/*.test.mjs"

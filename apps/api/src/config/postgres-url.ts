@@ -56,6 +56,10 @@ function isUsableIdentifier(name: string): boolean {
  */
 export function requirePostgresUrl(raw: string): string {
   const value = raw.trim();
+  // URL silently strips literal tabs and line breaks, changing the destination.
+  if (/\p{Cc}/u.test(value)) {
+    throw invalidDatabaseUrl();
+  }
   let parsed: URL;
   let decoded: string;
   let database: string;
@@ -69,7 +73,7 @@ export function requirePostgresUrl(raw: string): string {
   } catch {
     throw invalidDatabaseUrl();
   }
-  if (decoded.includes("\u0000") || value.includes("\u0000")) {
+  if (decoded.includes("\u0000")) {
     throw invalidDatabaseUrl();
   }
   if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {

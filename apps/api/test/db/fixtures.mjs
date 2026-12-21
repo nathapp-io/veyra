@@ -77,37 +77,35 @@ export async function createTopicFixture({
   const session = await openAdminSession(disposableDatabaseUrl);
   const admin = session.client;
   let closed = false;
-  let schemaCreated = false;
-  // A lost acknowledgement means the server may have committed the schema
-  // even though this client never learned of it.
-  let createOutcomeUnknown = false;
+  let createdOid;
 
   async function close() {
     if (closed) {
       return;
     }
     closed = true;
-    if (!schemaCreated && !createOutcomeUnknown) {
+    if (createdOid === undefined) {
+      // Disconnect rolls back an unconfirmed CREATE, even if its reply was lost.
       return admin.end();
     }
     try {
-      await session.dropAndClose(quotedSchema);
+      await session.dropAndClose(schema, createdOid);
     } catch {
       // Retry once against the validated destination, not ambient settings.
       const retry = await openAdminSession(disposableDatabaseUrl);
-      await retry.dropAndClose(quotedSchema);
+      await retry.dropAndClose(schema, createdOid);
     }
   }
 
   try {
-    try {
-      await admin.query(`CREATE SCHEMA ${quotedSchema}`);
-      schemaCreated = true;
-    } catch (error) {
-      // Only a server-reported SQLSTATE proves no schema was created.
-      createOutcomeUnknown = !hasSqlState(error);
-      throw error;
+    // Record the new namespace's identity before allowing creation to commit.
+    await admin.query("BEGIN");
+    await admin.query(`CREATE SCHEMA ${quotedSchema}`);
+    createdOid = await schemaOid(admin, schema);
+    if (createdOid === undefined) {
+      throw new Error("Could not identify the new topic fixture schema");
     }
+    await admin.query("COMMIT");
     const tableCountBeforeMigration = await countTables(admin, schema);
     const migrations = await migrate(admin, schema);
     // Inspection queries through this handle address the fixture's own schema.
@@ -143,11 +141,12 @@ export async function createTopicFixture({
   }
 }
 
-/** A server-reported PostgreSQL error carries a five-character SQLSTATE. */
-function hasSqlState(error) {
-  return (
-    typeof error?.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)
+async function schemaOid(client, schema) {
+  const { rows } = await client.query(
+    "SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = $1",
+    [schema],
   );
+  return rows[0]?.oid;
 }
 
 /** PostgreSQL quoted identifier: doubling embedded quotes keeps the name exact. */
@@ -164,12 +163,15 @@ async function openAdminSession(url) {
   });
   return {
     client,
-    async dropAndClose(quotedSchema) {
+    async dropAndClose(schema, createdOid) {
       try {
         if (connectionError) {
           throw connectionError;
         }
-        await client.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
+        // A lost COMMIT or DROP response may leave the name free for reuse.
+        if ((await schemaOid(client, schema)) === createdOid) {
+          await client.query(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`);
+        }
       } finally {
         await client.end();
       }
