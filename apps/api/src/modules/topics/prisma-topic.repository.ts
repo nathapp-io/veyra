@@ -113,11 +113,20 @@ export class PrismaTopicRepository
   }
 
   /** Returns stored topics, newest insert first, using the internal sequence. */
-  async list(): Promise<Topic[]> {
+  async list(archived = false): Promise<Topic[]> {
     const rows = await this.tx.getClient<PrismaClient>().topic.findMany({
+      where: { archived },
       orderBy: { seq: "desc" },
     });
     return rows.map((row) => this.toDomain(row));
+  }
+
+  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
+    const rows = await this.tx.getClient<PrismaClient>().topic.updateManyAndReturn({
+      where: { id },
+      data: change,
+    });
+    return rows.length ? this.toDomain(rows[0]) : null;
   }
 }
 

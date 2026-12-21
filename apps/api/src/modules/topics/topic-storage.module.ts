@@ -11,15 +11,23 @@ import { TOPIC_STORE, type TopicStore } from "./topic-store";
  * belongs to one application, so two applications never share topics.
  */
 class MemoryTopicStore implements TopicStore {
-  private readonly topics: Topic[] = [];
+  private readonly topics: Array<{ topic: Topic; archived: boolean }> = [];
 
   async insert(topic: Topic): Promise<Topic> {
-    this.topics.unshift(topic);
-    return topic;
+    this.topics.unshift({ topic: { ...topic }, archived: false });
+    return { ...topic };
   }
 
-  async list(): Promise<Topic[]> {
-    return this.topics.slice();
+  async list(archived = false): Promise<Topic[]> {
+    return this.topics.filter((entry) => entry.archived === archived).map(({ topic }) => ({ ...topic }));
+  }
+
+  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
+    const entry = this.topics.find(({ topic }) => topic.id === id);
+    if (!entry) return null;
+    if ("title" in change) entry.topic = { ...entry.topic, title: change.title };
+    else entry.archived = change.archived;
+    return { ...entry.topic };
   }
 }
 

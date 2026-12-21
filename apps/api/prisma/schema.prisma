@@ -17,8 +17,9 @@ model Topic {
   id     String  @id @db.Uuid
   title  String
   format String
-  style  String?
-  seq    Int     @unique @default(autoincrement())
+  style    String?
+  archived Boolean @default(false)
+  seq      Int     @unique @default(autoincrement())
 
   @@map("topics")
 }
