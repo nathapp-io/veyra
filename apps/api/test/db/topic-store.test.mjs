@@ -140,10 +140,12 @@ databaseCase("AC-7 simultaneous inserts store exactly one row per id", async (t)
   };
   await Promise.all([store.insert(first), store.insert(second)]);
   const { rows } = await fixture.query(
-    "SELECT id::text AS id, count(*)::int AS rows FROM topics GROUP BY id",
+    "SELECT id::text AS id, count(*)::int AS rows FROM topics GROUP BY id ORDER BY id",
   );
   assert.deepEqual(
-    rows.map(({ id, rows: count }) => ({ id, count })),
+    rows
+      .map(({ id, rows: count }) => ({ id, count }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
     [
       { id: first.id, count: 1 },
       { id: second.id, count: 1 },

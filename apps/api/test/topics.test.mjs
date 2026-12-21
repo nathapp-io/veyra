@@ -28,6 +28,7 @@ test("topic backlog via Fastify", async (t) => {
   assert.equal((await server.inject("/liveness")).json().data.status, "ok");
   for (const payload of [
     { title: " ", format: "Post" },
+    { title: "A\u0000B", format: "Post" },
     { title: "A", format: "Video" },
     { title: "A", format: "Both", style: "Unknown" },
     { title: "A", format: "Other" },

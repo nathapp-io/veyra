@@ -276,6 +276,34 @@ test("a listener failure is not reported as a database failure", async (t) => {
   );
 });
 
+test("a title containing U+0000 is rejected in memory mode before storage", async (t) => {
+  const app = await openApp(t, undefined);
+  await app.init();
+  const store = app.get(TopicStoreProvider).store;
+  const calls = [];
+  const original = store.insert.bind(store);
+  store.insert = async (topic) => {
+    calls.push(topic);
+    return original(topic);
+  };
+
+  const response = await app
+    .getHttpAdapter()
+    .getInstance()
+    .inject({
+      method: "POST",
+      url: "/topics",
+      payload: { title: "A\u0000B", format: "Post" },
+    });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(calls.length, 0, "invalid input must not reach the store");
+  assert.deepEqual(
+    (await app.getHttpAdapter().getInstance().inject("/topics")).json().data,
+    [],
+  );
+});
+
 test("memory mode keeps the existing success envelope and event timing", async (t) => {
   const app = await openApp(t, undefined);
   await app.init();

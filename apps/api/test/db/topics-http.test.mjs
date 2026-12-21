@@ -244,6 +244,21 @@ databaseCase(
 );
 
 databaseCase(
+  "a title containing U+0000 is rejected in database mode before storage",
+  async (t) => {
+    const fixture = await openFixture(t);
+    const app = await openApp(t, fixture.url);
+    const { calls } = spyOn(app, "insert");
+
+    const response = await post(app, { title: "A\u0000B", format: "Post" });
+
+    assert.equal(response.statusCode, 400);
+    assert.equal(calls.length, 0, "invalid input must not reach the store");
+    assert.deepEqual((await server(app).inject("/topics")).json().data, []);
+  },
+);
+
+databaseCase(
   "AC-13 and AC-14 a real storage failure answers 503 with the stable public body",
   async (t) => {
     const fixture = await openFixture(t);
