@@ -1,0 +1,133 @@
+/**
+ * Disposable PostgreSQL fixtures for the database suite.
+ *
+ * The suite runs against the disposable database named by
+ * VEYRA_TEST_DATABASE_URL (never the application's VEYRA_DATABASE_URL). Each
+ * fixture creates a fresh schema in that database, applies the versioned
+ * migrations to it and hands out a URL scoped to that schema, so independent
+ * cases never see each other's rows and the developer database is untouched.
+ */
+import { randomBytes } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+
+export const TEST_DATABASE_URL_ENV = "VEYRA_TEST_DATABASE_URL";
+
+// application_name labels let a session be told apart in pg_stat_activity.
+const STORE_APPLICATION_NAME = "veyra-topic-store";
+const ADMIN_APPLICATION_NAME = "veyra-test-admin";
+const OBSERVER_APPLICATION_NAME = "veyra-test-observer";
+
+const apiRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../..",
+);
+const migrationsRoot = path.join(apiRoot, "prisma", "migrations");
+
+/**
+ * Returns the disposable database URL, or throws before anything tries to
+ * connect when it is absent or blank.
+ */
+export function requireTestDatabaseUrl(env = process.env) {
+  const value = env[TEST_DATABASE_URL_ENV];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(
+      `${TEST_DATABASE_URL_ENV} is required to run the database suite; point it at a disposable PostgreSQL database.`,
+    );
+  }
+  return value.trim();
+}
+
+/**
+ * Creates a fresh schema, applies the versioned migrations to it and returns a
+ * handle that exposes the schema-scoped URL plus cleanup.
+ */
+export async function createTopicFixture() {
+  const disposableDatabaseUrl = requireTestDatabaseUrl();
+  const schema = `veyra_test_${randomBytes(6).toString("hex")}`;
+  const admin = await connect(disposableDatabaseUrl, ADMIN_APPLICATION_NAME);
+  let closed = false;
+
+  try {
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+    const tableCountBeforeMigration = await countTables(admin, schema);
+    const migrations = await applyMigrations(admin, schema);
+    // Inspection queries through this handle address the fixture's own schema.
+    await admin.query(`SET search_path TO "${schema}"`);
+
+    return {
+      schema,
+      migrations,
+      tableCountBeforeMigration,
+      /** URL for PostgresTopicStore: schema-scoped and clearly labelled. */
+      url: scopedUrl(disposableDatabaseUrl, schema, STORE_APPLICATION_NAME),
+      /** Runs a statement on the fixture's admin session (schema scoped). */
+      query: (sql, params) => admin.query(sql, params),
+      /** A separate PostgreSQL session for observing connections. */
+      connectObserver: () =>
+        connect(disposableDatabaseUrl, OBSERVER_APPLICATION_NAME),
+      async close() {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+        } finally {
+          await admin.end();
+        }
+      },
+    };
+  } catch (error) {
+    await admin.end();
+    throw error;
+  }
+}
+
+async function connect(url, applicationName) {
+  const client = new pg.Client({
+    connectionString: url,
+    application_name: applicationName,
+  });
+  await client.connect();
+  return client;
+}
+
+function scopedUrl(baseUrl, schema, applicationName) {
+  const url = new URL(baseUrl);
+  if (schema === undefined) {
+    url.searchParams.delete("schema");
+  } else {
+    url.searchParams.set("schema", schema);
+  }
+  url.searchParams.set("application_name", applicationName);
+  return url.toString();
+}
+
+async function countTables(client, schema) {
+  const { rows } = await client.query(
+    "SELECT count(*)::int AS tables FROM information_schema.tables WHERE table_schema = $1",
+    [schema],
+  );
+  return rows[0].tables;
+}
+
+async function applyMigrations(client, schema) {
+  const entries = await readdir(migrationsRoot, { withFileTypes: true });
+  const applied = [];
+  for (const directory of entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()) {
+    const sql = await readFile(
+      path.join(migrationsRoot, directory, "migration.sql"),
+      "utf8",
+    );
+    await client.query(`SET search_path TO "${schema}"`);
+    await client.query(sql);
+    applied.push(directory);
+  }
+  return applied;
+}
