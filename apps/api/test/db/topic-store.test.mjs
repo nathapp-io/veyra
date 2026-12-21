@@ -1,12 +1,15 @@
+import { TRANSACTION_MANAGER } from "@nathapp/nestjs-data";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import test from "node:test";
-import { Module } from "@nestjs/common";
+import { openStorage } from "../storage-context.mjs";
+import { TopicStorageModule } from "../../dist/modules/topics/topic-storage.module.js";
+import { PrismaService } from "@nathapp/nestjs-prisma";
 import { NestFactory } from "@nestjs/core";
 import {
-  PostgresTopicStore,
+  PrismaTopicRepository,
   TopicConflictError,
-} from "../../dist/modules/topics/postgres-topic-store.js";
+} from "../../dist/modules/topics/prisma-topic.repository.js";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
 // Cases need the disposable database: a database-free runner reports them as
@@ -41,9 +44,7 @@ async function openFixture(t) {
     fixture,
     cleanup,
     openStore() {
-      const store = new PostgresTopicStore(fixture.url);
-      cleanup.defer(() => store.onModuleDestroy());
-      return store;
+      return openStorage(fixture.url, cleanup);
     },
   };
 }
@@ -54,20 +55,20 @@ databaseCase("AC-1 list() is empty after the initial migration", async (t) => {
     fixture.migrations.includes("0001_topics"),
     `expected 0001_topics to be applied, got ${fixture.migrations.join(", ")}`,
   );
-  assert.deepEqual(await openStore().list(), []);
+  assert.deepEqual(await (await openStore()).list(), []);
 });
 
 databaseCase("AC-2 insert returns the original public Post topic", async (t) => {
   const { openStore } = await openFixture(t);
-  const saved = await openStore().insert(POST_TOPIC);
+  const saved = await (await openStore()).insert(POST_TOPIC);
   assert.deepEqual(saved, POST_TOPIC);
   assert.deepEqual(Object.keys(saved).sort(), ["format", "id", "title"]);
 });
 
 databaseCase("AC-3 a second store instance reads the stored topic", async (t) => {
   const { openStore } = await openFixture(t);
-  await openStore().insert(POST_TOPIC);
-  const listed = await openStore().list();
+  await (await openStore()).insert(POST_TOPIC);
+  const listed = await (await openStore()).list();
   assert.deepEqual(listed, [
     { id: POST_TOPIC.id, title: "A", format: "Post" },
   ]);
@@ -76,21 +77,21 @@ databaseCase("AC-3 a second store instance reads the stored topic", async (t) =>
 
 databaseCase("AC-4 a Video with style Simple round-trips", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   assert.deepEqual(await store.insert(VIDEO_TOPIC), VIDEO_TOPIC);
   assert.deepEqual(await store.list(), [VIDEO_TOPIC]);
 });
 
 databaseCase("AC-5 a Both topic with style Documentary round-trips", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   assert.deepEqual(await store.insert(BOTH_TOPIC), BOTH_TOPIC);
   assert.deepEqual(await store.list(), [BOTH_TOPIC]);
 });
 
 databaseCase("AC-6 sequential inserts with equal titles list newest first", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   const first = {
     id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a04",
     title: "Same title",
@@ -111,7 +112,7 @@ databaseCase("AC-6 sequential inserts with equal titles list newest first", asyn
 
 databaseCase("AC-7 simultaneous inserts store exactly one row per id", async (t) => {
   const { fixture, openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   const first = {
     id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a06",
     title: "Concurrent one",
@@ -137,14 +138,14 @@ databaseCase("AC-7 simultaneous inserts store exactly one row per id", async (t)
     ].sort((a, b) => a.id.localeCompare(b.id)),
   );
   assert.deepEqual(
-    (await openStore().list()).map(({ id }) => id).sort(),
+    (await (await openStore()).list()).map(({ id }) => id).sort(),
     [first.id, second.id].sort(),
   );
 });
 
 databaseCase("AC-8 re-inserting an existing id rejects as a conflict", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   await store.insert(POST_TOPIC);
   await assert.rejects(
     () =>
@@ -164,7 +165,7 @@ databaseCase("AC-8 re-inserting an existing id rejects as a conflict", async (t)
 
 databaseCase("AC-9 a rejected duplicate leaves the original record", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   await store.insert(POST_TOPIC);
   await assert.rejects(() =>
     store.insert({ ...POST_TOPIC, title: "Changed text" }),
@@ -174,7 +175,7 @@ databaseCase("AC-9 a rejected duplicate leaves the original record", async (t) =
 
 databaseCase("direct inserts reject malformed Unicode without changing the backlog", async (t) => {
   const { openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   await store.insert(POST_TOPIC);
   for (const title of ["A\ud800B", "A\udc00B"]) {
     await assert.rejects(
@@ -199,20 +200,11 @@ databaseCase("AC-10 closing the Nest application releases the store connections"
       )
     ).rows[0].sessions;
 
-  class TopicStorageTestModule {}
-  Module({
-    providers: [
-      {
-        provide: PostgresTopicStore,
-        useFactory: () => new PostgresTopicStore(fixture.url),
-      },
-    ],
-  })(TopicStorageTestModule);
-  const app = await NestFactory.createApplicationContext(TopicStorageTestModule, {
+  const app = await NestFactory.createApplicationContext(TopicStorageModule.register({ databaseUrl: fixture.url }), {
     logger: false,
   });
   cleanup.defer(() => app.close());
-  const store = app.get(PostgresTopicStore);
+  const store = app.get(PrismaTopicRepository);
   await store.insert(POST_TOPIC);
 
   assert.ok(
@@ -224,17 +216,39 @@ databaseCase("AC-10 closing the Nest application releases the store connections"
   await t.waitFor(async () => assert.equal(await sessions(), 0), { timeout: 5000 });
 });
 
+databaseCase("topic inserts and ordered reads share the Nathapp transaction", async (t) => {
+  const { fixture, cleanup } = await openFixture(t);
+  const app = await NestFactory.createApplicationContext(
+    TopicStorageModule.register({ databaseUrl: fixture.url }),
+    { logger: false },
+  );
+  cleanup.defer(() => app.close());
+  const repository = app.get(PrismaTopicRepository);
+  const rollback = new Error("synthetic rollback");
+  await assert.rejects(
+    app.get(TRANSACTION_MANAGER).run(async () => {
+      await repository.insert(POST_TOPIC);
+      assert.deepEqual(await repository.list(), [POST_TOPIC]);
+      throw rollback;
+    }),
+    (error) => error === rollback,
+  );
+  assert.deepEqual(await repository.list(), []);
+});
+
 databaseCase("closing the store more than once is safe", async (t) => {
-  const { openStore } = await openFixture(t);
-  const store = openStore();
-  await store.ready();
-  await store.onModuleDestroy();
-  await store.onModuleDestroy();
+  const { fixture, cleanup } = await openFixture(t);
+  const app = await NestFactory.createApplicationContext(TopicStorageModule.register({ databaseUrl: fixture.url }), { logger: false });
+  cleanup.defer(() => app.close());
+  const prisma = app.get(PrismaService);
+  await prisma.onModuleDestroy();
+  await prisma.onModuleDestroy();
+  assert.equal(prisma.isConnected, false);
 });
 
 databaseCase("ready() reads the migrated table and rejects when it is missing", async (t) => {
   const { fixture, openStore } = await openFixture(t);
-  const store = openStore();
+  const store = await openStore();
   await store.ready();
   await fixture.query("DROP TABLE topics");
   await assert.rejects(() => store.ready());
@@ -246,25 +260,23 @@ databaseCase("embedded quotes address distinct schemas", async () => {
   for (const suffix of ['one"two', 'one""two']) {
     const fixture = await createTopicFixture({ schema: prefix + suffix });
     cleanup.defer(() => fixture.close());
-    const store = new PostgresTopicStore(fixture.url);
-    cleanup.defer(() => store.onModuleDestroy());
+    const store = await openStorage(fixture.url, cleanup);
     await store.insert(POST_TOPIC);
     const { rows } = await fixture.query('SELECT title FROM "topics"');
     assert.deepEqual(rows, [{ title: POST_TOPIC.title }]);
   }
 });
 
-databaseCase("the schema parameter addresses that exact quoted identifier", async (t) => {
+databaseCase("the schema parameter addresses that exact quoted identifier", async () => {
+  await using cleanup = new AsyncDisposableStack();
   const name = `veyra_quoted_${randomBytes(4).toString("hex")}`;
   const trimmed = await createTopicFixture({ schema: name });
-  t.after(() => trimmed.close());
+  cleanup.defer(() => trimmed.close());
   const spaced = await createTopicFixture({ schema: `${name} ` });
-  t.after(() => spaced.close());
+  cleanup.defer(() => spaced.close());
 
-  const trimmedStore = new PostgresTopicStore(trimmed.url);
-  t.after(() => trimmedStore.onModuleDestroy());
-  const spacedStore = new PostgresTopicStore(spaced.url);
-  t.after(() => spacedStore.onModuleDestroy());
+  const trimmedStore = await openStorage(trimmed.url, cleanup);
+  const spacedStore = await openStorage(spaced.url, cleanup);
 
   const inTrimmed = {
     id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a21",

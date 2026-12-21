@@ -4,7 +4,7 @@ import { Logger } from "@nathapp/nestjs-logging";
 import { AppModule } from "./app.module";
 
 export async function createApp() {
-  const app = await AppFactory.createFastifyApp(AppModule, {
+  const app = await AppFactory.createFastifyApp(AppModule.register(), {
     bufferLogs: true,
   });
   app.useLogger(app.get(Logger));
