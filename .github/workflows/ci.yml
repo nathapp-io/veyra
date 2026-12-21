@@ -56,12 +56,15 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Apply API database migration
-        run: bun run --filter @veyra/api db:migrate
+        run: bun run db:migrate
+        working-directory: apps/api
         env:
           VEYRA_DATABASE_URL: postgresql://veyra:veyra_test@127.0.0.1:5432/veyra_test
       - name: Build API
-        run: bun run --filter @veyra/api build
+        run: bun run build
+        working-directory: apps/api
       - name: Run isolated API database tests
-        run: bun run --filter @veyra/api test:db
+        run: bun run test:db
+        working-directory: apps/api
         env:
           VEYRA_TEST_DATABASE_URL: postgresql://veyra:veyra_test@127.0.0.1:5432/veyra_test

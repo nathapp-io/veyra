@@ -21,17 +21,24 @@ For durable topics, provide a synthetic PostgreSQL URL and apply the versioned m
 
 ```sh
 export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
-bun run --filter @veyra/api db:migrate
+cd apps/api
+bun run db:migrate
 ```
 
-The root Turbo `dev` task filters `VEYRA_DATABASE_URL`, so launch each workspace separately when using this shell-provided setting:
+The root Turbo tasks filter shell-provided environment variables, so run the API and web workspace commands directly (not through root Turbo) in separate terminals:
 
 ```sh
-bun run --filter @veyra/api dev
-bun run --filter @veyra/web dev
+cd apps/api
+export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
+bun run dev
 ```
 
-Run those commands in separate terminals. The application does not migrate automatically on startup.
+```sh
+cd apps/web
+bun run dev
+```
+
+Keep `VEYRA_DATABASE_URL` exported in the API terminal. The application does not migrate automatically on startup.
 
 ## Workspace
 
