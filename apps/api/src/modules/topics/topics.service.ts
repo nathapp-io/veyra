@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { Topic, TopicInput } from "@veyra/api-client";
+import type { Topic, TopicInput } from "@veyra/contracts";
 
 @Injectable()
 export class TopicsService {

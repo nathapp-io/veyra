@@ -17,7 +17,7 @@ Use Node 24 and Bun 1.4.5 from the workspace root.
 
 1. Shared compiler and lint rules live in packages/typescript-config and
    packages/oxlint-config. Both packages contain configuration only.
-2. packages/api-client exports shared TypeScript types for topics and responses.
+2. packages/contracts exports shared TypeScript types for topics and responses.
    Its consumers import types directly. It has no runtime HTTP implementation.
 3. apps/api/src/main.ts starts the Nathapp Fastify application. app-wiring.ts
    sets up logging, validation, filters and security. The topics module owns

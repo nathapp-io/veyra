@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import type { Format, Style, Topic, Result } from "@veyra/api-client";
+import type { Format, Style, Topic, Result } from "@veyra/contracts";
 
 async function topics<T>(init?: RequestInit): Promise<T> {
   const res = await fetch("/api/topics", init);

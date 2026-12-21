@@ -41,7 +41,7 @@
       },
       "devDependencies": {
         "@nestjs/cli": "^12.0.8",
-        "@veyra/api-client": "workspace:*",
+        "@veyra/contracts": "workspace:*",
         "@veyra/oxlint-config": "workspace:*",
         "@veyra/typescript-config": "workspace:*",
         "typescript": "^5.9.3",
@@ -58,13 +58,13 @@
       "devDependencies": {
         "@types/react": "^19.2.0",
         "@types/react-dom": "^19.2.0",
-        "@veyra/api-client": "workspace:*",
+        "@veyra/contracts": "workspace:*",
         "@veyra/oxlint-config": "workspace:*",
         "@veyra/typescript-config": "workspace:*",
       },
     },
-    "packages/api-client": {
-      "name": "@veyra/api-client",
+    "packages/contracts": {
+      "name": "@veyra/contracts",
       "version": "0.1.0",
       "devDependencies": {
         "@veyra/oxlint-config": "workspace:*",
@@ -467,7 +467,7 @@
 
     "@veyra/api": ["@veyra/api@workspace:apps/api"],
 
-    "@veyra/api-client": ["@veyra/api-client@workspace:packages/api-client"],
+    "@veyra/contracts": ["@veyra/contracts@workspace:packages/contracts"],
 
     "@veyra/oxlint-config": ["@veyra/oxlint-config@workspace:packages/oxlint-config"],
 
