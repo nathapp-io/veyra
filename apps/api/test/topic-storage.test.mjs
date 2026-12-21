@@ -148,7 +148,11 @@ test("AC-3 invalid port overrides fail startup before a readiness probe", async 
   assert.equal(ready.mock.callCount(), 0);
   for (const port of [1, 5432, 65535]) {
     const url = `${base}?port=${port}`;
-    assert.equal(requirePostgresUrl(url), url);
+    // The accepted override resolves into the authority the Prisma CLI reads.
+    assert.equal(
+      requirePostgresUrl(url),
+      `postgresql://user:synthetic@127.0.0.1:${port}/veyra`,
+    );
   }
 });
 
@@ -465,10 +469,86 @@ test("a schema name PostgreSQL cannot hold fails URL validation", () => {
       `expected ${JSON.stringify(value)} to be rejected`,
     );
   }
-  const accepted = "postgresql://user:secret@127.0.0.1:1/veyra?schema=team%20";
-  assert.equal(requirePostgresUrl(accepted), accepted);
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/veyra?schema=team%20"),
+    "postgresql://user:secret@127.0.0.1:1/veyra?schema=team+",
+  );
   assert.equal(
     requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/veyra?schema="),
     "postgresql://user:secret@127.0.0.1:1/veyra?schema=",
   );
+});
+
+test("the URL names one authoritative port for migrations and the driver", () => {
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/test?port=2"),
+    "postgresql://user:secret@127.0.0.1:2/test",
+  );
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/test?port=2&port=3"),
+    "postgresql://user:secret@127.0.0.1:3/test",
+  );
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1:1/test?port="),
+    "postgresql://user:secret@127.0.0.1:1/test",
+  );
+  assert.equal(
+    requirePostgresUrl("postgresql://user:secret@127.0.0.1/test"),
+    "postgresql://user:secret@127.0.0.1:5432/test",
+  );
+});
+
+test("connection overrides the migration config would ignore fail validation", () => {
+  for (const query of [
+    "host=db.internal",
+    "hostaddr=10.0.0.1",
+    "user=other",
+    "password=other",
+  ]) {
+    assert.throws(
+      () =>
+        requirePostgresUrl(
+          `postgresql://user:secret@127.0.0.1:1/veyra?${query}`,
+        ),
+      /Invalid topic database URL/,
+      query,
+    );
+  }
+  for (const port of ["0", "65536", "abc", "5.5"]) {
+    assert.throws(
+      () =>
+        requirePostgresUrl(
+          `postgresql://user:secret@127.0.0.1:1/veyra?port=${port}`,
+        ),
+      /Invalid topic database URL/,
+      port,
+    );
+  }
+});
+
+test("the migration config and the API select the same destination", async () => {
+  for (const input of [
+    "postgresql://user:secret@127.0.0.1:1/test?port=2",
+    "postgresql://user:secret@localhost/test?schema=team%20",
+    "postgres://user:secret@localhost:6543/test?sslmode=disable",
+  ]) {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'const m = await import("./prisma.config.ts"); process.stdout.write(m.default.datasource?.url ?? "");',
+      ],
+      {
+        cwd: new URL("..", import.meta.url),
+        env: { ...process.env, VEYRA_DATABASE_URL: input },
+        timeout: 15000,
+      },
+    );
+    assert.equal(
+      stdout,
+      requirePostgresUrl(input),
+      `migration target for ${input}`,
+    );
+  }
 });
