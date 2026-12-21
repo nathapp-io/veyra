@@ -177,6 +177,50 @@ databaseCase("AC-11 PATCH counts supplementary characters as single title charac
   });
 });
 
+databaseCase("AC-11 PATCH counts presentation sequences like the creation validator", async (t) => {
+  const { app } = await setup(t);
+  const created = await inject(app, "POST", "/topics", {
+    title: "Sequence topic",
+    format: "Both",
+    style: "Color",
+  });
+  const original = created.json().data;
+  let lastTitle = original.title;
+  for (const sequence of ["\u2764\uFE0F", "\u2764\uFE0E"]) {
+    for (const characters of [81, 160]) {
+      const title = sequence.repeat(characters);
+      const response = await inject(app, "PATCH", `/topics/${original.id}`, { title });
+      assert.equal(response.statusCode, 200, `${characters} presentation sequences`);
+      assert.deepEqual(response.json(), {
+        ret: 0,
+        data: { ...original, title },
+      });
+      lastTitle = title;
+    }
+    const atLimit = `${sequence}${"a".repeat(159)}`;
+    const boundary = await inject(app, "PATCH", `/topics/${original.id}`, { title: atLimit });
+    assert.equal(boundary.statusCode, 200, "one presentation sequence and 159 ASCII");
+    assert.deepEqual(boundary.json(), {
+      ret: 0,
+      data: { ...original, title: atLimit },
+    });
+    lastTitle = atLimit;
+    for (const title of [sequence.repeat(161), `${sequence}${"a".repeat(160)}`]) {
+      const rejected = await inject(app, "PATCH", `/topics/${original.id}`, { title });
+      assert.equal(rejected.statusCode, 400, "over-limit presentation sequence");
+    }
+  }
+  assert.deepEqual((await inject(app, "GET", "/topics")).json(), {
+    ret: 0,
+    data: [{ ...original, title: lastTitle }],
+  });
+  const createdBoundary = await inject(app, "POST", "/topics", {
+    title: "\u2764\uFE0F".repeat(160),
+    format: "Post",
+  });
+  assert.equal(createdBoundary.statusCode, 201, "creation agrees with the PATCH length predicate");
+});
+
 databaseCase("AC-7 PATCH resolves uppercase and mixed-case UUIDs like the canonical form", async (t) => {
   const { app, store } = await setup(t);
   const calls = [];

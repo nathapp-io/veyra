@@ -775,6 +775,28 @@ test("AC-15: a failed creation leaves the title available for another attempt", 
   await context.close();
 });
 
+test("title limit counts presentation sequences like the API", async () => {
+  const { context, page } = await openStudio({ active: [] });
+  try {
+    await waitForStatus(page, "ready");
+    await page.getByRole("button", { name: "New topic" }).click();
+    const input = page.getByLabel("Title");
+    const create = page.getByRole("button", { name: "Create topic" });
+    for (const sequence of ["\u2764\uFE0F", "\u2764\uFE0E"]) {
+      await input.fill(sequence.repeat(160));
+      assert.equal(await create.isEnabled(), true, `160 × ${sequence}`);
+      await input.fill(`${sequence}${"a".repeat(159)}`);
+      assert.equal(await create.isEnabled(), true, `sequence + 159 ASCII`);
+      await input.fill(`${sequence}${"a".repeat(160)}`);
+      assert.equal(await create.isDisabled(), true, `sequence + 160 ASCII`);
+      await input.fill(sequence.repeat(161));
+      assert.equal(await create.isDisabled(), true, `161 × ${sequence}`);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
 test("AC-15: Escape during a pending creation keeps the dialog and draft for correction", async () => {
   let releasePost;
   const postGate = new Promise((resolve) => {

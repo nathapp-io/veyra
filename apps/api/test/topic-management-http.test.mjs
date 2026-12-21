@@ -203,6 +203,41 @@ test("AC-11 PATCH counts supplementary characters as single title characters", a
   assert.equal(calls.patchTopic.length, 2);
 });
 
+test("AC-11 PATCH counts presentation sequences like the creation validator", async (t) => {
+  const { app, calls } = await setup(t);
+  let accepted = 0;
+  for (const sequence of ["\u2764\uFE0F", "\u2764\uFE0E"]) {
+    for (const characters of [81, 160]) {
+      const title = sequence.repeat(characters);
+      const response = await inject(app, "PATCH", `/topics/${id}`, { title });
+      assert.equal(response.statusCode, 200, `${characters} presentation sequences`);
+      assert.deepEqual(response.json(), {
+        ret: 0,
+        data: { ...topic, title },
+      });
+      accepted += 1;
+    }
+    const atLimit = `${sequence}${"a".repeat(159)}`;
+    const boundary = await inject(app, "PATCH", `/topics/${id}`, { title: atLimit });
+    assert.equal(boundary.statusCode, 200, "one presentation sequence and 159 ASCII");
+    assert.deepEqual(boundary.json(), {
+      ret: 0,
+      data: { ...topic, title: atLimit },
+    });
+    accepted += 1;
+    for (const title of [sequence.repeat(161), `${sequence}${"a".repeat(160)}`]) {
+      const rejected = await inject(app, "PATCH", `/topics/${id}`, { title });
+      assert.equal(rejected.statusCode, 400, `over-limit presentation sequence`);
+    }
+  }
+  assert.equal(calls.patchTopic.length, accepted);
+  const created = await inject(app, "POST", "/topics", {
+    title: "\u2764\uFE0F".repeat(160),
+    format: "Post",
+  });
+  assert.equal(created.statusCode, 201, "creation agrees with the PATCH length predicate");
+});
+
 test("AC-7 PATCH resolves uppercase and mixed-case UUIDs like the canonical form", async (t) => {
   const { app, calls } = await setup(t);
   const uppercase = id.toUpperCase();

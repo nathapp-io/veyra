@@ -1007,6 +1007,43 @@ test('AC-13: Next forwards PATCH /api/topics/<A> to /topics/<A> with {"archived"
   }
 });
 
+test("title limit counts presentation sequences like the API", async () => {
+  const { context, page, requests } = await openStudio({ active: [A] });
+  try {
+    await waitForCollection(page, [A.id]);
+    await openTopicCard(page, A.id);
+    await detail(page)
+      .getByRole("button", { name: "Rename", exact: true })
+      .click();
+    const input = detail(page).getByLabel("Topic title");
+    const save = detail(page).locator('[data-role="write-confirm"]');
+    for (const sequence of ["\u2764\uFE0F", "\u2764\uFE0E"]) {
+      await input.fill(sequence.repeat(160));
+      assert.equal(await save.isEnabled(), true, `160 × ${sequence}`);
+      await input.fill(`${sequence}${"a".repeat(159)}`);
+      assert.equal(await save.isEnabled(), true, `sequence + 159 ASCII`);
+      await input.fill(`${sequence}${"a".repeat(160)}`);
+      assert.equal(await save.isDisabled(), true, `sequence + 160 ASCII`);
+      await input.fill(sequence.repeat(161));
+      assert.equal(await save.isDisabled(), true, `161 × ${sequence}`);
+    }
+    const title = "\u2764\uFE0F".repeat(160);
+    await input.fill(title);
+    const patched = page.waitForRequest(
+      (request) =>
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === `/api/topics/${A.id}`,
+    );
+    await save.click();
+    assert.deepEqual(JSON.parse((await patched).postData() ?? "null"), {
+      title,
+    });
+    assert.equal(patchRequests(requests).length, 1);
+  } finally {
+    await context.close();
+  }
+});
+
 test("AC-14: opening Archive through the built Next app delivers GET /topics?archived=true to the API", async () => {
   const spy = await startUpstreamSpy({ active: [A], archived: [A] });
   const context = await browser.newContext({

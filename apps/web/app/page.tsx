@@ -52,9 +52,15 @@ function topicSummary(topic: Topic): string {
     : `${topic.format} · ${topic.style}`;
 }
 
-/** Count Unicode characters, matching the API's 160-character contract. */
+/**
+ * Count title characters the way the API's class-validator @Length predicate
+ * does: supplementary characters count once and a variation selector
+ * completing a presentation sequence adds no extra character.
+ */
 function titleLength(title: string): number {
-  return Array.from(title).length;
+  const presentationSequences = title.match(/[^\uFE0E\uFE0F][\uFE0E\uFE0F]/g) ?? [];
+  const surrogatePairs = title.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g) ?? [];
+  return title.length - presentationSequences.length - surrogatePairs.length;
 }
 
 /** The trimmed title must stay within the API's character limit. */

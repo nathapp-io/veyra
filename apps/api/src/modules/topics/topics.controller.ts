@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
+import { length } from "class-validator";
 import { TopicsService } from "./topics.service";
 import { CreateTopicDto } from "./create-topic.dto";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
@@ -52,20 +53,22 @@ function isPatchChange(value: unknown): value is { title: string } | { archived:
 }
 
 function validTitle(title: string): boolean {
-  if (title.includes("\0")) return false;
-  // Count Unicode characters, not UTF-16 code units, so supplementary
-  // characters follow the creation DTO's 160-character @Length contract.
-  let characters = 0;
-  for (let i = 0; i < title.length; i += 1) {
-    const code = title.charCodeAt(i);
+  if (title.includes("\0") || !isWellFormedUnicode(title)) return false;
+  // Reuse the creation @Length predicate so supplementary characters and
+  // presentation sequences (for example U+FE0F) count the same way.
+  return length(title, 1, 160) && title.trim().length > 0;
+}
+
+function isWellFormedUnicode(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
     if (code >= 0xd800 && code <= 0xdbff) {
-      const next = title.charCodeAt(i + 1);
+      const next = value.charCodeAt(i + 1);
       if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
       i += 1;
     } else if (code >= 0xdc00 && code <= 0xdfff) {
       return false;
     }
-    characters += 1;
   }
-  return characters >= 1 && characters <= 160 && title.trim().length > 0;
+  return true;
 }
