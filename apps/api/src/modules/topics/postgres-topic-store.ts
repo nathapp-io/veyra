@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import type { Format, Style, Topic } from "@veyra/contracts";
 import { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import { topicSchemaFromUrl } from "../../config/topics.js";
 
 /** Raised when a topic id is already stored; the original record is kept. */
 export class TopicConflictError extends Error {
@@ -38,14 +39,19 @@ export class PostgresTopicStore implements OnModuleDestroy {
    * one disposable database without seeing each other's rows.
    */
   constructor(url: string) {
-    const schema = new URL(url).searchParams.get("schema")?.trim();
+    // The schema is a quoted identifier: keep every decoded character, spaces
+    // included, so a request never reaches a different schema than configured.
+    const schema = topicSchemaFromUrl(url);
     this.pool = new pg.Pool({
       connectionString: url,
       connectionTimeoutMillis: 3000,
       query_timeout: 5000,
     });
     this.prisma = new PrismaClient({
-      adapter: new PrismaPg(this.pool, schema ? { schema } : undefined),
+      adapter: new PrismaPg(
+        this.pool,
+        schema === undefined ? undefined : { schema },
+      ),
     });
   }
 
