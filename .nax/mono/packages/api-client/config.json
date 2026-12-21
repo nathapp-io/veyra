@@ -1,0 +1,38 @@
+{
+  "quality": {
+    "commands": {
+      "test": "bun run --cwd ../.. test",
+      "testScoped": [
+        "bun run --cwd ../.. build --filter=@veyra/api",
+        "node --test {{files}}"
+      ],
+      "typecheck": "bun run type-check",
+      "lint": "bun run lint"
+    },
+    "lintOutput": {
+      "format": "text"
+    }
+  },
+  "review": {
+    "enabled": true,
+    "checks": [
+      "build",
+      "typecheck",
+      "lint",
+      "semantic",
+      "adversarial"
+    ],
+    "commands": {
+      "build": "bun run --cwd ../.. build",
+      "typecheck": "bun run type-check",
+      "lint": "bun run lint"
+    }
+  },
+  "execution": {
+    "smartTestRunner": {
+      "testFilePatterns": [
+        "**/*.test.mjs"
+      ]
+    }
+  }
+}
