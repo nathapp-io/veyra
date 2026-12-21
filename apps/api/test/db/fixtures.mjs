@@ -64,9 +64,11 @@ export async function createTopicFixture() {
   const schema = `veyra_test_${randomBytes(6).toString("hex")}`;
   const admin = await connect(disposableDatabaseUrl, ADMIN_APPLICATION_NAME);
   let closed = false;
+  let schemaCreated = false;
 
   try {
     await admin.query(`CREATE SCHEMA "${schema}"`);
+    schemaCreated = true;
     const tableCountBeforeMigration = await countTables(admin, schema);
     const migrations = await applyMigrations(admin, schema);
     // Inspection queries through this handle address the fixture's own schema.
@@ -96,7 +98,13 @@ export async function createTopicFixture() {
       },
     };
   } catch (error) {
-    await admin.end();
+    // A setup failure must not leak the schema the caller can no longer drop.
+    if (schemaCreated) {
+      await admin
+        .query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+        .catch(() => {});
+    }
+    await admin.end().catch(() => {});
     throw error;
   }
 }
