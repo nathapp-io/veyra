@@ -7,6 +7,7 @@
     "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1",
     "type-check": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
     "lint": "oxlint -c ../../packages/oxlint-config/config.json app"
   },
   "dependencies": {
@@ -19,6 +20,6 @@
     "@types/react-dom": "^19.2.0",
     "@veyra/typescript-config": "workspace:*",
     "@veyra/oxlint-config": "workspace:*",
-    "@veyra/api-client": "workspace:*"
+    "@veyra/contracts": "workspace:*"
   }
 }

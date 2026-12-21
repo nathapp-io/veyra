@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { after } from "node:test";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { createApp } from "../dist/app-wiring.js";
+
+// The ordinary database-free suite must stay isolated from a developer's
+// ambient database configuration: remove it before any application is created
+// and put it back when this file is done.
+const ambientDatabaseUrl = process.env.VEYRA_DATABASE_URL;
+delete process.env.VEYRA_DATABASE_URL;
+after(() => {
+  if (ambientDatabaseUrl === undefined) {
+    delete process.env.VEYRA_DATABASE_URL;
+  } else {
+    process.env.VEYRA_DATABASE_URL = ambientDatabaseUrl;
+  }
+});
 
 test("topic backlog via Fastify", async (t) => {
   const app = await createApp();
