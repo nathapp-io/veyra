@@ -11,7 +11,7 @@
 
 - Run the API on Node through the Nathapp Fastify bootstrap. Keep DTO validation
   at the HTTP boundary and business logic in Nest services.
-- Keep shared request and response types in @veyra/api-client. Use type-only
+- Keep shared request and response types in @veyra/contracts. Use type-only
   imports in consumers and preserve the Nathapp response envelope.
 - Keep AI integration on the server behind Nax-AI. Avoid direct inference
   engine dependencies. The local studio must start without model credentials.

@@ -24,7 +24,7 @@ There is no authentication yet. Keep both services local and use synthetic conte
 | apps/web                   | Next.js topic studio                                                                  |
 | apps/api                   | NestJS and Fastify with Nathapp bootstrap, logging, validation and response envelopes |
 | apps/worker                | Planned Python media worker                                                           |
-| packages/api-client        | Shared TypeScript request and response contracts                                      |
+| packages/contracts        | Shared TypeScript request and response contracts                                      |
 | packages/typescript-config | Compiler settings for apps and packages                                               |
 | packages/oxlint-config     | Shared lint rules                                                                     |
 

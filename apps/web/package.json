@@ -19,6 +19,6 @@
     "@types/react-dom": "^19.2.0",
     "@veyra/typescript-config": "workspace:*",
     "@veyra/oxlint-config": "workspace:*",
-    "@veyra/api-client": "workspace:*"
+    "@veyra/contracts": "workspace:*"
   }
 }
