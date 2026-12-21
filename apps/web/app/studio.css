@@ -430,6 +430,10 @@ dialog {
   letter-spacing: 0.02em;
   overflow-wrap: anywhere;
 }
+.open-topic {
+  align-self: flex-start;
+  padding-inline: 14px;
+}
 .list {
   grid-template-columns: 1fr;
   gap: 10px;
@@ -463,6 +467,29 @@ dialog {
   padding: 26px;
   overflow: auto;
   color: inherit;
+}
+.detail {
+  display: grid;
+  gap: 18px;
+}
+.detail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.detail-body {
+  display: grid;
+  gap: 8px;
+}
+.detail-body h3 {
+  font-size: 24px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.confirm {
+  display: grid;
+  gap: 16px;
 }
 dialog::backdrop {
   background: #060617b8;

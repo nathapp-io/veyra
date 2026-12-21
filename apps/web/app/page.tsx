@@ -12,6 +12,8 @@ type LoadState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready"; rows: Topic[] };
+type DetailMode = "view" | "rename" | "confirm-archive" | "confirm-restore";
+type WriteKind = "title" | "archive" | "restore";
 
 const FORMAT_FILTERS: FormatFilter[] = ["All topics", "Post", "Video", "Both"];
 const SORT_ORDERS: SortOrder[] = ["Newest first", "Oldest first", "Title A–Z"];
@@ -19,21 +21,32 @@ const FORMATS: Format[] = ["Post", "Video", "Both"];
 const STYLES: Style[] = ["Color", "Simple", "Documentary"];
 
 /**
- * Reads one topic collection. The active backlog and the archive are disjoint,
- * so the selected collection decides the query and nothing else.
+ * Reads one topic collection or addresses one topic by UUID. The active
+ * backlog and the archive are disjoint, so the selected collection decides
+ * the query and nothing else.
  */
 async function topics<T>(
+  target: { collection: Collection } | { id: string },
   init?: RequestInit,
-  collection: Collection = "active",
 ): Promise<T> {
-  const res = await fetch(
-    collection === "archived" ? "/api/topics?archived=true" : "/api/topics",
-    init,
-  );
+  const url =
+    "id" in target
+      ? `/api/topics/${encodeURIComponent(target.id)}`
+      : target.collection === "archived"
+        ? "/api/topics?archived=true"
+        : "/api/topics";
+  const res = await fetch(url, init);
   if (!res.ok) throw Error("Topic request failed");
   const body: Result<T> = await res.json();
   if (body.ret !== 0) throw Error("Invalid topic");
   return body.data;
+}
+
+/** The confirmed summary of a topic's format and optional video treatment. */
+function topicSummary(topic: Topic): string {
+  return topic.style === undefined
+    ? topic.format
+    : `${topic.format} · ${topic.style}`;
 }
 
 /** Both outputs satisfy the Post and Video tabs; the Both tab keeps only them. */
@@ -60,6 +73,16 @@ function withCollection(
   return { ...state, [which]: next };
 }
 
+/** A confirmed membership change makes the other collection stale. */
+function invalidate(
+  state: Record<Collection, LoadState>,
+  which: Collection,
+): Record<Collection, LoadState> {
+  return state[which].status === "idle"
+    ? state
+    : withCollection(state, which, { status: "idle" });
+}
+
 export default function Studio() {
   const [collection, setCollection] = useState<Collection>("active");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -77,27 +100,36 @@ export default function Studio() {
   const [draftStyle, setDraftStyle] = useState<Style>("Color");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [detail, setDetail] = useState<Topic | null>(null);
+  const [detailMode, setDetailMode] = useState<DetailMode>("view");
+  const [renameTitle, setRenameTitle] = useState("");
+  const [pending, setPending] = useState<WriteKind | null>(null);
+  const [writeError, setWriteError] = useState("");
+  const pendingRef = useRef(false);
   const requests = useRef<Record<Collection, number>>({
     active: 0,
     archived: 0,
   });
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const detailRef = useRef<HTMLDialogElement>(null);
 
   const load = useCallback(async (which: Collection) => {
     const token = requests.current[which] + 1;
     requests.current[which] = token;
     setCollections((prev) => withCollection(prev, which, { status: "loading" }));
     try {
-      const rows = await topics<Topic[]>(undefined, which);
+      const rows = await topics<Topic[]>({ collection: which });
       // A response belongs to the collection it asked for; a later request for
       // the same collection supersedes it.
-      if (requests.current[which] !== token) return;
+      if (requests.current[which] !== token) return null;
       setCollections((prev) =>
         withCollection(prev, which, { status: "ready", rows }),
       );
+      return rows;
     } catch {
-      if (requests.current[which] !== token) return;
+      if (requests.current[which] !== token) return null;
       setCollections((prev) => withCollection(prev, which, { status: "error" }));
+      return null;
     }
   }, []);
 
@@ -121,6 +153,113 @@ export default function Studio() {
     if (!dialogOpen && dialog.open) dialog.close();
   }, [dialogOpen]);
 
+  useEffect(() => {
+    const dialog = detailRef.current;
+    if (!dialog) return;
+    if (detail !== null && !dialog.open) dialog.showModal();
+    if (detail === null && dialog.open) dialog.close();
+  }, [detail]);
+
+  function openTopic(topic: Topic) {
+    pendingRef.current = false;
+    setPending(null);
+    setDetail(topic);
+    setDetailMode("view");
+    setRenameTitle(topic.title);
+    setWriteError("");
+  }
+
+  function closeDetail() {
+    if (pendingRef.current) return;
+    setDetail(null);
+    setDetailMode("view");
+    setRenameTitle("");
+    setWriteError("");
+  }
+
+  /** Reload the collection behind a failed write and sync the detail to it. */
+  async function reloadCurrent() {
+    if (pendingRef.current || detail === null) return;
+    const topicId = detail.id;
+    const rows = await load(collection);
+    if (rows === null) return;
+    setWriteError("");
+    const confirmed = rows.find((row) => row.id === topicId);
+    if (confirmed === undefined) {
+      setDetail(null);
+      setDetailMode("view");
+      return;
+    }
+    setDetail(confirmed);
+    setRenameTitle(confirmed.title);
+  }
+
+  async function submitWrite(
+    kind: WriteKind,
+    change: { title: string } | { archived: boolean },
+  ) {
+    if (detail === null || pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(kind);
+    setWriteError("");
+    try {
+      const saved = await topics<Topic>(
+        { id: detail.id },
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(change),
+        },
+      );
+      if (kind === "title") {
+        // Only the matching UUID takes the confirmed server-returned title.
+        setCollections((prev) =>
+          prev.active.status === "ready"
+            ? withCollection(prev, "active", {
+                status: "ready",
+                rows: prev.active.rows.map((row) =>
+                  row.id === saved.id ? saved : row,
+                ),
+              })
+            : prev,
+        );
+        setDetail((current) =>
+          current !== null && current.id === saved.id ? saved : current,
+        );
+        setRenameTitle(saved.title);
+        setDetailMode("view");
+      } else {
+        const from: Collection = kind === "archive" ? "active" : "archived";
+        const other: Collection = kind === "archive" ? "archived" : "active";
+        // Remove only the confirmed UUID; the other collection reloads from
+        // the server when selected so insertion order stays authoritative.
+        requests.current[other] += 1;
+        setCollections((prev) => {
+          const source = prev[from];
+          const updated =
+            source.status === "ready"
+              ? withCollection(prev, from, {
+                  status: "ready",
+                  rows: source.rows.filter((row) => row.id !== saved.id),
+                })
+              : prev;
+          return invalidate(updated, other);
+        });
+        setDetail(null);
+        setDetailMode("view");
+      }
+    } catch {
+      setWriteError(
+        kind === "title"
+          ? "Could not save the title. Reload the collection and try again."
+          : "Could not update this topic. Reload the collection and try again.",
+      );
+    } finally {
+      pendingRef.current = false;
+      setPending(null);
+    }
+  }
+
   function selectCollection(which: Collection) {
     setDrawerOpen(false);
     if (which === collection) return;
@@ -143,15 +282,18 @@ export default function Studio() {
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await topics<Topic>({
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          format: draftFormat,
-          ...(draftFormat === "Post" ? {} : { style: draftStyle }),
-        }),
-      });
+      const saved = await topics<Topic>(
+        { collection: "active" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            format: draftFormat,
+            ...(draftFormat === "Post" ? {} : { style: draftStyle }),
+          }),
+        },
+      );
       // The Studio presents the returned topic, not the unconfirmed fields.
       setCollections((prev) =>
         prev.active.status === "ready"
@@ -369,7 +511,12 @@ export default function Studio() {
           {state === "ready" && visible.length > 0 && (
             <div className={view === "list" ? "grid list" : "grid"}>
               {visible.map((topic, index) => (
-                <TopicCard key={topic.id} topic={topic} seed={index} />
+                <TopicCard
+                  key={topic.id}
+                  topic={topic}
+                  seed={index}
+                  onOpen={openTopic}
+                />
               ))}
             </div>
           )}
@@ -463,11 +610,190 @@ export default function Studio() {
           </div>
         </form>
       </dialog>
+
+      <dialog
+        ref={detailRef}
+        className="dialog detail-dialog"
+        data-role="topic-detail"
+        aria-labelledby="topic-detail-heading"
+        onCancel={(event) => {
+          event.preventDefault();
+          closeDetail();
+        }}
+      >
+        {detail !== null && (
+          <div className="detail">
+            <div className="detail-heading">
+              <h2 id="topic-detail-heading">Topic details</h2>
+              <button
+                type="button"
+                className="secondary"
+                onClick={closeDetail}
+                disabled={pending !== null}
+              >
+                Close
+              </button>
+            </div>
+            <div className="detail-body">
+              <h3 data-part="detail-title">{detail.title}</h3>
+              <p className="info" data-part="detail-meta">
+                {topicSummary(detail)}
+              </p>
+            </div>
+            {writeError !== "" && (
+              <div className="alert panel" role="alert" data-role="write-recovery">
+                <p>{writeError}</p>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void reloadCurrent()}
+                  disabled={pending !== null}
+                >
+                  Reload
+                </button>
+              </div>
+            )}
+            {detailMode === "view" && (
+              <div className="dialog-actions">
+                {collection === "active" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setRenameTitle(detail.title);
+                        setDetailMode("rename");
+                      }}
+                      disabled={pending !== null}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => setDetailMode("confirm-archive")}
+                      disabled={pending !== null}
+                    >
+                      Archive topic
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => setDetailMode("confirm-restore")}
+                    disabled={pending !== null}
+                  >
+                    Restore topic
+                  </button>
+                )}
+              </div>
+            )}
+            {detailMode === "rename" && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const title = renameTitle.trim();
+                  if (title === "") return;
+                  void submitWrite("title", { title });
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="detail-topic-title">Topic title</label>
+                  <input
+                    id="detail-topic-title"
+                    value={renameTitle}
+                    onChange={(event) => setRenameTitle(event.target.value)}
+                    maxLength={160}
+                    disabled={pending !== null}
+                    required
+                  />
+                </div>
+                <div className="dialog-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setDetailMode("view")}
+                    disabled={pending !== null}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="primary"
+                    data-role="write-confirm"
+                    disabled={pending !== null || renameTitle.trim() === ""}
+                  >
+                    {pending === "title" ? "Saving…" : "Save title"}
+                  </button>
+                </div>
+              </form>
+            )}
+            {detailMode === "confirm-archive" && (
+              <div className="confirm">
+                <p>Archive this topic? It moves from Topics to Archive.</p>
+                <div className="dialog-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setDetailMode("view")}
+                    disabled={pending !== null}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    data-role="write-confirm"
+                    onClick={() => void submitWrite("archive", { archived: true })}
+                    disabled={pending !== null}
+                  >
+                    {pending === "archive" ? "Archiving…" : "Archive topic"}
+                  </button>
+                </div>
+              </div>
+            )}
+            {detailMode === "confirm-restore" && (
+              <div className="confirm">
+                <p>Restore this topic? It returns to Topics.</p>
+                <div className="dialog-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setDetailMode("view")}
+                    disabled={pending !== null}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    data-role="write-confirm"
+                    onClick={() => void submitWrite("restore", { archived: false })}
+                    disabled={pending !== null}
+                  >
+                    {pending === "restore" ? "Restoring…" : "Restore topic"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }
 
-function TopicCard({ topic, seed }: { topic: Topic; seed: number }) {
+function TopicCard({
+  topic,
+  seed,
+  onOpen,
+}: {
+  topic: Topic;
+  seed: number;
+  onOpen: (topic: Topic) => void;
+}) {
+  const summary = topicSummary(topic);
   return (
     <article className="card" data-topic-id={topic.id}>
       <div className="art" aria-hidden="true">
@@ -476,9 +802,16 @@ function TopicCard({ topic, seed }: { topic: Topic; seed: number }) {
       <div className="body">
         <h2 data-part="title">{topic.title}</h2>
         <p className="info" data-part="meta">
-          {topic.format}
-          {topic.style === undefined ? "" : ` · ${topic.style}`}
+          {summary}
         </p>
+        <button
+          type="button"
+          className="secondary open-topic"
+          aria-label={`Open ${topic.title} (${summary})`}
+          onClick={() => onOpen(topic)}
+        >
+          Open
+        </button>
       </div>
     </article>
   );
