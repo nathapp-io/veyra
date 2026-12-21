@@ -1,18 +1,14 @@
 import type { Topic } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
+export const TOPIC_STORE = Symbol("TOPIC_STORE");
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
   list(): Promise<Topic[]>;
-  /**
-   * Releases whatever the store holds. A store that owns connections
-   * implements this Nest lifecycle hook; the provider forwards the
-   * application's shutdown to it.
-   */
-  onModuleDestroy?(): Promise<void>;
 }
 
 /**

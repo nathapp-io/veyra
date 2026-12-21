@@ -115,7 +115,7 @@ export async function createTopicFixture({
       schema,
       migrations,
       tableCountBeforeMigration,
-      /** URL for PostgresTopicStore: schema-scoped and clearly labelled. */
+      /** URL for the Prisma repository: schema-scoped and clearly labelled. */
       url: scopedUrl(
         disposableDatabaseUrl,
         schema,
@@ -154,6 +154,26 @@ function quoteIdentifier(name) {
   return `"${String(name).replaceAll('"', '""')}"`;
 }
 
+// A transactional rename locks the namespace before the final OID check.
+// If the name was reused concurrently, rollback restores the replacement.
+export async function dropOwnedSchema(client, schema, createdOid) {
+  if (createdOid === undefined || await schemaOid(client, schema) !== createdOid) return;
+  const locked = "veyra_cleanup_" + randomBytes(12).toString("hex");
+  await client.query("BEGIN");
+  try {
+    await client.query(`ALTER SCHEMA ${quoteIdentifier(schema)} RENAME TO ${quoteIdentifier(locked)}`);
+    if (await schemaOid(client, locked) !== createdOid) {
+      await client.query("ROLLBACK");
+      return;
+    }
+    await client.query(`DROP SCHEMA ${quoteIdentifier(locked)} CASCADE`);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  }
+}
+
 async function openAdminSession(url) {
   const client = await connect(url, ADMIN_APPLICATION_NAME);
   // pg can also signal a lost connection between queries via an error event.
@@ -168,10 +188,8 @@ async function openAdminSession(url) {
         if (connectionError) {
           throw connectionError;
         }
-        // A lost COMMIT or DROP response may leave the name free for reuse.
-        if ((await schemaOid(client, schema)) === createdOid) {
-          await client.query(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`);
-        }
+        await client.query("ROLLBACK");
+        await dropOwnedSchema(client, schema, createdOid);
       } finally {
         await client.end();
       }

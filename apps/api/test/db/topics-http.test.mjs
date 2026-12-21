@@ -1,9 +1,10 @@
+import { PrismaService } from "@nathapp/nestjs-prisma";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { createApp } from "../../dist/app-wiring.js";
-import { PostgresTopicStore } from "../../dist/modules/topics/postgres-topic-store.js";
-import { TopicStoreProvider } from "../../dist/modules/topics/topic-store.provider.js";
+import { PrismaTopicRepository } from "../../dist/modules/topics/prisma-topic.repository.js";
+import { TOPIC_STORE } from "../../dist/modules/topics/topic-store.js";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
 // Cases need the disposable database: a database-free runner reports them as
@@ -44,9 +45,9 @@ async function openApp(t, databaseUrl) {
 
 /** Replaces the selected store's method with a spy that records its calls. */
 function spyOn(app, method) {
-  const store = app.get(TopicStoreProvider).store;
+  const store = app.get(TOPIC_STORE);
   assert.ok(
-    store instanceof PostgresTopicStore,
+    store instanceof PrismaTopicRepository,
     "database mode must select the PostgreSQL store",
   );
   const calls = [];
@@ -296,7 +297,7 @@ databaseCase(
   async (t) => {
     const fixture = await openFixture(t);
     const app = await openApp(t, fixture.url);
-    const { store } = spyOn(app, "list");
+    const store = app.get(PrismaService);
     let releases = 0;
     const release = store.onModuleDestroy.bind(store);
     store.onModuleDestroy = async () => {

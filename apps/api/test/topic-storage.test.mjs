@@ -1,3 +1,4 @@
+import { prismaOptions } from "../dist/config/prisma.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import net from "node:net";
@@ -10,8 +11,8 @@ import {
   requirePostgresUrl,
   topicSchemaFromUrl,
 } from "../dist/config/topics.js";
-import { PostgresTopicStore } from "../dist/modules/topics/postgres-topic-store.js";
-import { TopicStoreProvider } from "../dist/modules/topics/topic-store.provider.js";
+import { PrismaTopicRepository } from "../dist/modules/topics/prisma-topic.repository.js";
+import { TOPIC_STORE } from "../dist/modules/topics/topic-store.js";
 
 // Configuration and simulated failures only: this file never needs a database.
 const ambientDatabaseUrl = process.env.VEYRA_DATABASE_URL;
@@ -102,9 +103,8 @@ test("AC-1 a second memory instance starts empty after the first saved a topic",
 
 test("AC-2 a present empty or whitespace-only VEYRA_DATABASE_URL fails startup", async (t) => {
   for (const value of ["", "   ", "\t\n"]) {
-    const app = await openApp(t, value);
     await assert.rejects(
-      () => app.init(),
+      async () => (await openApp(t, value)).init(),
       (error) => {
         assert.equal(error.message, "Invalid topic database URL");
         return true;
@@ -129,9 +129,8 @@ test("AC-3 a malformed, non-PostgreSQL, hostless or databaseless URL fails start
     "postgresql://127.0.0.1:1/vey\tra",
     "postgresql://127.0.0.1:1/vey\rra",
   ]) {
-    const app = await openApp(t, value);
     await assert.rejects(
-      () => app.init(),
+      async () => (await openApp(t, value)).init(),
       (error) => {
         assert.equal(error.message, "Invalid topic database URL");
         return true;
@@ -142,11 +141,10 @@ test("AC-3 a malformed, non-PostgreSQL, hostless or databaseless URL fails start
 });
 
 test("AC-3 invalid port overrides fail startup before a readiness probe", async (t) => {
-  const ready = t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
+  const ready = t.mock.method(PrismaTopicRepository.prototype, "ready", async () => {});
   const base = "postgresql://user:synthetic@127.0.0.1:1/veyra";
   for (const query of ["port=nope", "port=0", "port=65536", "port=-1", "port=5432&port=1.5"]) {
-    const app = await openApp(t, `${base}?${query}`);
-    await assert.rejects(app.init(), { message: "Invalid topic database URL" }, query);
+    await assert.rejects(openApp(t, `${base}?${query}`), { message: "Invalid topic database URL" }, query);
   }
   assert.equal(ready.mock.callCount(), 0);
   for (const port of [1, 5432, 65535]) {
@@ -175,9 +173,7 @@ test("AC-4 initialization fails when the configured port refuses connections", a
 });
 
 test("AC-4 a failed readiness probe ends its pool before initialization rejects", async (t) => {
-  const provider = new TopicStoreProvider({
-    databaseUrl: `postgresql://127.0.0.1:${await closedPort()}/veyra`,
-  });
+  const app = await openApp(t, `postgresql://127.0.0.1:${await closedPort()}/veyra`);
   const end = pg.Pool.prototype.end;
   let ended = false;
   t.mock.method(pg.Pool.prototype, "end", async function () {
@@ -186,7 +182,7 @@ test("AC-4 a failed readiness probe ends its pool before initialization rejects"
     ended = true;
   });
 
-  await assert.rejects(provider.onModuleInit(), { message: "Topic database unavailable" });
+  await assert.rejects(app.init(), { message: "Topic database unavailable" });
   assert.equal(ended, true);
 });
 
@@ -225,7 +221,7 @@ test("a stalled PostgreSQL handshake fails startup with the public error", async
 
 test("an unanswered PostgreSQL query returns a sanitized 503 without an event", async (t) => {
   // Skip only the readiness read; use the actual store, pool and query for POST.
-  t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
+  t.mock.method(PrismaTopicRepository.prototype, "ready", async () => {});
   const app = await openApp(t, await stalledDatabase(t, true));
   await app.init();
   const events = [];
@@ -240,41 +236,59 @@ test("an unanswered PostgreSQL query returns a sanitized 503 without an event", 
   assert.deepEqual(events, []);
 });
 
-test("AC-5 startup diagnostics for a failing connection exclude the password", async () => {
-  const password = "distinctive-startup-secret-9f3a";
-  const port = await closedPort();
-  const wiring = new URL("../dist/app-wiring.js", import.meta.url).href;
-  const script = `
-    import { createApp } from ${JSON.stringify(wiring)};
-    try {
-      const app = await createApp();
-      await app.init();
-      console.error("startup unexpectedly succeeded");
-    } catch (error) {
-      console.error("startup failed: " + error.message);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  `;
-  const env = {
-    ...process.env,
-    DEBUG: "prisma:*",
-    VEYRA_DATABASE_URL: `postgresql://veyra:${password}@127.0.0.1:${port}/veyra`,
-  };
-  delete env.NODE_TEST_CONTEXT;
+for (const driverFailure of [false, true]) {
+  test(`AC-5 startup diagnostics exclude the password (driver error: ${driverFailure})`, async () => {
+    const password = "distinctive-startup-secret-9f3a";
+    const port = await closedPort();
+    const wiring = new URL("../dist/app-wiring.js", import.meta.url).href;
+    const script = `
+      import { createApp } from ${JSON.stringify(wiring)};
+      import pg from "pg";
+      if (${driverFailure}) {
+        pg.Pool.prototype.query = async () => {
+          const error = new pg.DatabaseError("synthetic failure", 0, "error");
+          error.detail = process.env.VEYRA_DATABASE_URL;
+          console.error("driver error injected");
+          throw error;
+        };
+      }
+      try {
+        const app = await createApp();
+        await app.init();
+        console.error("startup unexpectedly succeeded");
+      } catch (error) {
+        console.error("startup failed: " + error.message);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    `;
+    const env = {
+      ...process.env,
+      DEBUG: "prisma:*",
+      VEYRA_DATABASE_URL: `postgresql://veyra:${password}@127.0.0.1:${port}/veyra`,
+    };
+    delete env.NODE_TEST_CONTEXT;
 
-  const { stdout, stderr } = await promisify(execFile)(
-    process.execPath,
-    ["--input-type=module", "-e", script],
-    { cwd: new URL("..", import.meta.url), env, timeout: 15000 },
-  );
-  const output = stdout + stderr;
-  assert.match(output, /prisma:client/);
-  assert.match(output, /Topic database unavailable/);
-  assert.doesNotMatch(
-    output,
-    new RegExp(password),
-    "the configured password must not appear in startup diagnostics",
-  );
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { cwd: new URL("..", import.meta.url), env, timeout: 15000 },
+    );
+    const output = stdout + stderr;
+    if (driverFailure) assert.match(output, /driver error injected/);
+    assert.match(output, /prisma:client/);
+    assert.match(output, /Topic database unavailable/);
+    assert.doesNotMatch(
+      output,
+      new RegExp(password),
+      "the configured password must not appear in startup diagnostics",
+    );
+  });
+}
+
+test("direct Prisma setup rejects schema truncation and deadline overrides", () => {
+  for (const query of ["schema=" + "x".repeat(64), "query_timeout=600000", "query_timeout="]) {
+    assert.throws(() => prismaOptions("postgresql://localhost/veyra?" + query), /Invalid topic database URL/);
+  }
 });
 
 for (const command of ["db:generate", "db:migrate"]) {
@@ -305,8 +319,8 @@ test("the memory store is per application, not a process-wide singleton", async 
   const second = await openApp(t, undefined);
   await second.init();
   assert.notEqual(
-    first.get(TopicStoreProvider).store,
-    second.get(TopicStoreProvider).store,
+    first.get(TOPIC_STORE),
+    second.get(TOPIC_STORE),
   );
 });
 
@@ -319,7 +333,7 @@ function credentialError() {
 
 /** Replaces one store method with a call that fails with credentials. */
 function failStore(app, method) {
-  const store = app.get(TopicStoreProvider).store;
+  const store = app.get(TOPIC_STORE);
   store[method] = async () => {
     throw credentialError();
   };
@@ -365,7 +379,7 @@ test("AC-13 and AC-14 a rejecting list answers 503 with the stable public body",
 test("AC-15 a failed insert leaves the topic.created listener with no events", async (t) => {
   const app = await openApp(t, undefined);
   await app.init();
-  const store = app.get(TopicStoreProvider).store;
+  const store = app.get(TOPIC_STORE);
   const calls = [];
   store.insert = async (topic) => {
     calls.push(topic);
@@ -451,8 +465,8 @@ test("memory mode keeps the existing success envelope and event timing", async (
 });
 
 test("database mode rejects unpaired surrogates before insertion", async (t) => {
-  t.mock.method(PostgresTopicStore.prototype, "ready", async () => {});
-  const insert = t.mock.method(PostgresTopicStore.prototype, "insert", async (topic) => topic);
+  t.mock.method(PrismaTopicRepository.prototype, "ready", async () => {});
+  const insert = t.mock.method(PrismaTopicRepository.prototype, "insert", async (topic) => topic);
   const app = await openApp(t, "postgresql://127.0.0.1:1/veyra");
   await app.init();
   const server = app.getHttpAdapter().getInstance();
@@ -469,8 +483,10 @@ test("database mode rejects unpaired surrogates before insertion", async (t) => 
 
 test("direct store inserts reject unrepresentable titles before querying pg", async (t) => {
   const query = t.mock.method(pg.Pool.prototype, "query", async () => ({ fields: [], rows: [] }));
-  const store = new PostgresTopicStore("postgresql://127.0.0.1:1/veyra");
-  t.after(() => store.onModuleDestroy());
+  t.mock.method(PrismaTopicRepository.prototype, "ready", async () => {});
+  const app = await openApp(t, "postgresql://127.0.0.1:1/veyra");
+  await app.init();
+  const store = app.get(TOPIC_STORE);
   for (const title of ["A\ud800B", "A\udc00B", "A\u0000B"]) {
     await assert.rejects(
       store.insert({ id: "7f3d3a5c-1f4e-4a6e-9d3d-6b6f9f4c1a01", title, format: "Post" }),
@@ -482,9 +498,8 @@ test("direct store inserts reject unrepresentable titles before querying pg", as
 
 test("Prisma escapes every embedded quote in a schema identifier", async (t) => {
   const query = t.mock.method(pg.Pool.prototype, "query", async () => ({ fields: [], rows: [] }));
-  const store = new PostgresTopicStore("postgresql://127.0.0.1:1/veyra?schema=one%22%22two");
-  t.after(() => store.onModuleDestroy());
-  await store.ready();
+  const app = await openApp(t, "postgresql://127.0.0.1:1/veyra?schema=one%22%22two");
+  await app.init();
   assert.match(query.mock.calls[0].arguments[0].text, /FROM "one""""two"\."topics"/);
 });
 

@@ -6,7 +6,7 @@ Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary
 
 ## Run locally
 
-Use Node.js 24 and Bun 1.4.5.
+Use Node.js 24 and Bun 1.4.5. Run `bun run type-check` to check the API, web app and contracts with the root TypeScript 7 compiler. The API keeps TypeScript 5.9 locally because Nest CLI build and watch require its compiler API.
 
 ```sh
 bun install --frozen-lockfile
@@ -39,6 +39,8 @@ bun run dev
 ```
 
 Keep `VEYRA_DATABASE_URL` exported in the API terminal. The application does not migrate automatically on startup.
+
+In database mode, [TopicStorageModule](apps/api/src/modules/topics/topic-storage.module.ts) registers Nathapp Prisma. Its [repository](apps/api/src/modules/topics/prisma-topic.repository.ts) uses the shared transaction manager for inserts and ordered reads. The [driver configuration](apps/api/src/config/prisma.ts) validates the URL and removes error details before Prisma debug logging. Startup checks the migrated topics table and fails if it cannot be read. Only an absent URL selects the in-memory repository.
 
 ## Workspace
 
