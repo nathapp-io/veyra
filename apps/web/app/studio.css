@@ -1,0 +1,151 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #101126;
+  color: #faf8ff;
+  font:
+    16px system-ui,
+    sans-serif;
+  color-scheme: dark;
+}
+main {
+  max-width: 1060px;
+  margin: auto;
+  padding: 0 5%;
+}
+header,
+strong,
+article,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+header,
+article {
+  justify-content: space-between;
+  padding: 20px 0;
+  border-bottom: 1px solid #30314a;
+}
+strong {
+  font-size: 24px;
+  letter-spacing: -1px;
+}
+section {
+  max-width: 780px;
+  margin: 8vh auto;
+}
+small,
+article span {
+  color: #ac98ff;
+  letter-spacing: 0.06em;
+  font-size: 13px;
+}
+h1 {
+  font-size: clamp(42px, 7vw, 72px);
+  letter-spacing: -0.065em;
+  margin: 6px 0;
+}
+h1 span,
+[role="alert"] {
+  color: #ff998b;
+}
+p,
+header span,
+footer {
+  color: #b7b7cd;
+}
+p {
+  margin: 0 0 28px;
+}
+form {
+  background: #1b1c36;
+  border: 1px solid #393957;
+  padding: clamp(16px, 4vw, 32px);
+  border-radius: 18px;
+}
+input,
+button,
+select {
+  background: #13142b;
+  border: 1px solid #464663;
+  color: inherit;
+  border-radius: 9px;
+  padding: 12px;
+  font: inherit;
+}
+input {
+  width: 100%;
+  font-size: 18px;
+  margin: 10px 0 22px;
+}
+.controls {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+label,
+legend,
+footer,
+button,
+select,
+header span {
+  font-size: 14px;
+}
+fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+legend,
+select {
+  display: block;
+}
+legend {
+  margin-bottom: 8px;
+}
+select {
+  margin-top: 8px;
+}
+button {
+  cursor: pointer;
+  margin-right: 4px;
+}
+button[aria-pressed="true"] {
+  color: #d7ceff;
+  border-color: #ac98ff;
+  background: #352d5c;
+}
+.add {
+  margin: 0 0 0 auto;
+  color: #121126;
+  background: #b6a3ff;
+  font-weight: bold;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+h2 {
+  margin: 42px 0 16px;
+  font-size: 20px;
+}
+article b {
+  overflow-wrap: anywhere;
+}
+article span {
+  flex-shrink: 0;
+}
+footer {
+  margin-top: 28px;
+}
+@media (max-width: 550px) {
+  .add {
+    width: 100%;
+  }
+  article {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

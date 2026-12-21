@@ -1,0 +1,24 @@
+{
+  "name": "@veyra/web",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build --webpack",
+    "start": "next start --hostname 127.0.0.1",
+    "type-check": "tsc --noEmit",
+    "lint": "oxlint -c ../../packages/oxlint-config/config.json app"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@veyra/typescript-config": "workspace:*",
+    "@veyra/oxlint-config": "workspace:*",
+    "@veyra/api-client": "workspace:*"
+  }
+}
