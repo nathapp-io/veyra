@@ -1,8 +1,8 @@
 # Veyra
 
-A local studio for planning posts and videos around the same topic.
+A local studio for planning posts and videos around the same topic. See the [master plan](docs/MASTER-PLAN.md).
 
-Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary for video. Topics appear newest first. The backlog lives in API memory and resets when the process restarts.
+Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary for video. Topics appear newest first. Without `VEYRA_DATABASE_URL`, the demo keeps topics in API memory and resets them when the API process restarts.
 
 ## Run locally
 
@@ -15,7 +15,30 @@ bun run dev
 
 Open [the studio](http://127.0.0.1:3000). Both servers bind to loopback. The web app forwards `/api/topics` to `http://127.0.0.1:8080/topics`. Check API availability at [liveness](http://127.0.0.1:8080/liveness).
 
-There is no authentication yet. Keep both services local and use synthetic content. No account, model key, database or Redis instance is required.
+There is no authentication yet. Keep both services local and use synthetic content. The default demo needs no account, model key, database or Redis instance. Without `VEYRA_DATABASE_URL`, the API keeps topics in memory and clears them on restart.
+
+For durable topics, provide a synthetic PostgreSQL URL and apply the versioned migration explicitly before starting the API. For example:
+
+```sh
+export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
+cd apps/api
+bun run db:migrate
+```
+
+The root Turbo tasks filter shell-provided environment variables, so run the API and web workspace commands directly (not through root Turbo) in separate terminals:
+
+```sh
+cd apps/api
+export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
+bun run dev
+```
+
+```sh
+cd apps/web
+bun run dev
+```
+
+Keep `VEYRA_DATABASE_URL` exported in the API terminal. The application does not migrate automatically on startup.
 
 ## Workspace
 
@@ -24,13 +47,13 @@ There is no authentication yet. Keep both services local and use synthetic conte
 | apps/web                   | Next.js topic studio                                                                  |
 | apps/api                   | NestJS and Fastify with Nathapp bootstrap, logging, validation and response envelopes |
 | apps/worker                | Planned Python media worker                                                           |
-| packages/api-client        | Shared TypeScript request and response contracts                                      |
+| packages/contracts        | Shared TypeScript request and response contracts                                      |
 | packages/typescript-config | Compiler settings for apps and packages                                               |
 | packages/oxlint-config     | Shared lint rules                                                                     |
 
 Bun installs workspace dependencies and runs Turborepo scripts. Node runs the compiled API. Nathapp platform's event bus delivers `topic.created` locally with the topic ID. The queue bridge is disabled. Events are transient.
 
-The server includes a Nax-AI draft adapter. The topic form never calls a model. Provider configuration, editorial review, PostgreSQL persistence, rendering and publishing remain future work.
+The server includes a Nax-AI draft adapter. The topic form never calls a model. Provider configuration, editorial review, rendering and publishing remain future work.
 
 ## Checks
 
@@ -41,7 +64,9 @@ bun run test
 bun run build
 ```
 
-The API tests use Fastify injection. They cover validation, style selection, list order and event delivery without external services.
+The API tests use Fastify injection. They cover validation, style selection, list order and event delivery without external services. The ordinary `bun run test` suite remains database-free.
+
+The API's dedicated `test:db` suite requires a disposable PostgreSQL database supplied through `VEYRA_TEST_DATABASE_URL`. It runs after the API build; CI applies `db:migrate` first. Keep this test-only URL separate from the application's `VEYRA_DATABASE_URL`.
 
 ## License
 

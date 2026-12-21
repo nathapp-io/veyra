@@ -4,6 +4,7 @@ import { LoggingModule } from "@nathapp/nestjs-logging";
 import { EventBusModule } from "@nathapp/nestjs-event-bus";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import security from "./config/security";
+import topics from "./config/topics";
 import { TopicsModule } from "./modules/topics/topics.module";
 
 @Controller()
@@ -15,7 +16,7 @@ class StatusController {
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, load: [security] }),
+    ConfigModule.forRoot({ isGlobal: true, load: [security, topics] }),
     LoggingModule.register({
       type: "pino",
       level: "info",

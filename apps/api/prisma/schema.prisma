@@ -1,0 +1,24 @@
+// Topic storage for the durable backlog.
+// The datasource URL is supplied by prisma.config.ts from VEYRA_DATABASE_URL;
+// the running API connects through the PostgreSQL driver adapter instead.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  runtime      = "nodejs"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Topic {
+  id     String  @id @db.Uuid
+  title  String
+  format String
+  style  String?
+  seq    Int     @unique @default(autoincrement())
+
+  @@map("topics")
+}
