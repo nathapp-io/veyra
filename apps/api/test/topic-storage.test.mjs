@@ -552,3 +552,39 @@ test("the migration config and the API select the same destination", async () =>
     );
   }
 });
+
+test("a database name PostgreSQL would truncate fails URL validation", () => {
+  const accepted = "a".repeat(63);
+  assert.equal(
+    requirePostgresUrl(`postgresql://user:secret@127.0.0.1:1/${accepted}`),
+    `postgresql://user:secret@127.0.0.1:1/${accepted}`,
+  );
+  // Bytes, not characters: 32 two-byte characters exceed the 63-byte limit.
+  for (const database of ["a".repeat(64), "é".repeat(32)]) {
+    assert.throws(
+      () =>
+        requirePostgresUrl(`postgresql://user:secret@127.0.0.1:1/${database}`),
+      /Invalid topic database URL/,
+      database,
+    );
+  }
+});
+
+test("a query parameter cannot replace the store's connect or query deadline", () => {
+  for (const query of [
+    "query_timeout=",
+    "query_timeout=0",
+    "query_timeout=600000",
+    "connectionTimeoutMillis=",
+    "connectionTimeoutMillis=0",
+  ]) {
+    assert.throws(
+      () =>
+        requirePostgresUrl(
+          `postgresql://user:secret@127.0.0.1:1/veyra?${query}`,
+        ),
+      /Invalid topic database URL/,
+      query,
+    );
+  }
+});

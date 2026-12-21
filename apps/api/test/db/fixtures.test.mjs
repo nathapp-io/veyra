@@ -144,3 +144,59 @@ test("fixture reports both setup and cleanup errors if a fresh session also fail
   assert.notEqual(attempts[0], attempts[1]);
   assert.equal(end.mock.callCount(), 2);
 });
+
+test("a lost CREATE SCHEMA acknowledgement still cleans up the schema", async (t) => {
+  const dropped = [];
+  t.mock.property(process, "env", {
+    ...process.env,
+    VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
+  });
+  t.mock.method(pg.Client.prototype, "connect", async () => {});
+  t.mock.method(pg.Client.prototype, "end", async () => {});
+  t.mock.method(pg.Client.prototype, "query", async function (sql) {
+    if (sql.startsWith("CREATE SCHEMA")) {
+      const lost = new Error("Connection terminated unexpectedly");
+      lost.code = "ECONNRESET";
+      throw lost;
+    }
+    if (sql.startsWith("DROP SCHEMA")) {
+      dropped.push(sql);
+      return { rowCount: 0, rows: [] };
+    }
+    return { rows: [{ tables: 0 }] };
+  });
+  await assert.rejects(
+    createTopicFixture({ schema: "veyra_lost_ack" }),
+    /Connection terminated unexpectedly/,
+  );
+  assert.deepEqual(dropped, [
+    'DROP SCHEMA IF EXISTS "veyra_lost_ack" CASCADE',
+  ]);
+});
+
+test("a server-rejected CREATE SCHEMA never touches an existing schema", async (t) => {
+  const dropped = [];
+  t.mock.property(process, "env", {
+    ...process.env,
+    VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
+  });
+  t.mock.method(pg.Client.prototype, "connect", async () => {});
+  t.mock.method(pg.Client.prototype, "end", async () => {});
+  t.mock.method(pg.Client.prototype, "query", async function (sql) {
+    if (sql.startsWith("CREATE SCHEMA")) {
+      const denied = new Error("permission denied for database disposable");
+      denied.code = "42501";
+      throw denied;
+    }
+    if (sql.startsWith("DROP SCHEMA")) {
+      dropped.push(sql);
+      return { rowCount: 0, rows: [] };
+    }
+    return { rows: [{ tables: 0 }] };
+  });
+  await assert.rejects(
+    createTopicFixture({ schema: "veyra_existing" }),
+    /permission denied/,
+  );
+  assert.deepEqual(dropped, []);
+});
