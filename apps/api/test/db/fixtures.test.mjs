@@ -46,6 +46,14 @@ databaseCase("AC-12 independent fixtures use distinct empty schemas", async () =
 });
 
 databaseCase("failed migration drops the new schema and closes its admin session", async (t) => {
+  await checkMigrationCleanup(t, false);
+});
+
+databaseCase("failed migration drops the schema even after losing the admin session", async (t) => {
+  await checkMigrationCleanup(t, true);
+});
+
+async function checkMigrationCleanup(t, disconnect) {
   await using cleanup = new AsyncDisposableStack();
   const observer = new pg.Client({ connectionString: requireTestDatabaseUrl() });
   await observer.connect();
@@ -70,6 +78,9 @@ databaseCase("failed migration drops the new schema and closes its admin session
     cleanup.defer(() => observer.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`));
     cleanup.defer(() => admin.end());
     assert.deepEqual(await resources(), { schema_exists: true, connected: true });
+    if (disconnect) {
+      await admin.end();
+    }
     throw failure;
   }
 
@@ -80,4 +91,56 @@ databaseCase("failed migration drops the new schema and closes its admin session
   await t.waitFor(async () => {
     assert.deepEqual(await resources(), { schema_exists: false, connected: false });
   });
+}
+
+function mockFixtureSessions(t, drop) {
+  t.mock.property(process, "env", {
+    ...process.env,
+    VEYRA_TEST_DATABASE_URL: "postgres://localhost/disposable",
+  });
+  t.mock.method(pg.Client.prototype, "connect", async () => {});
+  t.mock.method(pg.Client.prototype, "query", async function (sql) {
+    if (sql.startsWith("DROP SCHEMA")) {
+      return drop(this);
+    }
+    return { rows: [{ tables: 0 }] };
+  });
+  return t.mock.method(pg.Client.prototype, "end", async () => {});
+}
+
+test("an idle pg error during migration triggers cleanup on a new session", async (t) => {
+  const setup = new Error("migration failed");
+  let original;
+  let droppedBy;
+  const end = mockFixtureSessions(t, (client) => { droppedBy = client; });
+  async function migrate(admin) {
+    original = admin;
+    admin.emit("error", new Error("connection terminated"));
+    throw setup;
+  }
+  await assert.rejects(createTopicFixture({ migrate }), (error) => error === setup);
+  assert.ok(droppedBy);
+  assert.notEqual(droppedBy, original);
+  assert.equal(end.mock.callCount(), 2);
+});
+
+test("fixture reports both setup and cleanup errors if a fresh session also fails", async (t) => {
+  const setup = new Error("migration failed");
+  const cleanup = new Error("cannot drop schema");
+  const attempts = [];
+  const end = mockFixtureSessions(t, (client) => {
+    attempts.push(client);
+    throw cleanup;
+  });
+  async function migrate() {
+    throw setup;
+  }
+  await assert.rejects(createTopicFixture({ migrate }), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [setup, cleanup]);
+    return true;
+  });
+  assert.equal(attempts.length, 2);
+  assert.notEqual(attempts[0], attempts[1]);
+  assert.equal(end.mock.callCount(), 2);
 });

@@ -87,6 +87,12 @@ export function requirePostgresUrl(raw: string): string {
   if (parsed.hostname === "") {
     throw invalidDatabaseUrl();
   }
+  // node-postgres uses the last port query parameter ahead of the authority.
+  // Reject malformed ports before the driver can strand a connecting client.
+  const port = parsed.searchParams.getAll("port").at(-1) || parsed.port;
+  if (port && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+    throw invalidDatabaseUrl();
+  }
   if (parsed.pathname.replace(/^\//, "") === "") {
     throw invalidDatabaseUrl();
   }

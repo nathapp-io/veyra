@@ -229,6 +229,20 @@ databaseCase(
 );
 
 databaseCase(
+  "supplementary Unicode characters round-trip through PostgreSQL",
+  async (t) => {
+    const fixture = await openFixture(t);
+    const app = await openApp(t, fixture.url);
+    const title = "A🚀B";
+    const created = await post(app, { title, format: "Post" });
+    assert.equal(created.statusCode, 201);
+    assert.equal(created.json().data.title, title);
+    const listed = await server(app).inject("/topics");
+    assert.deepEqual(listed.json().data, [created.json().data]);
+  },
+);
+
+databaseCase(
   "a title containing U+0000 is rejected in database mode before storage",
   async (t) => {
     const fixture = await openFixture(t);

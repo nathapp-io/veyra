@@ -1,3 +1,5 @@
+/// <reference lib="es2024.string" />
+
 import { OnModuleDestroy } from "@nestjs/common";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
@@ -39,9 +41,9 @@ export class PostgresTopicStore implements OnModuleDestroy {
    * one disposable database without seeing each other's rows.
    */
   constructor(url: string) {
-    // The schema is a quoted identifier: keep every decoded character, spaces
-    // included, so a request never reaches a different schema than configured.
-    const schema = topicSchemaFromUrl(url);
+    // Prisma supplies the outer identifier quotes but doesn't escape embedded
+    // ones. Double them here, leaving the decoded schema name intact elsewhere.
+    const schema = topicSchemaFromUrl(url)?.replaceAll('"', '""');
     this.pool = new pg.Pool({
       connectionString: url,
       connectionTimeoutMillis: 3000,
@@ -55,11 +57,15 @@ export class PostgresTopicStore implements OnModuleDestroy {
     });
   }
 
-  /** PostgreSQL TEXT cannot represent a zero byte. */
+  /** Reject titles that cannot round-trip through UTF-8 PostgreSQL TEXT. */
   titleValidationError(title: string): string | undefined {
-    return title.includes("\u0000")
-      ? "title must not contain NUL characters"
-      : undefined;
+    if (title.includes("\u0000")) {
+      return "title must not contain NUL characters";
+    }
+    if (!title.isWellFormed()) {
+      return "title must be well-formed Unicode";
+    }
+    return undefined;
   }
 
   /**
