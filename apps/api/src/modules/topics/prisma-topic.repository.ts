@@ -13,6 +13,7 @@ import {
 import type {
   BriefView,
   Claim,
+  EditorialState,
   Format,
   FreezeBriefInput,
   OutputKind,
@@ -34,6 +35,7 @@ import {
   projectRevisionView,
   type BriefProjection,
   type RevisionProjection,
+  type StoredDecision,
   type StoredEvidence,
   type StoredRevision,
   type StoredSnapshot,
@@ -311,6 +313,8 @@ export class PrismaTopicRepository
                 kind: true,
                 version: true,
                 text: true,
+                // The optional one-to-one decision joins in the same statement.
+                decision: { select: { revisionId: true, status: true, note: true } },
               },
             },
           },
@@ -325,22 +329,33 @@ export class PrismaTopicRepository
       direction: row.direction,
       evidence: storedEvidence(row.evidence),
     }));
+    const decisions: StoredDecision[] = [];
     const revisions: StoredRevision[] = topic.briefSnapshots
       .flatMap(row => row.revisions)
-      .map(row => ({
-        id: row.id,
-        topicId: row.topicId,
-        snapshotId: row.snapshotId,
-        kind: row.kind as OutputKind,
-        version: row.version,
-        text: row.text,
-      }));
+      .map(row => {
+        if (row.decision !== null) {
+          decisions.push({
+            revisionId: row.decision.revisionId,
+            status: storedEditorialStatus(row.decision.status),
+            note: row.decision.note,
+          });
+        }
+        return {
+          id: row.id,
+          topicId: row.topicId,
+          snapshotId: row.snapshotId,
+          kind: row.kind as OutputKind,
+          version: row.version,
+          text: row.text,
+        };
+      });
     return {
       topicId: topic.id,
       format: topic.format as Format,
       kind,
       snapshots,
       revisions,
+      decisions,
       liveLosses: new Map(
         topic.sources
           .flatMap(source => source.claims)
@@ -493,6 +508,14 @@ function storedEvidence(value: Prisma.JsonValue): StoredEvidence[] {
       verificationLosses,
     };
   });
+}
+
+/** One stored decision status as the public union it must belong to. */
+function storedEditorialStatus(value: string): EditorialState["status"] {
+  if (value === "In review" || value === "Approved" || value === "Changes requested") {
+    return value;
+  }
+  throw new TypeError(`Stored editorial decision status is unknown: ${value}`);
 }
 
 /** A PostgreSQL quoted identifier: doubling embedded quotes keeps it exact. */

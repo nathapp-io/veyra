@@ -19,6 +19,7 @@ import {
   projectRevisionView,
   type BriefProjection,
   type RevisionProjection,
+  type StoredDecision,
   type StoredEvidence,
   type StoredRevision,
   type StoredSnapshot,
@@ -48,6 +49,11 @@ interface MemoryTopic {
   snapshots: StoredSnapshot[];
   /** Append-only output histories, one version sequence per output kind. */
   revisions: StoredRevision[];
+  /**
+   * Optional editorial decisions, one per revision; a revision with no entry
+   * is Draft. Private to the store until recordDecision writes it (US-003).
+   */
+  decisions: StoredDecision[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -76,6 +82,7 @@ class MemoryTopicStore implements TopicStore {
       claims: [],
       snapshots: [],
       revisions: [],
+      decisions: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -186,6 +193,7 @@ class MemoryTopicStore implements TopicStore {
       kind,
       snapshots: brief.snapshots,
       revisions: record.revisions,
+      decisions: record.decisions,
       liveLosses: brief.liveLosses,
     };
   }
