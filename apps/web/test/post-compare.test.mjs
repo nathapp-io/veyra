@@ -26,7 +26,7 @@ test("AC-1 and AC-2: Compare controls only target saved older Post revisions", a
 test("AC-2 through AC-8: comparison is saved-only, safe, side-specific and restores focus", async (t) => {
   const { page, outputs } = await opened(t, { flagged: true });
   const compare = (v) => outputs.getByRole("button", { name: `Compare r${v}`, exact: true });
-  assert.deepEqual((await outputs.locator('[data-role="outputs-history"] button').allTextContents()).map(x => x.trim()), ["Compare r2", "Compare r1"]);
+  assert.deepEqual((await outputs.locator('[data-role="outputs-history"] .outputs-compare-button').allTextContents()).map(x => x.trim()), ["Compare r2", "Compare r1"]);
   const draft = outputs.locator('[data-role="outputs-draft"]');
   await draft.fill("unsaved markdown");
   await compare(1).focus(); await page.keyboard.press("Enter");

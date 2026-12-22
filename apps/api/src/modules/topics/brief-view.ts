@@ -4,9 +4,12 @@ import type {
   BriefHistoryEntry,
   BriefSnapshot,
   BriefView,
+  DecisionInput,
+  EditorialState,
   Format,
   OutputKind,
   OutputRevision,
+  RevisionEntry,
   RevisionView,
   SaveRevisionInput,
 } from "@veyra/contracts";
@@ -141,6 +144,16 @@ export interface StoredRevision {
   text: string;
 }
 
+/**
+ * One stored editorial decision row: the status and the nullable note it was
+ * saved with. A revision without a row is Draft.
+ */
+export interface StoredDecision {
+  revisionId: string;
+  status: EditorialState["status"];
+  note: string | null;
+}
+
 /** Everything both stores read to answer one revision view. */
 export interface RevisionProjection {
   topicId: string;
@@ -153,6 +166,11 @@ export interface RevisionProjection {
    * in any order.
    */
   revisions: readonly StoredRevision[];
+  /**
+   * Stored editorial decisions. A revision with no decision row is Draft and
+   * projects no editorial field at all.
+   */
+  decisions?: readonly StoredDecision[];
   /** Live counters of every claim in the topic, keyed by claim id. */
   liveLosses: ReadonlyMap<string, number>;
 }
@@ -209,6 +227,62 @@ export function planRevisionAppend(
   };
 }
 
+/** A planned decision write: the stored row and whether it is a new insert. */
+export interface PlannedDecision {
+  decision: StoredDecision;
+  insert: boolean;
+}
+
+/**
+ * The decision one transition would store, or the conflict that stops it.
+ * Both stores run this same plan: the kind's format, this kind's exact current
+ * head, the head's linked evidence, then the state machine (Draft to In review
+ * to either final state). Finals never reopen.
+ */
+export function planDecision(
+  projection: RevisionProjection,
+  input: DecisionInput,
+): PlannedDecision | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const history = projection.revisions.filter(
+    (revision) => revision.topicId === projection.topicId && revision.kind === projection.kind,
+  );
+  const head = history.reduce<StoredRevision | undefined>(
+    (current, revision) =>
+      current === undefined || revision.version > current.version ? revision : current,
+    undefined,
+  );
+  if (head === undefined || head.id.toLowerCase() !== String(input.revisionId).toLowerCase()) {
+    return { conflict: true };
+  }
+  const snapshot = projection.snapshots.find((row) => row.id === head.snapshotId);
+  if (snapshot === undefined || snapshotNeedsReview(snapshot, projection.liveLosses)) {
+    return { conflict: true };
+  }
+  const current = (projection.decisions ?? []).find(
+    (row) => row.revisionId.toLowerCase() === head.id.toLowerCase(),
+  );
+  const from = current?.status ?? "Draft";
+  const to = input.status;
+  const allowed =
+    (from === "Draft" && to === "In review") ||
+    (from === "In review" && (to === "Approved" || to === "Changes requested"));
+  if (!allowed) return { conflict: true };
+  if (to === "Changes requested") {
+    if (typeof input.note !== "string") return { conflict: true };
+    return {
+      decision: { revisionId: head.id, status: to, note: input.note },
+      insert: current === undefined,
+    };
+  }
+  return {
+    decision: { revisionId: head.id, status: to, note: null },
+    insert: current === undefined,
+  };
+}
+
 /** The public record of one stored revision: exactly its six stored fields. */
 function publicRevision(revision: StoredRevision): OutputRevision {
   return {
@@ -222,12 +296,29 @@ function publicRevision(revision: StoredRevision): OutputRevision {
 }
 
 /**
+ * The exact public editorial shape: a note is carried only for Changes
+ * requested, never for In review or Approved, and the revision id stays
+ * private. Every call returns a detached copy.
+ */
+function publicEditorial(decision: StoredDecision): EditorialState {
+  if (decision.status === "Changes requested") {
+    if (typeof decision.note !== "string") {
+      throw new TypeError(
+        `Decision for revision ${decision.revisionId} requests changes without a note`,
+      );
+    }
+    return { status: "Changes requested", note: decision.note };
+  }
+  return { status: decision.status };
+}
+
+/**
  * Projects the stored state of one topic into one output kind's revision
  * view. History holds that kind's revisions newest version first and each
- * entry carries the brief version and review flag of its linked snapshot;
- * choices offer the snapshots that same projection leaves unflagged, newest
- * brief first. A format that does not offer the requested kind is a conflict,
- * not an error.
+ * entry carries the brief version and review flag of its linked snapshot
+ * plus the editorial decision when one was recorded; choices offer the
+ * snapshots that same projection leaves unflagged, newest brief first. A
+ * format that does not offer the requested kind is a conflict, not an error.
  */
 export function projectRevisionView(
   projection: RevisionProjection,
@@ -242,6 +333,13 @@ export function projectRevisionView(
       snapshotNeedsReview(snapshot, projection.liveLosses),
     ]),
   );
+  // UUIDs compare case-insensitively, as PostgreSQL does.
+  const decisionsByRevision = new Map(
+    (projection.decisions ?? []).map((decision) => [
+      decision.revisionId.toLowerCase(),
+      decision,
+    ]),
+  );
   const choices = newestBriefFirst
     .filter((snapshot) => flagged.get(snapshot.id) === false)
     .map((snapshot) => ({ snapshotId: snapshot.id, briefVersion: snapshot.version }));
@@ -253,17 +351,20 @@ export function projectRevisionView(
         revision.topicId === projection.topicId && revision.kind === projection.kind,
     )
     .sort((a, b) => b.version - a.version)
-    .map((revision) => {
+    .map((revision): RevisionEntry => {
       const snapshot = newestBriefFirst.find((row) => row.id === revision.snapshotId);
       if (snapshot === undefined) {
         throw new Error(
           `Revision ${revision.id} references missing snapshot ${revision.snapshotId}`,
         );
       }
+      const decision = decisionsByRevision.get(revision.id.toLowerCase());
       return {
         revision: publicRevision(revision),
         briefVersion: snapshot.version,
         needsReview: flagged.get(snapshot.id) === true,
+        // Draft entries have no editorial key at all, not an undefined one.
+        ...(decision === undefined ? {} : { editorial: publicEditorial(decision) }),
       };
     });
   return { topicId: projection.topicId, kind: projection.kind, history, choices };

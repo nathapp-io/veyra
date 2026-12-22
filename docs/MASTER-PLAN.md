@@ -6,7 +6,7 @@ Veyra is a self-hosted studio for turning one researched idea into a written pos
 
 Use the [studio UI reference](ui/README.md) and [clickable mockup](ui/index.html) when writing web stories. The mockup shows the proposed release experience. Deliver each screen in step with its API dependencies.
 
-The Next.js studio creates, filters, renames and archives topics through a local NestJS API. V01 through V05 have merged. Topics support citations, claim review, frozen evidence briefs and independent Post and Video revisions. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
+The Next.js studio creates, filters, renames and archives topics through a local NestJS API. V01 through V06 have merged. The Post editor supports comparison and restore as a new draft. Topics support citations, claim review, frozen evidence briefs and independent Post and Video revisions. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
 
 ## A creator's first complete project
 
@@ -28,7 +28,7 @@ Every row owns one spec, one PRD, one nax workflow and one reviewable branch. ID
 | V04 | [Evidence brief](specs/SPEC-004-evidence-brief.md) | V03 | 6 | Freeze a brief with source references. A revised claim marks the linked brief for review. |
 | V05 | [Independent output revisions](specs/SPEC-005-output-revisions.md) | V04 | 6 | Post and Video each point to their own revision history. Editing one keeps the other intact. |
 | V06 | [Post editor](specs/SPEC-006-post-editor.md) | V05 | 3 | Save a manual standalone or companion post, compare revisions and restore prior text as a new revision. |
-| V07 | Editorial decisions | V06 | 4–6 | Request changes or approve a specific revision. A stale review cannot approve a newer edit. |
+| V07 | [Editorial decisions](specs/SPEC-007-editorial-decisions.md) | V06 | 6 | Request changes or approve a specific revision. A stale review cannot approve a newer edit. |
 | V08 | Post export | V07 | 3–5 | Download the approved Markdown and plain text with predictable filenames and preserved links. |
 | V09 | Nax-AI provider controls | V04 | 4–6 | Explicitly select a provider and model, preview outgoing material and cancel before sending. Use a fake provider in tests. |
 | V10 | Assisted discovery and research | V09 | 5–7 | Review suggested topics and source candidates before saving. Generated claims start unverified. |

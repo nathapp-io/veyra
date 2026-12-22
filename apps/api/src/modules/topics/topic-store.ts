@@ -1,6 +1,7 @@
 import type {
   BriefView,
   Claim,
+  DecisionInput,
   FreezeBriefInput,
   OutputKind,
   Research,
@@ -74,6 +75,16 @@ export interface TopicStore {
     kind: OutputKind,
     input: SaveRevisionInput,
   ): Promise<SaveRevisionResult>;
+  /**
+   * Atomically moves the exact current head of one kind through the review
+   * state machine. Resolves to the full view, null for a missing topic and a
+   * conflict for any ineligible or invalid transition, leaving state unchanged.
+   */
+  recordDecision(
+    topicId: string,
+    kind: OutputKind,
+    input: DecisionInput,
+  ): Promise<ReadRevisionsResult>;
 }
 
 /**

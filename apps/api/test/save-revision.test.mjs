@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { coherentDuringStatusChange, exactEntry, freezeBrief } from "./revision-cases.mjs";
-import { saveRevisionSeed, sharedSaveCases } from "./save-revision-cases.mjs";
+import { cleanBrief, saveRevisionSeed, sharedSaveCases } from "./save-revision-cases.mjs";
 import { openStorage } from "./storage-context.mjs";
 
 /** One memory store per test, closed when the test finishes. */
@@ -25,6 +25,35 @@ test("US-003 the exact stored entry scenario runs over memory saveRevision", asy
 test("US-003 the read during a status change scenario runs over memory saveRevision", async (t) => {
   const store = await memoryStore(t);
   await coherentDuringStatusChange(store, saveRevisionSeed(store));
+});
+
+/** AC-2 */
+test("AC-2 memory readRevisions after the first save returns a head with editorial absent", async (t) => {
+  const store = await memoryStore(t);
+  const { subject, brief } = await cleanBrief(store, "Post", "Draft head");
+  const saved = await store.saveRevision(subject.id, "Post", {
+    snapshotId: brief.id,
+    expectedHeadId: null,
+    text: "First draft",
+  });
+  assert.ok(saved.history, "the first save must succeed");
+  assert.equal("editorial" in saved.history[0], false);
+  assert.deepEqual(Object.keys(saved.history[0]).sort(), [
+    "briefVersion",
+    "needsReview",
+    "revision",
+  ]);
+
+  const view = await store.readRevisions(subject.id, "Post");
+  assert.equal(view.history.length, 1);
+  assert.equal(view.history[0].revision.id, saved.history[0].revision.id);
+  assert.equal("editorial" in view.history[0], false);
+  assert.deepEqual(Object.keys(view.history[0]).sort(), [
+    "briefVersion",
+    "needsReview",
+    "revision",
+  ]);
+  assert.deepEqual(view, saved);
 });
 
 /** AC-14 */

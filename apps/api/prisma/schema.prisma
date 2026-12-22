@@ -73,14 +73,25 @@ model BriefSnapshot {
 }
 
 model OutputRevision {
-  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  topicId    String        @db.Uuid
-  snapshotId String        @db.Uuid
-  snapshot   BriefSnapshot @relation(fields: [topicId, snapshotId], references: [topicId, id])
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId    String             @db.Uuid
+  snapshotId String             @db.Uuid
+  snapshot   BriefSnapshot      @relation(fields: [topicId, snapshotId], references: [topicId, id])
   kind       String
   version    Int
   text       String
+  // Optional one-to-one review state; a missing row means Draft.
+  decision   EditorialDecision?
 
   @@unique([topicId, kind, version])
   @@map("output_revisions")
+}
+
+model EditorialDecision {
+  revisionId String         @id @db.Uuid
+  revision   OutputRevision @relation(fields: [revisionId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+  status     String
+  note       String?
+
+  @@map("editorial_decisions")
 }

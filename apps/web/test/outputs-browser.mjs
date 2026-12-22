@@ -123,6 +123,14 @@ export function choice(n, briefVersion = n) {
   return { snapshotId: snapshotId(n), briefVersion };
 }
 
+/** The saved editorial outcomes a RevisionView entry can carry. */
+export const inReview = () => ({ status: "In review" });
+export const approved = () => ({ status: "Approved" });
+export const changesRequested = (note) => ({
+  status: "Changes requested",
+  note,
+});
+
 /** One history row; revision text is supplied exactly as the tests need it. */
 export function revisionEntry({
   topicId,
@@ -133,8 +141,9 @@ export function revisionEntry({
   needsReview = false,
   snapshot = version,
   revision = version,
+  editorial,
 }) {
-  return {
+  const entry = {
     revision: {
       id: revisionId(revision),
       topicId,
@@ -146,6 +155,9 @@ export function revisionEntry({
     briefVersion,
     needsReview,
   };
+  // Absent editorial is omitted, the way the API leaves an undecided head out.
+  if (editorial !== undefined) entry.editorial = editorial;
+  return entry;
 }
 
 /** One RevisionView fixture with empty history and choices by default. */

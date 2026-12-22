@@ -13,6 +13,8 @@ import {
 import type {
   BriefView,
   Claim,
+  DecisionInput,
+  EditorialState,
   Format,
   FreezeBriefInput,
   OutputKind,
@@ -29,11 +31,13 @@ import {
 } from "../../generated/prisma/client.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
+  planDecision,
   planRevisionAppend,
   projectBriefView,
   projectRevisionView,
   type BriefProjection,
   type RevisionProjection,
+  type StoredDecision,
   type StoredEvidence,
   type StoredRevision,
   type StoredSnapshot,
@@ -275,6 +279,40 @@ export class PrismaTopicRepository
     });
   }
 
+  async recordDecision(
+    topicId: string,
+    kind: OutputKind,
+    input: DecisionInput,
+  ): Promise<ReadRevisionsResult> {
+    return this.tx.run(async (): Promise<ReadRevisionsResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      // Shares the topic lock with saves and verification loss, so the head
+      // and its evidence cannot change between the check and the write.
+      await this.lockTopic(db, topicId);
+      const projection = await this.readRevisionProjection(db, topicId, kind);
+      if (projection === null) return null;
+      const plan = planDecision(projection, input);
+      if ("conflict" in plan) return plan;
+      const { decision } = plan;
+      if (plan.insert) {
+        await db.editorialDecision.create({
+          data: { revisionId: decision.revisionId, status: decision.status, note: decision.note },
+        });
+      } else {
+        // Finalize only an existing In review row, once.
+        const { count } = await db.editorialDecision.updateMany({
+          where: { revisionId: decision.revisionId, status: "In review" },
+          data: { status: decision.status, note: decision.note },
+        });
+        if (count !== 1) return { conflict: true };
+      }
+      const others = (projection.decisions ?? []).filter(
+        (row) => row.revisionId.toLowerCase() !== decision.revisionId.toLowerCase(),
+      );
+      return projectRevisionView({ ...projection, decisions: [...others, decision] });
+    });
+  }
+
   /**
    * One statement reads the format, the frozen briefs, their live claim
    * counters and the requested history, so flags, choices and history of a
@@ -311,6 +349,8 @@ export class PrismaTopicRepository
                 kind: true,
                 version: true,
                 text: true,
+                // The optional one-to-one decision joins in the same statement.
+                decision: { select: { revisionId: true, status: true, note: true } },
               },
             },
           },
@@ -325,22 +365,33 @@ export class PrismaTopicRepository
       direction: row.direction,
       evidence: storedEvidence(row.evidence),
     }));
+    const decisions: StoredDecision[] = [];
     const revisions: StoredRevision[] = topic.briefSnapshots
       .flatMap(row => row.revisions)
-      .map(row => ({
-        id: row.id,
-        topicId: row.topicId,
-        snapshotId: row.snapshotId,
-        kind: row.kind as OutputKind,
-        version: row.version,
-        text: row.text,
-      }));
+      .map(row => {
+        if (row.decision !== null) {
+          decisions.push({
+            revisionId: row.decision.revisionId,
+            status: storedEditorialStatus(row.decision.status),
+            note: row.decision.note,
+          });
+        }
+        return {
+          id: row.id,
+          topicId: row.topicId,
+          snapshotId: row.snapshotId,
+          kind: row.kind as OutputKind,
+          version: row.version,
+          text: row.text,
+        };
+      });
     return {
       topicId: topic.id,
       format: topic.format as Format,
       kind,
       snapshots,
       revisions,
+      decisions,
       liveLosses: new Map(
         topic.sources
           .flatMap(source => source.claims)
@@ -493,6 +544,14 @@ function storedEvidence(value: Prisma.JsonValue): StoredEvidence[] {
       verificationLosses,
     };
   });
+}
+
+/** One stored decision status as the public union it must belong to. */
+function storedEditorialStatus(value: string): EditorialState["status"] {
+  if (value === "In review" || value === "Approved" || value === "Changes requested") {
+    return value;
+  }
+  throw new TypeError(`Stored editorial decision status is unknown: ${value}`);
 }
 
 /** A PostgreSQL quoted identifier: doubling embedded quotes keeps it exact. */

@@ -169,7 +169,10 @@ databaseCase("AC-1 0005 preserves the complete readBrief result of a populated V
     { revisions: "output_revisions", snapshots: "brief_snapshots" },
   ]);
 
-  // Every field of the legacy brief read survives the additive migration.
+  // A joined revision read selects the optional decision relation, so 0006
+  // applies before the first read; the 0005 tables asserted above remain.
+  await fixture.query(await migrationSql("0006_editorial_decisions"));
+  // Every field of the legacy brief read survives the additive migrations.
   assert.deepEqual(await store.readBrief(V04.topic.id), before);
   // The new read needs no revision rows and answers from the same brief state.
   const revisions = await store.readRevisions(V04.topic.id, "Post");

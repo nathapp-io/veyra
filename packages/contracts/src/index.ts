@@ -71,6 +71,13 @@ export interface FreezeBriefInput {
 
 export type OutputKind = "Post" | "Video";
 
+export type EditorialState =
+  | { status: "In review"; note?: never }
+  | { status: "Approved"; note?: never }
+  | { status: "Changes requested"; note: string };
+
+export type DecisionInput = { revisionId: string } & EditorialState;
+
 export interface SaveRevisionInput {
   snapshotId: string;
   expectedHeadId: string | null;
@@ -90,6 +97,7 @@ export interface RevisionEntry {
   revision: OutputRevision;
   briefVersion: number;
   needsReview: boolean;
+  editorial?: EditorialState;
 }
 
 export interface RevisionView {

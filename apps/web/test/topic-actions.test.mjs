@@ -985,6 +985,26 @@ function startUpstreamSpy({ active = [], archived = [] } = {}) {
           );
           return;
         }
+        // A Post decision is accepted; a Video decision conflicts upstream, so
+        // the proxy scenarios can observe both a 201 and a 409 status.
+        if (
+          routePath.includes("/outputs/") &&
+          routePath.endsWith("/decisions")
+        ) {
+          if (routePath.includes("/outputs/Video/")) {
+            res.statusCode = 409;
+            res.end(JSON.stringify({ ret: -409, data: null }));
+            return;
+          }
+          res.statusCode = 201;
+          res.end(
+            JSON.stringify({
+              ret: 0,
+              data: { topicId: "", kind: "Post", history: [], choices: [] },
+            }),
+          );
+          return;
+        }
         if (req.method === "GET") {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
           const list =
@@ -1219,6 +1239,75 @@ test("Next forwards all four research routes with unchanged bodies", async () =>
       await res.text();
       assert.deepEqual(spy.requests.at(-1), { method, url: path, body: body ?? "" });
     }
+  } finally {
+    await spy.close();
+  }
+});
+
+// --- AC-8/AC-9: the decisions proxy boundary -------------------------------
+
+const DECISION_REVISION = "88888888-8888-4888-8888-000000000021";
+
+const decisionsRequests = (requests) =>
+  requests.filter((entry) => entry.url.endsWith("/decisions"));
+
+test('AC-8: Next forwards POST /api/topics/<T>/outputs/Post/decisions with {"revisionId":R,"status":"Approved"} unchanged', async () => {
+  const spy = await startUpstreamSpy({ active: [A] });
+  try {
+    const body = JSON.stringify({
+      revisionId: DECISION_REVISION,
+      status: "Approved",
+    });
+    const res = await fetch(
+      `${baseUrl}/api/topics/${A.id}/outputs/Post/decisions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      },
+    );
+    assert.equal(res.status, 201);
+    const payload = await res.json();
+    assert.equal(payload.ret, 0);
+
+    const forwarded = decisionsRequests(spy.requests);
+    assert.equal(forwarded.length, 1, "the decision reaches upstream once");
+    assert.deepEqual(forwarded[0], {
+      method: "POST",
+      url: `/topics/${A.id}/outputs/Post/decisions`,
+      body,
+    });
+  } finally {
+    await spy.close();
+  }
+});
+
+test("AC-9: a Video decisions POST through Next propagates the upstream 409 to the browser", async () => {
+  const spy = await startUpstreamSpy({ active: [A] });
+  try {
+    const body = JSON.stringify({
+      revisionId: DECISION_REVISION,
+      status: "Approved",
+    });
+    const res = await fetch(
+      `${baseUrl}/api/topics/${A.id}/outputs/Video/decisions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      },
+    );
+    assert.equal(res.status, 409, "the upstream conflict reaches the browser");
+    const payload = await res.json();
+    assert.equal(payload.ret, -409);
+
+    const forwarded = decisionsRequests(spy.requests);
+    assert.equal(forwarded.length, 1);
+    assert.deepEqual(forwarded[0], {
+      method: "POST",
+      url: `/topics/${A.id}/outputs/Video/decisions`,
+      body,
+    });
   } finally {
     await spy.close();
   }
