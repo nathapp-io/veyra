@@ -13,32 +13,42 @@ export async function exerciseRevisionHttp(databaseUrl) {
     const store = app.get(TOPIC_STORE);
     const topicId = randomUUID();
     await store.insert({ id: topicId, title: "Revision", format: "Both" });
-    const initial = await store.readRevisions(topicId, "Post");
     const originalRead = store.readRevisions.bind(store);
     const originalSave = store.saveRevision.bind(store);
+    const source = { id: randomUUID(), kind: "citation", value: "Evidence" };
+    await store.addSource(topicId, source);
+    const claim = { id: randomUUID(), sourceId: source.id, text: "Supported", status: "open" };
+    await store.addClaim(topicId, claim);
+    await store.setClaimStatus(topicId, claim.id, "verified");
+    const brief = await store.freezeBrief(topicId, { direction: "Draft", previewToken: (await store.readBrief(topicId)).previewToken });
+    const snapshotId = brief.history[0].snapshot.id;
     const calls = [];
     store.readRevisions = (...args) => { calls.push(["readRevisions", ...args]); return originalRead(...args); };
     store.saveRevision = (...args) => { calls.push(["saveRevision", ...args]); return originalSave(...args); };
     const inject = (method, id, kind, payload) => app.getHttpAdapter().getInstance().inject({
       method, url: `/topics/${id}/outputs/${kind}/revisions`, ...(payload === undefined ? {} : { payload }),
     });
+    const initial = await originalRead(topicId, "Post");
     const get = await inject("GET", topicId.toUpperCase(), "Post");
     assert.equal(get.statusCode, 200, get.body);
     assert.deepEqual(get.json(), { ret: 0, data: initial });
     assert.deepEqual(calls.splice(0), [["readRevisions", topicId, "Post"]]);
 
-    const snapshotId = randomUUID();
-    const headId = randomUUID();
-    let savedView = { topicId, kind: "Video", history: [{ revision: { id: headId, topicId, snapshotId, kind: "Video", version: 1, text: "cut" }, briefVersion: 1, needsReview: false }], choices: [{ snapshotId, briefVersion: 1 }] };
-    store.saveRevision = async (...args) => { calls.push(["saveRevision", ...args]); return savedView; };
-    const post = await inject("POST", topicId.toUpperCase(), "Video", { snapshotId: snapshotId.toUpperCase(), expectedHeadId: headId.toUpperCase(), text: " cut " });
-    assert.equal(post.statusCode, 201, post.body);
-    assert.deepEqual(post.json(), { ret: 0, data: savedView });
-    assert.deepEqual(calls.splice(0), [["saveRevision", topicId, "Video", { snapshotId, expectedHeadId: headId, text: "cut" }]]);
     const firstPost = await inject("POST", topicId, "Video", { snapshotId, expectedHeadId: null, text: "first" });
     assert.equal(firstPost.statusCode, 201, firstPost.body);
-    assert.deepEqual(firstPost.json(), { ret: 0, data: savedView });
+    const firstView = firstPost.json().data;
+    assert.equal(firstView.history[0].revision.version, 1);
+    assert.equal(firstView.history[0].revision.text, "first");
+    const headId = firstView.history[0].revision.id;
     assert.deepEqual(calls.splice(0), [["saveRevision", topicId, "Video", { snapshotId, expectedHeadId: null, text: "first" }]]);
+
+    const post = await inject("POST", topicId.toUpperCase(), "Video", { snapshotId: snapshotId.toUpperCase(), expectedHeadId: headId.toUpperCase(), text: " cut " });
+    assert.equal(post.statusCode, 201, post.body);
+    const savedView = post.json().data;
+    assert.equal(savedView.history[0].revision.version, 2);
+    assert.equal(savedView.history[0].revision.text, "cut");
+    assert.deepEqual(calls.splice(0), [["saveRevision", topicId, "Video", { snapshotId, expectedHeadId: headId, text: "cut" }]]);
+    assert.deepEqual(await originalRead(topicId, "Video"), savedView, "route save is persisted by the real store");
 
     const beforeInvalid = calls.length;
     const base = { snapshotId, expectedHeadId: null, text: "ok" };
@@ -54,9 +64,13 @@ export async function exerciseRevisionHttp(databaseUrl) {
       { ...base, text: "x".repeat(4000) + " " }];
     for (const body of invalid) assert.equal((await inject("POST", topicId, "Video", body)).statusCode, 400, JSON.stringify(body));
     assert.equal(calls.length, beforeInvalid);
+    let postHead = null;
     for (const text of ["x", "😀", "a\nb", "😀".repeat(4000)]) {
-      await inject("POST", topicId, "Video", { ...base, text });
-      assert.equal(calls.pop()[3].text, text);
+      const response = await inject("POST", topicId, "Post", { ...base, expectedHeadId: postHead, text });
+      assert.equal(response.statusCode, 201, response.body);
+      const call = calls.pop();
+      assert.equal(call[3].text, text);
+      postHead = response.json().data.history[0].revision.id;
     }
 
     store.readRevisions = async (...args) => { calls.push(["readRevisions", ...args]); return null; };
@@ -78,13 +92,8 @@ export async function exerciseRevisionHttp(databaseUrl) {
     // Restore the real store methods for a persistence round trip.
     store.readRevisions = originalRead;
     store.saveRevision = originalSave;
-    const source = { id: randomUUID(), kind: "citation", value: "Evidence" };
-    await store.addSource(topicId, source);
-    const claim = { id: randomUUID(), sourceId: source.id, text: "Supported", status: "open" };
-    await store.addClaim(topicId, claim);
-    await store.setClaimStatus(topicId, claim.id, "verified");
-    const brief = await store.freezeBrief(topicId, { direction: "Draft", previewToken: (await store.readBrief(topicId)).previewToken });
-    const roundTripInput = { snapshotId: brief.history[0].snapshot.id, expectedHeadId: null, text: "persisted" };
+    postHead = (await originalRead(topicId, "Post")).history[0].revision.id;
+    const roundTripInput = { snapshotId, expectedHeadId: postHead, text: "persisted" };
     const persistedPost = await inject("POST", topicId, "Post", roundTripInput);
     assert.equal(persistedPost.statusCode, 201, persistedPost.body);
     const persisted = persistedPost.json().data;
