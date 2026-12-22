@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
 import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
-import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
+import type { AiOptions, AiPair, AiTestInput, BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
 type FormatFilter = "All topics" | Format;
@@ -113,6 +113,96 @@ function invalidate(
     : withCollection(state, which, { status: "idle" });
 }
 
+const AI_PROMPT = "Reply with OK" as const;
+const AI_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+
+function isAiPair(value: unknown): value is AiPair {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const pair = value as Record<string, unknown>;
+  return Object.keys(pair).length === 2 &&
+    Object.hasOwn(pair, "provider") && Object.hasOwn(pair, "modelId") &&
+    typeof pair.provider === "string" && AI_IDENTIFIER.test(pair.provider) &&
+    typeof pair.modelId === "string" && AI_IDENTIFIER.test(pair.modelId);
+}
+
+function parseAiOptions(value: unknown): AiOptions {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw Error("Invalid options");
+  const envelope = value as Record<string, unknown>;
+  if (envelope.ret !== 0 || typeof envelope.data !== "object" || envelope.data === null || Array.isArray(envelope.data)) throw Error("Invalid options");
+  const data = envelope.data as Record<string, unknown>;
+  if (data.prompt !== AI_PROMPT || !Array.isArray(data.pairs) || !data.pairs.every(isAiPair)) throw Error("Invalid options");
+  return { prompt: AI_PROMPT, pairs: data.pairs };
+}
+
+function AiDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [options, setOptions] = useState<AiOptions | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [provider, setProvider] = useState("");
+  const [modelId, setModelId] = useState("");
+  const [preview, setPreview] = useState<AiTestInput | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    let current = true;
+    void (async () => {
+      try {
+        const response = await fetch("/api/ai/options");
+        if (!response.ok) throw Error("Options request failed");
+        const parsed = parseAiOptions(await response.json());
+        if (current) { setOptions(parsed); setLoadState("ready"); }
+      } catch {
+        if (current) setLoadState("error");
+      }
+    })();
+    return () => { current = false; };
+  }, []);
+
+  const providers = options === null ? [] : [...new Set(options.pairs.map((pair) => pair.provider))];
+  const models = options?.pairs.filter((pair) => pair.provider === provider).map((pair) => pair.modelId) ?? [];
+
+  return (
+    <dialog ref={dialogRef} className="dialog ai-dialog" aria-labelledby="ai-heading"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClose={onClose}>
+      <div className="ai-content">
+        <div className="detail-heading"><h2 id="ai-heading">Nax-AI</h2>
+          <button type="button" className="secondary" aria-label="Close Nax-AI" onClick={onClose}>Close</button>
+        </div>
+        {loadState === "loading" && <p role="status">Loading providers…</p>}
+        {loadState === "error" && <p role="alert">Cannot load providers</p>}
+        {loadState === "ready" && options?.pairs.length === 0 && <p>No providers configured</p>}
+        {loadState === "ready" && options !== null && options.pairs.length > 0 && preview === null && (
+          <>
+            <div className="field"><label htmlFor="ai-provider">Provider</label>
+              <select id="ai-provider" value={provider} onChange={(event) => { setProvider(event.target.value); setModelId(""); }}>
+                <option value="">Select a provider</option>{providers.map((value) => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </div>
+            <div className="field"><label htmlFor="ai-model">Model</label>
+              <select id="ai-model" value={modelId} disabled={provider === ""} onChange={(event) => setModelId(event.target.value)}>
+                <option value="">Select a model</option>{models.map((value, index) => <option key={`${value}-${index}`} value={value}>{value}</option>)}
+              </select>
+            </div>
+            <div className="dialog-actions"><button type="button" className="primary" disabled={provider === "" || modelId === ""}
+              onClick={() => setPreview({ provider, modelId, prompt: options.prompt })}>Preview request</button></div>
+          </>
+        )}
+        {preview !== null && <>
+          <div className="ai-preview" data-testid="ai-preview">
+            <div className="field"><span>Provider</span><p>{preview.provider}</p></div>
+            <div className="field"><span>Model</span><p>{preview.modelId}</p></div>
+            <div className="field"><span>Prompt</span><p>{preview.prompt}</p></div>
+          </div>
+          <p className="ai-charge-warning">This request may incur provider charges.</p>
+          <div className="dialog-actions"><button type="button" className="secondary" onClick={() => setPreview(null)}>Cancel</button></div>
+        </>}
+      </div>
+    </dialog>
+  );
+}
+
 export default function Studio() {
   const [collection, setCollection] = useState<Collection>("active");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -125,6 +215,7 @@ export default function Studio() {
   const [order, setOrder] = useState<SortOrder>("Newest first");
   const [view, setView] = useState<ViewMode>("grid");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftFormat, setDraftFormat] = useState<Format>("Post");
   const [draftStyle, setDraftStyle] = useState<Style>("Color");
@@ -499,6 +590,10 @@ export default function Studio() {
               <path d="M4 7h16v13H4zM3 4h18v3H3zM9 12h6" />
             </svg>
             Archive
+          </button>
+          <button type="button" aria-label="Nax-AI" onClick={() => { setDrawerOpen(false); setAiOpen(true); }}>
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1M8 9h8v6H8z" /></svg>
+            Nax-AI
           </button>
         </nav>
       </aside>
@@ -993,6 +1088,7 @@ export default function Studio() {
           </div>
         )}
       </dialog>
+      {aiOpen && <AiDialog onClose={() => setAiOpen(false)} />}
     </div>
   );
 }

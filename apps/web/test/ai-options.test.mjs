@@ -1,0 +1,181 @@
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import nextConfig from "../next.config.mjs";
+
+const webRoot = fileURLToPath(new URL("../", import.meta.url));
+const nextBin = fileURLToPath(new URL("../../../node_modules/next/dist/bin/next", import.meta.url));
+let baseUrl = "";
+let server;
+let browser;
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+async function launchBrowser() {
+  try { return await chromium.launch(); }
+  catch (error) {
+    if (!String(error?.message ?? "").includes("Executable doesn't exist")) throw error;
+    return chromium.launch({ channel: "chrome" });
+  }
+}
+before(async () => {
+  const port = await freePort();
+  server = spawn(process.execPath, [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: webRoot, stdio: "ignore" });
+  baseUrl = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    try { if ((await fetch(baseUrl)).ok) break; } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  browser = await launchBrowser();
+});
+after(async () => { await browser?.close(); server?.kill(); });
+
+const pairs = [{ provider: "alpha", modelId: "one" }, { provider: "alpha", modelId: "two" }, { provider: "beta", modelId: "two" }];
+const envelope = (data, ret = 0) => ({ ret, data });
+async function studio({ responses = [], width = 1200 } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 } });
+  const page = await context.newPage();
+  const gets = [];
+  const posts = [];
+  let next = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/ai/options") gets.push(request.method());
+    if (new URL(request.url()).pathname === "/api/ai/test" && request.method() === "POST") posts.push(request.postData());
+  });
+  await page.route("**/api/ai/options", async (route) => {
+    const response = responses[Math.min(next++, responses.length - 1)] ?? envelope({ pairs, prompt: "Reply with OK" });
+    if (response instanceof Promise) return response;
+    await route.fulfill({ status: response.status ?? 200, contentType: "application/json", body: JSON.stringify(response.body ?? response) });
+  });
+  await page.route("**/api/ai/test", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(envelope({ connected: true })) }));
+  await page.goto(`${baseUrl}/`);
+  return { context, page, gets, posts };
+}
+async function open(page) { await page.getByRole("button", { name: "Nax-AI" }).click(); }
+const providerSelect = (page) => page.getByLabel("Provider");
+const modelSelect = (page) => page.getByLabel("Model");
+const values = (locator) => locator.locator("option").evaluateAll((items) => items.map((item) => item.value));
+
+test("AC-1: Next maps only the exact options route to the loopback API", async () => {
+  const rules = await nextConfig.rewrites();
+  assert.ok(rules.some((rule) => rule.source === "/api/ai/options" && rule.destination === "http://127.0.0.1:8080/ai/options"));
+});
+test("AC-2: opening Nax-AI makes one fresh options GET", async () => {
+  const { context, page, gets } = await studio();
+  await open(page);
+  await page.getByLabel("Provider").waitFor();
+  assert.deepEqual(gets, ["GET"]);
+  await context.close();
+});
+test("AC-3: providers are distinct and preserve first-seen order", async () => {
+  const { context, page } = await studio(); await open(page);
+  await page.getByLabel("Provider").waitFor();
+  assert.deepEqual(await values(providerSelect(page)), ["", "alpha", "beta"]);
+  await context.close();
+});
+test("AC-4: selected provider exposes its models in pair order", async () => {
+  const { context, page } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha");
+  assert.deepEqual(await values(modelSelect(page)), ["", "one", "two"]);
+  await context.close();
+});
+test("AC-5: changing provider clears a shared model selection", async () => {
+  const { context, page } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("two");
+  await providerSelect(page).selectOption("beta");
+  assert.equal(await modelSelect(page).inputValue(), "");
+  await context.close();
+});
+test("AC-6: preview requires explicit provider and model choices even for one pair", async () => {
+  const { context, page } = await studio({ responses: [envelope({ pairs: [pairs[0]], prompt: "Reply with OK" })] }); await open(page);
+  const preview = page.getByRole("button", { name: "Preview request" });
+  assert.equal(await preview.isDisabled(), true);
+  await providerSelect(page).selectOption("alpha"); assert.equal(await preview.isDisabled(), true);
+  await modelSelect(page).selectOption("one"); assert.equal(await preview.isEnabled(), true);
+  await context.close();
+});
+test("AC-7: preview shows the locked read-only request summary", async () => {
+  const { context, page } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("one");
+  await page.getByRole("button", { name: "Preview request" }).click();
+  const summary = page.getByTestId("ai-preview");
+  assert.match(await summary.innerText(), /alpha/); assert.match(await summary.innerText(), /one/); assert.match(await summary.innerText(), /Reply with OK/);
+  await context.close();
+});
+test("AC-8: preview warns about provider charges", async () => {
+  const { context, page } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("one"); await page.getByRole("button", { name: "Preview request" }).click();
+  assert.match(await page.locator("dialog.ai-dialog").innerText(), /charge/i);
+  await context.close();
+});
+test("AC-9: Cancel in preview returns to editable selection", async () => {
+  const { context, page } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("one"); await page.getByRole("button", { name: "Preview request" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await providerSelect(page).isVisible(), true);
+  await context.close();
+});
+test("AC-10: preview and cancellation never POST the test route", async () => {
+  const { context, page, posts } = await studio(); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("one"); await page.getByRole("button", { name: "Preview request" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(posts, []);
+  await context.close();
+});
+test("AC-11: empty choices replace the form", async () => {
+  const { context, page } = await studio({ responses: [envelope({ pairs: [], prompt: "Reply with OK" })] }); await open(page);
+  await page.getByText("No providers configured").waitFor();
+  assert.equal(await providerSelect(page).count(), 0);
+  await context.close();
+});
+for (const [label, response] of [
+  ["failed GET", { status: 503, body: envelope(null, -503) }],
+  ["nonzero ret", envelope({ pairs, prompt: "Reply with OK" }, 1)],
+  ["malformed envelope", { nope: true }],
+  ["invalid pair", envelope({ pairs: [{ provider: "bad value", modelId: "one" }], prompt: "Reply with OK" })],
+  ["wrong prompt", envelope({ pairs, prompt: "Changed" })],
+]) test(`AC-12: ${label} replaces the form with an error`, async () => {
+  const { context, page } = await studio({ responses: [response] }); await open(page);
+  await page.getByText("Cannot load providers").waitFor();
+  assert.equal(await providerSelect(page).count(), 0);
+  await context.close();
+});
+test("AC-13: reopening after failure makes a fresh successful load", async () => {
+  const { context, page, gets } = await studio({ responses: [envelope(null, -1), envelope({ pairs, prompt: "Reply with OK" })] });
+  await open(page); await page.getByText("Cannot load providers").waitFor();
+  await page.getByRole("button", { name: "Close Nax-AI" }).click(); await open(page);
+  await page.getByLabel("Provider").waitFor();
+  assert.deepEqual(gets, ["GET", "GET"]); assert.deepEqual(await values(providerSelect(page)), ["", "alpha", "beta"]);
+  await context.close();
+});
+test("AC-14: dismissed late options cannot replace the reopened session", async () => {
+  let release; const pending = new Promise((resolve) => { release = resolve; });
+  const { context, page } = await studio({ responses: [pending, envelope({ pairs: [pairs[2]], prompt: "Reply with OK" })] });
+  await open(page); await page.getByRole("button", { name: "Close Nax-AI" }).click(); await open(page);
+  await page.getByLabel("Provider").waitFor();
+  release(envelope({ pairs: [pairs[0]], prompt: "Reply with OK" }));
+  await page.waitForTimeout(50);
+  assert.deepEqual(await values(providerSelect(page)), ["", "beta"]);
+  await context.close();
+});
+test("AC-15: the topic search query survives Nax-AI preview and dismissal", async () => {
+  const { context, page, posts } = await studio();
+  await page.getByLabel("Search topics").fill("persist me"); await open(page);
+  await providerSelect(page).selectOption("alpha"); await modelSelect(page).selectOption("one"); await page.getByRole("button", { name: "Preview request" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click(); await page.getByRole("button", { name: "Close Nax-AI" }).click();
+  assert.equal(await page.getByLabel("Search topics").inputValue(), "persist me");
+  assert.deepEqual(posts, []);
+  await context.close();
+});
