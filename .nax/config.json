@@ -5,7 +5,7 @@
     "commands": {
       "test": "bun run test",
       "testScoped": [
-        "bun run build --filter=@veyra/api",
+        "bun run build --filter=@veyra/api --filter=@veyra/web",
         "node --test {{files}}"
       ],
       "typecheck": "bun run type-check",
