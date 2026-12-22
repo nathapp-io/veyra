@@ -178,6 +178,8 @@ export function OutputsPanel({
   const offered = offeredKinds(format);
   const [kind, setKind] = useState<OutputKind>(offered[0]);
   const [state, setState] = useState<PanelState>(INITIAL_STATE);
+  const [comparisonId, setComparisonId] = useState<string | null>(null);
+  const compareButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const requestRef = useRef(0);
   // A save belongs to the kind and mounted session that started it.
   const saveTokenRef = useRef(0);
@@ -191,6 +193,10 @@ export function OutputsPanel({
       aliveRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    setComparisonId(null);
+  }, [topicId]);
 
   const load = useCallback(
     // Only an explicit Reload may clear a rejected save's recovery block; an
@@ -220,12 +226,18 @@ export function OutputsPanel({
           throw Error("Invalid revisions response");
         }
         const view = body.data;
+        if (manual && target === "Post") setComparisonId(null);
         setState((prev) => {
           const loaded = prev.slots[target];
           const selection = !loaded.initialized
             ? newestChoice(view)
             : keepSelection(loaded.selection, view);
           const held = prev.drafts[target];
+          const heldText = target === "Post"
+            ? loaded.blocked || held.dirty
+              ? held.draft
+              : headText(view)
+            : held.draft;
           return {
             slots: withSlot(prev.slots, target, () => ({
               view,
@@ -243,8 +255,13 @@ export function OutputsPanel({
                 // A Reload keeps whatever the creator holds in the editor. It
                 // is clean only when it already matches the confirmed head, as
                 // after a save whose response was lost.
-                draft: held.draft,
-                dirty: held.draft === headText(view) ? false : held.dirty,
+                draft: heldText,
+                dirty:
+                  target === "Post"
+                    ? heldText !== headText(view)
+                    : heldText === headText(view)
+                      ? false
+                      : held.dirty,
               },
             },
           };
@@ -291,6 +308,7 @@ export function OutputsPanel({
   function selectKind(option: OutputKind) {
     if (option === kind) return;
     if (!canDiscard(kind)) return;
+    setComparisonId(null);
     // Leaving the kind drops its draft and its in-flight save, so a late
     // response can never change the editor the creator moved to.
     saveTokenRef.current += 1;
@@ -398,6 +416,7 @@ export function OutputsPanel({
       }
       const view = body.data;
       const confirmed = headText(view);
+      if (target === "Post") setComparisonId(null);
       setState((prev) => ({
         slots: withSlot(prev.slots, target, () => ({
           view,
@@ -430,6 +449,10 @@ export function OutputsPanel({
   }
 
   const slot = state.slots[kind];
+  const comparisonHead = kind === "Post" ? slot.view?.history[0] : undefined;
+  const comparisonOlder = kind === "Post" && slot.view !== null
+    ? slot.view.history.find((entry) => entry.revision.id === comparisonId && entry.revision.id !== comparisonHead?.revision.id)
+    : undefined;
   const canSave =
     slot.view !== null &&
     slot.selection !== null &&
@@ -501,6 +524,11 @@ export function OutputsPanel({
           aria-label="Brief and draft"
         >
           <h3>{kind} editor</h3>
+          {kind === "Post" && (
+            <p className="info" data-role="outputs-post-format">
+              {format === "Both" ? "Companion post" : "Standalone"}
+            </p>
+          )}
           {slot.view !== null &&
             (slot.view.choices.length === 0 ? (
               <p
@@ -532,6 +560,11 @@ export function OutputsPanel({
             ))}
           <div className="field">
             <label htmlFor="outputs-draft">Draft</label>
+            {kind === "Post" && (
+              <p className="info" data-role="outputs-markdown-note">
+                Markdown in plain text
+              </p>
+            )}
             <textarea
               id="outputs-draft"
               data-role="outputs-draft"
@@ -612,6 +645,19 @@ export function OutputsPanel({
                         </span>
                       )}
                     </div>
+                    {kind === "Post" && slot.view?.history[0]?.revision.id !== entry.revision.id && (
+                      <button
+                        type="button"
+                        className="secondary outputs-compare-button"
+                        ref={(button) => {
+                          if (button) compareButtonsRef.current.set(entry.revision.id, button);
+                          else compareButtonsRef.current.delete(entry.revision.id);
+                        }}
+                        onClick={() => setComparisonId(entry.revision.id)}
+                      >
+                        Compare r{entry.revision.version}
+                      </button>
+                    )}
                     <p className="outputs-text" data-part="revision-text">
                       {entry.revision.text}
                     </p>
@@ -619,6 +665,54 @@ export function OutputsPanel({
                 ))}
               </ol>
             ))}
+          {comparisonOlder !== undefined && comparisonHead !== undefined && (
+            <section className="outputs-comparison" data-role="post-comparison" aria-label="Saved Post comparison">
+              <div className="outputs-comparison-toolbar">
+                <h4>Compare saved Posts</h4>
+                <div className="outputs-comparison-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    data-role="outputs-restore"
+                    disabled={slot.selection === null || slot.pending || slot.saving || slot.error !== ""}
+                    onClick={() => {
+                      if (!canDiscard("Post")) return;
+                      setState((prev) => ({
+                        ...prev,
+                        drafts: {
+                          ...prev.drafts,
+                          Post: {
+                            draft: comparisonOlder.revision.text,
+                            dirty: comparisonOlder.revision.text !== headText(prev.slots.Post.view),
+                          },
+                        },
+                      }));
+                    }}
+                  >Restore as new draft</button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      const selectedId = comparisonId;
+                      setComparisonId(null);
+                      if (selectedId !== null) compareButtonsRef.current.get(selectedId)?.focus();
+                    }}
+                  >Close comparison</button>
+                </div>
+              </div>
+              <div className="outputs-comparison-pair">
+                {[comparisonOlder, comparisonHead].map((entry) => (
+                  <article className="outputs-comparison-side" data-role="comparison-side" key={entry.revision.id}>
+                    <div className="outputs-row-heading">
+                      <h4>r{entry.revision.version} · Brief {entry.briefVersion}</h4>
+                      {entry.needsReview && <span className="outputs-review" data-role="needs-review">Needs review</span>}
+                    </div>
+                    <p className="outputs-text" data-part="comparison-text">{entry.revision.text}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
         </section>
       </div>
     </section>

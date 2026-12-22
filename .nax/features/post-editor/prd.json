@@ -1,0 +1,337 @@
+{
+  "project": "veyra",
+  "feature": "post-editor",
+  "branchName": "feat/post-editor",
+  "createdAt": "2026-12-22T07:33:18.586Z",
+  "updatedAt": "2026-12-22T08:04:48.094Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Continue a Post draft",
+      "description": "**Goal** — Populate and continue clean Post drafts from their confirmed saved head while preserving held edits and rejected-save recovery.\n\n**Motivation** — A writer must copy from history to keep writing or recover an earlier version, risking loss of edits and confusion about which brief supports the copy.\n\n**Approach** — Follow the [studio reference](../ui/README.md) and [editor mock](../ui/studio.js) within Outputs. Use the existing editor and history panels. Keep Draft as the visible textarea label. Markdown describes the editable plain text format. Compare a selected older revision beside the current saved head. Stacking the pair on phones keeps the text readable. A staged restore lets the writer check the selected eligible brief and edit before Save revision.\n\n**Failure Handling** — Keep dirty text on refresh. Confirm before replacing it. A rejected save retains the staged text for a manual Reload and explicit retry. Preserve V05's eligibility and duplicate protections.\n\n**Integration** — Grounded at 4266eb7. Baselines only locate existing code. Implement the targets.\n\n- Baseline: [OutputsPanel](../../apps/web/app/outputs.tsx) accepts topicId, format, onBack and onDirtyChange. Its load(target, manual) keeps held.draft even on first read.\n- Target: same props. Retain held text first when blocked or dirty, marking it dirty exactly when it differs from the returned head. Otherwise populate clean Post drafts from the latest successful view. Preserve edits made even during loading. Keep Video behavior intact. Scope comparison by mounted topic, kind and revision ID.\n- Existing helpers headText(view) and headId(view) read history[0]. Existing saveRevision() uses the active draft and selection. The [shared contracts](../../packages/contracts/src/index.ts) supply RevisionView.history with revision.id, version, text, snapshotId and entry.briefVersion and needsReview. Choices supply snapshotId and briefVersion.\n- GET and POST /api/topics/:id/outputs/Post/revisions return Result<RevisionView> with ret 0 and data on success. For example, restoring r1 over r3 with Brief 2 selected stages r1 text. Save posts exactly {snapshotId: S2, expectedHeadId: P3, text: \"Earlier copy\"} with S2 and P3 standing for UUIDs. HTTP 201 returns history headed by r4. Compare reads saved values even during edits.\n\n**Implementation** — Extend app/outputs.tsx and app/studio.css without changing the parent contract. Show Post editor with Standalone for Post format and Companion post for Both, regardless of saved Video history. Keep the accessible visible label Draft and identify Markdown as plain text rather than adding a renderer. Reconcile Post text using the latest functional state, testing the old slot's blocked flag before clearing it on successful manual Reload. Keep request/session guards, per-kind selection, exact payload shape and save behavior. Preserve the two existing top-level panels and phone editor-before-history ordering. Create test/post-editor.test.mjs using the existing browser harness. In test/save-revision.test.mjs, replace the populated Post conflict fixture's empty opening assertion with Original head while preserving its dirty text and 409 recovery checks. In test/outputs.test.mjs, scope saved Post text waits and positive history counts to [data-role=\"outputs-history\"] because Draft now repeats the head text. Preserve exact row counts and panel-wide absence checks for stale content.\n\n**Scope** — In: Post labels, plain-text draft presentation, successful-read hydration, held-text reconciliation, existing save integration and associated browser regressions. Out: comparison controls and comparison lifecycle belong to US-002; restoration belongs to US-003. Exclude Video editing changes and topic format changes. Exclude new retry receipts, autosave and persistent local drafts because saving stays explicit. Defer rich text rendering, Markdown preview and automatic diff highlighting. Defer editorial decisions, export, AI writing and publishing to later work. Exclude viewing the full brief body here because revision choices carry only IDs and versions. Server write serialization stays with V05 because this story uses the existing head check.\n\n**Interface** — Preserve OutputsPanel's existing topicId: string, format: Format, onBack: () => void and onDirtyChange: (dirty: boolean) => void props; no new exports. Existing read/write boundary is Result<RevisionView>; Save revision posts exactly {snapshotId, expectedHeadId, text} to the active Post endpoint.",
+      "acceptanceCriteria": [
+        "[integration] When Outputs opens on a Post topic, then it shows the heading Post editor with a Standalone label.",
+        "[integration] When Post opens on a Both topic, then it shows the Companion post label even without a saved Video.",
+        "[integration] When Post opens with empty history, then the Markdown textarea is empty.",
+        "[integration] When Post opens with r2 above r1, then the Markdown textarea contains r2's literal multiline source.",
+        "[integration] When leaving a freshly populated Post through Back to topic, then zero discard prompts occur.",
+        "[integration] When a successful Post Reload advances a clean r2 to r3 without a blocked save, then the editor value becomes r3 text.",
+        "[integration] When a delayed first Post response arrives after text was typed, then the editor retains the text typed before the response arrived.",
+        "[integration] When Reload advances to r3 while a different unsaved Post draft is held, then that draft is retained.",
+        "[integration] When Reload returns a head matching the held Post text, then Back to topic permits leaving without a discard prompt.",
+        "[integration] When a delayed Post read arrives after switching to Video, then the Video editor value remains untouched.",
+        "[integration] Given a standalone Post with no history and S1 selected, when edited Markdown \"# Title\" is saved, then POST /api/topics/:id/outputs/Post/revisions receives exactly {snapshotId: S1, expectedHeadId: null, text: \"# Title\"}.",
+        "[integration] Given Both with Video head V2 and Post head P1, when Post is edited to \"Copy\" and saved with S2 selected, then POST /api/topics/:id/outputs/Post/revisions receives exactly {snapshotId: S2, expectedHeadId: P1, text: \"Copy\"}.",
+        "[integration] Given a 409 saving clean r3 text with a different eligible brief, when Reload returns different r4 text, then Draft retains r3 text.",
+        "[integration] Given a 409 saving clean r3 with another brief and Reload to different r4 text, when Back to topic is activated, then it prompts before discarding retained r3 text.",
+        "[integration] When viewed at 390 px, then the Post editor panel sits above Revision history."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-editor"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Existing functional state updates, per-kind slots, request guards, head helpers and browser fixtures support a bounded Post-only load-reconciliation and presentation change; test-first browser scenarios cover live typing and blocked-save recovery without new abstractions or interfaces.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/save-revision.test.mjs",
+        "docs/ui/studio.js",
+        "apps/web/test/outputs.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/test/post-editor.test.mjs"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "apps/web/test/save-revision.test.mjs",
+          "reason": "Replace the populated Post conflict fixture's empty opening assertion with Original head while preserving its dirty text and 409 recovery checks."
+        },
+        {
+          "path": "apps/web/test/outputs.test.mjs",
+          "reason": "Scope saved Post text waits and positive history counts to [data-role=\"outputs-history\"] because Draft now repeats the head text. Preserve exact row counts and panel-wide absence checks for stale content."
+        }
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.95,
+        "answers": {
+          "difficulty": 2,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.03,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.62
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1603,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006732600000000001,
+        "decidedAt": "2026-12-22T07:37:43.591Z"
+      },
+      "storyGitRef": "4266eb781159a35e33c66749490e0f02157792c9bafee1870e6ad175fc0a024c",
+      "outOfScope": [
+        "Server write serialization stays with V05 because this story uses the existing head check."
+      ]
+    },
+    {
+      "id": "US-002",
+      "title": "Compare saved Posts",
+      "description": "**Goal** — Add an inline, read-only comparison of a selected older Post revision against the current saved Post head.\n\n**Motivation** — A writer must copy from history to keep writing or recover an earlier version, risking loss of edits and confusion about which brief supports the copy.\n\n**Approach** — Follow the [studio reference](../ui/README.md) and [editor mock](../ui/studio.js) within Outputs. Use the existing editor and history panels. Keep Draft as the visible textarea label. Markdown describes the editable plain text format. Compare a selected older revision beside the current saved head. Stacking the pair on phones keeps the text readable. A staged restore lets the writer check the selected eligible brief and edit before Save revision.\n\n**Failure Handling** — Keep dirty text on refresh. Confirm before replacing it. A rejected save retains the staged text for a manual Reload and explicit retry. Preserve V05's eligibility and duplicate protections.\n\n**Integration** — Target: same props. Retain held text first when blocked or dirty, marking it dirty exactly when it differs from the returned head. Otherwise populate clean Post drafts from the latest successful view. Preserve edits made even during loading. Keep Video behavior intact. Scope comparison by mounted topic, kind and revision ID.\n\nExisting helpers headText(view) and headId(view) read history[0]. Existing saveRevision() uses the active draft and selection. The [shared contracts](../../packages/contracts/src/index.ts) supply RevisionView.history with revision.id, version, text, snapshotId and entry.briefVersion and needsReview. Choices supply snapshotId and briefVersion.\n\nCompare reads saved values even during edits.\n\n**Implementation** — Add an inline comparison in OutputsPanel using app/studio.css. Place controls outside the existing history row heading. Offer Compare rN only on saved older Post rows, never the head or Video rows. Key selection by topic/kind/revision ID and resolve both sides from the confirmed view so current saved text never becomes unsaved Draft text. Label each side rN · Brief M and render its own Needs review state, escaping markup and preserving literal line breaks. Selecting a different older revision must leave the editor value unchanged. Provide an explicit close action that returns focus to the originating Compare rN button. Close comparison on successful Post Reload, successful Post save, or leaving the Post kind/session; keep it mounted during pending operations so US-003 can disable Restore there. Use min-width:0 and wrapping in a two-column comparison at 768 px, stacking older before current at 390 px, without introducing a third top-level Outputs panel. Give Compare controls at least 44 px touch height and preserve visible keyboard focus. Create test/post-compare.test.mjs using the existing harness to exercise saved versions, focus and measured layout.\n\n**Scope** — In: older-revision actions, saved-only comparison values, per-side metadata, close/focus lifecycle and responsive styling. Out: Post load reconciliation belongs to US-001; Restore as new draft and restoration writes belong to US-003. Defer rich text rendering, Markdown preview and automatic diff highlighting. Exclude viewing the full brief body here because revision choices carry only IDs and versions.\n\n**Interface** — No new exports. Keep OutputsPanel's topicId, format, onBack and onDirtyChange props unchanged. Read comparison data from RevisionView.history using revision.id, revision.version, revision.text, entry.briefVersion and entry.needsReview; current saved head is history[0]. No new endpoint, contract or storage field.",
+      "acceptanceCriteria": [
+        "[integration] When Post opens with fewer than two saved revisions, then it offers zero Compare controls.",
+        "[integration] When Post opens with r3, r2 and r1, then its comparison actions are exactly Compare r2 and Compare r1.",
+        "[integration] When Compare r1 is activated by keyboard, then a read-only pair labeled r1 · Brief 1 and r3 · Brief 3 is shown for those saved versions.",
+        "[integration] When r1 is compared against r3 while unsaved text is being edited, then the current comparison side shows r3's saved text.",
+        "[integration] When r1 with multiline \"<b>old</b>\" source is compared, then its literal lines are displayed as text.",
+        "[integration] When flagged r1 is compared with unflagged r3, then Needs review appears only on the r1 comparison side.",
+        "[integration] When switching from Compare r1 to Compare r2, then the unsaved Markdown value is preserved.",
+        "[integration] When Compare r1 is closed, then focus returns to its Compare r1 button.",
+        "[integration] When a Post Reload succeeds, then an open comparison closes.",
+        "[integration] When a new Post is saved successfully, then an open comparison closes.",
+        "[integration] When switching to Video and back, then the Post comparison remains closed.",
+        "[integration] When viewed at 768 px, then the two saved Post texts appear side by side.",
+        "[integration] When viewed at 390 px, then the older Post text stacks above the current text.",
+        "[integration] When comparing a 4000-character unbroken Post at 390 px, then the page remains within viewport width.",
+        "[integration] When viewed at 390 px, then each Compare r1 button has a touch height of at least 44 px."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-editor",
+        "comparison",
+        "accessibility"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A bounded addition to the existing component and stylesheet uses saved contract data, standard keyed UI state, native buttons and responsive grids; no new backend or abstraction is required.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/outputs.test.mjs",
+        "docs/ui/studio.js",
+        "docs/ui/README.md"
+      ],
+      "expectedFiles": [
+        "apps/web/test/post-compare.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.95,
+        "answers": {
+          "difficulty": 2.02,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.06,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.78
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1381,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000058002000000000005,
+        "decidedAt": "2026-12-22T07:37:43.591Z"
+      },
+      "storyGitRef": "c39ff7de2c43a491619c0146319f1732331b75c34fcd925ed42ba383b2f67a2a"
+    },
+    {
+      "id": "US-003",
+      "title": "Restore as a new draft",
+      "description": "**Goal** — Stage an older saved Post as editable Draft text and save it only through the existing explicit Save revision action against the selected eligible brief and current confirmed head.\n\n**Motivation** — A writer must copy from history to keep writing or recover an earlier version, risking loss of edits and confusion about which brief supports the copy.\n\n**Approach** — Follow the [studio reference](../ui/README.md) and [editor mock](../ui/studio.js) within Outputs. Use the existing editor and history panels. Keep Draft as the visible textarea label. Markdown describes the editable plain text format. Compare a selected older revision beside the current saved head. Stacking the pair on phones keeps the text readable. A staged restore lets the writer check the selected eligible brief and edit before Save revision.\n\n**Failure Handling** — Keep dirty text on refresh. Confirm before replacing it. A rejected save retains the staged text for a manual Reload and explicit retry. Preserve V05's eligibility and duplicate protections.\n\n**Integration** — Existing helpers headText(view) and headId(view) read history[0]. Existing saveRevision() uses the active draft and selection. The [shared contracts](../../packages/contracts/src/index.ts) supply RevisionView.history with revision.id, version, text, snapshotId and entry.briefVersion and needsReview. Choices supply snapshotId and briefVersion.\n\nGET and POST /api/topics/:id/outputs/Post/revisions return Result<RevisionView> with ret 0 and data on success. For example, restoring r1 over r3 with Brief 2 selected stages r1 text. Save posts exactly {snapshotId: S2, expectedHeadId: P3, text: \"Earlier copy\"} with S2 and P3 standing for UUIDs. HTTP 201 returns history headed by r4. Compare reads saved values even during edits.\n\n**Implementation** — Add Restore as new draft to the comparison in OutputsPanel. Stage text for the existing Save revision action. Use the chosen older saved Post's literal text even if its original brief is flagged; require a currently selected eligible choice and do not switch the selected snapshot to the historical one. Disable Restore with no selected eligible brief or while the Post Reload/save is pending. Before replacing a dirty editor, use the existing discard confirmation; declining preserves the draft, while a clean editor needs no prompt. Staging different text makes navigation dirty without mutating the saved head or history. Do not copy the prototype's immediate append implementation. Reuse saveRevision's active draft, current confirmed Post expectedHeadId, selected snapshot, text validation, synchronous pending duplicate guard and unchanged-head/same-snapshot suppression. Successful HTTP 201 uses the returned history in its supplied order and closes comparison. On 409 retain staged text, keep Save revision blocked until successful manual Reload, retain an eligible S2 selection, and require another explicit save using the refreshed P4 head, including any manual edits. Create test/post-restore.test.mjs and exercise writes through the browser harness. No new exports. The stories share component state. Exercise the existing HTTP boundary by intercepting the Post request from Save revision after restoring. Repeat activation while pending to exercise the duplicate guard.\n\n**Scope** — In: Restore action, replacement confirmation, local draft staging, pending/eligibility controls and integration with explicit save/duplicate/recovery behavior. Out: initial Post hydration is owned by US-001; general read-only comparison and focus/layout behavior are owned by US-002. Leave contracts, API and storage unchanged because V05 already enforces atomic head checks and snapshot eligibility. Exclude new retry receipts, autosave and persistent local drafts because saving stays explicit. Exclude Video editing changes and topic format changes. Exclude viewing the full brief body here because revision choices carry only IDs and versions. Atomic compare-and-set on the server and durable replay receipts remain outside this browser change because V05 already rejects stale heads.\n\n**Interface** — Preserve OutputsPanel's topicId, format, onBack and onDirtyChange props. Save revision posts exactly {snapshotId: S2, expectedHeadId: P3, text: \"Earlier copy\"} to POST /api/topics/:id/outputs/Post/revisions, where S2 and P3 are the selected eligible snapshot UUID and current confirmed Post head UUID, not r1's snapshot or revision ID. GET/POST success bodies remain Result<RevisionView> with ret 0 and data; restore itself sends no POST.",
+      "acceptanceCriteria": [
+        "[integration] Given selected eligible S2 and a dirty draft, when Restore as new draft from flagged r1 on S1 is activated and discard is accepted, then the editor contains r1 text.",
+        "[integration] When the discard prompt on Restore as new draft is declined, then the unsaved Markdown text is preserved.",
+        "[integration] When r1 is restored over clean r3, then its text is staged without a discard prompt.",
+        "[integration] When Restore as new draft is activated, then zero POST requests are sent before explicit Save revision.",
+        "[integration] Given different r1 text has been staged, when Back to topic is activated, then discard confirmation is requested.",
+        "[integration] When no eligible brief is selected, then Restore as new draft is disabled.",
+        "[integration] When a Post Reload is pending, then Restore as new draft is disabled in the open comparison.",
+        "[integration] When a Post save is pending, then Restore as new draft is disabled in the open comparison.",
+        "[integration] Given \"Earlier copy\" from r1 on S1 has been staged over r3 with S2 selected, when Save revision is intercepted, then POST /api/topics/:id/outputs/Post/revisions receives exactly {snapshotId: S2, expectedHeadId: P3, text: \"Earlier copy\"}.",
+        "[integration] When Save revision is activated repeatedly while the restored Post request is pending, then only one POST is produced.",
+        "[integration] When HTTP 201 returns restored r4 above r3 through r1, then the four returned history entries are displayed in that order with their original text.",
+        "[integration] When staged text identical to the current Post head is saved with the same snapshot, then zero POST requests are sent.",
+        "[integration] When saving restored text receives a 409, then that text remains in the Markdown editor.",
+        "[integration] When saving the restored Post receives a 409, then Save revision remains disabled until successful manual Reload.",
+        "[integration] Given a 409 and successful Reload to P4 with S2 still selected, when the restoration is edited to \"Edited\" and explicitly saved, then POST /api/topics/:id/outputs/Post/revisions receives exactly {snapshotId: S2, expectedHeadId: P4, text: \"Edited\"}."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-editor",
+        "revision-restore"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Restoration adds bounded local staging and eligibility/pending controls to the existing comparison, deliberately reusing the already-tested save, duplicate and recovery mechanisms without a new persistence integration.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/save-revision.test.mjs",
+        "docs/ui/studio.js",
+        "docs/ui/README.md"
+      ],
+      "expectedFiles": [
+        "apps/web/test/post-restore.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.91,
+        "answers": {
+          "difficulty": 1.97,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.06,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.46
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1599,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000067158,
+        "decidedAt": "2026-12-22T07:37:43.591Z"
+      },
+      "storyGitRef": "ccc8ada435ebbf818d560484230ce5f2b8b7d724467abf907b12cd2fbf2fe0df",
+      "outOfScope": [
+        "Atomic compare-and-set on the server and durable replay receipts remain outside this browser change because V05 already rejects stale heads."
+      ]
+    }
+  ],
+  "analysis": "Existing enhancement, not greenfield. The requested grounding is 4266eb7; the inspected worktree already has the V05 Outputs component, explicit revision saves, shared contracts and a built-browser harness. Implement V06 entirely in apps/web; do not treat the baseline's blank opening draft as intended behavior.\n\nArchitecture and affected code: apps/web/app/outputs.tsx:167 exports OutputsPanel with topicId, format, onBack and onDirtyChange; preserve this interface and add no exports. It owns independent Post/Video slots (confirmed view, selected eligible snapshot, initialization, pending/error, saving/saveError and blocked recovery) and per-kind draft/dirty state (apps/web/app/outputs.tsx:15, apps/web/app/outputs.tsx:42, apps/web/app/outputs.tsx:49). offeredKinds makes Both offer Post and Video independently (apps/web/app/outputs.tsx:68). headText and headId read history[0] (apps/web/app/outputs.tsx:93, apps/web/app/outputs.tsx:98). The main source changes for all three stories belong in this component and apps/web/app/studio.css. No additional component abstraction or package dependency is required.\n\nLoad reconciliation is the main risk. load(target, manual) fetches a no-store per-topic/per-kind RevisionView, validates response.ok and ret/data, discards superseded/unmounted responses, and reconciles selection in a functional state update (apps/web/app/outputs.tsx:195-266). Currently its draft update always retains held.draft, including the first clean read, and only clears dirty on equality; it never populates an untouched Post from its head (apps/web/app/outputs.tsx:228-252). For Post, consult the latest held draft and the pre-reconciliation slot.blocked inside the functional update: when blocked or dirty, retain held text and set dirty exactly to held.draft !== headText(view); otherwise use the newly returned head as the clean draft. Check blocked before manual Reload clears it, so a rejected brief-only save of clean r3 cannot be overwritten by r4. This also makes a retained draft that matches the returned head clean. Preserve typing during a delayed first response or Reload by consulting prev, not request-start state. Do not apply this new clean-head population policy to Video; retain its existing behavior. editDraft currently marks input dirty, and canDiscard, kind changes and Back rely on that state (apps/web/app/outputs.tsx:286-331). Preserve request/session/alive and synchronous save guards rather than replacing them with rendering-only disabled controls.\n\nConsumers and navigation: apps/web/app/page.tsx:5 imports OutputsPanel. Its outputsDirty ref and stable callback guard external navigation with the same discard question (apps/web/app/page.tsx:162-179), and it mounts the panel under key outputs-${detailSession}, passing the existing props (apps/web/app/page.tsx:834-841). The panel reports dirty changes and resets its callback on unmount (apps/web/app/outputs.tsx:276-283). Freshly loaded clean Post copy must not generate a prompt; retained different copy after conflict recovery must generate one. No parent interface or page changes are expected. Keep kind switching and stale topic responses isolated. 'Keep dirty text on refresh' means the mounted Outputs read/Reload path, not persisting drafts through a full browser reload; local persistence is explicitly excluded.\n\nSave contract and compatibility: saveRevision uses the active kind's draft and selection, requires a loaded usable view and eligible selection, rejects invalid text and blocked/pending states, and uses savingRef to suppress repeated activation before React commits (apps/web/app/outputs.tsx:333-367). It suppresses a duplicate only when both text and snapshot match the confirmed head; identical text with a different eligible brief remains a legitimate save (apps/web/app/outputs.tsx:352-365). POST includes exactly snapshotId, expectedHeadId from the current kind's confirmed head, and text; successful responses replace history with the returned view and establish its head as clean; failures preserve the draft and set blocked until a successful manual Reload (apps/web/app/outputs.tsx:374-429). Keep these semantics unchanged for restoration and Video. Existing raw-text validation allows 1-4000 Unicode code points, nonblank well-formed text without NUL and preserves internal line breaks (apps/web/app/outputs.tsx:102-124). Restore must stage literal source without trimming, changing the selected brief, mutating history or posting automatically.\n\nRead-only comparison and restoration: history currently renders a newest-first ordered list keyed by revision.id, with h4 rN · Brief M and Needs review sharing .outputs-row-heading, followed by escaped literal revision text (apps/web/app/outputs.tsx:591-620). Add Compare only to older Post entries, outside that heading so its existing title/badge contract remains intact. Keep comparison selection scoped to the mounted topic, active Post kind and revision ID, resolving older/current saved entries from the confirmed view rather than using editable.draft or array indexes. Inline saved text must stay literal with multiline wrapping; no HTML injection, Markdown preview or diff engine. Keep comparisons open during a pending Reload/save so Restore can be visibly disabled; close them after successful Post Reload/save or kind/session exit, and restore focus to the originating Compare button on explicit close. Switching comparison targets must not alter dirty text. Restore uses the selected eligible brief, even when the older revision's original snapshot is flagged, and uses the same discard question only for dirty replacement. Reuse Save revision for all writes; no restore endpoint or receipt mechanism.\n\nStyles/reference: apps/web/app/studio.css:810-953 already provides navy panels, min-width:0 grids, a two-column Outputs layout, a 300px editor, pre-wrap/overflow-wrap:anywhere saved text and a 700px phone stacking breakpoint. Preserve the existing two top-level panels and their ordering; the editor is above history at 390px. Add a comparison grid that shows two saved sides beside one another at 768px and stacks older above current at 390px. Keep comparison controls at least 44px tall, preserve visible keyboard focus and ensure 4000-character unbroken source cannot widen the document/dialog. docs/ui/README.md:20-44 describes progressive feature delivery, authoritative API data, palette, responsive layout and keyboard/touch rules. docs/ui/studio.js:561-591 illustrates an editor populated from the latest Post with Markdown source. Its Markdown textarea label is superseded here by the explicit Draft label requirement; describe Markdown as the editable plain-text format separately. Its restore implementation immediately appends (docs/ui/studio.js:649-667) is a simulation and must NOT be copied: V06 stages only, then explicitly saves. Likewise omit prototype review, brief-body, AI and export controls. Standalone versus Companion post is determined by topic format, not the presence of a Video revision.\n\nContracts and server are context, not modification targets. packages/contracts/src/index.ts:72-100 already defines OutputKind, SaveRevisionInput, OutputRevision, RevisionEntry and RevisionView. History supplies revision UUID, version, text, snapshotId plus entry.briefVersion and needsReview; choices supply only snapshotId/briefVersion, not full brief bodies. The actual API uses Nest decorators over its server stack: apps/api/src/modules/topics/topics.controller.ts:35-58 already serves GET/POST outputs/:kind/revisions, enforces exactly three input fields and returns HTTP 201 for saves. apps/api/src/modules/topics/brief-view.ts:172-209 checks snapshot eligibility and this kind's expected head before allocating a new version; apps/api/src/modules/topics/brief-view.ts:232-270 projects independent newest-first histories and unflagged choices. apps/api/src/modules/topics/prisma-topic.repository.ts:231-275 already serializes append with a topic lock and transaction. No API, storage, schema, contract, authentication or tenancy changes, and no migration/backfill are needed. This is an incremental client-only rollout: US-001 establishes Post hydration/recovery, US-002 adds saved comparison, and US-003 reuses that comparison to stage a new explicit save.\n\nTests and implementation sequencing: apps/web/test/outputs-browser.mjs:44 starts the built Next server on a free loopback port and launches Playwright Chromium (installed Chrome fallback); importing the harness starts these lifecycle hooks. It provides deterministic topic/choice/revision UUID factories, full RevisionView fixtures, fixture.setView, in-memory append with 409 head/eligibility checks, captured raw request bodies and interceptable pending/failing reads and writes (apps/web/test/outputs-browser.mjs:86-155, apps/web/test/outputs-browser.mjs:214-267, apps/web/test/outputs-browser.mjs:280-356). Reuse it without new exports. Tests must exercise the real Outputs UI and existing HTTP boundary, not component internals or invented restore APIs. Node 24 is specified at package.json:7, Bun workspaces at package.json:5-13; apps/web/package.json:7-12 uses Next build --webpack and node --test test/*.test.mjs. Build the app before browser tests because the harness uses next start, not a dev server. Use node --test test/post-editor.test.mjs, test/post-compare.test.mjs and test/post-restore.test.mjs within apps/web as each story lands, plus the existing outputs/save-revision suites, then the package's full test command. No tests were run during PRD drafting.\n\nUS-001 creates apps/web/test/post-editor.test.mjs for clean/dirty and delayed reads, labels, literal source, independent Post payloads, blocked clean-copy recovery and phone ordering. Update the populated conflict fixture at apps/web/test/save-revision.test.mjs:836-930: replace the empty opening assertion at line 894 with Original head while retaining My draft preservation, 409 recovery and expectedHeadId checks. Its savedText helper is already history-scoped (apps/web/test/save-revision.test.mjs:56). apps/web/test/outputs.test.mjs uses panel-wide positive saved text waits/counts, including independent histories and late-topic response tests (apps/web/test/outputs.test.mjs:155-407), empty choices (apps/web/test/outputs.test.mjs:647-683), failed reads (apps/web/test/outputs.test.mjs:804-981) and responsive geometry (apps/web/test/outputs.test.mjs:985-1152). Scope positive saved Post waits/counts to [data-role=\"outputs-history\"] because the populated Draft repeats the head. Preserve exact history row counts, title/badge placement checks and panel-wide stale-content absence checks; do not weaken regression assertions.\n\nUS-002 creates apps/web/test/post-compare.test.mjs: cover older-only control cardinality, keyboard activation/close focus, saved-versus-unsaved values, literal markup/lines, per-side review flags, unchanged draft while changing comparison, successful view replacement/kind lifecycle, and measured 768px/390px layout, wrapping and touch size. Existing outputs tests enforce two top-level panel counts, heading/badge structure and focus/palette; preserve them.\n\nUS-003 creates apps/web/test/post-restore.test.mjs: cover discard accept/decline and clean restoration, ineligible selection and pending read/save disabled states, zero writes on staging, exact selected-S2/current-P3 POST contents, repeated activation while pending, authoritative r4-r1 returned history, duplicate suppression and 409/manual Reload/explicit Edited retry against P4. Existing save-revision tests already exercise failure statuses/network loss, recovery blocks surviving automatic kind loads, lost successful responses, validation, navigation and late saves across kinds/topics (apps/web/test/save-revision.test.mjs:573-832, apps/web/test/save-revision.test.mjs:1028-1472, apps/web/test/save-revision.test.mjs:1583-1707); keep those behaviors. Main regression risks are erasing edits typed during loading, losing clean-but-blocked text, leaking comparison across kind/topic sessions, accidentally restoring against the historical snapshot/head, adding immediate writes, losing the synchronous duplicate guard, introducing duplicate text locators and overflowing narrow screens.",
+  "outOfScope": [
+    "Leave contracts, API and storage unchanged because V05 already enforces atomic head checks and snapshot eligibility.",
+    "Exclude new retry receipts, autosave and persistent local drafts because saving stays explicit.",
+    "Defer rich text rendering, Markdown preview and automatic diff highlighting.",
+    "Exclude Video editing changes and topic format changes.",
+    "Defer editorial decisions, export, AI writing and publishing to later work.",
+    "Exclude new authentication and tenancy behavior for the private loopback pilot.",
+    "Exclude viewing the full brief body here because revision choices carry only IDs and versions."
+  ],
+  "routingProfile": "native-codex-ds"
+}
