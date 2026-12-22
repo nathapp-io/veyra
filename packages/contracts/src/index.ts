@@ -34,3 +34,37 @@ export interface Research {
   sources: ResearchSource[];
   claims: Claim[];
 }
+
+export interface BriefEvidence {
+  claimId: string;
+  text: string;
+  sourceId: string;
+  kind: ResearchSource["kind"];
+  value: string;
+}
+
+export interface BriefSnapshot {
+  id: string;
+  topicId: string;
+  version: number;
+  direction: string;
+  evidence: BriefEvidence[];
+}
+
+export interface BriefHistoryEntry {
+  snapshot: BriefSnapshot;
+  needsReview: boolean;
+}
+
+export interface BriefView {
+  previewToken: string;
+  verified: BriefEvidence[];
+  openCount: number;
+  disputedCount: number;
+  history: BriefHistoryEntry[];
+}
+
+export interface FreezeBriefInput {
+  direction: string;
+  previewToken: string;
+}
