@@ -3,7 +3,7 @@
   "feature": "evidence-brief",
   "branchName": "feat/evidence-brief",
   "createdAt": "2026-12-22T02:29:02.572Z",
-  "updatedAt": "2026-12-22T02:34:59.424Z",
+  "updatedAt": "2026-12-22T02:58:59.609Z",
   "userStories": [
     {
       "id": "US-001",
@@ -119,14 +119,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "The migration, shared projection and transactional counters span both stores; SHA-256 preview-token generation requires the strict token strategy, while freeze version-allocation races remain in US-003."
+        "reasoning": "The migration, shared projection and transactional counters span both stores; SHA-256 preview-token generation requires the strict token strategy, while freeze version-allocation races remain in US-003.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/prisma/schema.prisma",
@@ -194,7 +197,8 @@
         },
         "costUsd": 0.000071022,
         "decidedAt": "2026-12-22T02:31:48.642Z"
-      }
+      },
+      "storyGitRef": "415275e91ca17f5788315431c0f6e2267e861a65c97795194803d34ee78d955c"
     },
     {
       "id": "US-003",
