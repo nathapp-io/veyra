@@ -6,7 +6,7 @@ Veyra is a self-hosted studio for turning one researched idea into a written pos
 
 Use the [studio UI reference](ui/README.md) and [clickable mockup](ui/index.html) when writing web stories. The mockup shows the proposed release experience. Deliver each screen in step with its API dependencies.
 
-The Next.js studio creates, filters, renames and archives topics through a local NestJS API. V01 through V07 have merged. Private review records approval or requested changes for each saved revision. The Post editor supports comparison and restore as a new draft. Topics support citations, claim review, frozen evidence briefs and independent Post and Video revisions. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
+The Next.js studio creates, filters, renames and archives topics through a local NestJS API. V01 through V08 have merged. Creators can download an eligible approved Post as Markdown or plain text. Private review records approval or requested changes for each saved revision. The Post editor supports comparison and restore as a new draft. Topics support citations, claim review, frozen evidence briefs and independent Post and Video revisions. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
 
 ## A creator's first complete project
 
@@ -29,8 +29,8 @@ Every row owns one spec, one PRD, one nax workflow and one reviewable branch. ID
 | V05 | [Independent output revisions](specs/SPEC-005-output-revisions.md) | V04 | 6 | Post and Video each point to their own revision history. Editing one keeps the other intact. |
 | V06 | [Post editor](specs/SPEC-006-post-editor.md) | V05 | 3 | Save a manual standalone or companion post, compare revisions and restore prior text as a new revision. |
 | V07 | [Editorial decisions](specs/SPEC-007-editorial-decisions.md) | V06 | 6 | Request changes or approve a specific revision. A stale review cannot approve a newer edit. |
-| V08 | [Post export](specs/SPEC-008-post-export.md) | V07 | 3–5 | Download the approved Markdown and plain text with predictable filenames and preserved links. |
-| V09 | Nax-AI provider controls | V04 | 4–6 | Explicitly select a provider and model, preview outgoing material and cancel before sending. Use a fake provider in tests. |
+| V08 | [Post export](specs/SPEC-008-post-export.md) | V07 | 3 | Download the approved Markdown and plain text with predictable filenames and preserved links. |
+| V09 | [Nax-AI provider controls](specs/SPEC-009-provider-controls.md) | V04 | 5 | Select a configured provider and model, preview “Reply with OK” and confirm or cancel the connection test. Use a fake provider in tests. |
 | V10 | Assisted discovery and research | V09 | 5–7 | Review suggested topics and source candidates before saving. Generated claims start unverified. |
 | V11 | Assisted writing | V09, V06 | 4–6 | Generate a suggested post from a selected brief, compare it with the current revision and accept or discard it. |
 | V12 | Video storyboard | V05 | 5–7 | Edit scenes, timing, delivery notes, captions and the spoken ending. Preview Color, Simple and Documentary treatments. |

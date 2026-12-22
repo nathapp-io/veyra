@@ -5,6 +5,8 @@ import { EventBusModule } from "@nathapp/nestjs-event-bus";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import security from "./config/security";
 import { TopicsModule } from "./modules/topics/topics.module";
+import { AiController } from "./modules/ai/ai.controller";
+import { AiService } from "./modules/ai/ai.service";
 
 @Controller()
 class StatusController {
@@ -24,7 +26,8 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [StatusController],
+  controllers: [StatusController, AiController],
+  providers: [AiService],
 })
 export class AppModule {
   static register() {

@@ -13,6 +13,24 @@ export interface Result<T> {
   data: T;
 }
 
+export interface AiPair {
+  provider: string;
+  modelId: string;
+}
+
+export interface AiOptions {
+  pairs: AiPair[];
+  prompt: "Reply with OK";
+}
+
+export interface AiTestInput extends AiPair {
+  prompt: "Reply with OK";
+}
+
+export interface AiTestResult {
+  connected: true;
+}
+
 export interface SourceInput {
   kind: "url" | "citation";
   value: string;

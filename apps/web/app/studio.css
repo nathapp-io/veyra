@@ -695,6 +695,17 @@ footer {
   }
 }
 
+dialog.ai-dialog { width: min(510px, 94vw); }
+.ai-content { display: grid; gap: 18px; }
+.ai-preview { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; overflow-wrap: anywhere; }
+.ai-preview .field { gap: 4px; }
+.ai-preview p { color: var(--ink); }
+.ai-charge-warning { padding: 12px; color: var(--ink); border-left: 3px solid var(--coral); background: #ff998b12; }
+@media (max-width: 700px) {
+  dialog.ai-dialog { width: min(510px, 94vw); padding: 20px; }
+  .ai-dialog .dialog-actions { flex-wrap: wrap; }
+}
+
 dialog.researching { width: min(820px, 94vw); }
 .researching .detail, .research { grid-template-columns: minmax(0, 1fr); }
 .research, .evidence-forms { display: grid; gap: 18px; overflow-wrap: anywhere; }
