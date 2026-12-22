@@ -3,7 +3,7 @@
   "feature": "output-revisions",
   "branchName": "feat/output-revisions",
   "createdAt": "2026-12-22T04:40:53.416Z",
-  "updatedAt": "2026-12-22T04:40:53.416Z",
+  "updatedAt": "2026-12-22T04:52:22.876Z",
   "userStories": [
     {
       "id": "US-001",
@@ -22,21 +22,70 @@
         "types"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "no-test",
         "reasoning": "Single declaration file, additive exports, no runtime logic or dependencies.",
-        "noTestJustification": "Pure additive TypeScript type exports with no runtime behavior; declaration review and workspace type checks verify the shapes, as explicitly required by US-001."
+        "noTestJustification": "Pure additive TypeScript type exports with no runtime behavior; declaration review and workspace type checks verify the shapes, as explicitly required by US-001.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts"
       ],
       "workdir": "packages/contracts",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.95,
+        "answers": {
+          "difficulty": 0.95,
+          "config_or_rename": 0.08,
+          "new_subsystem": 0.26,
+          "security_critical": 0.01,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.08
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1126,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004729200000000001,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      },
+      "storyGitRef": "ef4a927cd5ddb34d21a48bcd93bbbc2a0608ce0f24b829d0c1fc617bbb1d617c"
     },
     {
       "id": "US-002",
@@ -90,7 +139,52 @@
         "apps/api/test/db/revisions.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.51,
+        "answers": {
+          "difficulty": 2.51,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.03,
+          "novel_algorithm": 0.1,
+          "convention_heavy": 0.07
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1490,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006258,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      }
     },
     {
       "id": "US-003",
@@ -145,7 +239,52 @@
         "apps/api/test/db/save-revision.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.62,
+        "answers": {
+          "difficulty": 2.62,
+          "config_or_rename": 0,
+          "new_subsystem": 0.94,
+          "security_critical": 0.05,
+          "novel_algorithm": 0.16,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1573,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000066066,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      }
     },
     {
       "id": "US-004",
@@ -198,7 +337,52 @@
         "apps/api/test/db/revision-http.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.88,
+        "answers": {
+          "difficulty": 2.12,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.17,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.3
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1439,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000060438,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      }
     },
     {
       "id": "US-005",
@@ -253,7 +437,52 @@
         "apps/web/test/outputs-browser.mjs"
       ],
       "workdir": "apps/web",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.69,
+        "answers": {
+          "difficulty": 2.31,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.07,
+          "novel_algorithm": 0.05,
+          "convention_heavy": 0.61
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1694,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000071148,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      }
     },
     {
       "id": "US-006",
@@ -306,7 +535,52 @@
         "apps/web/test/save-revision.test.mjs"
       ],
       "workdir": "apps/web",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.52,
+        "answers": {
+          "difficulty": 2.52,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.09,
+          "novel_algorithm": 0.06,
+          "convention_heavy": 0.32
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1788,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00007509600000000001,
+        "decidedAt": "2026-12-22T04:50:15.296Z"
+      }
     }
   ],
   "analysis": "Existing enhancement, not greenfield. The feature adds independent append-only Post and Video identities to saved topics, including archived topics, without changing existing Topic, Research or Brief response shapes. The spec is grounded at 8dc7787; repository inspection confirms the named V04 baselines, but no Git revision verification or execution of tests was performed during PRD drafting. Done means all six binding stories deliver contracts, additive durable storage and coherent memory parity, atomic optimistic-head writes, validated HTTP routes, and the integrated accessible Outputs editor/history with explicit recovery and dirty-draft protection.\n\nEngineering constraints: .nax/constitution.md:10-21 requires the Node/Nathapp Fastify bootstrap, HTTP-boundary validation, Nest service business delegation, type-only @veyra/contracts imports, the existing response envelope, private loopback deployment and synthetic fixtures. .nax/constitution.md:23-27 requires Bun workspace scripts, strict TypeScript, Node test-runner Fastify injection and browser verification. Root package.json:5-7 pins Bun 1.4.5 and Node 24.x; package.json:13-18 uses Turbo workspace commands. No inference, authentication, publication or external dependency is needed.\n\nContracts and dependents: packages/contracts/src/index.ts:1-14 defines Format, Topic and Result<T>; :39-70 defines frozen BriefSnapshot, BriefHistoryEntry, BriefView and FreezeBriefInput. Add OutputKind separately from Format, since Both is a topic format, never a revision kind. SaveRevisionInput has exactly snapshotId, expectedHeadId and text; OutputRevision has six fields (id, topicId, snapshotId, kind, version, text); RevisionEntry adds linked briefVersion and needsReview; RevisionView contains only topicId, kind, newest-first history and newest-first eligible choices. RevisionView must not expose preview tokens, evidence counters or live verification metadata. Existing consumers use type-only imports in apps/api/src/modules/topics/topic-store.ts:1, topic-storage.module.ts:4-11, prisma-topic.repository.ts:12-21, topics.service.ts:4, create-topic.dto.ts:2, brief-view.ts:2-7, and apps/web/app/page.tsx:6, brief.tsx:2-7 and research.tsx:2-10. Adding exports is source-compatible; the contracts package is declaration-only with types pointing at src/index.ts (packages/contracts/package.json:5-8). US-001 intentionally has no behavioral tests.\n\nStorage contract and memory architecture: apps/api/src/modules/topics/topic-store.ts:4 supplies TOPIC_STORE; :17-22 distinguishes a domain conflict from rejected storage; :25-39 declares the store including readBrief/freezeBrief. Extend this binding rather than introduce a parallel persistence service. The new methods resolve to RevisionView, null for missing topic, or {conflict:true} for unsupported format/ineligible snapshot/stale head; readRevisions can also conflict for unsupported format. Topic existence is resolved before format, and format before snapshot/head. apps/api/src/modules/topics/topic-storage.module.ts:29-37 owns one MemoryTopic record per topic and :48-66 initializes it; add revision storage there. Its readBrief/freezeBrief at :125-151 uses projectBriefView and performs all checks, projection and append without yielding, then returns detached data. Preserve that pattern so Promise.all races cannot interleave a memory check and append. Allocate versions from the requested topic/kind history only, never a cross-kind sequence. Ensure detached nested history records and choices on both reads and writes, not just a copied outer array. The class is private and wired through TopicStorageModule.register at :189-215; tests should obtain it via TOPIC_STORE, not expose internals merely for populated read fixtures. US-002 uses empty/brief-only memory fixtures and direct PostgreSQL revision seeds; US-003 repeats populated read cases through the real save method in both modes.\n\nReview semantics are already centralized: apps/api/src/modules/topics/brief-view.ts:14-37 defines private stored evidence/snapshot/projection fields; :91-115 projects newest-first public history, flags a snapshot if a captured verification-loss counter differs from its live counter (or the claim is absent), and strips private counters. Memory setClaimStatus increments only when leaving verified (topic-storage.module.ts:98-107); Prisma does this under a topic row lock (prisma-topic.repository.ts:178-199). Reverification does not decrease the loss counter, so warnings are intentionally sticky. Derive revision needsReview and choices from the same projectBriefView result, never from current claim status alone and never from independent live reads. A lost verification unique to S1 flags all revisions linked to S1 across both kinds and no revision linked exclusively to a different clean brief. Existing revision snapshotId and briefVersion references remain even when flagged. Shared projection code can be factored within existing source files as needed, but no additional production helper file is prescribed.\n\nDatabase and migration path: apps/api/prisma/schema.prisma:17-28 defines Topic, and :57-69 defines BriefSnapshot with UUID id and unique (topicId,version). apps/api/prisma/migrations/0004_evidence_brief/migration.sql:5-17 adds persistent verificationLosses and immutable JSONB evidence with positive versions. Add only 0005_output_revisions: add unique (topicId,id) to BriefSnapshot, its inverse revision relation, and OutputRevision with UUID primary key, topicId/snapshotId composite relation to BriefSnapshot(topicId,id), and unique (topicId,kind,version). Keep stored text and six public fields exact; match migration constraints and Prisma schema to the declared Post/Video and positive-version domain. The composite foreign key prevents cross-topic brief links; independent version uniqueness is the final backstop to topic-lock serialization. Apply on populated V04 and compare the entire readBrief result before/after, including token, evidence, history and warning state. Do not rewrite old migrations or require the new table to read old response types. Legacy fixtures intentionally stop at earlier migrations: apps/api/test/db/brief-store.test.mjs:81-133 applies only through 0004, and :135-144 asserts that historical migration list; apps/api/test/db/research-store.test.mjs:36-37 explicitly upgrades through the claim counter only. New revision relations must not be eagerly selected by legacy readBrief/research/list queries, or these fixtures will fail against databases that correctly lack 0005. The spec's 'Modifies None' means existing response/migration expectations remain unchanged, not that existing source files are immutable.\n\nPrisma consistency and transactions: apps/api/src/modules/topics/prisma-topic.repository.ts:44-56 inherits the Nathapp transaction manager and PrismaService. Existing research (:141-156) and readBriefProjection (:249-307) use relationLoadStrategy: join to read a coherent statement-level snapshot. freezeBrief (:214-247) joins this.tx.run, obtains this.tx.getClient, locks the topic and projects the result before commit. lockTopic (:315-326) safely quotes the configured schema and uses SELECT ... FOR UPDATE. New saves must join an already-active transaction and use its scoped client throughout, serialize against setClaimStatus and freezeBrief on the same topic row, load topic format/brief projection/requested history consistently, validate snapshot/head, insert max-version+1, then build the full view within that transaction. Reads must also be coherent: merely performing several queries inside a default READ COMMITTED transaction is insufficient to guarantee a single view. Use a coherent joined projection or suitable existing-transaction-aware locking/snapshot approach without burdening legacy readers with new relations. Do not use the root Prisma client for any operation inside an outer transaction. A stale head, including another kind's UUID or null against populated history, never appends or consumes a version. Identical concurrent requests result in one append and one conflict; different-kind first saves both get version 1. Locking must make a save/status-loss race yield either pre-append conflict or a subsequently flagged revision. Outer rollback removes the append; reconnect and Archive reads retain committed rows. A lost HTTP response may hide a committed append, so recovery reads, not automatic save replay, establish the new head.\n\nHTTP integration: apps/api/src/modules/topics/topics.controller.ts:29-45 is the existing Brief GET/POST pattern; :91-157 provides isUuid, validDirection, surrogate validation, uuid canonicalization, exact fields and evidenceText. Add GET/POST /topics/:id/outputs/:kind/revisions with case-sensitive Post/Video; reject Both, lowercase post and malformed UUIDs before calling the store. Canonicalize topic/snapshot/non-null head UUIDs to lowercase, validate exactly three JSON keys and nullable expectedHeadId, count 1-4000 raw Unicode code points before trimming, reject blank/NUL/unpaired surrogates, trim only boundaries and preserve internal newlines. Do not use titleLength semantics or UTF-16 string length for revisions. topics.service.ts:13-44 and :88-97 supplies TOPIC_STORE injection, null-to-404, conflict-to-409 and callStore sanitization; extend service delegation and broaden/add the conflict guard without changing Brief behavior. topic-storage-unavailable.filter.ts:17-27 emits the established sanitized 503 envelope using JsonResponse.Error, so retain it. Success must be JsonResponse.Ok, HTTP 200 read and explicit 201 save, ret 0 and the complete RevisionView. Validate before storage; valid requests resolve missing topic before domain conflicts. New routes should not leak verification counters or emit unrelated creation events.\n\nAPI verification approach: apps/api/package.json:6-15 generates Prisma before build/type-check, runs Node test/*.test.mjs, and guards the serial test:db suite. Tests import dist, so build before execution. apps/api/test/brief-cases.mjs:1-8 demonstrates shared memory/PostgreSQL scenarios. apps/api/test/brief-http-cases.mjs:7-42 creates the real Fastify application and uses forwarding TOPIC_STORE spies to prove exact arguments and once-only delegation; :64-87 checks invalid requests bypass storage and :111-120 checks sanitized failures. Mirror with the prescribed revision shared-case files and per-mode entry points, rather than replacing forwarding spies with fake-only services. apps/api/test/db/fixtures.mjs:1-8 isolates schemas in the disposable VEYRA_TEST_DATABASE_URL; :48-59 handles explicit skip reporting; :67-128 offers a migration hook and schema-aware query/observer clients; :228-244 applies migrations in order. Do not use a developer database. apps/api/test/db/freeze-brief.test.mjs:14-20 exercises schema names containing spaces/quotes; :26-47 verifies outer transaction rollback; :65-112 observes real lock waiters with independent storage clients. Reuse these patterns for deterministic write races, verification-loss races, rollback, reconnection and migration upgrades; a Promise-only race on one connection does not establish PostgreSQL lock behavior. Regression coverage includes brief-store/freeze-brief/brief-http and legacy research/topic tests.\n\nWeb shell and state: apps/web/app/page.tsx:17-24 defines DetailMode, :131-159 holds topic detail session and Brief state, :239-266 opens/closes detail sessions, :724-803 configures the dialog, Escape dismissal and Brief/Research mounts, and :805-855 renders actions for active and archived topics. Add an optional Outputs action for both collections, include Outputs mode/title/wide dialog class, and mount apps/web/app/outputs.tsx scoped to topic session. OutputKind options come from Topic.format: Post-only, Video-only, or separate Post/Video controls for Both. Keep state ownership and navigation guards coordinated with parent closeDetail/onCancel so Back, Escape, Close and output switches cannot bypass dirty-draft confirmation. Confirmed discard must reset draft state rather than letting it leak into another output/topic; cancelled discard leaves the editor intact. Key/generation/alive guards must cover both response arrival and JSON parsing so stale GET or POST results never apply to another topic/kind or a reopened session.\n\nSelection and recovery state machines: apps/web/app/brief.tsx:109-130 demonstrates synchronous submission guards and lifetime refs; :158-219 demonstrates request sequence guards with preserved confirmed views and refresh failures; :224-329 demonstrates explicit write recovery and no auto-repeat. Mirror those patterns, not the Brief-specific 404 branch that removes its view: Outputs save failures including 404 must preserve entered text. Track the first successful load independently of an empty choices array: only that first load defaults to newest eligible; later Reload retains an eligible selection or leaves it empty, even when choices first appear. A selection flagged on reload is cleared and requires explicit user selection; never fall forward silently. Save uses the current requested kind's confirmed history[0].revision.id or null, selected snapshotId and text only. While loading/failed loading or without selection it cannot submit; while POST is pending the draft form is disabled and a synchronous guard suppresses duplicate activations. Successful POST supplies the complete authoritative view and confirmed head text as clean baseline. Any rejected/lost save retains text and visible error, blocks save until a successful manual Reload, and still requires a separate explicit Save action; Reload may reveal the original committed append, must preserve the draft, and must not automatically post.\n\nProxy and test seams: apps/web/next.config.mjs:4-15 enumerates explicit loopback rewrites; add /api/topics/:id/outputs/:kind/revisions -> http://127.0.0.1:8080/topics/:id/outputs/:kind/revisions. apps/web/test/topic-actions.test.mjs:935-1005 owns the real upstream spy on port 8080, and :1024-1062 already verifies GET/POST Brief forwarding with unchanged body. Extend that serial suite with revision GET/POST assertions; do not create another 8080 listener or weaken current assertions. apps/web/test/brief-browser.mjs:1-79 starts built Next on an ephemeral loopback port and Playwright Chromium with Chrome fallback; :86-150 supplies synthetic fixtures; apps/web/test/brief.test.mjs:1-90 demonstrates browser fetch capture. Create the prescribed Outputs harness/tests and reuse it in US-006 for actual keyboard, selection, save, failure, delay and navigation actions. Browser interception proves fetch arguments separately from the real proxy tests. apps/web/package.json:6-12 builds Next with webpack and runs test/*.test.mjs, so outputs-browser.mjs remains a helper, not an independently matched test file.\n\nVisual fidelity: docs/ui/index.html:7-9 loads the prototype stylesheet/script; the actual mock editor and newest-first history are in docs/ui/studio.js:561-600 and :650-663. This is interaction/visual reference only: do not copy storyboard, review, AI, restore or publishing actions that lack this feature's backing API. docs/ui/README.md:32-44 specifies panel #1B1C37, border #30314C, 16px corners, #7853ED/white primary actions, amber #FFCC81 rechecks, #C7BBFF focus, at least 44px targets and validation at 390/768/1440. docs/ui/studio.css:541-550 demonstrates minmax two-panel layout, :605-608 editor sizing, and :796-800 stacks at <=700px. apps/web/app/studio.css:715-736 currently uses a Brief-specific auto-fit layout and 14px corners/#40425f borders; :791-803 gives its badge coral, not the required Outputs amber. Add scoped Outputs CSS to this existing stylesheet instead of altering Brief/research globally. Explicitly keep two panels side-by-side at 768/1440 and stack at <=700; min-width:0, overflow-wrap:anywhere and pre-wrap/literal text protect long unbroken drafts and history from overflow and HTML interpretation. US-005 creates the history/selector shell with left-panel editor space and right-panel history; US-006 activates plain-text controls and save/recovery without remounting a separate panel.\n\nPrimary risks: read incoherence across status changes, accidentally joining new relations in pre-0005 fixtures, cross-topic snapshot links, cross-kind head/version contamination, root-client writes escaping transactions, counters leaking into HTTP views, automatic retry after uncertain commit, selection fallback allowing an unacknowledged flagged brief, duplicate POST before React updates pending state, late response contamination across topic/kind/session and unguarded parent dialog dismissal. The dependency chain is binding: types -> migration/read projection -> atomic save -> HTTP -> read/selector shell and proxy -> draft saves/recovery/navigation. Tests and code ship together in each story; no standalone testing story or documentation-only deliverable is introduced.\n\nSecond-pass adversarial audit against docs/specs/SPEC-005-output-revisions.md: all 77 explicitly enumerated source ACs are retained in their original stories. Source ordinal N maps to PRD acceptanceCriteria ordinal N within each story; only US-001 criterion 1 clarifies the same exact allowed set and criterion 3 names the six fields already specified. The following ledger enumerates every source assertion (labels abbreviate, not replace, the full criteria):\nUS-001 (5): 1 Post/Video-only OutputKind; 2 required snapshotId/nullable expectedHeadId/text; 3 six immutable revision fields; 4 revision plus briefVersion/needsReview; 5 RevisionView topic/kind/ordered history/choices.\nUS-002 (13): 1 populated V04 upgrade preserves complete readBrief; 2 duplicate topic/kind/version fails even with different UUIDs; 3 cross-topic snapshot composite FK fails; 4 unknown topic null; 5 opposite single-format kind conflict; 6 empty Both view for either kind; 7 interleaved fixtures filtered by topic/kind descending version; 8 exact six stored fields plus linked brief version; 9 choices clean 3 then 1 excluding flagged 2; 10 verification loss unique to brief 1 flags only its revisions across both kinds; 11 reverification leaves warning true; 12 returned-view mutation leaves reads unchanged; 13 concurrent status read is coherent with no flagged snapshot in choices.\nUS-003 (15): 1 unknown topic null; 2 unsupported kind conflict without insert; 3 absent/foreign snapshot conflict even with matching head; 4 flagged snapshot conflict even after reverification; 5 older clean snapshot and matching head yield fresh UUID/full view/supplied text; 6 Post/Video/Post versions 1/1/2 with respective heads; 7 earlier records in both histories byte-for-byte identical; 8 stale/null/other-kind head conflict without consuming version; 9 identical concurrent saves one append/one conflict in both stores; 10 simultaneous different-kind first saves both version 1; 11 save/status-loss race conflict or flagged append on reread; 12 enclosing Nathapp rollback leaves history unchanged; 13 reconnection retains revision saved while archived; 14 memory result mutation cannot change stored revisions; 15 replay after lost response conflicts without another entry.\nUS-004 (14): 1 GET forwards lowercase topic/Post once; 2 POST canonicalizes uppercase UUIDs and padded text to exact Video input once; 3 GET 200 ret-0 full requested view; 4 first POST null head 201 ret-0 saved head; 5 invalid topic/kind including Both/post 400 before store; 6 non-object/array/missing/extra keys 400 before save; 7 bad snapshot/non-null head UUID 400 before save; 8 non-string/blank/NUL/unpaired surrogate 400 before save; 9 raw 1-4000 code points including astral with internal line breaks preserved; 10 raw 4001 rejected even if trim shortens; 11 missing topic 404 ahead of conflict; 12 store conflict 409 on either route; 13 rejected storage retains existing sanitized 503 envelope; 14 PostgreSQL POST/GET identical full data without counters.\nUS-005 (15): 1 Topics/Archive selected-kind fetch path; 2 single-format only configured output; 3 Both switch replaces history; 4 stale topic/kind GET cannot replace active history; 5 built Next GET/POST loopback path/method/JSON preserved; 6 newest-first rN/Brief M and literal markup; 7 amber Needs review beside original brief; 8 first successful load lists all choices and selects newest; 9 No revisions yet; 10 Freeze a brief first; 11 Reload retains only eligible selection and stays empty when previously empty choices gain first option; 12 failed GET visible error/Reload preserving confirmed topic/kind view; 13 side-by-side at 768/1440 with specified colors/borders/16px corners; 14 390px stacked/no overflow even long unbroken text; 15 selected-format keyboard focus visible.\nUS-006 (15): 1 older S1/empty Post exact three-field one-POST payload; 2 Video V1 head rather than Post P2 with selected S2 exact payload; 3 pending draft form disabled; 4 repeated pending save no second POST; 5 successful confirmed head clean baseline; 6 missing eligible selection/pending or failed load cannot submit; 7 all listed HTTP/network failures keep text/visible error; 8 no retry until successful manual Reload plus explicit Save; 9 conflict Reload keeps draft and updates confirmed head; 10 flagged selection Reload requires explicit eligible reselection; 11 cancelling switch/Back/Escape confirmation preserves editor; 12 confirmed discard cannot leak unsaved text; 13 delayed POST cannot alter another topic/kind; 14 three reference widths labelled editor/white-on-violet >=44px button; 15 keyboard multiline entry/save. All regression qualifiers, including complete, existing, matching, unchanged, across both kinds, before saving, without consuming a version, even after reverification, literal markup, original brief reference and preserving any confirmed view, remain in the full acceptance criteria.\nThe two existing extra criteria trace directly to Failure Handling: US-003 criterion 16 enforces that storage-rejected saves append nothing; US-006 criterion 16 enforces reload visibility after a committed save loses its response without automatic resubmission. Two regression criteria are appended from the explicit Modifies requirement to leave existing response shapes intact and extend proxy coverage without weakening assertions: US-004 criterion 15 preserves existing Brief HTTP response shapes; US-005 criterion 16 preserves existing Brief proxy forwarding. No unrelated enum/status/config/helper behavior is introduced. US-001 now explicitly excludes Both/post as its negative type-review case; every runtime story already includes concrete failure cases.\nAll six contextFiles lists exactly match the spec lists (one entry for US-001 and five each otherwise). The two US-006 Outputs paths are upstream US-005 outputs, never files US-006 creates; all expectedFiles remain exactly the spec Creates lists. Every dependency and workdir remains identical to the binding chain. All eight feature exclusions remain verbatim at top level. US-003 routing is reduced from expert/three-session-tdd to complex/three-session-tdd-lite because existing freezeBrief already implements the scoped transaction and lock architecture; the remaining risk is adapting it to independent heads and coherent projections, not inventing a new transaction framework. Additive regression scope and the two appended criteria agree; no description requires retries, implicit reselection, cross-kind updates or historical edits contrary to an AC. No deprecated verification tags or shell-pattern ACs remain.",
