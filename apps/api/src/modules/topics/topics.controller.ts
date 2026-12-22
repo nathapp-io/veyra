@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
-import type { OutputKind, SaveRevisionInput } from "@veyra/contracts";
+import type { DecisionInput, OutputKind, SaveRevisionInput } from "@veyra/contracts";
 import { TopicsService } from "./topics.service";
 import { CreateTopicDto } from "./create-topic.dto";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
@@ -56,6 +56,15 @@ export class TopicsController {
       text,
     };
     return JsonResponse.Ok(await this.topics.saveRevision(topicId, kind, save));
+  }
+
+  @Post(":id/outputs/:kind/decisions")
+  @HttpCode(201)
+  async recordDecision(@Param("id") id: string, @Param("kind") rawKind: string, @Body() body: unknown) {
+    const topicId = uuid(id);
+    const kind = outputKind(rawKind);
+    const input = decisionInput(body);
+    return JsonResponse.Ok(await this.topics.recordDecision(topicId, kind, input));
   }
 
   @Post(":id/brief")
@@ -124,6 +133,46 @@ function revisionText(value: unknown): string {
   }
   const points = Array.from(value).length;
   if (points < 1 || points > 4000 || value.trim().length === 0) throw new BadRequestException();
+  return value.trim();
+}
+
+/**
+ * One of the three accepted decision bodies: a submission, an approval or a
+ * change request. The key set is exact, so a note is refused on a submission
+ * or approval even when it is empty or null, and required for a change request.
+ */
+function decisionInput(body: unknown): DecisionInput {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new BadRequestException();
+  }
+  const { status } = body as { status?: unknown };
+  // A change request is the only body that carries a note; every other status
+  // (including an unknown one) must have exactly the two shared keys.
+  const input = fields(body, status === "Changes requested"
+    ? ["revisionId", "status", "note"]
+    : ["revisionId", "status"]);
+  if (typeof input.revisionId !== "string" || !isUuid(input.revisionId)) {
+    throw new BadRequestException();
+  }
+  // PostgreSQL stores UUIDs canonically, so lowercase before the store looks
+  // the revision up; the memory store compares the same way.
+  const revisionId = input.revisionId.toLowerCase();
+  if (input.status === "In review") return { revisionId, status: input.status };
+  if (input.status === "Approved") return { revisionId, status: input.status };
+  if (input.status !== "Changes requested") throw new BadRequestException();
+  return { revisionId, status: input.status, note: decisionNote(input.note) };
+}
+
+/**
+ * A change reason: 1-500 code points of the raw text before trimming, nonblank
+ * after it, with no NUL and no unpaired surrogate. The stored note is trimmed.
+ */
+function decisionNote(value: unknown): string {
+  if (typeof value !== "string" || value.includes("\0") || !isWellFormedUnicode(value)) {
+    throw new BadRequestException();
+  }
+  const points = Array.from(value).length;
+  if (points < 1 || points > 500 || value.trim().length === 0) throw new BadRequestException();
   return value.trim();
 }
 
