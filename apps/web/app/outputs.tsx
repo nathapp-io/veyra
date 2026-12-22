@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatPostExport } from "./post-export";
 import type {
   EditorialState,
   Format,
@@ -63,6 +64,16 @@ const DISCARD_QUESTION = "Discard the unsaved text?";
 const SAVE_FAILURE =
   "Could not save the revision. Reload outputs to see what persisted, then save again.";
 const TEXT_LIMIT = 4000;
+const EXPORT_VERIFY_FAILURE = "Could not verify Post. Reload to retry.";
+const EXPORT_LOCAL_FAILURE = "Download failed. Try again.";
+
+/**
+ * A download's failure, kept apart because their recoveries differ: a failed
+ * verification holds both downloads shut until an explicit manual Reload
+ * confirms the head, while a local dispatch failure only invites another
+ * explicit click, which verifies fresh on its own.
+ */
+type ExportError = "" | "verify" | "local";
 
 /** Post and Video are offered independently; Both offers each in turn. */
 function offeredKinds(format: Format): OutputKind[] {
@@ -358,10 +369,41 @@ export function OutputsPanel({
   const recoveryRef = useRef(recovery);
   recoveryRef.current = recovery;
 
+  /**
+   * One export attempt at a time across both formats. The ref is synchronous
+   * so a second activation before React commits the disabled controls sends
+   * nothing; `generation` invalidates an attempt when the creator departs and
+   * `token` tells a newer attempt from an abandoned one. The rendered
+   * `exportPending` state is what locks Save and every Reload entry point.
+   */
+  const exportRef = useRef({ generation: 0, token: 0, active: false });
+  const [exportPending, setExportPending] = useState(false);
+  const [exportError, setExportError] = useState<ExportError>("");
+  const exportErrorRef = useRef<ExportError>("");
+
+  /** Record the export failure the creator has to recover from. */
+  function noteExportError(next: ExportError) {
+    exportErrorRef.current = next;
+    setExportError(next);
+  }
+
+  /**
+   * Drop the in-flight attempt without touching any newer one: the attempt's
+   * own completion checks both the generation and its token.
+   */
+  function abandonExport() {
+    exportRef.current.generation += 1;
+    exportRef.current.active = false;
+    setExportPending(false);
+  }
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      // Unmounting abandons any verification still in flight.
+      exportRef.current.generation += 1;
+      exportRef.current.active = false;
     };
   }, []);
 
@@ -371,6 +413,12 @@ export function OutputsPanel({
     decidingRef.current = false;
     setDeciding(null);
     setDialog(null);
+    // Another topic is another export target, so no failure carries over.
+    exportRef.current.generation += 1;
+    exportRef.current.active = false;
+    setExportPending(false);
+    exportErrorRef.current = "";
+    setExportError("");
   }, [topicId]);
 
   useEffect(() => {
@@ -416,6 +464,9 @@ export function OutputsPanel({
     // automatic load (first mount or kind switch) keeps it until then.
     async (target: OutputKind, manual: boolean) => {
       if (manual && decidingRef.current) return;
+      // While an export verification is pending every reload entry point is
+      // locked, and the handler may not bypass the rendered lock either.
+      if (exportRef.current.active) return;
       const token = requestRef.current + 1;
       requestRef.current = token;
       setState((prev) =>
@@ -446,6 +497,13 @@ export function OutputsPanel({
         }
         if (manual) {
           setRecovery((prev) => ({ ...prev, [target]: "" }));
+          // Only a successful manual Post Reload confirms the exported head
+          // again; a stale verification block or dispatch failure ends here
+          // and nowhere else.
+          if (target === "Post") {
+            exportErrorRef.current = "";
+            setExportError("");
+          }
         }
         if (manual && target === "Post") setComparisonId(null);
         setState((prev) => {
@@ -535,6 +593,9 @@ export function OutputsPanel({
     saveTokenRef.current += 1;
     sessionRef.current += 1;
     savingRef.current = false;
+    // Leaving the kind also abandons any export verification, so returning
+    // cannot restore the old attempt.
+    abandonExport();
     setState((prev) => {
       const released = withSlotState(prev, kind, (slot) =>
         slot.saving ? { ...slot, saving: false } : slot,
@@ -547,6 +608,8 @@ export function OutputsPanel({
   function goBack() {
     if (!canDiscard(kind)) return;
     setState((prev) => discardDraft(prev, kind));
+    // Navigating away abandons any export verification still in flight.
+    abandonExport();
     onBack();
   }
 
@@ -572,7 +635,8 @@ export function OutputsPanel({
   async function saveRevision() {
     // The guard is synchronous: a second activation before React commits the
     // disabled form sends nothing.
-    if (savingRef.current || decidingRef.current) return;
+    if (savingRef.current || decidingRef.current || exportRef.current.active)
+      return;
     const target = kind;
     const slot = state.slots[target];
     const text = state.drafts[target].draft;
@@ -770,6 +834,107 @@ export function OutputsPanel({
     if (status === "In review") return ["Approved", "Changes requested"];
     return [];
   }
+  async function downloadPost(format: "md" | "txt", captured: RevisionEntry) {
+    const capturedRevision = captured.revision;
+    if (kind !== "Post" || captured.needsReview || captured.editorial?.status !== "Approved") return;
+    // One export attempt at a time for both formats: the ref is synchronous,
+    // so a second activation before React renders sends nothing.
+    if (exportRef.current.active) return;
+    // A verification failure holds both downloads shut until an explicit
+    // manual Reload confirms the head; a local failure invites another click.
+    if (exportErrorRef.current === "verify") return;
+    if (
+      savingRef.current ||
+      decidingRef.current ||
+      slot.pending ||
+      slot.saving ||
+      slot.blocked ||
+      slot.error !== "" ||
+      recovery.Post !== ""
+    ) {
+      return;
+    }
+    exportRef.current.token += 1;
+    const token = exportRef.current.token;
+    const generation = exportRef.current.generation;
+    exportRef.current.active = true;
+    setExportPending(true);
+    noteExportError("");
+    // A completion counts only while this attempt is still the live one and
+    // the panel is still mounted; a superseded one never touches any state.
+    const current = () =>
+      aliveRef.current &&
+      exportRef.current.active &&
+      exportRef.current.generation === generation &&
+      exportRef.current.token === token;
+    let checked: RevisionEntry["revision"] | null = null;
+    try {
+      const response = await fetch(
+        `/api/topics/${encodeURIComponent(topicId)}/outputs/Post/revisions`,
+        { cache: "no-store" },
+      );
+      if (!current()) return;
+      if (!response.ok) throw Error("Verification read rejected");
+      const body: unknown = await response.json();
+      if (!current()) return;
+      if (!isRecord(body) || body.ret !== 0 || !validView(body.data, topicId, "Post")) {
+        throw Error("Invalid verification response");
+      }
+      const view = body.data;
+      if (view.history.length === 0) throw Error("No saved head");
+      let previous = Number.POSITIVE_INFINITY;
+      for (const entry of view.history) {
+        const version = entry.revision.version;
+        if (!Number.isSafeInteger(version) || version <= 0 || version >= previous) {
+          throw Error("History out of order");
+        }
+        previous = version;
+      }
+      const fresh = view.history[0];
+      if (
+        fresh === undefined ||
+        fresh.revision.id !== capturedRevision.id ||
+        fresh.revision.version !== capturedRevision.version ||
+        fresh.revision.snapshotId !== capturedRevision.snapshotId ||
+        fresh.revision.text !== capturedRevision.text ||
+        fresh.editorial?.status !== "Approved" ||
+        fresh.needsReview
+      ) {
+        throw Error("Verified head changed");
+      }
+      checked = fresh.revision;
+    } catch {
+      if (!current()) return;
+      noteExportError("verify");
+      exportRef.current.active = false;
+      setExportPending(false);
+      return;
+    }
+    // Local file initiation is a separate failure: the object URL is released
+    // even when the dispatch throws, and the creator may click again.
+    let url: string | null = null;
+    try {
+      if (checked === null) throw Error("No checked revision");
+      const formatter = (window as Window & {
+        __veyraPostExportFormatter?: typeof formatPostExport;
+      }).__veyraPostExportFormatter ?? formatPostExport;
+      const file = formatter(checked, format);
+      url = URL.createObjectURL(file.blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = file.filename;
+      anchor.click();
+    } catch {
+      if (current()) noteExportError("local");
+    } finally {
+      if (url !== null) URL.revokeObjectURL(url);
+      if (current()) {
+        exportRef.current.active = false;
+        setExportPending(false);
+      }
+    }
+  }
+
   const canSave =
     slot.view !== null &&
     slot.selection !== null &&
@@ -778,7 +943,25 @@ export function OutputsPanel({
     !slot.saving &&
     !slot.blocked &&
     !locked &&
+    !exportPending &&
     validRevisionText(editable.draft);
+
+  /**
+   * Downloads fail closed: a save, a revisions read, a blocked save, a decision
+   * recovery or a standing verification failure all withhold them. Only a
+   * local dispatch failure leaves another explicit click available.
+   */
+  const downloadsDisabled =
+    slot.pending ||
+    slot.saving ||
+    slot.blocked ||
+    slot.error !== "" ||
+    locked ||
+    recovery[kind] !== "" ||
+    exportError === "verify";
+
+  /** Every Reload entry point is locked while a verification is pending. */
+  const reloadLocked = slot.pending || slot.saving || locked || exportPending;
 
   return (
     <section className="outputs" aria-label="Topic outputs" data-role="outputs">
@@ -811,7 +994,7 @@ export function OutputsPanel({
           type="button"
           className="secondary"
           onClick={() => void load(kind, true)}
-          disabled={slot.pending || slot.saving || locked}
+          disabled={reloadLocked}
         >
           Reload outputs
         </button>
@@ -824,7 +1007,7 @@ export function OutputsPanel({
             type="button"
             className="secondary"
             onClick={() => void load(kind, true)}
-            disabled={slot.pending || slot.saving || locked}
+            disabled={reloadLocked}
           >
             Reload
           </button>
@@ -837,7 +1020,7 @@ export function OutputsPanel({
             type="button"
             className="secondary"
             onClick={() => void load(kind, true)}
-            disabled={slot.pending || slot.saving || locked}
+            disabled={reloadLocked}
           >
             Reload
           </button>
@@ -919,7 +1102,7 @@ export function OutputsPanel({
                 type="button"
                 className="secondary"
                 onClick={() => void load(kind, true)}
-                disabled={slot.pending || slot.saving || locked}
+                disabled={reloadLocked}
               >
                 Reload
               </button>
@@ -1032,6 +1215,39 @@ export function OutputsPanel({
                             <p className="info" data-role="recorded">
                               Recorded outcome: {review.recorded}
                             </p>
+                          )}
+                          {kind === "Post" &&
+                            isHead &&
+                            entry.editorial?.status === "Approved" &&
+                            !entry.needsReview && (
+                              <div className="outputs-actions" data-role="post-download-actions">
+                                <button type="button" className="primary" disabled={downloadsDisabled} onClick={() => void downloadPost("md", entry)}>Markdown</button>
+                                <button type="button" className="secondary" disabled={downloadsDisabled} onClick={() => void downloadPost("txt", entry)}>Plain text</button>
+                              </div>
+                            )}
+                          {kind === "Post" && isHead && exportPending && (
+                            <p className="info" role="status" data-role="post-export-pending">
+                              Verifying the saved Post before download…
+                            </p>
+                          )}
+                          {kind === "Post" && isHead && exportError === "verify" && (
+                            <div className="alert panel" role="alert" data-role="post-export-error">
+                              <p>{EXPORT_VERIFY_FAILURE}</p>
+                              <button
+                                type="button"
+                                className="secondary"
+                                data-role="post-export-reload"
+                                onClick={() => void load("Post", true)}
+                                disabled={reloadLocked}
+                              >
+                                Reload
+                              </button>
+                            </div>
+                          )}
+                          {kind === "Post" && isHead && exportError === "local" && (
+                            <div className="alert panel" role="alert" data-role="post-export-error">
+                              <p>{EXPORT_LOCAL_FAILURE}</p>
+                            </div>
                           )}
                           {decisionOptions(entry).length > 0 && (
                             <div
