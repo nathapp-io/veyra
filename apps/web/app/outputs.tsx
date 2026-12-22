@@ -3,6 +3,7 @@ import type {
   Format,
   OutputKind,
   Result,
+  RevisionEntry,
   RevisionView,
 } from "@veyra/contracts";
 
@@ -97,6 +98,29 @@ function headText(view: RevisionView | null): string {
 /** The head a save must still replace; null on an empty history. */
 function headId(view: RevisionView | null): string | null {
   return view?.history[0]?.revision.id ?? null;
+}
+
+/**
+ * One saved revision's editorial outcome exactly as the server returned it,
+ * with Draft standing in for a revision nobody has reviewed yet.
+ */
+function editorialLabel(entry: RevisionEntry): string {
+  return entry.editorial?.status ?? "Draft";
+}
+
+/**
+ * A linked evidence warning outranks every recorded status for eligibility:
+ * a flagged head leads with Recheck while its recorded outcome stays visible
+ * as history. An unflagged head shows that outcome alone.
+ */
+function headReview(entry: RevisionEntry): {
+  primary: string;
+  recorded: string | null;
+} {
+  const outcome = editorialLabel(entry);
+  return entry.needsReview
+    ? { primary: "Recheck", recorded: outcome }
+    : { primary: outcome, recorded: null };
 }
 
 function isWellFormedUnicode(value: string): boolean {
@@ -449,7 +473,8 @@ export function OutputsPanel({
   }
 
   const slot = state.slots[kind];
-  const comparisonHead = kind === "Post" ? slot.view?.history[0] : undefined;
+  const headEntry = slot.view?.history[0];
+  const comparisonHead = kind === "Post" ? headEntry : undefined;
   const comparisonOlder = kind === "Post" && slot.view !== null
     ? slot.view.history.find((entry) => entry.revision.id === comparisonId && entry.revision.id !== comparisonHead?.revision.id)
     : undefined;
@@ -629,40 +654,92 @@ export function OutputsPanel({
               </p>
             ) : (
               <ol className="outputs-history" data-role="outputs-history">
-                {slot.view.history.map((entry) => (
-                  <li
-                    key={entry.revision.id}
-                    data-revision-id={entry.revision.id}
-                    data-version={entry.revision.version}
-                  >
-                    <div className="outputs-row-heading">
-                      <h4>
-                        r{entry.revision.version} · Brief {entry.briefVersion}
-                      </h4>
-                      {entry.needsReview && (
-                        <span className="outputs-review" data-role="needs-review">
-                          Needs review
-                        </span>
-                      )}
-                    </div>
-                    {kind === "Post" && slot.view?.history[0]?.revision.id !== entry.revision.id && (
-                      <button
-                        type="button"
-                        className="secondary outputs-compare-button"
-                        ref={(button) => {
-                          if (button) compareButtonsRef.current.set(entry.revision.id, button);
-                          else compareButtonsRef.current.delete(entry.revision.id);
-                        }}
-                        onClick={() => setComparisonId(entry.revision.id)}
+                {slot.view.history.map((entry) => {
+                  const outcome = editorialLabel(entry);
+                  // Only the saved head carries a review region; every row
+                  // keeps its own returned status and note.
+                  const isHead = entry.revision.id === headEntry?.revision.id;
+                  const review = headReview(entry);
+                  return (
+                    <li
+                      key={entry.revision.id}
+                      data-revision-id={entry.revision.id}
+                      data-version={entry.revision.version}
+                    >
+                      <div className="outputs-row-heading">
+                        <h4>
+                          r{entry.revision.version} · Brief {entry.briefVersion}
+                        </h4>
+                        {entry.needsReview && (
+                          <span className="outputs-review" data-role="needs-review">
+                            Needs review
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="outputs-state outputs-entry-status"
+                        data-role="entry-status"
+                        data-state={outcome}
                       >
-                        Compare r{entry.revision.version}
-                      </button>
-                    )}
-                    <p className="outputs-text" data-part="revision-text">
-                      {entry.revision.text}
-                    </p>
-                  </li>
-                ))}
+                        {outcome}
+                      </span>
+                      {kind === "Post" && !isHead && (
+                        <button
+                          type="button"
+                          className="secondary outputs-compare-button"
+                          ref={(button) => {
+                            if (button) compareButtonsRef.current.set(entry.revision.id, button);
+                            else compareButtonsRef.current.delete(entry.revision.id);
+                          }}
+                          onClick={() => setComparisonId(entry.revision.id)}
+                        >
+                          Compare r{entry.revision.version}
+                        </button>
+                      )}
+                      {isHead ? (
+                        // The saved head's text lives inside its review region,
+                        // so one revision's text is never rendered twice.
+                        <section
+                          className="outputs-saved-review"
+                          data-role="saved-review"
+                          aria-label={`${kind} r${entry.revision.version} Private review`}
+                        >
+                          <div className="outputs-row-heading">
+                            <h5>Private review</h5>
+                            <span
+                              className="outputs-state"
+                              data-role="review-primary"
+                              data-state={review.primary}
+                            >
+                              {review.primary}
+                            </span>
+                          </div>
+                          <p className="outputs-text" data-part="revision-text">
+                            {entry.revision.text}
+                          </p>
+                          <p className="info" data-part="review-brief">
+                            {kind} r{entry.revision.version} · Brief{" "}
+                            {entry.briefVersion}
+                          </p>
+                          {review.recorded !== null && (
+                            <p className="info" data-role="recorded">
+                              Recorded outcome: {review.recorded}
+                            </p>
+                          )}
+                        </section>
+                      ) : (
+                        <p className="outputs-text" data-part="revision-text">
+                          {entry.revision.text}
+                        </p>
+                      )}
+                      {entry.editorial?.status === "Changes requested" && (
+                        <p className="outputs-note" data-part="review-note">
+                          {entry.editorial.note}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             ))}
           {comparisonOlder !== undefined && comparisonHead !== undefined && (

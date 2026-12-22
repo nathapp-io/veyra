@@ -948,6 +948,65 @@ dialog.outputting { width: min(1040px, 94vw); }
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.outputs-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--soft);
+  background: #a3a6c31a;
+  border: 1px solid #a3a6c3;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.outputs-entry-status { justify-self: start; }
+.outputs-state[data-state="Approved"] {
+  color: #62d7b2;
+  background: #62d7b21a;
+  border-color: #62d7b2;
+}
+.outputs-state[data-state="In review"],
+.outputs-state[data-state="Changes requested"] {
+  color: #ff998b;
+  background: #ff998b1a;
+  border-color: #ff998b;
+}
+.outputs-state[data-state="Recheck"] {
+  color: #ffcc81;
+  background: #ffcc811a;
+  border-color: #ffcc81;
+}
+.outputs-saved-review {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  background: #15162e;
+  border: 1px solid #30314c;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.outputs-saved-review h5 {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  color: var(--soft);
+}
+.outputs-note {
+  margin: 0;
+  min-width: 0;
+  padding: 8px 10px;
+  color: var(--ink);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: #ff998b14;
+  border-left: 2px solid #ff998b;
+  border-radius: 6px;
+}
 .outputs-compare-button { justify-self: start; min-height: 44px; }
 .outputs-comparison { display: grid; gap: 12px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--border); }
 .outputs-comparison-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-width: 0; }
