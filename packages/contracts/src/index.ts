@@ -12,3 +12,25 @@ export interface Result<T> {
   ret: number;
   data: T;
 }
+
+export interface SourceInput {
+  kind: "url" | "citation";
+  value: string;
+}
+export interface ResearchSource extends SourceInput {
+  id: string;
+}
+export interface ClaimInput {
+  sourceId: string;
+  text: string;
+}
+export interface ClaimUpdate {
+  status: "open" | "verified" | "disputed";
+}
+export interface Claim extends ClaimInput, ClaimUpdate {
+  id: string;
+}
+export interface Research {
+  sources: ResearchSource[];
+  claims: Claim[];
+}

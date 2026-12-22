@@ -80,7 +80,7 @@ databaseCase(
   "AC-4 initialization fails when the topic table is missing",
   async (t) => {
     const fixture = await openFixture(t);
-    await fixture.query("DROP TABLE topics");
+    await fixture.query("ALTER TABLE topics RENAME TO unavailable_topics");
     await assert.rejects(openApp(t, fixture.url), {
       message: "Topic database unavailable",
     });
@@ -267,7 +267,7 @@ databaseCase(
     app.get(EventEmitter2).on("topic.created", (event) => events.push(event));
     // The application is already serving; the table disappearing afterwards is
     // exactly the post-startup failure the routes have to answer for.
-    await fixture.query("DROP TABLE topics");
+    await fixture.query("ALTER TABLE topics RENAME TO unavailable_topics");
 
     const created = await post(app, { title: "A", format: "Post" });
 

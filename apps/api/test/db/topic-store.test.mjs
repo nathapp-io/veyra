@@ -250,7 +250,7 @@ databaseCase("ready() reads the migrated table and rejects when it is missing", 
   const { fixture, openStore } = await openFixture(t);
   const store = await openStore();
   await store.ready();
-  await fixture.query("DROP TABLE topics");
+  await fixture.query("ALTER TABLE topics RENAME TO unavailable_topics");
   await assert.rejects(() => store.ready());
 });
 

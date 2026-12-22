@@ -7,6 +7,10 @@ export default {
         source: "/api/topics/:id",
         destination: "http://127.0.0.1:8080/topics/:id",
       },
+      ...["research", "sources", "claims", "claims/:claimId"].map((path) => ({
+        source: `/api/topics/:id/${path}`,
+        destination: `http://127.0.0.1:8080/topics/:id/${path}`,
+      })),
     ];
   },
 };

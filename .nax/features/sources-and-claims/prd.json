@@ -1,0 +1,224 @@
+{
+  "project": "veyra",
+  "feature": "sources-and-claims",
+  "branchName": "feat/sources-and-claims",
+  "createdAt": "2026-12-22T01:55:01.740974+00:00",
+  "updatedAt": "2026-12-22T02:02:54.234432+00:00",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define research contracts",
+      "description": "Export the shared type-only requests and results described under Integration. Verify via consumer type checks. **No-test:** Type declarations have no runtime behavior.",
+      "dependencies": [],
+      "workdir": "packages/contracts",
+      "workdirSource": "stated",
+      "contextFiles": [
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [],
+      "acceptanceCriteria": [
+        "[review] In packages/contracts/src/index.ts the exported ResearchSource and source input encode the two citation kinds.",
+        "[review] In packages/contracts/src/index.ts the exported Claim and write inputs distinguish creation from status changes.",
+        "[review] In packages/contracts/src/index.ts Research contains typed source and claim arrays."
+      ],
+      "outOfScope": [
+        "Defer brief snapshots and downstream rechecks to V04 and later features.",
+        "Exclude source fetching, external navigation, AI inference and publishing.",
+        "Defer edits to citation values or claim text, deletion and multi-source claims.",
+        "Keep existing topic payloads, events and database selection unchanged."
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0
+    },
+    {
+      "id": "US-002",
+      "title": "Persist topic evidence",
+      "description": "Implement the four TopicStore operations in both stores with scoped IDs, detached results and additive migrations. Use disposable schemas for database tests.",
+      "dependencies": [
+        "US-001"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "contextFiles": [
+        "apps/api/prisma/schema.prisma",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/test/db/fixtures.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/prisma/migrations/0003_research/migration.sql",
+        "apps/api/test/research-store.test.mjs",
+        "apps/api/test/db/research-store.test.mjs",
+        "apps/api/test/research-cases.mjs"
+      ],
+      "acceptanceCriteria": [
+        "[integration] Applying 0003_research over a populated V02 database leaves archived and active topic lists identical to their pre-migration values.",
+        "[integration] In each store research on an existing topic starts with two empty arrays.",
+        "[integration] Both stores return null for each operation on a missing topic.",
+        "[integration] After inserting two sources and two claims on one source both stores read the exact supplied records in insertion order.",
+        "[integration] Both stores return null for addClaim on B referencing A's source without creating a row.",
+        "[integration] A direct PostgreSQL insert linking B to A's source fails a foreign key constraint.",
+        "[integration] Both stores return null for a status update under B targeting A's claim and preserve A's snapshot.",
+        "[integration] Repeated updates from verified to disputed and back to open in either store preserve all fields except status.",
+        "[integration] In both stores concurrent source inserts on one topic leave both records readable.",
+        "[integration] Each store retains research after retitle, archive, a status change while archived and restore.",
+        "[integration] Mutating returned objects leaves the demo store's next read unchanged.",
+        "[integration] During overlapping snapshot reads and sequential source then claim creation, each returned claim references a source in that snapshot in both stores.",
+        "[integration] A second demo application has no access to the first application's research.",
+        "[integration] Reopening the PostgreSQL application returns the saved snapshot including the last status."
+      ],
+      "outOfScope": [
+        "Defer brief snapshots and downstream rechecks to V04 and later features.",
+        "Exclude source fetching, external navigation, AI inference and publishing.",
+        "Defer edits to citation values or claim text, deletion and multi-source claims.",
+        "Keep existing topic payloads, events and database selection unchanged."
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0
+    },
+    {
+      "id": "US-003",
+      "title": "Expose research through Fastify",
+      "description": "Implement all four exact routes and validate before calling storage. Use real Fastify injection and spy on TOPIC_STORE. Cover both storage modes.",
+      "dependencies": [
+        "US-002"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "contextFiles": [
+        "apps/api/src/modules/topics/topics.controller.ts",
+        "apps/api/src/modules/topics/topics.service.ts",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/test/topic-management-http.test.mjs",
+        "apps/api/test/db/topic-management-http.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/test/research-http.test.mjs",
+        "apps/api/test/db/research-http.test.mjs"
+      ],
+      "acceptanceCriteria": [
+        "[integration] GET /topics/:id/research with an uppercase UUID calls research with lowercase id and returns the snapshot in the 200 success envelope.",
+        "[integration] POST /topics/:id/sources for both kinds calls addSource with canonical topic id and a generated UUID plus trimmed input, returning the saved source in the 201 envelope.",
+        "[integration] POST /topics/:id/claims calls addClaim with canonical IDs, generated claim UUID, trimmed text and open status, returning the saved claim in the 201 envelope.",
+        "[integration] PATCH /topics/:id/claims/:claimId for each allowed status calls setClaimStatus with lowercase IDs and that status, returning the saved claim in the 200 envelope.",
+        "[integration] Malformed path or source UUIDs yield 400 before store access.",
+        "[integration] Missing, extra or wrongly typed fields including client-supplied initial status yield 400 before storage.",
+        "[integration] Unknown kinds and unsupported status values yield 400 before storage.",
+        "[integration] Blank, NUL or unpaired surrogate text in any evidence field yields 400 before storage.",
+        "[integration] Raw inputs at 1000 code points for citation or claim and 2048 for valid URLs succeed including supplementary characters.",
+        "[integration] One extra raw code point including trailing padding yields 400 before storage for each limit.",
+        "[integration] Non-HTTP schemes, malformed hosts, missing explicit scheme, credentials and internal whitespace yield 400 before addSource.",
+        "[integration] Null store results including cross-topic source and claim references map to 404 on the corresponding route.",
+        "[integration] Rejected calls on all four routes return sanitized 503 without a synthetic driver secret.",
+        "[integration] In demo and PostgreSQL the creation and status workflow reads back the same linked evidence via GET without extra topic.created events."
+      ],
+      "outOfScope": [
+        "Defer brief snapshots and downstream rechecks to V04 and later features.",
+        "Exclude source fetching, external navigation, AI inference and publishing.",
+        "Defer edits to citation values or claim text, deletion and multi-source claims.",
+        "Keep existing topic payloads, events and database selection unchanged."
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0
+    },
+    {
+      "id": "US-004",
+      "title": "Open Research and attach sources",
+      "description": "Add explicit rewrites and mount Research in Studio. Reuse the existing built Next browser test pattern. Guard pending writes and stale responses.",
+      "dependencies": [
+        "US-003"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "contextFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/next.config.mjs",
+        "apps/web/test/topic-actions.test.mjs",
+        "apps/web/test/studio-browser.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/app/research.tsx",
+        "apps/web/test/research.test.mjs",
+        "apps/web/test/research-browser.mjs"
+      ],
+      "acceptanceCriteria": [
+        "[integration] A loopback upstream spy receives all four rewritten requests with exact method, path and body from built Next.",
+        "[integration] Opening Research from active or archived detail requests GET /api/topics/:id/research for the selected ID.",
+        "[integration] An empty snapshot offers URL and manual citation entry with labeled controls.",
+        "[integration] Submitting either kind sends one POST /api/topics/:id/sources with only kind and trimmed value despite repeated clicks during a pending request.",
+        "[integration] Source forms reject raw over-limit input including trailing padding before sending any request.",
+        "[integration] A successful source response appends the server record once without reloading.",
+        "[integration] URL and HTML-like citation fixtures render as inert text without external requests.",
+        "[integration] A failed read shows an alert and Retry loads the selected topic.",
+        "[integration] A failed source write retains input and confirmed records without automatic retry.",
+        "[integration] After a lost source response manual reload shows the committed source once without replaying the POST.",
+        "[integration] Opening B before A completes prevents late reads or writes for A appearing under B.",
+        "[integration] At 360 and 1280 pixels long citations fit the dialog without horizontal scrolling."
+      ],
+      "outOfScope": [
+        "Defer brief snapshots and downstream rechecks to V04 and later features.",
+        "Exclude source fetching, external navigation, AI inference and publishing.",
+        "Defer edits to citation values or claim text, deletion and multi-source claims.",
+        "Keep existing topic payloads, events and database selection unchanged."
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0
+    },
+    {
+      "id": "US-005",
+      "title": "Record and review claims",
+      "description": "Complete the Research panel with source selection, claim entry and three status groups. Keep changes local to the selected topic.",
+      "dependencies": [
+        "US-004"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "contextFiles": [
+        "apps/web/app/research.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/test/research.test.mjs",
+        "apps/web/app/page.tsx"
+      ],
+      "expectedFiles": [
+        "apps/web/test/claims.test.mjs"
+      ],
+      "acceptanceCriteria": [
+        "[integration] An empty source list prevents claim submission and explains how to add evidence.",
+        "[integration] Adding a source makes its returned ID selectable immediately.",
+        "[integration] Raw claim text over 1000 code points including trailing padding prevents submission.",
+        "[integration] Submitting a claim sends only the selected sourceId and trimmed text to POST /api/topics/:id/claims.",
+        "[integration] The saved claim appears in Open beside its matching citation even with two available sources.",
+        "[integration] Choosing each status sends PATCH /api/topics/:id/claims/:claimId with only the target status.",
+        "[integration] A confirmed update moves just that claim to its new group without duplication.",
+        "[integration] Repeated pending claim submissions or status changes produce only one request per action.",
+        "[integration] Failed creation preserves the selected source and claim draft with an alert.",
+        "[integration] Failed status writes preserve the confirmed group and offer manual recovery.",
+        "[integration] Reopening Research renders all three groups from GET including prior saved statuses.",
+        "[integration] After a lost claim response manual reload shows the committed claim once without replaying the POST.",
+        "[integration] Switching topics ignores late claim creation and status responses.",
+        "[integration] At 360 and 1280 pixels a keyboard user can submit and reclassify a long claim without horizontal scrolling."
+      ],
+      "outOfScope": [
+        "Defer brief snapshots and downstream rechecks to V04 and later features.",
+        "Exclude source fetching, external navigation, AI inference and publishing.",
+        "Defer edits to citation values or claim text, deletion and multi-source claims.",
+        "Keep existing topic payloads, events and database selection unchanged."
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0
+    }
+  ],
+  "outOfScope": [
+    "Defer brief snapshots and downstream rechecks to V04 and later features.",
+    "Exclude source fetching, external navigation, AI inference and publishing.",
+    "Defer edits to citation values or claim text, deletion and multi-source claims.",
+    "Keep existing topic payloads, events and database selection unchanged."
+  ]
+}

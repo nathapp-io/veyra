@@ -1,7 +1,7 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { Topic, TopicInput } from "@veyra/contracts";
+import type { ClaimInput, ClaimUpdate, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
@@ -18,6 +18,28 @@ export class TopicsService {
   /** Newest topic first, read from the store selected at startup. */
   list(archived?: boolean): Promise<Topic[]> {
     return this.callStore(() => archived === undefined ? this.store.list() : this.store.list(archived));
+  }
+
+  private async existing<T>(call: () => Promise<T | null>): Promise<T> {
+    const result = await this.callStore(call);
+    if (result === null) throw new NotFoundException();
+    return result;
+  }
+
+  research(id: string) {
+    return this.existing(() => this.store.research(id));
+  }
+
+  addSource(id: string, input: SourceInput) {
+    return this.existing(() => this.store.addSource(id, { ...input, id: randomUUID() }));
+  }
+
+  addClaim(id: string, input: ClaimInput) {
+    return this.existing(() => this.store.addClaim(id, { ...input, id: randomUUID(), status: "open" }));
+  }
+
+  setClaimStatus(id: string, claimId: string, status: ClaimUpdate["status"]) {
+    return this.existing(() => this.store.setClaimStatus(id, claimId, status));
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic> {

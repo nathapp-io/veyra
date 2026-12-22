@@ -6,7 +6,7 @@ Veyra is a self-hosted studio for turning one researched idea into a written pos
 
 Use the [studio UI reference](ui/README.md) and [clickable mockup](ui/index.html) when writing web stories. The mockup shows the proposed release experience. Deliver each screen in step with its API dependencies.
 
-The Next.js studio creates and lists topics through a local NestJS API. V01 has merged. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
+The Next.js studio creates, filters, renames and archives topics through a local NestJS API. V01 and V02 have merged. Configured PostgreSQL preserves topics across restarts. Without a database URL, the in-memory demo resets on restart. The shared types live in `@veyra/contracts`. A server-side Nax-AI adapter exists without a user-facing invocation. The worker directory is a placeholder.
 
 ## A creator's first complete project
 
@@ -24,7 +24,7 @@ Every row owns one spec, one PRD, one nax workflow and one reviewable branch. ID
 | --- | --- | --- | ---: | --- |
 | V01 | [Durable topics](specs/SPEC-001-topic-persistence.md) | Scaffold | 4 | Restarting the API preserves IDs and order in PostgreSQL. An unconfigured demo still works. |
 | V02 | [Topic management](specs/SPEC-002-topic-management.md) | V01 | 5 | Open, retitle, filter, archive and restore a topic without losing its identity. |
-| V03 | Sources and claims | V02 | 5–7 | Attach a URL or manual citation and record which claims are verified, disputed or open. |
+| V03 | [Sources and claims](specs/SPEC-003-sources-and-claims.md) | V02 | 5 | Attach a URL or manual citation and record which claims are verified, disputed or open. |
 | V04 | Evidence brief | V03 | 4–6 | Freeze a brief with source references. A revised claim marks the linked brief for review. |
 | V05 | Independent output revisions | V04 | 5–7 | Post and Video each point to their own revision history. Editing one keeps the other intact. |
 | V06 | Post editor | V05 | 4–6 | Save a manual standalone or companion post, compare revisions and restore prior text as a new revision. |

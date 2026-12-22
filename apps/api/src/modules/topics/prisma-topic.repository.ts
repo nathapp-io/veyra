@@ -9,7 +9,7 @@ import {
   PrismaService,
   type PrismaClientLike,
 } from "@nathapp/nestjs-prisma";
-import type { Format, Style, Topic } from "@veyra/contracts";
+import type { Claim, Format, Research, ResearchSource, Style, Topic } from "@veyra/contracts";
 import {
   Prisma,
   PrismaClient,
@@ -119,6 +119,47 @@ export class PrismaTopicRepository
       orderBy: { seq: "desc" },
     });
     return rows.map((row) => this.toDomain(row));
+  }
+
+  async research(topicId: string) {
+    // Join in one schema-aware statement for a consistent snapshot.
+    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+      relationLoadStrategy: "join",
+      where: { id: topicId },
+      select: { sources: {
+        orderBy: { seq: "asc" },
+        select: { id: true, kind: true, value: true, claims: true },
+      } },
+    });
+    if (!topic) return null;
+    const sources = topic.sources.map(({ id, kind, value }) => ({ id, kind, value }));
+    const claims = topic.sources.flatMap(source => source.claims)
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ id, sourceId, text, status }) => ({ id, sourceId, text, status }));
+    return { sources, claims } as Research;
+  }
+
+  async addSource(topicId: string, source: ResearchSource) {
+    const db = this.tx.getClient<PrismaClient>();
+    if (!await db.topic.count({ where: { id: topicId } })) return null;
+    await db.researchSource.create({ data: { topicId, ...source } });
+    return { ...source };
+  }
+
+  async addClaim(topicId: string, claim: Claim) {
+    const db = this.tx.getClient<PrismaClient>();
+    if (!await db.researchSource.count({ where: { topicId, id: claim.sourceId } })) return null;
+    await db.claim.create({ data: { topicId, ...claim } });
+    return { ...claim };
+  }
+
+  async setClaimStatus(topicId: string, claimId: string, status: Claim["status"]) {
+    const [row] = await this.tx.getClient<PrismaClient>().claim.updateManyAndReturn({
+      where: { topicId, id: claimId },
+      data: { status },
+      select: { id: true, sourceId: true, text: true },
+    });
+    return row ? { ...row, status } : null;
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {

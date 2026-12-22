@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ResearchPanel } from "./research";
 import type { Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
@@ -12,7 +13,7 @@ type LoadState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready"; rows: Topic[] };
-type DetailMode = "view" | "rename" | "confirm-archive" | "confirm-restore";
+type DetailMode = "research" | "view" | "rename" | "confirm-archive" | "confirm-restore";
 type WriteKind = "title" | "archive" | "restore";
 type PendingKind = WriteKind | "reload";
 
@@ -668,7 +669,7 @@ export default function Studio() {
 
       <dialog
         ref={detailRef}
-        className="dialog detail-dialog"
+        className={detailMode === "research" ? "dialog detail-dialog researching" : "dialog detail-dialog"}
         data-role="topic-detail"
         aria-labelledby="topic-detail-heading"
         onCancel={(event) => {
@@ -679,7 +680,7 @@ export default function Studio() {
         {detail !== null && (
           <div className="detail">
             <div className="detail-heading">
-              <h2 id="topic-detail-heading">Topic details</h2>
+              <h2 id="topic-detail-heading">{detailMode === "research" ? "Research" : "Topic details"}</h2>
               <button
                 type="button"
                 className="secondary"
@@ -708,8 +709,14 @@ export default function Studio() {
                 </button>
               </div>
             )}
+            {detailMode === "research" && (
+              <ResearchPanel key={detail.id} topicId={detail.id} onBack={() => setDetailMode("view")} />
+            )}
             {detailMode === "view" && (
               <div className="dialog-actions">
+                <button type="button" className="primary" disabled={pending !== null} onClick={() => setDetailMode("research")}>
+                  Research
+                </button>
                 {collection === "active" ? (
                   <>
                     <button

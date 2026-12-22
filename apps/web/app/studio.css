@@ -694,3 +694,19 @@ footer {
     animation: none !important;
   }
 }
+
+dialog.researching { width: min(820px, 94vw); }
+.researching .detail, .research { grid-template-columns: minmax(0, 1fr); }
+.research, .evidence-forms { display: grid; gap: 18px; overflow-wrap: anywhere; }
+.research > button { justify-self: start; }
+.evidence-forms { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.evidence-forms form { padding: 16px; border: 1px solid #40425f; border-radius: 14px; align-content: start; }
+.research :is(form, label, select, textarea, article, article div) { min-width: 0; }
+.research textarea {
+  width: 100%; resize: vertical; font: inherit; color: inherit;
+  background: #13142c; border: 1px solid #40425f; border-radius: 9px; padding: 12px;
+}
+.research ol { padding-left: 24px; margin: 0; line-height: 1.6; }
+.research article { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 0; border-bottom: 1px solid #40425f; }
+.research article div { flex: 1 1 260px; }
+.research article .info { margin-top: 6px; }

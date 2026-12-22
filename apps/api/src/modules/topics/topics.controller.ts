@@ -21,6 +21,35 @@ export class TopicsController {
     return JsonResponse.Ok(await this.topics.list(archived === "true"));
   }
 
+  @Get(":id/research")
+  async research(@Param("id") id: string) {
+    return JsonResponse.Ok(await this.topics.research(uuid(id)));
+  }
+
+  @Post(":id/sources")
+  async addSource(@Param("id") id: string, @Body() body: unknown) {
+    const { kind, value } = fields(body, ["kind", "value"]);
+    if (kind !== "url" && kind !== "citation") throw new BadRequestException();
+    const trimmed = evidenceText(value, kind === "url" ? 2048 : 1000);
+    if (kind === "url" && !validUrl(trimmed)) throw new BadRequestException();
+    return JsonResponse.Ok(await this.topics.addSource(uuid(id), { kind, value: trimmed }));
+  }
+
+  @Post(":id/claims")
+  async addClaim(@Param("id") id: string, @Body() body: unknown) {
+    const { sourceId, text } = fields(body, ["sourceId", "text"]);
+    return JsonResponse.Ok(await this.topics.addClaim(uuid(id), {
+      sourceId: uuid(sourceId), text: evidenceText(text, 1000),
+    }));
+  }
+
+  @Patch(":id/claims/:claimId")
+  async setClaimStatus(@Param("id") id: string, @Param("claimId") claimId: string, @Body() body: unknown) {
+    const { status } = fields(body, ["status"]);
+    if (status !== "open" && status !== "verified" && status !== "disputed") throw new BadRequestException();
+    return JsonResponse.Ok(await this.topics.setClaimStatus(uuid(id), uuid(claimId), status));
+  }
+
   @Patch(":id")
   async patch(@Param("id") id: string, @Body() body: unknown) {
     if (!isUuid(id) || !isPatchChange(body)) {
@@ -71,4 +100,33 @@ function isWellFormedUnicode(value: string): boolean {
     }
   }
   return true;
+}
+
+function uuid(value: unknown): string {
+  if (typeof value !== "string" || !isUuid(value)) throw new BadRequestException();
+  return value.toLowerCase();
+}
+
+function fields(body: unknown, names: string[]): Record<string, unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).length !== names.length || names.some(name => !Object.hasOwn(body, name))) {
+    throw new BadRequestException();
+  }
+  return body as Record<string, unknown>;
+}
+
+function evidenceText(value: unknown, max: number): string {
+  if (typeof value !== "string" || !value.trim() || value.includes("\0") ||
+      !isWellFormedUnicode(value) || Array.from(value).length > max) throw new BadRequestException();
+  return value.trim();
+}
+
+function validUrl(value: string): boolean {
+  if (!/^https?:\/\/[^/?#@\\]+(?:[/?#]|$)/i.test(value) || /\s|\\/u.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !!url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }

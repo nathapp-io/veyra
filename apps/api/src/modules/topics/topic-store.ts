@@ -1,4 +1,4 @@
-import type { Topic } from "@veyra/contracts";
+import type { Claim, Research, ResearchSource, Topic } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
@@ -9,6 +9,10 @@ export interface TopicStore {
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
   list(archived?: boolean): Promise<Topic[]>;
+  research(topicId: string): Promise<Research | null>;
+  addSource(topicId: string, source: ResearchSource): Promise<ResearchSource | null>;
+  addClaim(topicId: string, claim: Claim): Promise<Claim | null>;
+  setClaimStatus(topicId: string, claimId: string, status: Claim["status"]): Promise<Claim | null>;
   patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;
 }
 
