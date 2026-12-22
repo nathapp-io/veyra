@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
 import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
-import type { AiOptions, AiPair, AiTestInput, BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
+import type { AiOptions, AiPair, AiTestInput, AiTestResult, BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
 type FormatFilter = "All topics" | Format;
@@ -115,6 +115,8 @@ function invalidate(
 
 const AI_PROMPT = "Reply with OK" as const;
 const AI_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*(?![\s\S])/;
+const AI_CONNECTED = "Connected" as const;
+const AI_FAILED = "Connection test failed" as const;
 
 function isAiPair(value: unknown): value is AiPair {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -134,6 +136,18 @@ function parseAiOptions(value: unknown): AiOptions {
   return { prompt: AI_PROMPT, pairs: data.pairs };
 }
 
+/**
+ * Only a successful envelope whose `data.connected` is exactly true reports a
+ * permitted connection, so any other response is an ordinary failure.
+ */
+function isAiTestResult(value: unknown): value is AiTestResult {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const envelope = value as Record<string, unknown>;
+  if (envelope.ret !== 0) return false;
+  if (typeof envelope.data !== "object" || envelope.data === null || Array.isArray(envelope.data)) return false;
+  return (envelope.data as Record<string, unknown>).connected === true;
+}
+
 function AiDialog({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [options, setOptions] = useState<AiOptions | null>(null);
@@ -141,26 +155,78 @@ function AiDialog({ onClose }: { onClose: () => void }) {
   const [provider, setProvider] = useState("");
   const [modelId, setModelId] = useState("");
   const [preview, setPreview] = useState<AiTestInput | null>(null);
+  const [sent, setSent] = useState<"idle" | "pending" | "connected" | "failed">("idle");
+  // Each mounted dialog is its own session: dismissal ends it, so a settlement
+  // that arrives afterwards belongs to a dialog nobody is looking at.
+  const session = useRef(true);
+  // Two activations in the same tick both render the pre-click state, so the
+  // disabled control cannot stop the second dispatch: only a ref set inside
+  // the handler does. It lives in this session, so dismissal drops it.
+  const sending = useRef(false);
+
+  useEffect(() => {
+    session.current = true;
+    return () => { session.current = false; };
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    let current = true;
     void (async () => {
       try {
         const response = await fetch("/api/ai/options");
+        if (!session.current) return;
         if (!response.ok) throw Error("Options request failed");
         const parsed = parseAiOptions(await response.json());
-        if (current) { setOptions(parsed); setLoadState("ready"); }
+        if (!session.current) return;
+        setOptions(parsed);
+        setLoadState("ready");
       } catch {
-        if (current) setLoadState("error");
+        if (session.current) setLoadState("error");
       }
     })();
-    return () => { current = false; };
   }, []);
+
+  /**
+   * Send the preview the creator confirmed. Only a fresh preview can be sent,
+   * so a failure consumes it and leaves the creator to preview again.
+   */
+  async function sendTest() {
+    const input = preview;
+    if (input === null || sending.current) return;
+    sending.current = true;
+    setSent("pending");
+    try {
+      const response = await fetch("/api/ai/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: input.provider,
+          modelId: input.modelId,
+          prompt: input.prompt,
+        }),
+      });
+      if (!response.ok) throw Error("Test request failed");
+      const result: unknown = await response.json();
+      if (!isAiTestResult(result)) throw Error("Test request failed");
+      if (!session.current) return;
+      setPreview(null);
+      setSent("connected");
+    } catch {
+      // The response text is never shown: only these two generic outcomes are.
+      if (!session.current) return;
+      setPreview(null);
+      setSent("failed");
+    } finally {
+      // A dismissed session's guard is dropped with it, never shared with a
+      // reopened dialog.
+      if (session.current) sending.current = false;
+    }
+  }
 
   const providers = options === null ? [] : [...new Set(options.pairs.map((pair) => pair.provider))];
   const models = options?.pairs.filter((pair) => pair.provider === provider).map((pair) => pair.modelId) ?? [];
+  const pending = sent === "pending";
 
   return (
     <dialog ref={dialogRef} className="dialog ai-dialog" aria-labelledby="ai-heading"
@@ -173,7 +239,9 @@ function AiDialog({ onClose }: { onClose: () => void }) {
         {loadState === "loading" && <p role="status">Loading providers…</p>}
         {loadState === "error" && <p role="alert">Cannot load providers</p>}
         {loadState === "ready" && options?.pairs.length === 0 && <p>No providers configured</p>}
-        {loadState === "ready" && options !== null && options.pairs.length > 0 && preview === null && (
+        {sent === "connected" && <p role="status">{AI_CONNECTED}</p>}
+        {sent === "failed" && <p role="alert">{AI_FAILED}</p>}
+        {loadState === "ready" && options !== null && options.pairs.length > 0 && preview === null && sent !== "connected" && (
           <>
             <div className="field"><label htmlFor="ai-provider">Provider</label>
               <select id="ai-provider" value={provider} onChange={(event) => { setProvider(event.target.value); setModelId(""); }}>
@@ -186,7 +254,7 @@ function AiDialog({ onClose }: { onClose: () => void }) {
               </select>
             </div>
             <div className="dialog-actions"><button type="button" className="primary" disabled={provider === "" || modelId === ""}
-              onClick={() => setPreview({ provider, modelId, prompt: options.prompt })}>Preview request</button></div>
+              onClick={() => { setSent("idle"); setPreview({ provider, modelId, prompt: options.prompt }); }}>Preview request</button></div>
           </>
         )}
         {preview !== null && <>
@@ -196,7 +264,13 @@ function AiDialog({ onClose }: { onClose: () => void }) {
             <div className="field"><span>Prompt</span><p>{preview.prompt}</p></div>
           </div>
           <p className="ai-charge-warning">This request may incur provider charges.</p>
-          <div className="dialog-actions"><button type="button" className="secondary" onClick={() => setPreview(null)}>Cancel</button></div>
+          {pending && <p role="status">Testing connection…</p>}
+          <div className="dialog-actions">
+            <button type="button" className="secondary" disabled={pending}
+              onClick={() => { setSent("idle"); setPreview(null); }}>Cancel</button>
+            <button type="button" className="primary" disabled={pending}
+              onClick={() => { void sendTest(); }}>Send test</button>
+          </div>
         </>}
       </div>
     </dialog>
