@@ -3,7 +3,7 @@
   "feature": "output-revisions",
   "branchName": "feat/output-revisions",
   "createdAt": "2026-12-22T04:40:53.416Z",
-  "updatedAt": "2026-12-22T05:39:06.786Z",
+  "updatedAt": "2026-12-22T05:47:55.050Z",
   "userStories": [
     {
       "id": "US-001",
@@ -323,14 +323,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Standard additive controller/service routes reuse existing validation, store delegation and HTTP error/envelope patterns; storage atomicity is already supplied upstream."
+        "reasoning": "Standard additive controller/service routes reuse existing validation, store delegation and HTTP error/envelope patterns; storage atomicity is already supplied upstream.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.controller.ts",
@@ -390,7 +393,8 @@
         },
         "costUsd": 0.000060438,
         "decidedAt": "2026-12-22T04:50:15.296Z"
-      }
+      },
+      "storyGitRef": "7f841a616e532c02b4f172e0640f61369f1b2739b7927736a776870df24207d9"
     },
     {
       "id": "US-005",
