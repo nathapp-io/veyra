@@ -68,3 +68,33 @@ export interface FreezeBriefInput {
   direction: string;
   previewToken: string;
 }
+
+export type OutputKind = "Post" | "Video";
+
+export interface SaveRevisionInput {
+  snapshotId: string;
+  expectedHeadId: string | null;
+  text: string;
+}
+
+export interface OutputRevision {
+  id: string;
+  topicId: string;
+  snapshotId: string;
+  kind: OutputKind;
+  version: number;
+  text: string;
+}
+
+export interface RevisionEntry {
+  revision: OutputRevision;
+  briefVersion: number;
+  needsReview: boolean;
+}
+
+export interface RevisionView {
+  topicId: string;
+  kind: OutputKind;
+  history: RevisionEntry[];
+  choices: Array<{ snapshotId: string; briefVersion: number }>;
+}
