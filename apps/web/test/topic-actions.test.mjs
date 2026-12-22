@@ -1086,3 +1086,26 @@ test("AC-14: opening Archive through the built Next app delivers GET /topics?arc
     await spy.close();
   }
 });
+
+test("Next forwards all four research routes with unchanged bodies", async () => {
+  const spy = await startUpstreamSpy({ active: [A] });
+  try {
+    const cases = [
+      ["GET", "research"],
+      ["POST", "sources", { kind: "citation", value: "Notes" }],
+      ["POST", "claims", { sourceId: A.id, text: "Size" }],
+      ["PATCH", "claims/" + A.id, { status: "verified" }],
+    ];
+    for (const [method, suffix, data] of cases) {
+      const path = "/topics/" + A.id + "/" + suffix;
+      const body = JSON.stringify(data);
+      const res = await fetch(baseUrl + "/api" + path, {
+        method, headers: { "Content-Type": "application/json" }, body,
+      });
+      await res.text();
+      assert.deepEqual(spy.requests.at(-1), { method, url: path, body: body ?? "" });
+    }
+  } finally {
+    await spy.close();
+  }
+});
