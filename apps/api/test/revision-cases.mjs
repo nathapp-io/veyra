@@ -237,7 +237,12 @@ async function interleaved(store, seed) {
   for (const view of [aPost, aVideo, bPost, bVideo]) assertCoherent(view);
 }
 
-async function exactEntry(store, seed) {
+/**
+ * Exported by name so US-003 can repeat it over revisions written through
+ * saveRevision: its fixture is clean at seed time, so the public save accepts
+ * every revision it seeds.
+ */
+export async function exactEntry(store, seed) {
   const { subject, brief1 } = await pendingLossFixture(store);
   const text = "  First draft\nwith internal lines  ";
   const stored = await seed(subject.id, "Post", brief1.id, text);
@@ -311,7 +316,11 @@ async function reverifiedKeepsFlag(store, seed) {
   assertCoherent(video);
 }
 
-async function coherentDuringStatusChange(store, seed) {
+/**
+ * Exported by name for US-003 for the same reason as {@link exactEntry}: both
+ * briefs are clean when the revisions are seeded, and the loss happens after.
+ */
+export async function coherentDuringStatusChange(store, seed) {
   const { subject, unique, brief1, brief2 } = await pendingLossFixture(store);
   const post1 = await seed(subject.id, "Post", brief1.id, "Post on the stable brief");
   const post2 = await seed(subject.id, "Post", brief2.id, "Post on the pending brief");

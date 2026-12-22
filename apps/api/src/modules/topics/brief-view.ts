@@ -8,6 +8,7 @@ import type {
   OutputKind,
   OutputRevision,
   RevisionView,
+  SaveRevisionInput,
 } from "@veyra/contracts";
 import type { RevisionConflict } from "./topic-store";
 
@@ -159,6 +160,53 @@ export interface RevisionProjection {
 /** The output kinds a topic format offers; Both offers either separately. */
 export function supportsOutputKind(format: Format, kind: OutputKind): boolean {
   return format === "Both" || format === kind;
+}
+
+/**
+ * The revision one save would append, or the domain conflict that stops it.
+ * Both stores run this same plan: the topic's format first, then the selected
+ * snapshot's eligibility, then this kind's own current head. The version is
+ * allocated last, from the requested kind's history only, so a conflict never
+ * consumes one. UUIDs compare case-insensitively, as PostgreSQL does.
+ */
+export function planRevisionAppend(
+  projection: RevisionProjection,
+  input: SaveRevisionInput,
+  id: string,
+): StoredRevision | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const wanted = input.snapshotId.toLowerCase();
+  // Only this topic's snapshots are handed over, so an absent or foreign id
+  // simply finds nothing; a flagged snapshot is never eligible, even after the
+  // claim it captured has regained verification.
+  const snapshot = projection.snapshots.find((row) => row.id.toLowerCase() === wanted);
+  if (snapshot === undefined || snapshotNeedsReview(snapshot, projection.liveLosses)) {
+    return { conflict: true };
+  }
+  // Post and Video are independent sequences: another kind's head is not a
+  // head here, and an empty history accepts a null expectation only.
+  const history = projection.revisions.filter(
+    (revision) => revision.topicId === projection.topicId && revision.kind === projection.kind,
+  );
+  const head = history.reduce<StoredRevision | undefined>(
+    (current, revision) =>
+      current === undefined || revision.version > current.version ? revision : current,
+    undefined,
+  );
+  const expected = input.expectedHeadId === null ? null : input.expectedHeadId.toLowerCase();
+  if ((head?.id.toLowerCase() ?? null) !== expected) {
+    return { conflict: true };
+  }
+  return {
+    id,
+    topicId: projection.topicId,
+    snapshotId: snapshot.id,
+    kind: projection.kind,
+    version: (head?.version ?? 0) + 1,
+    text: input.text,
+  };
 }
 
 /** The public record of one stored revision: exactly its six stored fields. */

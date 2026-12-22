@@ -1,4 +1,5 @@
 /// <reference lib="es2024.string" />
+import { randomUUID } from "node:crypto";
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import {
   TRANSACTION_MANAGER,
@@ -17,6 +18,7 @@ import type {
   OutputKind,
   Research,
   ResearchSource,
+  SaveRevisionInput,
   Style,
   Topic,
 } from "@veyra/contracts";
@@ -27,9 +29,11 @@ import {
 } from "../../generated/prisma/client.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
+  planRevisionAppend,
   projectBriefView,
   projectRevisionView,
   type BriefProjection,
+  type RevisionProjection,
   type StoredEvidence,
   type StoredRevision,
   type StoredSnapshot,
@@ -38,6 +42,7 @@ import {
   TopicConflictError,
   type FreezeBriefResult,
   type ReadRevisionsResult,
+  type SaveRevisionResult,
   type TopicStore,
 } from "./topic-store";
 
@@ -220,11 +225,68 @@ export class PrismaTopicRepository
   }
 
   async readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> {
-    // One statement reads the format, the frozen briefs, their live claim
-    // counters and the requested history, so flags, choices and history of a
-    // single view always describe the same state of the database. The kind
-    // filter narrows the rows here; the shared projection selects the kind too.
-    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+    const projection = await this.readRevisionProjection(this.tx.getClient<PrismaClient>(), topicId, kind);
+    return projection === null ? null : projectRevisionView(projection);
+  }
+
+  async saveRevision(
+    topicId: string,
+    kind: OutputKind,
+    input: SaveRevisionInput,
+  ): Promise<SaveRevisionResult> {
+    return this.tx.run(async (): Promise<SaveRevisionResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      // The topic row serializes this append with every brief write and with
+      // competing saves of either kind, so the checks and the insert below see
+      // one stable history.
+      await this.lockTopic(db, topicId);
+      const projection = await this.readRevisionProjection(db, topicId, kind);
+      if (projection === null) return null;
+      const append = planRevisionAppend(projection, input, randomUUID());
+      if ("conflict" in append) return append;
+      // Allocate from visible revision rows, not a sequence: rollbacks must
+      // restore availability. The topic lock serializes allocation; the unique
+      // (topicId, kind, version) constraint is the final storage backstop.
+      const row = await db.outputRevision.create({
+        data: {
+          id: append.id,
+          topicId: append.topicId,
+          snapshotId: append.snapshotId,
+          kind: append.kind,
+          version: append.version,
+          text: append.text,
+        },
+        select: {
+          id: true,
+          topicId: true,
+          snapshotId: true,
+          kind: true,
+          version: true,
+          text: true,
+        },
+      });
+      // The consistent state read under the lock plus our own appended row; no
+      // second live read can mix later evidence into the returned view.
+      return projectRevisionView({
+        ...projection,
+        revisions: [...projection.revisions, { ...row, kind: row.kind as OutputKind }],
+      });
+    });
+  }
+
+  /**
+   * One statement reads the format, the frozen briefs, their live claim
+   * counters and the requested history, so flags, choices and history of a
+   * single view always describe the same state of the database. The kind
+   * filter narrows the rows here; the shared projection selects the kind too.
+   */
+  private async readRevisionProjection(
+    db: PrismaClient,
+    topicId: string,
+    kind: OutputKind,
+  ): Promise<RevisionProjection | null> {
+    const topic = await db.topic.findUnique({
       relationLoadStrategy: "join",
       where: { id: topicId },
       select: {
@@ -273,7 +335,7 @@ export class PrismaTopicRepository
         version: row.version,
         text: row.text,
       }));
-    return projectRevisionView({
+    return {
       topicId: topic.id,
       format: topic.format as Format,
       kind,
@@ -284,7 +346,7 @@ export class PrismaTopicRepository
           .flatMap(source => source.claims)
           .map(claim => [claim.id, claim.verificationLosses]),
       ),
-    });
+    };
   }
 
   async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {

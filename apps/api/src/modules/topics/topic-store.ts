@@ -64,10 +64,12 @@ export interface TopicStore {
    */
   readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult>;
   /**
-   * Appends one revision to a kind's history. Optional until US-003 implements
-   * the atomic append in both stores, so this intermediate story compiles.
+   * Appends one revision to a kind's history. Resolves to the complete view of
+   * that kind, null for a missing topic and a conflict for an unsupported
+   * format, an ineligible snapshot or a stale expected head. A failed save
+   * appends nothing and consumes no version.
    */
-  saveRevision?(
+  saveRevision(
     topicId: string,
     kind: OutputKind,
     input: SaveRevisionInput,
