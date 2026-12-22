@@ -13,6 +13,7 @@ import {
 import type {
   BriefView,
   Claim,
+  DecisionInput,
   EditorialState,
   Format,
   FreezeBriefInput,
@@ -30,6 +31,7 @@ import {
 } from "../../generated/prisma/client.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
+  planDecision,
   planRevisionAppend,
   projectBriefView,
   projectRevisionView,
@@ -274,6 +276,40 @@ export class PrismaTopicRepository
         ...projection,
         revisions: [...projection.revisions, { ...row, kind: row.kind as OutputKind }],
       });
+    });
+  }
+
+  async recordDecision(
+    topicId: string,
+    kind: OutputKind,
+    input: DecisionInput,
+  ): Promise<ReadRevisionsResult> {
+    return this.tx.run(async (): Promise<ReadRevisionsResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      // Shares the topic lock with saves and verification loss, so the head
+      // and its evidence cannot change between the check and the write.
+      await this.lockTopic(db, topicId);
+      const projection = await this.readRevisionProjection(db, topicId, kind);
+      if (projection === null) return null;
+      const plan = planDecision(projection, input);
+      if ("conflict" in plan) return plan;
+      const { decision } = plan;
+      if (plan.insert) {
+        await db.editorialDecision.create({
+          data: { revisionId: decision.revisionId, status: decision.status, note: decision.note },
+        });
+      } else {
+        // Finalize only an existing In review row, once.
+        const { count } = await db.editorialDecision.updateMany({
+          where: { revisionId: decision.revisionId, status: "In review" },
+          data: { status: decision.status, note: decision.note },
+        });
+        if (count !== 1) return { conflict: true };
+      }
+      const others = (projection.decisions ?? []).filter(
+        (row) => row.revisionId.toLowerCase() !== decision.revisionId.toLowerCase(),
+      );
+      return projectRevisionView({ ...projection, decisions: [...others, decision] });
     });
   }
 

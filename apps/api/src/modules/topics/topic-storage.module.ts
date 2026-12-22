@@ -4,6 +4,7 @@ import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
   BriefView,
   Claim,
+  DecisionInput,
   FreezeBriefInput,
   OutputKind,
   Research,
@@ -14,6 +15,7 @@ import type {
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
 import {
+  planDecision,
   planRevisionAppend,
   projectBriefView,
   projectRevisionView,
@@ -176,6 +178,25 @@ class MemoryTopicStore implements TopicStore {
       revisions: [...projection.revisions, append],
     });
     record.revisions.push(append);
+    return view;
+  }
+
+  async recordDecision(
+    topicId: string,
+    kind: OutputKind,
+    input: DecisionInput,
+  ): Promise<ReadRevisionsResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // No yield between check and publish: competing operations run wholly
+    // before or after this one.
+    const projection = this.revisionProjection(record, kind);
+    const plan = planDecision(projection, input);
+    if ("conflict" in plan) return plan;
+    const stored: StoredDecision = { ...plan.decision };
+    const others = record.decisions.filter((row) => row.revisionId !== stored.revisionId);
+    const view = projectRevisionView({ ...projection, decisions: [...others, stored] });
+    record.decisions = [...others, stored];
     return view;
   }
 

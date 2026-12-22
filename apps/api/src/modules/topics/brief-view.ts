@@ -4,6 +4,7 @@ import type {
   BriefHistoryEntry,
   BriefSnapshot,
   BriefView,
+  DecisionInput,
   EditorialState,
   Format,
   OutputKind,
@@ -223,6 +224,62 @@ export function planRevisionAppend(
     kind: projection.kind,
     version: (head?.version ?? 0) + 1,
     text: input.text,
+  };
+}
+
+/** A planned decision write: the stored row and whether it is a new insert. */
+export interface PlannedDecision {
+  decision: StoredDecision;
+  insert: boolean;
+}
+
+/**
+ * The decision one transition would store, or the conflict that stops it.
+ * Both stores run this same plan: the kind's format, this kind's exact current
+ * head, the head's linked evidence, then the state machine (Draft to In review
+ * to either final state). Finals never reopen.
+ */
+export function planDecision(
+  projection: RevisionProjection,
+  input: DecisionInput,
+): PlannedDecision | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const history = projection.revisions.filter(
+    (revision) => revision.topicId === projection.topicId && revision.kind === projection.kind,
+  );
+  const head = history.reduce<StoredRevision | undefined>(
+    (current, revision) =>
+      current === undefined || revision.version > current.version ? revision : current,
+    undefined,
+  );
+  if (head === undefined || head.id.toLowerCase() !== String(input.revisionId).toLowerCase()) {
+    return { conflict: true };
+  }
+  const snapshot = projection.snapshots.find((row) => row.id === head.snapshotId);
+  if (snapshot === undefined || snapshotNeedsReview(snapshot, projection.liveLosses)) {
+    return { conflict: true };
+  }
+  const current = (projection.decisions ?? []).find(
+    (row) => row.revisionId.toLowerCase() === head.id.toLowerCase(),
+  );
+  const from = current?.status ?? "Draft";
+  const to = input.status;
+  const allowed =
+    (from === "Draft" && to === "In review") ||
+    (from === "In review" && (to === "Approved" || to === "Changes requested"));
+  if (!allowed) return { conflict: true };
+  if (to === "Changes requested") {
+    if (typeof input.note !== "string") return { conflict: true };
+    return {
+      decision: { revisionId: head.id, status: to, note: input.note },
+      insert: current === undefined,
+    };
+  }
+  return {
+    decision: { revisionId: head.id, status: to, note: null },
+    insert: current === undefined,
   };
 }
 
