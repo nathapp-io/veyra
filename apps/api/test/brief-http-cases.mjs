@@ -30,16 +30,20 @@ export async function exerciseBriefHttp(databaseUrl) {
       method, url: `/topics/${id}/brief`, ...(payload === undefined ? {} : { payload }),
     });
     const initial = await store.readBrief(topic.id);
+    const beforeGet = calls.length;
     const get = await inject("GET", topic.id.toUpperCase());
     assert.equal(get.statusCode, 200, get.body);
     assert.deepEqual(get.json(), { ret: 0, data: initial });
-    assert.deepEqual(calls.at(-1), ["readBrief", topic.id]);
+    assert.equal(calls.length - beforeGet, 1);
+    assert.deepEqual(calls.slice(beforeGet), [["readBrief", topic.id]]);
 
     const input = { direction: "  Improve reliability  ", previewToken: initial.previewToken };
+    const beforePost = calls.length;
     const post = await inject("POST", topic.id.toUpperCase(), input);
     assert.equal(post.statusCode, 201, post.body);
     assert.equal(post.json().ret, 0);
-    assert.deepEqual(calls.at(-1), ["freezeBrief", topic.id, { direction: "Improve reliability", previewToken: input.previewToken }]);
+    assert.equal(calls.length - beforePost, 1);
+    assert.deepEqual(calls.slice(beforePost), [["freezeBrief", topic.id, { direction: "Improve reliability", previewToken: input.previewToken }]]);
     assert.deepEqual(post.json(), { ret: 0, data: await store.readBrief(topic.id) });
     for (const evidence of post.json().data.history[0].snapshot.evidence) {
       assert.deepEqual(Object.keys(evidence).sort(), ["claimId", "kind", "sourceId", "text", "value"]);
@@ -56,6 +60,10 @@ export async function exerciseBriefHttp(databaseUrl) {
     }
     assert.equal(calls.length, beforeInvalidId);
     const before = calls.length;
+    for (const body of [[], null]) {
+      assert.equal((await inject("POST", topic.id, body)).statusCode, 400);
+    }
+    assert.equal(calls.length, before);
     const invalid = [
       {}, { direction: "x" }, { direction: "x", previewToken: initial.previewToken, extra: true },
       { direction: 1, previewToken: initial.previewToken }, { direction: "x", previewToken: "A".repeat(64) },
