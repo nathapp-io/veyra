@@ -1,0 +1,279 @@
+{
+  "project": "veyra",
+  "feature": "provider-controls",
+  "branchName": "feat/provider-controls",
+  "createdAt": "2026-12-22T12:44:26.775Z",
+  "updatedAt": "2026-12-22T12:44:26.775Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define probe contracts",
+      "description": "**Goal** — Add erased shared contracts for configured AI choices and the fixed connection probe without changing Result<T>.\n\n**Motivation** — The studio must remain usable without model credentials.\n\n**Approach** — Baseline: packages/contracts/src/index.ts exports Result<T> with numeric ret and data of type T. Target: extend the barrel with type-only AiPair, AiOptions, AiTestInput and AiTestResult. Keep Result unchanged.\n\nExtend the existing type-only barrel and exercise typed synthetic values in packages/contracts/src/ai-contracts.test.ts using the editorial compiler fixture pattern, including @ts-expect-error negative values. Verify with bun run type-check in packages/contracts; this is validation, not a separate deliverable. The literal prompt and connected:true encode the wire contract, not arbitrary prompts or boolean connection status.\n\n**Scope** — In: four public types and their compiler fixtures. Out: operator configuration, runtime validation and GET in US-002; provider admission/probing in US-003; dialog selection/preview and sending in US-004/US-005.\n\n**Interface** — Add type-only declarations with these shapes; do not add runtime constants to the contracts package:\n```typescript\nexport interface AiPair { provider: string; modelId: string; }\nexport interface AiOptions { pairs: AiPair[]; prompt: \"Reply with OK\"; }\nexport interface AiTestInput extends AiPair { prompt: \"Reply with OK\"; }\nexport interface AiTestResult { connected: true; }\n```\nExisting Result<T> continues to carry ret:number and data:T unchanged.",
+      "acceptanceCriteria": [
+        "[unit] Constructing an AiPair from the contracts barrel accepts {provider:\"alpha\",modelId:\"one\"} as two required strings.",
+        "[unit] An AiPair fixture missing modelId fails type checking.",
+        "[unit] A Result<AiOptions> fixture accepts {ret:0,data:{pairs:[{provider:\"alpha\",modelId:\"one\"}],prompt:\"Reply with OK\"}}.",
+        "[unit] Constructing an AiTestInput accepts {provider:\"alpha\",modelId:\"one\",prompt:\"Reply with OK\"}.",
+        "[unit] Substituting \"Write\" for the literal \"Reply with OK\" in either AiOptions or AiTestInput fails type checking.",
+        "[unit] A Result<AiTestResult> fixture accepts {ret:0,data:{connected:true}}.",
+        "[unit] Assigning false to AiTestResult.connected fails type checking.",
+        "[unit] A Result<string> fixture still accepts {ret:7,data:\"synthetic\"}, preserving the existing numeric ret and generic data contract unchanged."
+      ],
+      "tags": [
+        "feature",
+        "contracts",
+        "typescript"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two-file additive type contract and compiler-fixture change using an established pattern; no runtime security logic or new dependencies."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "packages/contracts/src/editorial-contracts.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/contracts/src/ai-contracts.test.ts"
+      ],
+      "workdir": "packages/contracts",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Offer configured pairs",
+      "description": "**Goal** — Register AI routes and a Nest service that exposes the application's validated startup allowlist through GET /ai/options.\n\n**Motivation** — Creators need a way to check their provider choice without sharing work or changing a draft.\n\n**Approach** — Use an opt-in allowlist on the loopback API. VEYRA_AI_PAIRS is JSON, for example `[{\"provider\":\"alpha\",\"modelId\":\"one\"},{\"provider\":\"beta\",\"modelId\":\"two\"}]`. These are public identifiers, never credential values. Each entry has exactly those two keys. Each string matches the entire ASCII pattern [A-Za-z0-9][A-Za-z0-9._:/-]* with no trimming. Validate the whole array before keeping the first occurrence of each exact case-sensitive pair. Membership indicates operator permission, not credential readiness.\n\nAbsent or invalid configuration yields no choices.\n\nBaseline: AppModule.register() includes TopicsModule.register(). Target: retain existing registration and add AI routes with a Nest service. Examples include TopicsController's unknown body checks, JsonResponse.Ok and the createApp() Fastify harness in apps/api/test/topics.test.mjs.\n\nParse operator configuration once per application. Expose a service method options() returning AiOptions for both routes. Exercise GET with Node and Fastify injection. Create ai.controller.ts and ai.service.ts; directly registering their controller/provider in AppModule is sufficient. Preserve StatusController, existing app registration and all topic behavior. GET must call options() once with no arguments and return the standard success envelope. JsonResponse.Ok is an example. Do not import/load the SDK to list options or infer credential readiness. Reject an entire configuration if any entry is malformed, even after valid entries; deduplicate only after full validation. Enforce full-string ASCII matching, including rejecting trailing newline, and use collision-safe exact pair identity. Keep original case and order. Suppress raw configuration and secret-bearing rejected fields in logs. Use database-free Fastify injection, restore test environment changes, and use only synthetic identifiers and credentials. The createApp harness is an example.\n\n**Scope** — In: startup configuration snapshot, options():AiOptions, new Nest controller/service registration, GET route and synthetic endpoint tests. Out: POST admission, SDK loading and deadline/probe implementation in US-003; Next rewrites and all dialog work in US-004/US-005. Exclude browser credentials, custom endpoints, provider discovery and credential management. Nax-AI owns authentication and credential expiry.\n\n**Interface** — GET /ai/options returns HTTP 200 with `{\"ret\":0,\"data\":{\"pairs\":[{\"provider\":\"alpha\",\"modelId\":\"one\"}],\"prompt\":\"Reply with OK\"}}` for a single configured pair. Additional standard envelope metadata is fine. Service boundary: options(): AiOptions; the same method must remain observable for POST admission in US-003.",
+      "acceptanceCriteria": [
+        "[integration] Injecting GET /ai/options with VEYRA_AI_PAIRS unset and no credentials returns 200 with ret 0 and data {pairs:[],prompt:\"Reply with OK\"}.",
+        "[integration] Injecting GET /ai/options with the two example pairs and a synthetic credential returns exactly {pairs:[{provider:\"alpha\",modelId:\"one\"},{provider:\"beta\",modelId:\"two\"}],prompt:\"Reply with OK\"} in data.",
+        "[integration] With a spy on the AI service, GET /ai/options calls options() once without arguments.",
+        "[integration] GET /ai/options for malformed JSON, a non-array root or an empty array returns data.pairs equal to [].",
+        "[integration] GET /ai/options for a valid pair followed by null, an array, a primitive or an object with missing or extra keys returns no pairs.",
+        "[integration] GET /ai/options returns no pairs if either identifier in any entry is non-string, empty, starts with punctuation or includes whitespace, Unicode or characters outside [A-Za-z0-9._:/-].",
+        "[integration] GET /ai/options preserves {provider:\"a-B\",modelId:\"m_2.1/x:y\"} exactly.",
+        "[integration] GET /ai/options for alpha/one, Alpha/one, alpha/two and repeated alpha/one returns those first three distinct pairs in order.",
+        "[integration] GET /ai/options after changing VEYRA_AI_PAIRS on a running app still reports the startup pairs.",
+        "[integration] Captured application logs during GET /ai/options with an extra apiKey field omit its synthetic secret value.",
+        "[integration] Given a fresh database-free application with AI routes registered, GET /topics still returns HTTP 200 with ret:0 and data:[], preserving existing TopicsModule registration."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "configuration",
+        "security"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Standard Nest registration and startup parsing across four files; strict isolation applies because the allowlist defines operator permission and must not expose credential-bearing input."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/api/src/app.module.ts",
+        "apps/api/src/modules/topics/topics.controller.ts",
+        "apps/api/test/topics.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/src/modules/ai/ai.controller.ts",
+        "apps/api/src/modules/ai/ai.service.ts",
+        "apps/api/test/ai-options.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Test a permitted connection",
+      "description": "**Goal** — Add POST /ai/test that admits only the configured exact pair and fixed prompt, runs one isolated SDK probe, and returns a sanitized result within one server deadline.\n\n**Motivation** — The existing server adapter writes a post and adds instructions to its input.\n\n**Approach** — POST /ai/test takes application/json with exactly `{\"provider\":\"alpha\",\"modelId\":\"one\",\"prompt\":\"Reply with OK\"}`. Require a valid object shape, the literal prompt and exact pair membership before SDK access. Construct the single user message from the server constant. A successful probe returns HTTP 200 with `{\"ret\":0,\"data\":{\"connected\":true}}`. Additional standard envelope metadata is fine.\n\nReject invalid JSON objects or unlisted pairs with 400 before provider access. Translate provider exceptions, unsuccessful completions and the 15 second server deadline into a generic 503 with public message \"Connection test failed\". First settlement wins. Never retry automatically.\n\nRead-only: draftPost(provider, modelId, brief) in apps/api/src/modules/ai/nax-ai.ts adds writing instructions. Reuse its lazy library loading pattern in a separate probe. The installed Nax-AI client supports transportRetries and complete(model, request). Stub the lazy library boundary in tests so real routing, model resolution arguments and completion inputs remain observable.\n\nIllustrative probe inside the service after admission, under one deadline covering setup through completion.\n```text\nsdk = await loadSdk()\nclient = sdk.createClient({providers: await sdk.piProviders([provider]), protocols: sdk.piProtocols(), transportRetries: 0})\nmodel = await client.model(provider, modelId)\nresult = await client.complete(model, {messages: [{role: \"user\", content: \"Reply with OK\"}]})\nsuccess = result.stopReason == \"stop\" and result.text.trim() == \"OK\"\n```\nExtend the existing AI controller/service using AiTestInput and AiTestResult; obtain allowed pairs by calling options() without arguments rather than maintaining a second source. Treat the body as unknown, enforce exactly three own keys with string values, and require literal prompt and exact case-sensitive pair membership before the replaceable lazy loader is called. Explicitly set POST HTTP 200 on success. Isolate all SDK access behind a replaceable loader seam within ai.service.ts so tests can spy on admission and SDK arguments through Fastify injection (for example, with createApp()) without live calls or dependency changes. Start the 15000 ms deadline before SDK loading. Guard progress after awaited setup/model steps so expiration prevents a late complete invocation; consume late rejection and never allow a second response settlement. Sanitize errors before global exception handling/logging, returning no provider text or diagnostics. Use example pairs alpha/one and beta/two, a fake SDK, controlled time and secret-marker response/log capture in the new ai-test.test.mjs. Compare each endpoint result as one response tuple of status and public payload.\n\n**Scope** — In: POST admission through options(), fixed server prompt, SDK probe, disabled transport retries, whole-probe deadline, first-settlement/error normalization and endpoint verification. Out: changing US-002 startup allowlist semantics; browser selection/preview in US-004 and dispatch/recovery in US-005. Defer topic discovery and research to V10 and assisted writing to V11. Exclude user prompts, topic content and draftPost calls. Exclude live provider calls in tests. Use a synthetic allowlist and fake SDK. Exclude token accounting, response text display and provider-specific diagnostics.\n\n**Interface** — Wire input is exactly {provider:string,modelId:string,prompt:\"Reply with OK\"} using AiTestInput; success is Result<AiTestResult> with connected:true. Failure is status 400 for admission rejection or status 503 with public message \"Connection test failed\" for admitted-probe failure. GET /ai/options remains unchanged and POST must consult options():AiOptions without arguments.",
+      "acceptanceCriteria": [
+        "[integration] Injecting POST /ai/test calls the AI service's options() without arguments to obtain the allowed pairs.",
+        "[integration] POST /ai/test with null, array, scalar, missing key, extra key or non-string field returns 400.",
+        "[integration] POST /ai/test with a changed prompt including a trailing space returns 400.",
+        "[integration] POST /ai/test with empty options, swapped alpha/two or differently cased Alpha/one returns 400.",
+        "[integration] Across rejected POST /ai/test bodies the SDK loader records zero calls.",
+        "[integration] POST /ai/test passes transportRetries set to 0 to the fake SDK's createClient.",
+        "[integration] POST /ai/test calls the fake client's model(\"alpha\",\"one\") once.",
+        "[integration] POST /ai/test on both completion success and completion rejection calls complete exactly once with the resolved model and exactly {messages:[{role:\"user\",content:\"Reply with OK\"}]} as request.",
+        "[integration] POST /ai/test for beta/two resolving with stopReason \"stop\" and text \" OK \" returns the success tuple (200, {ret:0,data:{connected:true}}) ignoring standard envelope metadata.",
+        "[integration] POST /ai/test with any non-stop reason even for \"OK\", or stop with blank or nonmatching trimmed text, returns the error tuple (503, \"Connection test failed\").",
+        "[integration] POST /ai/test on SDK setup, model resolution or completion rejection returns the error tuple (503, \"Connection test failed\").",
+        "[integration] Captured HTTP responses across successful and failed POST /ai/test calls reveal no synthetic secret markers from credentials, exceptions or provider output.",
+        "[integration] Captured application logs for POST /ai/test omit synthetic secret markers from credentials, exceptions and provider output.",
+        "[integration] Advancing a controlled clock to 15000 ms during stalled setup, model resolution or completion yields a POST /ai/test settlement history of [(503, \"Connection test failed\")] through late success.",
+        "[integration] Resuming a stalled loader or model after the POST /ai/test deadline records zero complete calls."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "security",
+        "provider",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "Access-control admission and credential-safe external SDK integration require strict test isolation; one setup-to-completion deadline and late-continuation suppression add concurrency risk."
+      },
+      "contextFiles": [
+        "apps/api/src/modules/ai/ai.controller.ts",
+        "apps/api/src/modules/ai/ai.service.ts",
+        "apps/api/src/modules/ai/nax-ai.ts",
+        "apps/api/test/ai-options.test.mjs",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/api/test/ai-test.test.mjs"
+      ],
+      "outOfScope": [
+        "Server replay and cross-client locks are unnecessary for independent direct requests. The SDK owns credentials. A timeout cannot recall an in-flight call."
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Select and preview",
+      "description": "**Goal** — Add an independent Nax-AI rail dialog that loads public configured choices, requires explicit selections and previews the locked probe without dispatching.\n\n**Motivation** — Creators need a way to check their provider choice without sharing work or changing a draft.\n\n**Approach** — Follow Settings and Preview request in the studio reference. Open Nax-AI from the navigation rail. Keep selections local to the open dialog. Select explicitly even for a single option. Preview locks the pair and prompt. Cancel returns to selection. Only Send test can dispatch. Warn that the request can incur provider charges. Use synthetic fixtures and a fake Nax-AI client throughout verification.\n\nDismissal discards late UI results. Recover from an options error by reopening and from a test error by previewing again.\n\nBaseline: next.config.mjs rewrites topic paths to loopback port 8080. Target: preserve those paths and add two exact AI rewrites. Baseline: Studio() in app/page.tsx renders Topics and Archive in the rail. Target: add an independent Nax-AI dialog there, keeping topic state intact. Follow the built Next browser tests and studio.css phone layout.\n\nThis story adds only the options rewrite; US-005 adds the test rewrite and dispatch. Extend page.tsx and studio.css rather than replacing topic state. Keep the new AI dialog unmounted while closed. Each opening starts fresh with one GET /api/ai/options, empty Provider and Model selections and an independent session identity; ignore dismissed sessions' delayed reads, including after reopening. Treat fetched JSON as unknown and validate HTTP success, ret===0, envelope/data, AiOptions pair entries using exact server key and entire ASCII identifier rules, and the literal prompt. Valid empty choices render only No providers configured instead of the form; malformed or failed options render only Cannot load providers instead of the form. Do not silently filter malformed pairs. Provider values begin with an empty option followed by distinct providers in first-occurrence order; Model values begin empty followed by that provider's models in pair order. Changing Provider always clears Model even when the same modelId exists under the new provider. Preview request stays disabled until both are explicitly chosen. Capture the preview as AiTestInput and show provider/modelId/prompt read-only with a charge warning; Cancel returns to editable selections. Neither preview, cancellation, dismissal nor this story's UI may POST. Use new built-Next ai-options.test.mjs with intercepted synthetic GET and POST routes at actual user actions, preserving existing topic tests and 44 px phone controls.\n\n**Scope** — In: Nax-AI rail entry, independent mounted-only-when-open dialog state, options rewrite/read/validation, explicit provider/model selection, immutable preview, cancel/close, stale-read suppression and built browser verification. Out: API configuration/probe changes owned by US-002/US-003; Send test handler, test rewrite, pending/result UI and test-error recovery implementation owned by US-005. Exclude sharing choices across tabs because selection belongs to one dialog. Exclude browser credentials, custom endpoints, provider discovery and credential management. Nax-AI owns authentication and credential expiry.\n\n**Interface** — Use AiOptions and capture the preview as AiTestInput. Use /api before both paths in Next. This story maps /api/ai/options exactly to http://127.0.0.1:8080/ai/options. The preview is exactly {provider:\"alpha\",modelId:\"one\",prompt:\"Reply with OK\"} for that chosen pair; the prompt is not editable.",
+      "acceptanceCriteria": [
+        "[integration] Resolving Next rewrites maps /api/ai/options to http://127.0.0.1:8080/ai/options.",
+        "[integration] Opening Nax-AI in the studio rail triggers one fresh GET /api/ai/options.",
+        "[integration] With returned pairs alpha/one, alpha/two and beta/two, the ordered Provider option values are [\"\",\"alpha\",\"beta\"].",
+        "[integration] Selecting alpha yields ordered Model option values [\"\",\"one\",\"two\"].",
+        "[integration] Changing Provider to beta clears a previously selected Model even when two is shared.",
+        "[integration] With even a single pair, Preview request remains disabled until both Provider and Model are chosen explicitly.",
+        "[integration] Preview request for alpha/one shows the read-only summary (alpha, one, \"Reply with OK\").",
+        "[integration] Preview request displays a warning about possible provider charges.",
+        "[integration] Cancel in preview returns to editable selection.",
+        "[integration] Opening Nax-AI, selecting, previewing and cancelling or dismissing before Send test produces zero POST /api/ai/test requests.",
+        "[integration] Empty pairs replace the form with \"No providers configured\".",
+        "[integration] A failed GET /api/ai/options, nonzero ret, malformed envelope, invalid pair under the server identifier rules or wrong prompt replaces the form with \"Cannot load providers\".",
+        "[integration] Reopening Nax-AI after a failed load offers the fresh successful choices.",
+        "[integration] A delayed GET /api/ai/options from a dismissed dialog cannot replace the reopened dialog's choices.",
+        "[integration] Opening Nax-AI, selecting a pair, previewing and cancelling or dismissing preserves an existing Search topics value."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "studio",
+        "consent",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Four-file selection/preview work can reuse Studio's modal and request-token patterns and the existing built-Next interception harness; this story has no SDK integration or dispatch, and dialog identity is not an authentication session."
+      },
+      "contextFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/next.config.mjs",
+        "apps/web/test/studio-browser.test.mjs",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/web/test/ai-options.test.mjs"
+      ],
+      "outOfScope": [
+        "Sharing choices across tabs is unnecessary because each dialog starts fresh."
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Send and recover",
+      "description": "**Goal** — Complete the Nax-AI preview with one explicitly confirmed Send test per preview, generic results, safe dismissal and fresh-preview recovery.\n\n**Motivation** — Creators need a way to check their provider choice without sharing work or changing a draft.\n\n**Approach** — Preview locks the pair and prompt. Cancel returns to selection. Only Send test can dispatch. Warn that the request can incur provider charges. Use synthetic fixtures and a fake Nax-AI client throughout verification.\n\nDismissal discards late UI results. Recover from an options error by reopening and from a test error by previewing again.\n\nAdd the test rewrite and complete the dialog with Send test and validate AiTestResult. Guard submission synchronously in the current dialog session. Use delayed browser fixtures. Repeated Send test during a pending request produces one POST.\n\nAdd the exact /api/ai/test rewrite while preserving the options and all topic rewrites. Dispatch only from the Send test action using the immutable AiTestInput captured by the latest preview, content-type application/json and exactly provider, modelId and prompt. A synchronous session-scoped ref guard must block a second event before pending state is rendered; asynchronous React state alone is insufficient. During a pending POST, every dialog action except Close is absent or disabled. Closing dismisses immediately, discards local choices/preview and invalidates that dialog's callbacks; reopening must start a fresh options read and confirmation flow, not share prior locks or results. Ignore both late success and late failure from dismissed sessions, including in finally/guard cleanup. Never retry automatically. Validate the HTTP and JSON envelope/result at runtime: only a successful HTTP response with ret:0 and data.connected exactly true shows Connected. HTTP/network/JSON/envelope/result failures show only Connection test failed, never provider-specific diagnostics or response text. Consume the sent preview on failure and return to a selection/recovery path requiring a new Preview request and explicit Send test; no immediate resend of the failed confirmation. Preserve all topic state, particularly Search topics. Finish scoped phone styling so all visible dialog controls are at least 44 px and the dialog fits at 390 px. Create ai-send.test.mjs using built Next and delayed intercepted synthetic responses for both routes, including same-tick duplicate Send test, changed preview after Cancel, stale old-session settlements, and generic-diagnostic failure cases. Do not modify existing topic assertions or dependencies.\n\n**Scope** — In: test rewrite, confirmed POST, synchronous duplicate prevention within a dialog session, pending/Connected/failure states, new-preview recovery, close/reopen late-result isolation and finished mobile layout. Out: API admission/SDK/deadline changes in US-003 and changes to US-004's allowlist loading or selection semantics. Exclude deduplication across dialogs because reopening requires fresh confirmation. Exclude guaranteed cancellation of an already dispatched provider request. Dismissal and timeout cannot recall transmitted data. Exclude token accounting, response text display and provider-specific diagnostics.\n\n**Interface** — POST /ai/test takes application/json with exactly `{\"provider\":\"alpha\",\"modelId\":\"one\",\"prompt\":\"Reply with OK\"}`. A successful probe returns HTTP 200 with `{\"ret\":0,\"data\":{\"connected\":true}}`. Additional standard envelope metadata is fine. Use /api before both paths in Next. Map /api/ai/test exactly to http://127.0.0.1:8080/ai/test; validate AiTestResult.connected===true rather than treating it as a general boolean.",
+      "acceptanceCriteria": [
+        "[integration] Resolving Next rewrites maps /api/ai/test to http://127.0.0.1:8080/ai/test.",
+        "[integration] At 390 px width the completed Nax-AI dialog fits without horizontal overflow.",
+        "[integration] At 390 px width the shortest Nax-AI dialog control measures at least 44 px tall.",
+        "[integration] In the built studio clicking Send test on the alpha/one preview issues one application/json POST /api/ai/test with exactly {\"provider\":\"alpha\",\"modelId\":\"one\",\"prompt\":\"Reply with OK\"}.",
+        "[integration] After cancelling alpha/one and previewing beta/two, Send test posts exactly {\"provider\":\"beta\",\"modelId\":\"two\",\"prompt\":\"Reply with OK\"}.",
+        "[integration] Re-triggering Send test synchronously before a response keeps the intercepted POST /api/ai/test count at one.",
+        "[integration] During a pending POST /api/ai/test the only enabled dialog action is Close.",
+        "[integration] HTTP 200 with {ret:0,data:{connected:true}} replaces the Nax-AI preview with \"Connected\".",
+        "[integration] HTTP failure, network rejection, nonzero ret, unreadable JSON or missing or non-true data.connected replaces the preview with \"Connection test failed\".",
+        "[integration] An intercepted POST /api/ai/test failure with a synthetic provider diagnostic exposes only the generic failure to the creator.",
+        "[integration] After failure the intercepted POST /api/ai/test count stays at one until a fresh preview is confirmed.",
+        "[integration] After failure a new Preview request followed by Send test can reach \"Connected\".",
+        "[integration] Closing and reopening Nax-AI before POST /api/ai/test settles ignores late success and failure from the prior dialog.",
+        "[integration] Completing or failing Send test preserves an existing Search topics value."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "studio",
+        "consent",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Confirmed dispatch, same-tick duplicate prevention, pending/close behavior, fresh-preview recovery and stale-response isolation require coordinated UI concurrency testing; no authentication sessions or browser credentials are introduced."
+      },
+      "contextFiles": [
+        "apps/web/app/page.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/next.config.mjs",
+        "apps/web/test/ai-options.test.mjs",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/web/test/ai-send.test.mjs"
+      ],
+      "outOfScope": [
+        "Deduplication across dialogs is excluded because each new preview requires fresh consent."
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "Repository findings and architecture: This is an additive enhancement to the existing Bun/Turbo monorepo, not a greenfield application. Root scripts orchestrate build, type-check, lint and test, with Node 24 and Playwright already available (package.json:5-25). No dependency changes are needed. The supplied integration baseline is 17d6c5a; the working files inspected are the implementation context, not a request to reset to that commit. The spec's 'Modifies: None' cannot literally prohibit edits because its explicit targets require extending existing files; interpret it as preserving existing assertions and topic behavior, while modifying the contracts barrel, AppModule registration, Studio, CSS and Next rewrites as directed. Implementation order is strictly US-001 -> US-002 -> US-003 -> US-004 -> US-005, with the binding workdirs retained. No implementation or validation commands were run while drafting this PRD.\n\nContracts: packages/contracts/src/index.ts:1-14 contains type/interface-only exports and Result<T> with numeric ret and data:T; keep Result unchanged. Add AiPair with two required string fields, AiOptions with pairs:AiPair[] and prompt:'Reply with OK', AiTestInput with provider/modelId and the same literal prompt, and AiTestResult with connected:true, all erased types with no runtime exports. packages/contracts/src/editorial-contracts.test.ts:1-29 demonstrates import type, Equal/Expect and @ts-expect-error compiler fixtures; lines 96-118 use void references to keep fixtures intentional. packages/contracts/tsconfig.json:1 already includes src/**/*.ts, and packages/contracts/package.json:5-8 provides bun run type-check rather than a runtime test script. Author ai-contracts.test.ts in this established style, exercising both positive and negative assignments. Existing consumers include apps/api/src/modules/topics/topics.controller.ts:4, apps/api/src/modules/topics/topics.service.ts:4 and apps/web/app/page.tsx:7, plus the topic repositories, brief/research/output panels and post-export helper. Additive type-only exports should require no changes to these consumers or their existing assertions.\n\nAPI wiring and conventions: apps/api/src/app.module.ts:16-33 configures logging with request/response autoLogging disabled, retains StatusController, and dynamically imports TopicsModule.register(). Register the new AiController and singleton Nest AiService without removing or changing that topics registration; they can be declared directly in AppModule, so no additional AI module file is necessary. apps/api/src/modules/topics/topics.controller.ts:10-25 demonstrates constructor injection and JsonResponse.Ok; lines 46-48 accept unknown bodies; lines 225-231 demonstrate exact own-key checks and BadRequestException. The new controller should use unknown at the trust boundary rather than trust TypeScript types or DTO coercion. Explicitly use HTTP 200 for the POST, since Nest's default POST status is 201. apps/api/src/app-wiring.ts:6-18 creates the actual Fastify/Nest app with global pipes, filters and security configuration; test observable HTTP results through that harness, not a controller mock. apps/api/test/topics.test.mjs:1-27 shows Node test imports, dist/app-wiring.js, per-app init/close, removal/restoration of ambient VEYRA_DATABASE_URL and Fastify injection. New API tests must mirror database-free isolation, additionally saving/restoring VEYRA_AI_PAIRS and any synthetic credential environment. apps/api/package.json:9-14 builds dist before Node test files consume it; use the existing build/test pipeline. Leave topic assertions and existing database suites untouched.\n\nConfiguration and admission: Parse VEYRA_AI_PAIRS once for each application/service instance, not once at module import and not on every request. Missing/invalid configuration becomes an empty snapshot without logging raw input. Validate the entire JSON array before deduplication; each entry must be a non-null non-array object with exactly provider and modelId own keys. Both strings must match the full ASCII identifier grammar without trimming, normalization or case folding. Be careful that JavaScript's $ anchor can match before a final newline: enforce whole-string matching so trailing whitespace never passes. Preserve original order and exact case and deduplicate tuples without delimiter collisions, since '/' and ':' are legal inside either identifier; a tuple encoding or nested sets avoids conflating different pairs. Membership is operator permission only, never evidence that credentials exist or are usable. AiService.options():AiOptions is the shared source for GET and POST admission; GET must call it once with no arguments and POST must obtain membership through it with no arguments. Validate exact POST shape, string fields, literal prompt and exact case-sensitive tuple membership before invoking the lazy SDK loader. No draft content, user-supplied instructions or credentials are accepted by the endpoint.\n\nProbe integration and safety: apps/api/src/modules/ai/nax-ai.ts:2-24 is read-only: draftPost lazily imports @nathapp/nax-ai but adds writing instructions and cannot be reused for the probe. Keep the separate replaceable lazy-loading boundary in ai.service.ts so app.get(AiService) or an equivalent existing Nest seam can replace/spy on it before the actual endpoint is exercised. Do not mock away the controller, HTTP routing, admission, model resolution or completion request construction. apps/api/package.json:18 pins the already installed SDK; node_modules/@nathapp/nax-ai/dist/client.d.ts:27-50 confirms transportRetries?:number, async model(provider,model), and complete(model,request). After admission, use piProviders([provider]), piProtocols(), createClient with transportRetries:0, model(provider,modelId), and exactly one complete call with only the single user message built from the server constant. Never call draftPost. Success requires stopReason==='stop' and text.trim()==='OK'; response text itself is never returned. Set one 15000 ms deadline before loader/setup and carry it across provider setup, model resolution and completion. A Promise.race alone is insufficient: if timeout wins while loading or resolving a model, the resumed asynchronous chain must check expiry before progressing to complete. Maintain first-settlement semantics, clear timers, consume late rejections and never automatically retry. Already transmitted requests cannot be recalled. Normalize all setup/model/completion exceptions, non-success results and timeouts to status 503 with public message 'Connection test failed', preventing the global filter/logger from receiving raw provider diagnostics. Verify response tuples and capture application logs with synthetic secret markers; neither config errors nor probe paths may leak credentials, exceptions or provider output. Use fake SDK methods and controlled time only, never ambient real providers.\n\nWeb integration: apps/web/app/page.tsx:115-160 owns collection/search/draft/detail state independently; lines 164-170 keep existing topic request and dialog refs. Topic sessions already use identity/token guards (page.tsx:135-146, 185-209, 254-283), which offer a pattern for ignoring stale AI reads/writes without coupling them to topic state. The rail currently exposes Topics and Archive at page.tsx:480-504; add Nax-AI access, including from the phone drawer, without changing the selected collection or search query (Search topics is page.tsx:527). Existing topic creation/detail dialogs at page.tsx:663-761 are always mounted, and their refs/effects are unrelated: the new AI dialog specifically must be conditionally mounted only while open. Do not refactor or unmount existing topic dialogs as part of this feature. Use a separate AI session identity and local state for loading/error/empty/selecting/preview/pending/success/failure; fresh openings have empty explicit selections and make one fresh options GET. Provider choices preserve first-seen order; model choices filter the selected provider and retain order. Changing provider always clears model even if a modelId is shared. A validated successful options envelope is required before rendering choices; treat fetched JSON as unknown, check ret, data shape, literal prompt and exact valid pair fields/identifiers. Preview captures an immutable AiTestInput, renders provider/model/prompt read-only, and warns of provider charges. Cancel destroys that preview and returns to editable selection. US-004 must never dispatch; US-005 alone wires Send test.\n\nWeb concurrency and recovery: Opening/closing/cancelling/previewing never contacts a provider. Only an explicit Send test may POST the exact captured preview using application/json. A synchronous ref guard, not only setState or disabled styling, must block duplicate sends in the current dialog before React commits pending UI. Consume a confirmation so failure cannot reuse Send test; recover through a fresh Preview request followed by another explicit Send test. During pending state only Close is an enabled dialog action. On dismissal invalidate the session immediately; stale GET and POST success/failure must not initialize, replace, or release a guard belonging to a reopened session. Optional aborting is resource cleanup, not a promise to cancel dispatched provider work. Validate AiTestResult at runtime rather than trusting a type assertion; only HTTP success with ret:0 and data.connected===true produces Connected, all other outcomes display only Connection test failed. Keep topic state, especially Search topics, intact. No cross-tab state, persistence or cross-dialog deduplication is needed.\n\nReference and styling: docs/ui/studio.js:824-856 illustrates Preview request but is simulation-only and sends editorial content; docs/ui/studio.js:922-927 shows Settings provider/model controls. Borrow the review-before-send interaction, not demo providers, auto-selection, sample suggestions, global settings or claims that nothing leaves the browser. apps/web/app/studio.css:46-56 sets 44 px buttons; lines 464-470 bound dialogs to min(510px,94vw) and 90dvh; lines 511-523 give form controls a 44 px minimum; lines 614-648 supply the phone drawer layout. Extend narrowly scoped AI styles, preserving all existing layouts and wrapping long legal identifiers/prompt summaries so the finished dialog fits at 390 px without horizontal overflow. apps/web/next.config.mjs:3-23 contains exact topic and mapped nested-topic rewrites. Preserve them verbatim and append only /api/ai/options -> http://127.0.0.1:8080/ai/options and /api/ai/test -> http://127.0.0.1:8080/ai/test in the corresponding stories; do not introduce a broad AI wildcard proxy.\n\nVerification and migration: apps/web/test/studio-browser.test.mjs:1-82 launches built Next on a free loopback port using existing Playwright with installed-Chrome fallback; lines 114-174 intercept real browser actions and synthetic HTTP responses. Mirror this infrastructure in new ai-options.test.mjs and ai-send.test.mjs, intercepting both AI routes to prevent accidental real API/provider traffic and keeping existing topic assertions untouched. Use delayed gates for stale responses and synchronous event retriggering for duplicate-send protection; measure visible phone controls and overflow. apps/web/package.json:7-11 uses next build --webpack and node --test test/*.test.mjs, so build before browser execution. No Prisma schema/data migrations, lockfile edits, new dependencies, credential provisioning or changes to topic behavior are required. Rollout is opt-in: absent/invalid VEYRA_AI_PAIRS leaves the studio fully usable with No providers configured; changing the allowlist requires restarting that application. Main risks are partial config acceptance, normalization changing exact membership, leaking provider diagnostics through global filters/logs, default POST 201, accidental SDK retry/instruction injection, late work starting after timeout, stale UI sessions, reusing consent after failure, same-tick duplicate dispatch and disturbing the existing topic dialogs/phone layout. The acceptance tests are the completion boundary; verification remains entirely synthetic.\n\nRefine-pass audit: Compared every explicit spec AC by story and ordinal: US-001 AC1-7, US-002 AC1-10, US-003 AC1-15, US-004 AC1-14 and US-005 AC1-14. All 60 remain verbatim in their original stories, including exact/case-sensitive ordering, resolved-model arguments, success-and-rejection completion calls, ignored envelope metadata, through-late-success settlement history, shared-model clearing and existing Search topics qualifiers. Every story already has observable negative cases, so no invented failure behavior is needed. Added three directly specified compatibility checks: Result's unchanged numeric/generic shape, retained TopicsModule routing and unchanged search state during selection/preview. These derive from explicit Integration targets, not new feature scope. All eleven feature exclusions and the three story-local deferrals remain verbatim at their correct levels. Context and creation lists match the spec; binding IDs, workdirs and dependencies are unchanged. US-004 uses medium/tdd-simple because existing modal, request-token and browser-interception patterns suffice for selection/preview; US-005 retains complex/lite for synchronous submission guards and delayed send recovery. API allowlist/probe stories retain the mandatory security strategy. The new topic-route regression uses the actual fresh empty per-application memory store documented at apps/api/src/modules/topics/topic-storage.module.ts:66-95, not an invented endpoint or fixture behavior.",
+  "outOfScope": [
+    "Defer topic discovery and research to V10 and assisted writing to V11. Exclude user prompts, topic content and draftPost calls.",
+    "Exclude publishing, persistence, topic mutations and background jobs.",
+    "Exclude browser credentials, custom endpoints, provider discovery and credential management. Nax-AI owns authentication and credential expiry.",
+    "Exclude live provider calls in tests. Use a synthetic allowlist and fake SDK.",
+    "Exclude authentication, tenant isolation and remote deployment for this single-user loopback studio.",
+    "Exclude server replay protection, rate limits and cross-client deduplication. Each valid direct API request authorizes one independent probe.",
+    "Exclude guaranteed cancellation of an already dispatched provider request. Dismissal and timeout cannot recall transmitted data.",
+    "Exclude token accounting, response text display and provider-specific diagnostics.",
+    "Exclude dependency changes and edits to existing topic assertions.",
+    "US-004 only: Exclude sharing choices across tabs because selection belongs to one dialog.",
+    "US-005 only: Exclude deduplication across dialogs because reopening requires fresh confirmation."
+  ],
+  "routingProfile": "native-codex-ds"
+}
