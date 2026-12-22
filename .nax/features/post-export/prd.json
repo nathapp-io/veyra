@@ -3,7 +3,7 @@
   "feature": "post-export",
   "branchName": "feat/post-export",
   "createdAt": "2026-12-22T10:56:49.618Z",
-  "updatedAt": "2026-12-22T11:23:09.479Z",
+  "updatedAt": "2026-12-22T11:37:12.646Z",
   "userStories": [
     {
       "id": "US-001",
@@ -235,14 +235,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Extends asynchronous UI state across export/save/load/decision coordination and kind/mount generations, with sticky manual recovery and exception-safe resource cleanup. UI session refs are lifecycle guards, not security sessions."
+        "reasoning": "Extends asynchronous UI state across export/save/load/decision coordination and kind/mount generations, with sticky manual recovery and exception-safe resource cleanup. UI session refs are lifecycle guards, not security sessions.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/app/outputs.tsx",
@@ -300,6 +303,7 @@
         "costUsd": 0.000062286,
         "decidedAt": "2026-12-22T11:09:17.822Z"
       },
+      "storyGitRef": "5d1c0b7c7daf32844f07069337f928c04807ad50a515e69e174a153a12eaf4c7",
       "outOfScope": [
         "Atomicity beyond the server read is best effort because the browser cannot lock another client's writes."
       ]
