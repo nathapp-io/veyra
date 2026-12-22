@@ -3,7 +3,7 @@
   "feature": "editorial-decisions",
   "branchName": "feat/editorial-decisions",
   "createdAt": "2026-12-22T08:41:18.306Z",
-  "updatedAt": "2026-12-22T08:50:41.119Z",
+  "updatedAt": "2026-12-22T09:03:57.018Z",
   "userStories": [
     {
       "id": "US-001",
@@ -110,14 +110,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "The additive one-to-one relation, migration and projection changes reuse the existing joined read and memory projector, with established upgrade fixtures and no new storage abstraction."
+        "reasoning": "The additive one-to-one relation, migration and projection changes reuse the existing joined read and memory projector, with established upgrade fixtures and no new storage abstraction.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/api/prisma/schema.prisma",
@@ -182,7 +185,8 @@
         },
         "costUsd": 0.000055104000000000006,
         "decidedAt": "2026-12-22T08:46:00.280Z"
-      }
+      },
+      "storyGitRef": "48087185e3b33e8eda92803566082b536e02d52a3af1d83d2c048b72e751238f"
     },
     {
       "id": "US-003",
