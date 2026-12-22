@@ -821,6 +821,13 @@ dialog.outputting { width: min(1040px, 94vw); }
   gap: 12px;
   min-width: 0;
 }
+.outputs-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
 .outputs-kinds {
   display: flex;
   align-items: center;
@@ -886,6 +893,15 @@ dialog.outputting { width: min(1040px, 94vw); }
   overflow-wrap: anywhere;
 }
 .outputs textarea::placeholder { color: #9598b3; }
+.outputs .editor { min-height: 300px; }
+.outputs-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.outputs-actions .info { margin: 0; }
 .outputs-empty { margin: 0; }
 .outputs-history {
   display: grid;

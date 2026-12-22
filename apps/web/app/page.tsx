@@ -159,6 +159,21 @@ export default function Studio() {
   });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const detailRef = useRef<HTMLDialogElement>(null);
+  // The Outputs draft lives inside the panel, so the panel reports whether it
+  // holds unsaved text and the navigation below asks before dropping it.
+  const outputsDirty = useRef(false);
+
+  const setOutputsDirty = useCallback((dirty: boolean) => {
+    outputsDirty.current = dirty;
+  }, []);
+
+  /** Unsaved Outputs text is only discarded once the creator confirms it. */
+  const confirmOutputsDiscard = useCallback(() => {
+    if (!outputsDirty.current) return true;
+    if (!window.confirm("Discard the unsaved text?")) return false;
+    outputsDirty.current = false;
+    return true;
+  }, []);
 
   const load = useCallback(async (which: Collection) => {
     const token = requests.current[which] + 1;
@@ -239,6 +254,7 @@ export default function Studio() {
   }
 
   function openTopic(topic: Topic) {
+    if (!confirmOutputsDiscard()) return;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
@@ -254,6 +270,7 @@ export default function Studio() {
 
   function closeDetail() {
     if (pendingRef.current) return;
+    if (!confirmOutputsDiscard()) return;
     recoveryToken.current += 1;
     applyDetail(null);
     setDetailMode("view");
@@ -369,6 +386,7 @@ export default function Studio() {
   }
 
   function selectCollection(which: Collection) {
+    if (!confirmOutputsDiscard()) return;
     setDrawerOpen(false);
     if (which === collection) return;
     recoveryToken.current += 1;
@@ -813,6 +831,8 @@ export default function Studio() {
                 key={`outputs-${detailSession}`}
                 topicId={detail.id}
                 format={detail.format}
+                onBack={() => setDetailMode("view")}
+                onDirtyChange={setOutputsDirty}
               />
             )}
             {detailMode === "view" && (

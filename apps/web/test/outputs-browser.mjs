@@ -156,10 +156,60 @@ export function revisionView(topicId, kind, { history = [], choices = [] } = {})
 const kindsOf = (topic) =>
   topic.format === "Both" ? ["Post", "Video"] : [topic.format];
 
+let savedSequence = 0;
+
+const savedRevisionId = () =>
+  `99999999-9999-4999-8999-${String((savedSequence += 1)).padStart(12, "0")}`;
+
+/**
+ * The HTTP boundary's save rules: exactly three fields, a well-formed 1..4000
+ * raw code-point text that is not blank, and no NUL. Untrimmed text is
+ * rejected the same way the API rejects it.
+ */
+function validSavePayload(payload) {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload))
+    return false;
+  const keys = Object.keys(payload);
+  if (
+    keys.length !== 3 ||
+    !["snapshotId", "expectedHeadId", "text"].every((name) =>
+      Object.hasOwn(payload, name),
+    )
+  )
+    return false;
+  if (typeof payload.snapshotId !== "string") return false;
+  if (typeof payload.text !== "string") return false;
+  if (
+    payload.expectedHeadId !== null &&
+    typeof payload.expectedHeadId !== "string"
+  )
+    return false;
+  const text = payload.text;
+  if (text.includes("\0") || !isWellFormedUnicode(text)) return false;
+  const points = Array.from(text).length;
+  return points >= 1 && points <= 4000 && text.trim().length > 0;
+}
+
+function isWellFormedUnicode(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * An in-memory studio fixture. Collections preserve the given order and each
  * topic/kind pair serves a registered RevisionView; an unsupported kind is a
- * 409 and an unknown topic is a 404, matching the API.
+ * 409 and an unknown topic is a 404, matching the API. `save` appends the next
+ * revision the way the memory store does, so a later Reload reveals what
+ * persisted.
  */
 export function createFixture({ active = [], archived = [], views = {} } = {}) {
   const entries = [
@@ -182,6 +232,37 @@ export function createFixture({ active = [], archived = [], views = {} } = {}) {
     },
     setView(topicId, kind, view) {
       revisions.set(`${topicId}:${kind}`, view);
+    },
+    /**
+     * Append one revision for the requested topic and kind. The head must
+     * still be the expected one and the brief must still be eligible,
+     * otherwise the save conflicts (409) exactly like the real store.
+     */
+    save(topicId, kind, payload) {
+      const view = revisions.get(`${topicId}:${kind}`);
+      if (view === undefined) return { status: 404 };
+      const head = view.history[0];
+      if (payload.expectedHeadId !== (head?.revision.id ?? null))
+        return { status: 409 };
+      const chosen = view.choices.find(
+        (option) => option.snapshotId === payload.snapshotId,
+      );
+      if (chosen === undefined) return { status: 409 };
+      const entry = {
+        revision: {
+          id: savedRevisionId(),
+          topicId,
+          snapshotId: payload.snapshotId,
+          kind,
+          version: (head?.revision.version ?? 0) + 1,
+          text: payload.text.trim(),
+        },
+        briefVersion: chosen.briefVersion,
+        needsReview: false,
+      };
+      const next = { ...view, history: [entry, ...view.history] };
+      revisions.set(`${topicId}:${kind}`, next);
+      return { status: 201, view: next, entry };
     },
   };
 }
@@ -239,11 +320,7 @@ export async function studio(
     }
     const segments = url.pathname.split("/");
     const topicId = decodeURIComponent(segments[3] ?? "");
-    if (
-      segments[4] === "outputs" &&
-      segments[6] === "revisions" &&
-      request.method() === "GET"
-    ) {
+    if (segments[4] === "outputs" && segments[6] === "revisions") {
       const kind = decodeURIComponent(segments[5] ?? "");
       const topic = fixture.topic(topicId);
       if (topic === null) {
@@ -252,6 +329,25 @@ export async function studio(
       }
       if (!kindsOf(topic).includes(kind)) {
         await route.fulfill(httpError(409));
+        return;
+      }
+      if (request.method() === "POST") {
+        let payload = null;
+        try {
+          payload = JSON.parse(request.postData() ?? "null");
+        } catch {
+          payload = null;
+        }
+        if (!validSavePayload(payload)) {
+          await route.fulfill(httpError(400));
+          return;
+        }
+        const saved = fixture.save(topicId, kind, payload);
+        if (saved.status === 201) {
+          await route.fulfill(ok(saved.view, 201));
+        } else {
+          await route.fulfill(httpError(saved.status));
+        }
         return;
       }
       const view = fixture.view(topicId, kind);
