@@ -3,7 +3,7 @@
   "feature": "assisted-research",
   "branchName": "feat/assisted-research",
   "createdAt": "2026-12-22T15:44:25.373Z",
-  "updatedAt": "2026-12-22T16:04:25.286Z",
+  "updatedAt": "2026-12-22T16:18:25.826Z",
   "userStories": [
     {
       "id": "US-001",
@@ -327,14 +327,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "One new panel, Studio mounting and one rewrite reuse the existing AiDialog options/preview/mounted-session patterns; intercepted browser tests already provide delayed-options and mobile-control scaffolding, so standard component TDD is sufficient."
+        "reasoning": "One new panel, Studio mounting and one rewrite reuse the existing AiDialog options/preview/mounted-session patterns; intercepted browser tests already provide delayed-options and mobile-control scaffolding, so standard component TDD is sufficient.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -394,6 +397,7 @@
         "costUsd": 0.000065436,
         "decidedAt": "2026-12-22T15:46:51.644Z"
       },
+      "storyGitRef": "e28e49b456860be784719a9547929e55a78b5a771df13407d2b83fccba5b3936",
       "outOfScope": [
         "Sending and editing suggestions belong to US-005."
       ]
