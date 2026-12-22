@@ -1,0 +1,315 @@
+{
+  "project": "veyra",
+  "feature": "editorial-decisions",
+  "branchName": "feat/editorial-decisions",
+  "createdAt": "2026-12-22T08:41:18.306Z",
+  "updatedAt": "2026-12-22T08:41:18.306Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define editorial contracts",
+      "description": "**Goal** — Add shared declarations for revision-bound editorial state and decision inputs without changing immutable revision content.\n\n**Motivation** — A decision made in a tab showing Post 2 must never approve Post 3, even when both have identical text.\n\n**Approach** — Baseline: RevisionEntry has revision, briefVersion and needsReview. Target: add optional editorial in [contracts](../../packages/contracts/src/index.ts). Existing RevisionView.history is newest first.\n\nRevisionEntry.editorial is absent for Draft. Otherwise it carries precisely the body's status and any required trimmed note, without revisionId. Existing GET and save responses use the same projection. No extra read endpoint.\n\nExtend packages/contracts/src/index.ts with the case-sensitive discriminated union EditorialState; In review and Approved forbid note (note?: never), while Changes requested requires note:string. DecisionInput combines revisionId:string with EditorialState. Keep OutputRevision limited to its existing six fields and preserve all existing declarations. These are type-only changes checked by the workspace compiler.\n\n**Scope** — In: EditorialState, DecisionInput and optional RevisionEntry.editorial. Out: database schema/projection (US-002), transition writes (US-003), runtime HTTP validation (US-004), review UI (US-005/US-006).\n\n**Interface** — The spec defines DecisionInput combining revisionId:string with EditorialState and RevisionEntry.editorial?: EditorialState; OutputKind remains Post or Video. Wire examples defining the union are verbatim:\n```json\n{\"revisionId\":\"R\",\"status\":\"In review\"}\n{\"revisionId\":\"R\",\"status\":\"Approved\"}\n{\"revisionId\":\"R\",\"status\":\"Changes requested\",\"note\":\"Explain the sample size.\"}\n```",
+      "acceptanceCriteria": [
+        "[review] packages/contracts/src/index.ts exports EditorialState as a discriminated union of {status:\"In review\"}, {status:\"Approved\"} and {status:\"Changes requested\", note:string}, with note forbidden on the first two branches.",
+        "[review] packages/contracts/src/index.ts exports DecisionInput combining revisionId:string with EditorialState.",
+        "[review] packages/contracts/src/index.ts extends RevisionEntry with editorial?: EditorialState.",
+        "[review] packages/contracts/src/index.ts keeps OutputRevision limited to id, topicId, snapshotId, kind, version and text."
+      ],
+      "tags": [
+        "feature",
+        "contracts",
+        "types"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "no-test",
+        "reasoning": "Single-file additive type change explicitly designated no-test by the spec.",
+        "noTestJustification": "Only shared TypeScript declarations change; the workspace compiler checks the discriminated union and downstream consumers, with no runtime behavior introduced."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts"
+      ],
+      "workdir": "packages/contracts",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Read saved editorial state",
+      "description": "**Goal** — Persist an optional per-revision editorial row and expose it through the existing consistent revision projection in both storage modes.\n\n**Motivation** — Today a creator cannot tell which version passed review.\n\n**Approach** — Baseline: OutputRevision in apps/api/prisma/schema.prisma has UUID id. Target: optional one-to-one EditorialDecision row keyed by revisionId referencing that id, status and nullable note. A missing row means Draft. Keep editorial state outside immutable revision text. Baseline: projectRevisionView in brief-view.ts projects stored revisions and evidence. Target: include editorial when present in the same consistent projection in memory and PostgreSQL.\n\nRevisionEntry.editorial is absent for Draft. Otherwise it carries precisely the body's status and any required trimmed note, without revisionId. Existing GET and save responses use the same projection. No extra read endpoint.\n\nCreate migration 0006_editorial_decisions with a UUID revisionId primary/unique key and foreign key to OutputRevision.id, status and nullable note, and update Prisma's optional relation. Extend the joined readRevisionProjection and shared projectRevisionView without separating the evidence/decision read into different snapshots. Introduce memory's private decision projection support but do not implement recordDecision yet. Project only the exact public union shape: omit editorial for missing rows; omit note for In review/Approved; include the required note only for Changes requested. Ensure projected editorial values are detached copies and keep OutputRevision immutable. Preserve newest-first history, briefVersion, needsReview, choices and unrelated kinds. Decisions remain visible after evidence verification loss and after appending a newer revision; the new revision has no decision.\n\nSeed reviewed rows directly in PostgreSQL. Exercise memory Draft reads here and populated memory results in US-003. Add apps/api/test/db/editorial-read.test.mjs for the populated-0005 upgrade, constraints, reconnect and evidence/new-save cases. Add the memory first-save Draft check to an existing memory read/save suite.\n\nThe V04 upgrade case calls readRevisions after only 0005. Apply 0006 before the first joined revision read, preserving the original 0005 table, legacy brief, empty history and seeded revision assertions.\n\n**Scope** — In: additive schema/migration, consistent editorial reads in both stores, existing GET/save projection compatibility and upgrade regression adjustments. Out: transition policy/writes and populated-memory decision tests (US-003), decisions POST/validation (US-004), browser rendering/actions (US-005/US-006). Exclude separate audit events and timestamps for intermediate transitions. Preserve each revision's resulting state.\n\n**Interface** — Preserve the existing readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> boundary and RevisionView; only RevisionEntry.editorial?: EditorialState is added to the public projection. The table is an optional one-to-one EditorialDecision row keyed by revisionId, with status and nullable note.",
+      "acceptanceCriteria": [
+        "[integration] After applying 0006_editorial_decisions to populated 0005 data, readRevisions returns the complete original RevisionView with editorial absent on every legacy entry.",
+        "[integration] In memory readRevisions after the first save returns a head with editorial absent.",
+        "[integration] In PostgreSQL inserting an EditorialDecision for an unknown revisionId fails its foreign key.",
+        "[integration] In PostgreSQL inserting a second EditorialDecision for one revisionId fails uniqueness.",
+        "[integration] After reconnecting, readRevisions maps seeded In review and Approved rows to exactly {status:\"In review\"} and {status:\"Approved\"} on their respective entries.",
+        "[integration] Reading a seeded Changes requested revision yields editorial {status:\"Changes requested\",note:\"Show the math\"} for that revision alone.",
+        "[integration] Saving a newer Post over a seeded Approved Post returns the previous approval on history[1] only.",
+        "[integration] After verification loss, readRevisions returns the affected seeded Approved entry with needsReview true and its original editorial value."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "database",
+        "projection",
+        "migration"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "The additive one-to-one relation, migration and projection changes reuse the existing joined read and memory projector, with established upgrade fixtures and no new storage abstraction."
+      },
+      "contextFiles": [
+        "apps/api/prisma/schema.prisma",
+        "apps/api/src/modules/topics/brief-view.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/test/db/revisions.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/prisma/migrations/0006_editorial_decisions/migration.sql",
+        "apps/api/test/db/editorial-read.test.mjs"
+      ],
+      "modifiedFiles": [
+        {
+          "path": "apps/api/test/db/revisions.test.mjs",
+          "reason": "The V04 upgrade case calls readRevisions after only 0005. Apply 0006 before the first joined revision read, preserving the original 0005 table, legacy brief, empty history and seeded revision assertions."
+        }
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Serialize review transitions",
+      "description": "**Goal** — Add atomic revision-bound editorial transitions to TOPIC_STORE in memory and PostgreSQL, serialized with saves and evidence changes.\n\n**Motivation** — A decision made in a tab showing Post 2 must never approve Post 3, even when both have identical text.\n\n**Approach** — The head for each kind moves from Draft to In review to either Approved or Changes requested. Both outcomes are final. Save a new revision to reconsider. A linked evidence warning takes precedence over every status for eligibility, leaving the recorded outcome visible. For example, a flagged Approved Post 2 still shows its decision under Recheck. Saving Post 3 with eligible evidence starts Draft, leaving Video unchanged.\n\nBaseline: TopicStore supplies readRevisions and saveRevision through TOPIC_STORE. Target: MemoryTopicStore and PrismaTopicRepository also expose recordDecision(topicId: string, kind: OutputKind, input: DecisionInput) returning Promise<ReadRevisionsResult> (view, null or {conflict:true}). Example following saveRevision and claim locking in apps/api/src/modules/topics:\n```text\njoin the active transaction and lock the topic before reading the projection\ncheck kind, head id, linked evidence and transition against that locked view\ninsert for submission or finalize the In review row once\nreturn the projected view inside the transaction\n```\nIn memory the equivalent check and write can run without yielding. The existing lockTopic covers saves and verification loss.\n\nExtend TopicStore and both implementations using shared transition rules in the existing projection/store modules. Resolve missing topic to null before checking incompatible kind, missing/mismatched head, flagged evidence or invalid transition; each of those returns {conflict:true}. Only this kind's exact current UUID is eligible, never an older/foreign/other-kind/unknown revision or text-equivalent replacement. Archive status does not exclude a topic. A missing decision is Draft; insert only for In review and finalize only an existing In review row, once. Repeated transitions and reopening finals conflict. A flagged frozen brief stays ineligible after claim reverification. Failed transitions leave the entire view unchanged. Copy inputs and returned editorial objects so caller mutation cannot alter persisted state. Preserve prior outcomes when saveRevision appends a fresh UUID, including identical text.\n\nPostgreSQL must use the active transaction client, schema-aware topic lock and consistent projection before validation; writes must join an enclosing transaction and roll back with it. Share the topic lock with same-kind saves and claim verification loss. In memory, do not await between checking and publishing. Create decision-cases.mjs plus decisions.test.mjs and db/decisions.test.mjs; use shared cases across stores and independent PostgreSQL connections for races, including waiting behind a committed save or verification loss.\n\n**Scope** — In: store interface, atomic state machine, detached return projection, final-state preservation on later saves and race/rollback behavior. Out: schema/read migration (US-002), HTTP validation/envelopes (US-004), UI capture/confirmation/recovery (US-005/US-006). Exclude reopening a final decision or editing saved revision content in place. Exclude separate audit events and timestamps for intermediate transitions. Preserve each revision's resulting state.\n\n**Interface** — recordDecision(topicId: string, kind: OutputKind, input: DecisionInput) returning Promise<ReadRevisionsResult> (view, null or {conflict:true}). ReadRevisionsResult remains the existing RevisionView | RevisionConflict | null result.",
+      "acceptanceCriteria": [
+        "[integration] In both stores recordDecision on a clean Draft head with {revisionId:R,status:\"In review\"} returns the prior full view with just that entry's editorial set to {status:\"In review\"}.",
+        "[integration] In both stores approving an In review head persists {status:\"Approved\"} on readRevisions even after mutating the returned decision object.",
+        "[integration] In both stores requesting changes on an In review head persists {status:\"Changes requested\",note:\"Cite source\"} on readRevisions for that input.",
+        "[integration] In both stores each transition outside Draft to In review and In review to either final state returns {conflict:true} without changing the view, including repeat submissions and final decisions.",
+        "[integration] In both stores recordDecision for a missing topic returns null.",
+        "[integration] In both stores recordDecision for an unsupported kind or empty history returns {conflict:true}.",
+        "[integration] In both stores recordDecision for an older, unknown, other-topic or other-kind revisionId returns {conflict:true} without changing either history.",
+        "[integration] In both stores every otherwise valid transition on a needsReview head returns {conflict:true} even after claim reverification.",
+        "[integration] On an archived Both topic in either store, submitting Video leaves the approved Post view identical.",
+        "[integration] In both stores saveRevision over either final state returns a Draft head above the unchanged decision even for identical text.",
+        "[integration] Concurrent recordDecision submissions of one Draft in either store produce exactly one success with every loser returning conflict.",
+        "[integration] Concurrent recordDecision approval and change request in either store leave exactly the single successful outcome on reread with the loser reporting conflict.",
+        "[integration] A PostgreSQL recordDecision submission waiting behind a committed same-kind save returns conflict for the former head.",
+        "[integration] A PostgreSQL recordDecision approval waiting behind committed verification loss on its supporting claim returns conflict.",
+        "[integration] Rolling back an outer PostgreSQL transaction after successful recordDecision restores the complete prior RevisionView."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "database",
+        "concurrency",
+        "state-machine"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Reuse saveRevision's existing topic lock and transaction participation rather than introduce new transaction machinery; cross-store finalization, save/evidence races and rollback still warrant isolated test and implementation sessions."
+      },
+      "contextFiles": [
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/src/modules/topics/brief-view.ts",
+        "apps/api/test/db/save-revision.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/test/decision-cases.mjs",
+        "apps/api/test/decisions.test.mjs",
+        "apps/api/test/db/decisions.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Expose decisions over HTTP",
+      "description": "**Goal** — Expose strictly validated decisions POST requests through the existing controller/service/TOPIC_STORE path with full revision views and established error envelopes.\n\n**Motivation** — Today a creator cannot tell which version passed review.\n\n**Approach** — Baseline: TopicsController and TopicsService offer revision reads and saves. Target: add the decisions POST through the service to the store. Existing uuid, outputKind, fields, evidenceText, callStore and JsonResponse.Ok illustrate validation, error handling and envelopes.\n\n**Wire contract** — POST /topics/:id/outputs/:kind/decisions (browser prefix /api) accepts exactly one of these JSON bodies. R represents a UUID string, kind is Post or Video. Status values are case sensitive.\n```json\n{\"revisionId\":\"R\",\"status\":\"In review\"}\n{\"revisionId\":\"R\",\"status\":\"Approved\"}\n{\"revisionId\":\"R\",\"status\":\"Changes requested\",\"note\":\"Explain the sample size.\"}\n```\nHTTP 201 returns Result<RevisionView> with ret 0 and the full updated view in data. RevisionEntry.editorial is absent for Draft. Otherwise it carries precisely the body's status and any required trimmed note, without revisionId. Existing GET and save responses use the same projection. No extra read endpoint.\n\n**Failure Handling** — Reject malformed requests with 400 before storage. Then resolve missing topic as 404, then incompatible kind, missing or mismatched head, flagged brief or invalid transition as 409. Storage errors use sanitized 503. Failed transitions leave state intact.\n\nValidate topic/revision UUIDs and normalize both to lowercase. Accept only Post/Video and exact case-sensitive statuses. Require exact object key sets, with note forbidden even when empty/null on In review or Approved. For Changes requested, require a string containing 1–500 raw Unicode code points before trim, nonblank after trim, with no NUL or unpaired surrogates, and pass the trimmed note to recordDecision. Reject invalid bodies before any store invocation, even after a prior valid submission. Forward one validated DecisionInput through TopicsService to TOPIC_STORE.recordDecision, map null and conflict in existing order, and sanitize rejected storage promises via callStore. Preserve the established JsonResponse.Ok envelope and GET/save editorial projection.\n\nCreate decision-http-cases.mjs and memory/database entry points using createApp/Fastify injection, forwarding store spies and real persistence round trips. Cover all body/path validation, Unicode boundaries, stale edit conflict, envelopes and error sanitization in both storage modes.\n\n**Scope** — In: route, boundary validation, normalization, service forwarding, 201/400/404/409/503 mapping. Out: store transition implementation (US-003), Next rewrite/read-only UI (US-005), browser write blocking/recovery (US-006). Exclude authentication, reviewer identity and multi-tenancy from the loopback studio. Exclude publication, scheduling and external notifications from private review.\n\n**Interface** — POST /topics/:id/outputs/:kind/decisions accepts DecisionInput and returns HTTP 201 Result<RevisionView>; service dispatches recordDecision(topicId: string, kind: OutputKind, input: DecisionInput) returning Promise<ReadRevisionsResult> from TOPIC_STORE. There is no additional read endpoint.",
+      "acceptanceCriteria": [
+        "[integration] With a forwarding TOPIC_STORE spy, POST /topics/:id/outputs/Post/decisions for uppercase UUIDs and In review calls recordDecision once with normalized topic ID, \"Post\" and {revisionId:lowercaseId,status:\"In review\"}.",
+        "[integration] Injecting POST /topics/:id/outputs/Video/decisions for Approved on a submitted Video calls the store spy once with the topic ID, \"Video\" and {revisionId:R,status:\"Approved\"}.",
+        "[integration] Injecting POST /topics/:id/outputs/Post/decisions with a padded change reason calls the store spy once with the topic ID, \"Post\" and {revisionId:R,status:\"Changes requested\",note:\"Show units\"} for input \" Show units \".",
+        "[integration] A successful decisions POST for each transition returns HTTP 201 with Result<RevisionView> carrying ret 0 and the complete updated view as data in both storage modes.",
+        "[integration] GET /topics/:id/outputs/:kind/revisions after a decision returns the same view as the successful POST in each storage mode.",
+        "[integration] A decisions POST with an invalid topic UUID, invalid revision UUID or kind outside Post and Video returns 400.",
+        "[integration] A decisions POST with non-object JSON, missing keys, extra keys, unknown status or a note on approval or submission returns 400.",
+        "[integration] A change request with missing, non-string, blank, NUL-bearing, unpaired-surrogate or over-500-code-point raw note returns 400 before trimming.",
+        "[integration] A change request on a submitted head with one or 500 nonblank Unicode code points including astral characters returns 201.",
+        "[integration] Repeating a decisions POST with an extra key after a valid submission leaves the recordDecision spy at one call.",
+        "[integration] A well-formed decisions POST for an absent topic returns 404.",
+        "[integration] A decisions POST producing a store conflict returns 409, including stale approval after an intervening edit.",
+        "[integration] A rejected recordDecision storage promise produces the existing sanitized 503 response without the injected database message."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "http",
+        "validation"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Controller/service addition follows established exact-field validation, storage dispatch, conflict mapping and envelope patterns; no identity or access-control changes."
+      },
+      "contextFiles": [
+        "apps/api/src/modules/topics/topics.controller.ts",
+        "apps/api/src/modules/topics/topics.service.ts",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/test/revision-http-cases.mjs",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/api/test/decision-http-cases.mjs",
+        "apps/api/test/decision-http.test.mjs",
+        "apps/api/test/db/decision-http.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Review the saved head",
+      "description": "**Goal** — Render revision-specific saved review state in Outputs and proxy decisions through the real Next boundary without coupling review to editable text.\n\n**Motivation** — Today a creator cannot tell which version passed review.\n\n**Approach** — Follow the [review mock](../ui/studio.js) and [studio guide](../ui/README.md) in Outputs. Review the saved head in its history row, separate from editable text. Support active and archived topics like V05. The head for each kind moves from Draft to In review to either Approved or Changes requested. Both outcomes are final. Save a new revision to reconsider. A linked evidence warning takes precedence over every status for eligibility, leaving the recorded outcome visible. For example, a flagged Approved Post 2 still shows its decision under Recheck. Saving Post 3 with eligible evidence starts Draft, leaving Video unchanged.\n\nBaseline: next.config.mjs rewrites revisions. OutputsPanel in apps/web/app/outputs.tsx holds per-kind views, selections and drafts. Target: proxy decisions and add saved review controls with the same panel props. Use the [mock](../ui/index.html) for confirmation dialogs. Example request binding is the captured topic, kind and revision ID at dialog open, never a replacement head from a later render. The existing topic-actions.test.mjs suite owns port 8080.\n\nThis story implements the saved review presentation and proxy seam; US-006 implements actionable controls, confirmation dialogs and decision writes. For a nonempty history render one accessible Private review region named with the active kind and revision number, attached to history[0] and showing its saved text and linked brief version regardless of textarea edits or selected brief. Empty history has no saved review region. Label each historical entry Draft when editorial is absent, otherwise with the returned case-sensitive status. Render Changes requested notes as literal text only on the owning revision. For a flagged head, show Recheck as primary and retain the recorded outcome as history; preserve the existing rN · Brief B Needs review heading unchanged. Keep Post/Video slots isolated and ignore delayed responses for a superseded kind/topic. Use the existing CSS wrapping/layout patterns and verify the review region at 390, 768 and 1440 px with an unbroken reason.\n\nAdd outputs/:kind/decisions to next.config.mjs rewrites. Extend test/topic-actions.test.mjs and its upstream spy for one Post JSON POST passthrough and a Video 409; do not allocate another port-8080 spy in a new test file. Add test/editorial-review.test.mjs using the mounted studio and synthetic responses from test/outputs-browser.mjs; extend fixtures to carry editorial while preserving prior history/draft behavior.\n\n**Scope** — In: saved-head review region, all history status/note presentation, Recheck precedence, per-kind read isolation, responsive presentation and real Next decisions proxy. Out: dialogs, write controls and recovery (US-006), server mutation logic (US-003/US-004). Defer Markdown and plain text download to V08. Defer playback, timestamp feedback, rendered video approval and mobile queue to V18 and V19.\n\n**Interface** — Retain OutputsPanel({topicId, format, onBack, onDirtyChange}) with its existing prop types. Browser POST /api/topics/:id/outputs/:kind/decisions forwards to POST /topics/:id/outputs/:kind/decisions with method, JSON and upstream status preserved. Render editorial?: EditorialState from the existing RevisionView; do not add another read endpoint.",
+      "acceptanceCriteria": [
+        "[integration] Opening Outputs with empty history shows no saved review region.",
+        "[integration] Opening Outputs with a saved head exposes a Private review region named with the active kind and revision number on that head alone.",
+        "[integration] Editing Draft or selecting a different brief leaves the review region showing the original saved text and linked brief version.",
+        "[integration] Opening a mixed history labels each entry with Draft for absent editorial or the returned In review, Approved or Changes requested status.",
+        "[integration] A Changes requested history entry displays its markup-like note as literal text on that revision only.",
+        "[integration] A flagged Approved head displays Recheck as its primary state with Approved still visible as history, separate from the unchanged rN · Brief B Needs review heading.",
+        "[integration] Switching from Post to Video on Both shows only Video's review state even after a delayed Post read.",
+        "[integration] In the real Next suite POST /api/topics/T/outputs/Post/decisions with {revisionId:R,status:\"Approved\"} reaches the upstream spy once at /topics/T/outputs/Post/decisions with the same method and JSON for UUIDs T and R.",
+        "[integration] A real Next Video decisions POST propagates the upstream 409 to the browser.",
+        "[integration] At 390, 768 and 1440 px the saved review region fits the viewport with a long unbroken change reason."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "review",
+        "proxy",
+        "responsive"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Read-only review presentation and one rewrite extend existing Outputs state, wrapping styles and mounted-browser/proxy harnesses; decision mutation and recovery complexity remain in US-006."
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/next.config.mjs",
+        "apps/web/test/topic-actions.test.mjs",
+        "apps/web/test/outputs-browser.mjs",
+        "docs/ui/studio.js"
+      ],
+      "expectedFiles": [
+        "apps/web/test/editorial-review.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Confirm decisions and recover stale reviews",
+      "description": "**Goal** — Add captured-revision confirmation dialogs and safe per-kind manual recovery for saved-head editorial decisions.\n\n**Motivation** — A decision made in a tab showing Post 2 must never approve Post 3, even when both have identical text.\n\n**Approach** — Review the saved head in its history row, separate from editable text. Support active and archived topics like V05. The head for each kind moves from Draft to In review to either Approved or Changes requested. Both outcomes are final. Save a new revision to reconsider. A linked evidence warning takes precedence over every status for eligibility, leaving the recorded outcome visible. For example, a flagged Approved Post 2 still shows its decision under Recheck. Saving Post 3 with eligible evidence starts Draft, leaving Video unchanged.\n\nUse the [mock](../ui/index.html) for confirmation dialogs. Example request binding is the captured topic, kind and revision ID at dialog open, never a replacement head from a later render.\n\n**Failure Handling** — On conflict, offline failure or ambiguous response, block further decisions until successful manual Reload. Never replay a write automatically.\n\nImplement dialogs in OutputsPanel with unchanged props. At rest offer exactly Send to review on an eligible Draft, Approve rN and Request changes on an eligible In review head, and no actions for either final outcome. A flagged, historical or save-blocked revision has no actionable decision controls. Capture topic UUID, kind, revision UUID, revision number and intended status when opening the dialog; display captured topic/kind/revision context before confirmation. Do not read a replacement head for the eventual request. Escape cancels without POST. Use a Review note field for Changes requested; validate the raw note as nonblank, well-formed Unicode without NUL and at most 500 Unicode code points before trimming, then send the trimmed note. Match the mock's explicit confirmation labels, keyboard behavior and private-review message, not its deferred media/export controls.\n\nBind one fetch to POST /api/topics/T/outputs/K/decisions with exactly the captured revisionId/status and only the required trimmed note. Use a synchronous pending ref guard to prevent duplicate confirmations, and guard/disable Save revision, Reload and kind switching throughout a pending decision. Maintain topic/session/liveness guards so navigation away cannot allow late success to replace another topic's history.\n\nAccept a write as confirmed only for HTTP 201, ret 0 and a complete RevisionView matching captured topic, kind, head ID and submitted editorial value including trimmed note. Validate the full view structure, not just response.ok or truthy data. Update confirmed history from data without replacing unsaved Draft text or a still-eligible selected brief. Treat 409 as stale review requiring Reload, never retargeting to a newer head. Treat offline failure or every response outside that confirmed contract as ambiguous; keep a decision-write block on that kind through failed Reloads and kind switches. Automatic loads must not clear it. A successful manual Reload must itself validate a complete view for the requested topic/kind, then clear recovery and expose only the returned head's current actions; another write always requires fresh confirmation. No write is replayed automatically.\n\nExtend the existing mounted-studio interception harness as needed and create test/editorial-actions.test.mjs covering captured bodies, both kinds, dialog cancellation/validation, duplicate confirms, pending locking, preserved drafts/selections, topic navigation and all stale/offline/malformed response recovery paths. Use CSS in app/studio.css to retain accessible, wrapping review/dialog layouts.\n\n**Scope** — In: decision actions, dialogs, captured payloads, request serialization, strict response validation, per-kind recovery blocks and manual Reload behavior. Out: read-only presentation/proxy foundation (US-005), server validation and transition/storage logic (US-003/US-004). Exclude retry receipts and automatic retries because repeated transitions conflict. Exclude reopening a final decision or editing saved revision content in place. Defer playback, timestamp feedback, rendered video approval and mobile queue to V18 and V19. Exclude publication, scheduling and external notifications from private review.\n\n**Interface** — POST /topics/:id/outputs/:kind/decisions (browser prefix /api) accepts exactly one of these JSON bodies. R represents a UUID string, kind is Post or Video. Status values are case sensitive.\n```json\n{\"revisionId\":\"R\",\"status\":\"In review\"}\n{\"revisionId\":\"R\",\"status\":\"Approved\"}\n{\"revisionId\":\"R\",\"status\":\"Changes requested\",\"note\":\"Explain the sample size.\"}\n```\nHTTP 201 returns Result<RevisionView> with ret 0 and the full updated view in data. RevisionEntry.editorial is absent for Draft. Otherwise it carries precisely the body's status and any required trimmed note, without revisionId. Existing GET and save responses use the same projection. No extra read endpoint.",
+      "acceptanceCriteria": [
+        "[integration] On an eligible Draft, confirming Send to review calls the browser fetch spy once at POST /api/topics/T/outputs/K/decisions with exactly {revisionId:R,status:\"In review\"} for the displayed topic T, kind K and saved head R.",
+        "[integration] On an eligible In review head, confirming Approve rN calls the fetch spy once at POST /api/topics/T/outputs/K/decisions with exactly {revisionId:R,status:\"Approved\"} for the displayed T, K and R.",
+        "[integration] On an eligible In review head, confirming Request changes with \" Fix units \" calls the fetch spy once at POST /api/topics/T/outputs/K/decisions with exactly {revisionId:R,status:\"Changes requested\",note:\"Fix units\"} for the displayed T, K and R.",
+        "[integration] For both kinds, the available decision controls at rest are exactly Send to review on Draft, Approve rN and Request changes on In review, and none for either final state.",
+        "[integration] A flagged, historical or save-blocked revision exposes no actionable decision controls regardless of status.",
+        "[integration] Opening any OutputsPanel decision dialog identifies the captured topic, kind and revision number before confirmation.",
+        "[integration] Pressing Escape cancels the dialog without a decisions POST.",
+        "[integration] A blank or over-500-code-point raw Review note prevents Request changes confirmation.",
+        "[integration] Repeating confirmation while the first POST is pending leaves the fetch spy at one decisions request.",
+        "[integration] While a decision is pending, attempting Save revision, Reload or a kind switch leaves the panel locked on the same request.",
+        "[integration] A successful 201 updates the displayed history from data while preserving unsaved Draft text and a still eligible brief selection.",
+        "[integration] A delayed OutputsPanel success after leaving the reviewed topic cannot replace the next topic's history.",
+        "[integration] A 409 displays a stale review alert requiring Reload without retargeting the decision to the new head.",
+        "[integration] Offline failure or any response outside the confirmed success contract (201, ret 0, complete RevisionView matching captured topic, kind, head ID and submitted editorial value including trimmed note) keeps decision writes blocked for that kind through failed Reload attempts and kind switches without replay.",
+        "[integration] A successful manual Reload after a lost response offers actions only for the returned head's current state, requiring a fresh confirmation for another write."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "review",
+        "dialogs",
+        "recovery",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Coordinates dialog capture, duplicate-write guards, strict response validation, per-kind stale recovery and topic-session isolation while preserving unsaved edits."
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/app/studio.css",
+        "apps/web/test/outputs-browser.mjs",
+        "docs/ui/studio.js",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/web/test/editorial-actions.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "FEATURE INTENT AND DONE: V07 binds a private editorial outcome to the UUID of the exact saved Post or Video head reviewed, not its text, brief selection, version label alone or a later head. Draft is absence of editorial state. Allowed transitions are Draft -> In review -> Approved or Changes requested; both outcomes are final. A new immutable revision starts Draft even for identical text. Evidence warnings override eligibility without erasing the recorded outcome. Completion means additive durable storage, equivalent memory semantics, one validated POST returning the existing full RevisionView, and saved-head review/confirmation/recovery in the connected Outputs panel for active and archived topics. Follow the six binding stories in order; do not add a separate test or infrastructure story.\n\nARCHITECTURE AND RULES: This is an existing Bun monorepo, not greenfield. Root package.json:4 pins Bun 1.4.5 and package.json:6 requires Node 24; root scripts orchestrate workspace checks through Turbo. The API uses Nest controllers/services on the Nathapp Fastify bootstrap, not a separate direct Fastify routing layer; .nax/constitution.md:12 requires boundary DTO validation and service business logic, and .nax/constitution.md:14 requires type-only shared contract imports and the existing Nathapp envelope. The constitution also requires loopback, synthetic fixtures and no private data in logs (.nax/constitution.md:18), Fastify injection tests (.nax/constitution.md:24) and browser verification (.nax/constitution.md:26). apps/api/package.json:8 and :10 generate Prisma before type-check/build; generated Prisma artifacts should come from that workflow rather than hand edits. apps/web/package.json:14 uses Next 16.5.3 and React 19; package scripts run Node test files against the built app. packages/contracts/package.json:5 exposes src/index.ts as declarations and has no runtime test script.\n\nCONTRACTS / US-001: packages/contracts/src/index.ts:72 declares OutputKind; :74 defines SaveRevisionInput; :80 defines the six immutable OutputRevision fields; :89 defines RevisionEntry; :95 defines RevisionView with history and choices. Add EditorialState and DecisionInput and optional RevisionEntry.editorial without adding editorial to OutputRevision or inventing a Draft wire value. Use note?: never on submission/approval union branches to forbid notes there. Existing consumers include API topic-store.ts:11, brief-view.ts:12, topic-storage.module.ts:13, prisma-topic.repository.ts:24, topics.controller.ts:4 and topics.service.ts:4, plus apps/web/app/outputs.tsx:7. Other contract consumers include page.tsx, brief.tsx, research.tsx and create-topic.dto.ts; the additive optional field preserves their compatibility. US-001 is type-only and uses no-test with compiler verification, not new runtime behavior.\n\nPERSISTENCE / US-002: apps/api/prisma/schema.prisma:74 defines OutputRevision with UUID id, a composite snapshot relation enforcing topic ownership and unique topic/kind/version. Add an optional one-to-one EditorialDecision keyed by revisionId referencing that UUID, status and nullable note; missing row means Draft. Keep review state separate from immutable revision content. Create migration 0006_editorial_decisions; deploy it before executing new joined revision reads. Legacy revisions must remain unchanged with editorial omitted rather than null or an empty object. The new table needs foreign-key and one-row-per-revision guarantees. apps/api/src/modules/topics/brief-view.ts:100 compares frozen evidence counters with live verification-loss counters; this deliberately remains flagged after reverification. :135 defines StoredRevision and :145 defines RevisionProjection; extend the private projection to carry related decisions without leaking database fields. :213 emits exactly the six public revision fields, and :232 projects newest-first history plus eligible brief choices. Project fresh editorial objects so mutation of returned views never mutates store state. apps/api/src/modules/topics/prisma-topic.repository.ts:284 reads format, snapshots, live counters and kind-filtered revisions with relationLoadStrategy join in one statement. Include editorial in that same consistent query; do not introduce a separate read endpoint or independently timed follow-up query. MemoryTopicStore lives in topic-storage.module.ts:62; its per-topic record currently has snapshots and revisions (:42), and revisionProjection (:181) feeds the same projector. Extend memory's private state/projection for decisions as part of read support, leaving public revision text immutable. US-002 tests seed reviewed PostgreSQL rows directly; populated memory states are exercised through recordDecision in US-003.\n\nMIGRATION AND REGRESSION ANCHORS: apps/api/test/db/revisions.test.mjs:108 builds a fixture stopped at 0004; its upgrade test at :147 applies only 0005 at :164 and then calls readRevisions at :175. Update it to apply 0006 before the first new joined revision read while retaining the original 0005 table existence, complete legacy brief equality, empty-history/eligible-choice and seeded-revision assertions. The dedicated new editorial-read suite must separately upgrade populated 0005 data and compare the complete RevisionView with editorial absent. apps/api/test/db/fixtures.mjs:231 discovers migration directories lexically, so normal fixtures will pick up 0006 without a hard-coded list change. The fixture creates disposable schema-scoped databases (:71), exposes an independent observer connection (:128), and requires VEYRA_TEST_DATABASE_URL rather than the application's URL (:17, :34). PostgreSQL read tests should verify uniqueness/FK rejection, exact projections after reconnect, preserved historical decisions after a new save and preserved decisions after verification loss. Existing apps/api/test/revisions.test.mjs:13 and test/revision-cases.mjs provide memory and shared projection/read patterns; add the memory first-save Draft assertion to an existing memory read/save suite rather than creating an unlisted extra file.\n\nTRANSITIONS / US-003: apps/api/src/modules/topics/topic-store.ts:39 exports ReadRevisionsResult = RevisionView | RevisionConflict | null, and :45 declares TopicStore supplied by TOPIC_STORE. Add recordDecision(topicId: string, kind: OutputKind, input: DecisionInput): Promise<ReadRevisionsResult> to both implementations and the interface. Topic existence precedes domain eligibility checks. Resolve unsupported topic format/kind, empty/mismatched head, needsReview and disallowed transitions to {conflict:true}, without modifying anything. Match the captured revision UUID against this kind's head rather than searching text or silently picking a newer row. Repeated submission and repeated finals conflict. Topic archive status must not gate review. Memory saveRevision at topic-storage.module.ts:154 deliberately does not yield between reading/checking/appending; use the equivalent atomic decision check/write, detach input and response objects, and keep each kind independent. PostgreSQL saveRevision at prisma-topic.repository.ts:232 joins tx.run and uses the active transaction client, locks the topic before reading, writes and projects before returning. lockTopic at :453 schema-qualifies raw SQL, including quoted configured schema names. setClaimStatus at :191 and freezeBrief at :352 use the same topic lock; reuse it for decisions to serialize decisions against saves and verification loss. Insert the submission row only from Draft; finalize the existing In review row once, never upsert finals or overwrite prior outcomes. Retain transaction participation so an outer rollback restores all prior state. Prefer one shared transition policy over divergent memory/PostgreSQL rules, within the existing brief-view/store modules. Existing apps/api/test/db/save-revision.test.mjs:25 demonstrates transaction-manager contexts; :87 covers enclosing rollback, :166 independent-session save lock races and :212 verification-loss races. Create shared decision cases plus memory/database entry points, using separate PostgreSQL connections and lock coordination rather than relying only on Promise.all through one transaction client.\n\nHTTP / US-004: apps/api/src/modules/topics/topics.controller.ts:35 exposes revision GET and :42 revision POST. Its uuid (:171) normalizes UUIDs, outputKind (:116) accepts only case-sensitive Post/Video, fields (:176) rejects missing/extra keys and evidenceText (:184) already validates trimmed nonblank text, NUL, Unicode well-formedness and raw code-point limits. Reuse these conventions for decisions, including raw note length <=500 before trim and discriminated exact key sets. Path/body validation must complete before calling the store, including for a missing topic. topics.service.ts:44 and :51 map null to 404 and conflict to 409; callStore at :109 discards underlying storage errors in favor of TopicStorageUnavailableError. Add the service path through TOPIC_STORE, preserve sanitized 503 behavior and return JsonResponse.Ok with HTTP 201 and full updated RevisionView. Do not emit separate review audit events or introduce authentication. Existing test/revision-http-cases.mjs:6 boots createApp, inserts real fixture data, wraps store methods with forwarding spies and exercises Fastify injection; :58 checks invalid input before store calls, :80 maps null/conflict/errors and :98 checks real persistence. Mirror it in the three new decision HTTP files for demo and database modes.\n\nSAVED REVIEW / US-005: apps/web/app/outputs.tsx:16 has per-kind Slot state for confirmed view, brief selection, pending/error/save/block state; :39 keeps editable Draft separately. OutputsPanel at :167 receives only topicId, format, onBack and onDirtyChange. apps/web/app/page.tsx:835 mounts it with a topic-session key; retain these props and its dirty-navigation behavior. Saved review belongs in the head history row, distinct from textarea/brief selector, and uses the head's saved text, saved linked brief version and editorial state. All history rows display their own recorded state and literal change note; historical rows never gain review actions. Recheck is the primary state when needsReview is true but the old recorded outcome remains visible, and existing rN / Brief B / Needs review headings must not change. outputs.tsx:201 load already discards superseded request tokens and preserves draft/selection; preserve Post/Video isolation on delayed reads. Existing CSS at apps/web/app/studio.css:809 uses min-width:0, wrapping and a two-column layout collapsed at :960; revision text at :942 uses pre-wrap and overflow-wrap:anywhere. Keep the read-only review region within these constraints and verify long unbroken notes at 390/768/1440 px. Add read-only review and status presentation in US-005; decision dialogs/writes belong to US-006. apps/web/next.config.mjs:10 enumerates proxy suffixes with revisions at :16; append outputs/:kind/decisions and retain method/body/status passthrough. Real proxy tests must be added to existing test/topic-actions.test.mjs:945; its spy binds 8080 at :1009. Do not create another concurrent upstream server on that port. Its revisions passthrough scenario at :1077 is the pattern to extend for Post JSON forwarding and Video 409.\n\nCONFIRMATION / US-006: docs/ui/studio.js:668 shows saved private review, statuses and exact action labels; :746 captures t, k and r when opening a decision dialog, uses an explicit Review note and confirms with revision-specific wording. docs/ui/README.md:36 requires API-authoritative revisions and :42 requires visible focus, descriptive names, Escape dismissal, 44px targets and unsaved-edit confirmation. Follow the mock's private review/confirmation interaction without copying its downloads, playback, timestamps or rendered-video controls. Current Outputs props provide a topic UUID, not its title; identify the captured topic with that stable identifier without requiring a parent prop expansion. Use immutable dialog capture of topic, kind, head id and revision number; payloads must never be retargeted from a later render. Validate Review note using raw Unicode code-point counts before trimming. A synchronous ref guard must prevent duplicate confirms before React disables the UI. A pending decision locks Save revision, Reload and kind switching, unlike current save behavior where selectKind (:308) invalidates a save. Navigation away may still unmount the panel; reject its delayed decision success using captured topic/session/liveness guards. Success requires exactly HTTP 201, ret 0 and a complete structurally valid RevisionView matching captured topic, kind, head UUID and submitted editorial including trimmed note. Do not accept response.ok alone, partial data, mismatched topic/head, 200 or missing editorial as confirmed success. Preserve unsaved text and any still-eligible selected brief on successful review updates. On 409 present a stale-review alert; on offline/other ambiguous responses keep a per-kind decision-write block. Automatic kind loads and failed manual reloads must not clear it or replay the write. Only a successfully validated manual Reload clears recovery and offers the returned head's current actions with a fresh confirmation. Existing load's ret/data-only acceptance at :226 is insufficient for this recovery contract and must be tightened where recovery depends on it. Keep save-blocked heads non-actionable for decisions without confusing editor content with review eligibility.\n\nRISKS AND COMPATIBILITY: Optional editorial preserves old Draft payload shape but every projection/read/save path must carry stored decisions so older approvals never disappear or move to the new head. A separate decision map/row must not leak mutable aliases or internal revisionId/note:null fields into editorial. Joining the new relation requires migration 0006 even when histories are empty, so special upgrade fixtures cannot stop at 0005. Any lock taken after projection would leave a stale-head/evidence race; all three writers must share the existing topic lock and transaction manager. Reverification does not rehabilitate a frozen brief; eligibility is tied to loss counters, not current verified status alone. Existing UI saveRevision (:376) suppresses an unchanged text/snapshot save; distinguish that convenience from the storage requirement that a deliberately saved fresh UUID over a final outcome is Draft even with identical text. Do not weaken prior duplicate-click protections when accommodating reconsideration. Frontend request tokens, per-kind blocks, saved review capture and editable draft state must remain separate; recovery is manual and write retries are not idempotent. Never turn the mock's final approval into publication/export, and do not introduce identity/access-control scope.\n\nTEST DELIVERY: Each implementation story owns its behavioral tests rather than spawning test-only stories. US-002 creates the migration and database read suite; US-003 creates shared transition cases and both store suites; US-004 creates shared HTTP cases and both entry points; US-005 creates editorial-review.test.mjs and extends the existing real proxy suite; US-006 creates editorial-actions.test.mjs. apps/web/test/outputs-browser.mjs:1 describes the built Next app on a free port with intercepted API requests; :127 builds history fixtures, :214 models persisted revision views and :280 mounts the real studio while capturing request bodies. Extend it for editorial fixtures/transitions as necessary, retaining deterministic delayed/offline/malformed responses. Its browser harness uses Playwright/Chromium (with installed Chrome fallback). API tests import dist modules, and browser tests start built Next, so regenerate/build before executing the corresponding tests. Use Bun workspace scripts for normal checks and the API test:db script for the non-skipping disposable database suite. Planning inspected source/tests only; no implementation or executable validation has been run in this drafting task.\n\nREFINEMENT AUDIT: Re-read docs/specs/SPEC-007-editorial-decisions.md and the relevant contract, storage, controller/service, Outputs, proxy and fixture sources. Enumerated all 65 spec acceptance criteria: US-001 4, US-002 8, US-003 15, US-004 13, US-005 10 and US-006 15. Each remains verbatim in its original story, including every matching/unchanged/existing/preserving qualifier; none was dropped, relocated or added. All criteria are observable through declaration review, return/state values, injected HTTP results or browser DOM/network captures. Existing negative criteria already cover forbidden notes (US-001), FK/uniqueness failures (US-002), rejected transitions/races (US-003), invalid requests/storage rejection (US-004), absent history/upstream 409 (US-005) and stale/offline/ambiguous decisions (US-006), so no extra out-of-spec AC is needed. All eight feature exclusions remain verbatim, every contextFiles list matches its spec list, every expectedFiles entry is a declared creation, and binding workdirs/dependencies are unchanged. No deprecated verification tags, shell-pattern ACs, orphan criteria or suggestedCriteria entries were found. Regression anchors include the original six revision fields, complete legacy views, preserved outcomes after evidence loss/new revisions, cross-kind isolation, GET/POST projection parity, unchanged headings and unsaved-draft/selection preservation. Routing is reduced to the lightest realistic reuse of existing patterns: US-002 and US-005 medium/tdd-simple, US-003 complex/three-session-tdd-lite; US-006 retains complex/lite for captured dialog state, asynchronous write guards and persistent per-kind recovery. No new runtime helper or dependency is mandated beyond the spec targets.",
+  "outOfScope": [
+    "Defer Markdown and plain text download to V08.",
+    "Defer playback, timestamp feedback, rendered video approval and mobile queue to V18 and V19.",
+    "Exclude publication, scheduling and external notifications from private review.",
+    "Exclude authentication, reviewer identity and multi-tenancy from the loopback studio.",
+    "Exclude AI, workers and media processing from manual decisions.",
+    "Exclude reopening a final decision or editing saved revision content in place.",
+    "Exclude separate audit events and timestamps for intermediate transitions. Preserve each revision's resulting state.",
+    "Exclude retry receipts and automatic retries because repeated transitions conflict."
+  ],
+  "routingProfile": "native-codex-ds"
+}
