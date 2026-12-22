@@ -3,7 +3,7 @@
   "feature": "provider-controls",
   "branchName": "feat/provider-controls",
   "createdAt": "2026-12-22T12:44:26.775Z",
-  "updatedAt": "2026-12-22T13:46:56.319Z",
+  "updatedAt": "2026-12-22T13:57:23.262Z",
   "userStories": [
     {
       "id": "US-001",
@@ -327,14 +327,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Four-file selection/preview work can reuse Studio's modal and request-token patterns and the existing built-Next interception harness; this story has no SDK integration or dispatch, and dialog identity is not an authentication session."
+        "reasoning": "Four-file selection/preview work can reuse Studio's modal and request-token patterns and the existing built-Next interception harness; this story has no SDK integration or dispatch, and dialog identity is not an authentication session.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/web/app/page.tsx",
@@ -393,6 +396,7 @@
         "costUsd": 0.000057414,
         "decidedAt": "2026-12-22T13:18:25.113Z"
       },
+      "storyGitRef": "b35d39771d647c603e4f25a7739f092a2bedb32a7acd04f7003cc28df119d48d",
       "outOfScope": [
         "Sharing choices across tabs is unnecessary because each dialog starts fresh."
       ]
