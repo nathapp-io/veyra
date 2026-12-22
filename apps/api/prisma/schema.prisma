@@ -3,6 +3,7 @@
 // the running API connects through the PostgreSQL driver adapter instead.
 
 generator client {
+  previewFeatures = ["relationJoins"]
   provider     = "prisma-client"
   output       = "../src/generated/prisma"
   runtime      = "nodejs"
@@ -14,12 +15,39 @@ datasource db {
 }
 
 model Topic {
-  id     String  @id @db.Uuid
-  title  String
-  format String
+  sources  ResearchSource[]
+  id       String           @id @db.Uuid
+  title    String
+  format   String
   style    String?
-  archived Boolean @default(false)
-  seq      Int     @unique @default(autoincrement())
+  archived Boolean          @default(false)
+  seq      Int              @unique @default(autoincrement())
 
   @@map("topics")
+}
+
+model ResearchSource {
+  id      String  @id @db.Uuid
+  topicId String  @db.Uuid
+  topic   Topic   @relation(fields: [topicId], references: [id])
+  kind    String
+  value   String
+  seq     Int     @unique @default(autoincrement())
+  claims  Claim[]
+
+  @@unique([topicId, id])
+  @@map("research_sources")
+}
+
+model Claim {
+  id       String         @id @db.Uuid
+  topicId  String         @db.Uuid
+  sourceId String         @db.Uuid
+  source   ResearchSource @relation(fields: [topicId, sourceId], references: [topicId, id])
+  text     String
+  status   String
+  seq      Int            @unique @default(autoincrement())
+
+  @@index([topicId, sourceId])
+  @@map("claims")
 }

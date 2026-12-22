@@ -4,6 +4,8 @@ A local studio for planning posts and videos around the same topic. See the [mas
 
 Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary for video. Topics appear newest first. Without `VEYRA_DATABASE_URL`, the demo keeps topics in API memory and resets them when the API process restarts.
 
+Open a topic and choose **Research** to attach an HTTP(S) URL or manual citation. Veyra stores each citation as text without visiting the site. Select a source, add a claim and change its status from Open to Verified or Disputed. Archived topics also accept research. Apply migration `0003_research` before using this feature on an existing PostgreSQL installation.
+
 ## Run locally
 
 Use Node.js 24 and Bun 1.4.5. Run `bun run type-check` to check the API, web app and contracts with the root TypeScript 7 compiler. The API keeps TypeScript 5.9 locally because Nest CLI build and watch require its compiler API.
