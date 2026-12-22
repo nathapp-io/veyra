@@ -1,7 +1,14 @@
-import type { BriefView, Claim, Research, ResearchSource, Topic } from "@veyra/contracts";
+import type { BriefView, Claim, FreezeBriefInput, Research, ResearchSource, Topic } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
+
+/** A domain conflict, not a rejected storage operation (HTTP mapping is external). */
+export interface BriefFreezeConflict {
+  readonly conflict: true;
+}
+
+export type FreezeBriefResult = BriefView | BriefFreezeConflict | null;
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
@@ -16,6 +23,8 @@ export interface TopicStore {
   patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;
   /** The complete brief view of a stored topic, or null for a missing topic. */
   readBrief(topicId: string): Promise<BriefView | null>;
+  /** Append a frozen copy, or return a conflict for stale/ineligible input. */
+  freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult>;
 }
 
 /**

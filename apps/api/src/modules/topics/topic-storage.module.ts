@@ -1,17 +1,19 @@
+import { randomUUID } from "node:crypto";
 import { Module, type DynamicModule } from "@nestjs/common";
 import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
   BriefView,
   Claim,
+  FreezeBriefInput,
   Research,
   ResearchSource,
   Topic,
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
-import { projectBriefView, type StoredEvidence, type StoredSnapshot } from "./brief-view";
+import { projectBriefView, type BriefProjection, type StoredEvidence, type StoredSnapshot } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
-import { TOPIC_STORE, type TopicStore } from "./topic-store";
+import { TOPIC_STORE, type FreezeBriefResult, type TopicStore } from "./topic-store";
 
 /** A stored claim with the private counter its snapshot copies share. */
 interface MemoryClaim extends Claim {
@@ -24,7 +26,7 @@ interface MemoryTopic {
   archived: boolean;
   sources: ResearchSource[];
   claims: MemoryClaim[];
-  /** Filled by snapshot creation; read-only until then. */
+  /** Append-only frozen copies, never rebuilt from the live research. */
   snapshots: StoredSnapshot[];
 }
 
@@ -106,9 +108,33 @@ class MemoryTopicStore implements TopicStore {
   async readBrief(topicId: string): Promise<BriefView | null> {
     const record = this.byId.get(topicId);
     if (!record) return null;
-    // Read the whole view in one turn: no await between reading the stored
-    // state and projecting it, so no status change can interleave, and the
-    // projection returns detached copies of every stored object.
+    return projectBriefView(this.briefProjection(record));
+  }
+
+  async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // Do not yield between read/check/write: status transitions and competing
+    // freezes can only run before or after this entire operation.
+    const projection = this.briefProjection(record);
+    const view = projectBriefView(projection);
+    if (input.previewToken !== view.previewToken || projection.verified.length === 0) {
+      return { conflict: true };
+    }
+    const snapshot: StoredSnapshot = {
+      id: randomUUID(),
+      topicId: record.topic.id,
+      version: projection.snapshots.reduce((max, row) => Math.max(max, row.version), 0) + 1,
+      direction: input.direction.trim(),
+      evidence: projection.verified.map(evidence => ({ ...evidence })),
+    };
+    // Project before publishing the append; callers only receive detached data.
+    const result = projectBriefView({ ...projection, snapshots: [...projection.snapshots, snapshot] });
+    record.snapshots.push(snapshot);
+    return result;
+  }
+
+  private briefProjection(record: MemoryTopic): BriefProjection {
     const sources = new Map(record.sources.map((source) => [source.id, source]));
     const verified: StoredEvidence[] = [];
     let openCount = 0;
@@ -133,14 +159,14 @@ class MemoryTopicStore implements TopicStore {
         disputedCount += 1;
       }
     }
-    return projectBriefView({
+    return {
       topicId: record.topic.id,
       verified,
       openCount,
       disputedCount,
       snapshots: record.snapshots,
       liveLosses: new Map(record.claims.map((claim) => [claim.id, claim.verificationLosses])),
-    });
+    };
   }
 }
 

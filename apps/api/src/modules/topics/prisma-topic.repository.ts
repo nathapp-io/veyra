@@ -13,6 +13,7 @@ import type {
   BriefView,
   Claim,
   Format,
+  FreezeBriefInput,
   Research,
   ResearchSource,
   Style,
@@ -26,10 +27,11 @@ import {
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
   projectBriefView,
+  type BriefProjection,
   type StoredEvidence,
   type StoredSnapshot,
 } from "./brief-view";
-import type { TopicStore } from "./topic-store";
+import type { FreezeBriefResult, TopicStore } from "./topic-store";
 
 /**
  * The configured schema raw statements must address: generated queries are
@@ -210,9 +212,49 @@ export class PrismaTopicRepository
   }
 
   async readBrief(topicId: string): Promise<BriefView | null> {
+    const projection = await this.readBriefProjection(this.tx.getClient<PrismaClient>(), topicId);
+    return projection === null ? null : projectBriefView(projection);
+  }
+
+  async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {
+    return this.tx.run(async () => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const projection = await this.readBriefProjection(db, topicId);
+      if (projection === null) return null;
+      const view = projectBriefView(projection);
+      if (input.previewToken !== view.previewToken || projection.verified.length === 0) {
+        return { conflict: true };
+      }
+      // Allocate from visible snapshot rows, not a sequence: rollbacks must
+      // restore availability. The topic lock serializes allocation; the unique
+      // (topicId, version) constraint is the final storage backstop.
+      const row = await db.briefSnapshot.create({
+        data: {
+          topicId: projection.topicId,
+          version: projection.snapshots.reduce((max, snapshot) => Math.max(max, snapshot.version), 0) + 1,
+          direction: input.direction.trim(),
+          evidence: projection.verified.map(evidence => ({ ...evidence })),
+        },
+      });
+      const snapshot: StoredSnapshot = {
+        id: row.id,
+        topicId: row.topicId,
+        version: row.version,
+        direction: row.direction,
+        evidence: storedEvidence(row.evidence),
+      };
+      // The consistent state read under the lock plus our own appended row;
+      // no second live read can mix later evidence into the returned view.
+      return projectBriefView({ ...projection, snapshots: [...projection.snapshots, snapshot] });
+    });
+  }
+
+  private async readBriefProjection(db: PrismaClient, topicId: string): Promise<BriefProjection | null> {
     // Join in one statement: the claims and the snapshots of one topic are
     // then read from the same consistent view of the database.
-    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+    const topic = await db.topic.findUnique({
       relationLoadStrategy: "join",
       where: { id: topicId },
       select: {
@@ -260,14 +302,14 @@ export class PrismaTopicRepository
       direction: row.direction,
       evidence: storedEvidence(row.evidence),
     }));
-    return projectBriefView({
+    return {
       topicId: topic.id,
       verified,
       openCount: claims.filter(claim => claim.status === "open").length,
       disputedCount: claims.filter(claim => claim.status === "disputed").length,
       snapshots,
       liveLosses: new Map(claims.map(claim => [claim.id, claim.verificationLosses])),
-    });
+    };
   }
 
   /**
