@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  EditorialState,
   Format,
   OutputKind,
   Result,
@@ -148,6 +149,119 @@ function validRevisionText(value: string): boolean {
   return points >= 1 && points <= TEXT_LIMIT && value.trim().length > 0;
 }
 
+const NOTE_LIMIT = 500;
+const STALE_MESSAGE =
+  "This review is stale: the saved head changed. Reload outputs to see the current head before deciding.";
+const AMBIGUOUS_MESSAGE =
+  "The decision could not be confirmed. Reload outputs to see what persisted; no decision is sent again automatically.";
+
+type DecisionStatus = EditorialState["status"];
+
+/** Everything a decision request binds to when its dialog opens. */
+type DecisionDialog = {
+  topicId: string;
+  kind: OutputKind;
+  revisionId: string;
+  version: number;
+  status: DecisionStatus;
+  note: string;
+};
+
+function validNote(raw: string): boolean {
+  return (
+    !raw.includes("\0") &&
+    isWellFormedUnicode(raw) &&
+    raw.trim().length > 0 &&
+    Array.from(raw).length <= NOTE_LIMIT
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validEditorial(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (value.status === "In review" || value.status === "Approved") {
+    return value.note === undefined && !("note" in value);
+  }
+  return (
+    value.status === "Changes requested" &&
+    typeof value.note === "string" &&
+    value.note.length > 0
+  );
+}
+
+function validEntry(value: unknown, topicId: string, kind: OutputKind): boolean {
+  if (!isRecord(value) || !isRecord(value.revision)) return false;
+  const revision = value.revision;
+  return (
+    typeof revision.id === "string" &&
+    revision.topicId === topicId &&
+    typeof revision.snapshotId === "string" &&
+    revision.kind === kind &&
+    Number.isInteger(revision.version) &&
+    typeof revision.text === "string" &&
+    typeof value.briefVersion === "number" &&
+    typeof value.needsReview === "boolean" &&
+    (value.editorial === undefined || validEditorial(value.editorial))
+  );
+}
+
+/** A complete RevisionView for exactly the requested topic and kind. */
+function validView(
+  value: unknown,
+  topicId: string,
+  kind: OutputKind,
+): value is RevisionView {
+  return (
+    isRecord(value) &&
+    value.topicId === topicId &&
+    value.kind === kind &&
+    Array.isArray(value.history) &&
+    value.history.every((entry) => validEntry(entry, topicId, kind)) &&
+    Array.isArray(value.choices) &&
+    value.choices.every(
+      (option) =>
+        isRecord(option) &&
+        typeof option.snapshotId === "string" &&
+        typeof option.briefVersion === "number",
+    )
+  );
+}
+
+/** The returned head must carry exactly the decision that was submitted. */
+function confirmsDecision(
+  view: RevisionView,
+  sent: DecisionDialog,
+  note: string,
+): boolean {
+  const head = view.history[0];
+  if (head === undefined || head.revision.id !== sent.revisionId) return false;
+  if (head.revision.version !== sent.version) return false;
+  const editorial = head.editorial;
+  if (editorial === undefined || editorial.status !== sent.status) return false;
+  return sent.status === "Changes requested"
+    ? editorial.note === note
+    : editorial.note === undefined;
+}
+
+function decisionTitle(status: DecisionStatus): string {
+  return status === "Changes requested"
+    ? "Request changes"
+    : status === "Approved"
+      ? "Approve revision?"
+      : "Send for review?";
+}
+
+function decisionLabel(status: DecisionStatus, version: number): string {
+  return status === "Changes requested"
+    ? "Request changes"
+    : status === "Approved"
+      ? `Approve r${version}`
+      : "Send to review";
+}
+
 function withSlot(
   slots: Record<OutputKind, Slot>,
   target: OutputKind,
@@ -210,6 +324,17 @@ export function OutputsPanel({
   const sessionRef = useRef(0);
   const savingRef = useRef(false);
   const aliveRef = useRef(true);
+  // A decision write belongs to one topic session; the ref is synchronous.
+  const decidingRef = useRef(false);
+  const decisionTokenRef = useRef(0);
+  const [deciding, setDeciding] = useState<OutputKind | null>(null);
+  const [dialog, setDialog] = useState<DecisionDialog | null>(null);
+  const [recovery, setRecovery] = useState<Record<OutputKind, string>>({
+    Post: "",
+    Video: "",
+  });
+  const recoveryRef = useRef(recovery);
+  recoveryRef.current = recovery;
 
   useEffect(() => {
     aliveRef.current = true;
@@ -220,12 +345,26 @@ export function OutputsPanel({
 
   useEffect(() => {
     setComparisonId(null);
+    decisionTokenRef.current += 1;
+    decidingRef.current = false;
+    setDeciding(null);
+    setDialog(null);
   }, [topicId]);
+
+  useEffect(() => {
+    if (dialog === null) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !decidingRef.current) setDialog(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [dialog]);
 
   const load = useCallback(
     // Only an explicit Reload may clear a rejected save's recovery block; an
     // automatic load (first mount or kind switch) keeps it until then.
     async (target: OutputKind, manual: boolean) => {
+      if (manual && decidingRef.current) return;
       const token = requestRef.current + 1;
       requestRef.current = token;
       setState((prev) =>
@@ -250,6 +389,14 @@ export function OutputsPanel({
           throw Error("Invalid revisions response");
         }
         const view = body.data;
+        if (manual && recoveryRef.current[target] !== "") {
+          if (!validView(view, topicId, target)) {
+            throw Error("Incomplete revisions response");
+          }
+        }
+        if (manual) {
+          setRecovery((prev) => ({ ...prev, [target]: "" }));
+        }
         if (manual && target === "Post") setComparisonId(null);
         setState((prev) => {
           const loaded = prev.slots[target];
@@ -330,7 +477,7 @@ export function OutputsPanel({
   }
 
   function selectKind(option: OutputKind) {
-    if (option === kind) return;
+    if (option === kind || decidingRef.current) return;
     if (!canDiscard(kind)) return;
     setComparisonId(null);
     // Leaving the kind drops its draft and its in-flight save, so a late
@@ -375,7 +522,7 @@ export function OutputsPanel({
   async function saveRevision() {
     // The guard is synchronous: a second activation before React commits the
     // disabled form sends nothing.
-    if (savingRef.current) return;
+    if (savingRef.current || decidingRef.current) return;
     const target = kind;
     const slot = state.slots[target];
     const text = state.drafts[target].draft;
@@ -472,12 +619,93 @@ export function OutputsPanel({
     }
   }
 
+  async function confirmDecision() {
+    // Synchronous guard: a repeated confirmation sends nothing.
+    if (decidingRef.current || dialog === null) return;
+    const sent = dialog;
+    if (sent.status === "Changes requested" && !validNote(sent.note)) return;
+    const note = sent.note.trim();
+    decidingRef.current = true;
+    const token = decisionTokenRef.current + 1;
+    decisionTokenRef.current = token;
+    const current = () =>
+      aliveRef.current && decisionTokenRef.current === token;
+    setDeciding(sent.kind);
+    const payload =
+      sent.status === "Changes requested"
+        ? { revisionId: sent.revisionId, status: sent.status, note }
+        : { revisionId: sent.revisionId, status: sent.status };
+    let failure = "";
+    try {
+      const response = await fetch(
+        `/api/topics/${encodeURIComponent(sent.topicId)}/outputs/${sent.kind}/decisions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          cache: "no-store",
+        },
+      );
+      if (!current()) return;
+      if (response.status === 409) {
+        failure = STALE_MESSAGE;
+      } else if (response.status !== 201) {
+        failure = AMBIGUOUS_MESSAGE;
+      } else {
+        const body: unknown = await response.json();
+        if (!current()) return;
+        if (
+          isRecord(body) &&
+          body.ret === 0 &&
+          validView(body.data, sent.topicId, sent.kind) &&
+          confirmsDecision(body.data, sent, note)
+        ) {
+          const view = body.data;
+          setState((prev) =>
+            withSlotState(prev, sent.kind, (slot) => ({
+              ...slot,
+              view,
+              selection: keepSelection(slot.selection, view),
+            })),
+          );
+        } else {
+          failure = AMBIGUOUS_MESSAGE;
+        }
+      }
+    } catch {
+      if (!current()) return;
+      failure = AMBIGUOUS_MESSAGE;
+    }
+    if (failure !== "") {
+      setRecovery((prev) => ({ ...prev, [sent.kind]: failure }));
+    }
+    decidingRef.current = false;
+    setDeciding(null);
+    setDialog(null);
+  }
+
+  const locked = deciding !== null;
   const slot = state.slots[kind];
   const headEntry = slot.view?.history[0];
   const comparisonHead = kind === "Post" ? headEntry : undefined;
   const comparisonOlder = kind === "Post" && slot.view !== null
     ? slot.view.history.find((entry) => entry.revision.id === comparisonId && entry.revision.id !== comparisonHead?.revision.id)
     : undefined;
+  /** Decisions offered on the saved head alone, never on a blocked head. */
+  function decisionOptions(entry: RevisionEntry): DecisionStatus[] {
+    if (
+      entry.revision.id !== headEntry?.revision.id ||
+      entry.needsReview ||
+      slot.blocked ||
+      recovery[kind] !== ""
+    ) {
+      return [];
+    }
+    const status = editorialLabel(entry);
+    if (status === "Draft") return ["In review"];
+    if (status === "In review") return ["Approved", "Changes requested"];
+    return [];
+  }
   const canSave =
     slot.view !== null &&
     slot.selection !== null &&
@@ -485,6 +713,7 @@ export function OutputsPanel({
     slot.error === "" &&
     !slot.saving &&
     !slot.blocked &&
+    !locked &&
     validRevisionText(editable.draft);
 
   return (
@@ -506,6 +735,7 @@ export function OutputsPanel({
                 type="button"
                 className={kind === option ? "selected" : undefined}
                 aria-pressed={kind === option}
+                disabled={locked}
                 onClick={() => selectKind(option)}
               >
                 {option}
@@ -517,7 +747,7 @@ export function OutputsPanel({
           type="button"
           className="secondary"
           onClick={() => void load(kind, true)}
-          disabled={slot.pending || slot.saving}
+          disabled={slot.pending || slot.saving || locked}
         >
           Reload outputs
         </button>
@@ -530,7 +760,20 @@ export function OutputsPanel({
             type="button"
             className="secondary"
             onClick={() => void load(kind, true)}
-            disabled={slot.pending || slot.saving}
+            disabled={slot.pending || slot.saving || locked}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+      {recovery[kind] !== "" && (
+        <div className="alert panel" role="alert" data-role="decision-error">
+          <p>{recovery[kind]}</p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void load(kind, true)}
+            disabled={slot.pending || slot.saving || locked}
           >
             Reload
           </button>
@@ -612,7 +855,7 @@ export function OutputsPanel({
                 type="button"
                 className="secondary"
                 onClick={() => void load(kind, true)}
-                disabled={slot.pending || slot.saving}
+                disabled={slot.pending || slot.saving || locked}
               >
                 Reload
               </button>
@@ -726,6 +969,42 @@ export function OutputsPanel({
                               Recorded outcome: {review.recorded}
                             </p>
                           )}
+                          {decisionOptions(entry).length > 0 && (
+                            <div
+                              className="outputs-decisions"
+                              data-role="decision-actions"
+                            >
+                              {decisionOptions(entry).map((status) => (
+                                <button
+                                  key={status}
+                                  type="button"
+                                  className={
+                                    status === "Changes requested"
+                                      ? "secondary"
+                                      : "primary"
+                                  }
+                                  disabled={
+                                    locked ||
+                                    slot.pending ||
+                                    slot.saving ||
+                                    slot.error !== ""
+                                  }
+                                  onClick={() =>
+                                    setDialog({
+                                      topicId,
+                                      kind,
+                                      revisionId: entry.revision.id,
+                                      version: entry.revision.version,
+                                      status,
+                                      note: "",
+                                    })
+                                  }
+                                >
+                                  {decisionLabel(status, entry.revision.version)}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </section>
                       ) : (
                         <p className="outputs-text" data-part="revision-text">
@@ -792,6 +1071,76 @@ export function OutputsPanel({
           )}
         </section>
       </div>
+      {dialog !== null && (
+        <div className="outputs-dialog-backdrop">
+          <div
+            className="outputs-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="decision-title"
+            data-role="decision-dialog"
+          >
+            <h3 id="decision-title">{decisionTitle(dialog.status)}</h3>
+            <p data-part="decision-context">
+              Topic {dialog.topicId} · {dialog.kind} r{dialog.version}
+            </p>
+            <p className="info">
+              Private review only. Nothing is published, scheduled or sent.
+            </p>
+            {dialog.status === "Changes requested" && (
+              <div className="field">
+                <label htmlFor="decision-note">Review note</label>
+                <textarea
+                  id="decision-note"
+                  data-role="decision-note"
+                  rows={4}
+                  autoFocus
+                  value={dialog.note}
+                  disabled={locked}
+                  aria-invalid={!validNote(dialog.note)}
+                  onChange={(event) =>
+                    setDialog({ ...dialog, note: event.target.value })
+                  }
+                />
+                {!validNote(dialog.note) && (
+                  <p className="info" data-role="decision-note-hint">
+                    Enter a note of 1 to {NOTE_LIMIT} characters.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="outputs-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={locked}
+                onClick={() => setDialog(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                data-role="decision-confirm"
+                autoFocus={dialog.status !== "Changes requested"}
+                disabled={
+                  locked ||
+                  (dialog.status === "Changes requested" &&
+                    !validNote(dialog.note))
+                }
+                onClick={() => void confirmDecision()}
+              >
+                {decisionLabel(dialog.status, dialog.version)}
+              </button>
+            </div>
+            {locked && (
+              <p className="info" role="status">
+                Recording decision…
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

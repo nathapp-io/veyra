@@ -1019,3 +1019,40 @@ dialog.outputting { width: min(1040px, 94vw); }
 @media (max-width: 700px) {
   .outputs-panels { grid-template-columns: minmax(0, 1fr); }
 }
+
+.outputs-decisions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.outputs-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 50;
+}
+
+.outputs-dialog {
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.outputs-dialog textarea {
+  width: 100%;
+  min-height: 96px;
+}
+
+.outputs-dialog button {
+  min-height: 44px;
+}
