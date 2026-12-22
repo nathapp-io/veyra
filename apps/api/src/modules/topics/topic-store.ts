@@ -1,4 +1,4 @@
-import type { Claim, Research, ResearchSource, Topic } from "@veyra/contracts";
+import type { BriefView, Claim, Research, ResearchSource, Topic } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
@@ -14,6 +14,8 @@ export interface TopicStore {
   addClaim(topicId: string, claim: Claim): Promise<Claim | null>;
   setClaimStatus(topicId: string, claimId: string, status: Claim["status"]): Promise<Claim | null>;
   patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;
+  /** The complete brief view of a stored topic, or null for a missing topic. */
+  readBrief(topicId: string): Promise<BriefView | null>;
 }
 
 /**

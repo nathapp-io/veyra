@@ -15,13 +15,14 @@ datasource db {
 }
 
 model Topic {
-  sources  ResearchSource[]
-  id       String           @id @db.Uuid
-  title    String
-  format   String
-  style    String?
-  archived Boolean          @default(false)
-  seq      Int              @unique @default(autoincrement())
+  sources        ResearchSource[]
+  briefSnapshots BriefSnapshot[]
+  id             String           @id @db.Uuid
+  title          String
+  format         String
+  style          String?
+  archived       Boolean          @default(false)
+  seq            Int              @unique @default(autoincrement())
 
   @@map("topics")
 }
@@ -40,14 +41,29 @@ model ResearchSource {
 }
 
 model Claim {
-  id       String         @id @db.Uuid
-  topicId  String         @db.Uuid
-  sourceId String         @db.Uuid
-  source   ResearchSource @relation(fields: [topicId, sourceId], references: [topicId, id])
-  text     String
-  status   String
-  seq      Int            @unique @default(autoincrement())
+  id                 String         @id @db.Uuid
+  topicId            String         @db.Uuid
+  sourceId           String         @db.Uuid
+  source             ResearchSource @relation(fields: [topicId, sourceId], references: [topicId, id])
+  text               String
+  status             String
+  seq                Int            @unique @default(autoincrement())
+  // Private counter of verification losses beside the frozen snapshot copies.
+  verificationLosses Int            @default(0)
 
   @@index([topicId, sourceId])
   @@map("claims")
+}
+
+model BriefSnapshot {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId   String @db.Uuid
+  topic     Topic  @relation(fields: [topicId], references: [id])
+  version   Int
+  direction String
+  // Ordered frozen evidence whose entries also carry a private counter.
+  evidence  Json
+
+  @@unique([topicId, version])
+  @@map("brief_snapshots")
 }

@@ -1,62 +1,146 @@
 import { Module, type DynamicModule } from "@nestjs/common";
 import { PrismaModule } from "@nathapp/nestjs-prisma";
-import type { Claim, Research, ResearchSource, Topic } from "@veyra/contracts";
-import { selectTopicStorage, type TopicsConfig } from "../../config/topics";
+import type {
+  BriefView,
+  Claim,
+  Research,
+  ResearchSource,
+  Topic,
+} from "@veyra/contracts";
+import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
-import { PrismaTopicRepository } from "./prisma-topic.repository";
+import { projectBriefView, type StoredEvidence, type StoredSnapshot } from "./brief-view";
+import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import { TOPIC_STORE, type TopicStore } from "./topic-store";
+
+/** A stored claim with the private counter its snapshot copies share. */
+interface MemoryClaim extends Claim {
+  verificationLosses: number;
+}
+
+/** One stored topic with everything its public views are projected from. */
+interface MemoryTopic {
+  topic: Topic;
+  archived: boolean;
+  sources: ResearchSource[];
+  claims: MemoryClaim[];
+  /** Filled by snapshot creation; read-only until then. */
+  snapshots: StoredSnapshot[];
+}
+
+/** The public claim projection: the counter never leaves storage. */
+function publicClaim({ id, sourceId, text, status }: MemoryClaim): Claim {
+  return { id, sourceId, text, status };
+}
 
 /**
  * In-memory backlog for an installation without a database URL. One instance
  * belongs to one application, so two applications never share topics.
  */
 class MemoryTopicStore implements TopicStore {
-  private readonly topics: Array<{ topic: Topic; archived: boolean }> = [];
+  private readonly topics: MemoryTopic[] = [];
+  private readonly byId = new Map<string, MemoryTopic>();
 
   async insert(topic: Topic): Promise<Topic> {
-    this.evidence.set(topic.id, { sources: [], claims: [] });
-    this.topics.unshift({ topic: { ...topic }, archived: false });
+    const record: MemoryTopic = {
+      topic: { ...topic },
+      archived: false,
+      sources: [],
+      claims: [],
+      snapshots: [],
+    };
+    this.byId.set(topic.id, record);
+    this.topics.unshift(record);
     return { ...topic };
   }
 
   async list(archived = false): Promise<Topic[]> {
-    return this.topics.filter((entry) => entry.archived === archived).map(({ topic }) => ({ ...topic }));
+    return this.topics
+      .filter((record) => record.archived === archived)
+      .map(({ topic }) => ({ ...topic }));
   }
 
-  private readonly evidence = new Map<string, Research>();
-
-  async research(topicId: string) {
-    return structuredClone(this.evidence.get(topicId) ?? null);
+  async research(topicId: string): Promise<Research | null> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    return {
+      sources: record.sources.map((source) => ({ ...source })),
+      claims: record.claims.map(publicClaim),
+    };
   }
 
   async addSource(topicId: string, source: ResearchSource) {
-    const research = this.evidence.get(topicId);
-    if (!research) return null;
-    research.sources.push({ ...source });
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    record.sources.push({ ...source });
     return { ...source };
   }
 
   async addClaim(topicId: string, claim: Claim) {
-    const research = this.evidence.get(topicId);
-    if (!research?.sources.some(source => source.id === claim.sourceId)) return null;
-    research.claims.push({ ...claim });
+    const record = this.byId.get(topicId);
+    if (!record?.sources.some((source) => source.id === claim.sourceId)) return null;
+    record.claims.push({ ...claim, verificationLosses: 0 });
     return { ...claim };
   }
 
   async setClaimStatus(topicId: string, claimId: string, status: Claim["status"]) {
-    const claim = this.evidence.get(topicId)?.claims.find(row => row.id === claimId);
+    const claim = this.byId.get(topicId)?.claims.find((row) => row.id === claimId);
     if (!claim) return null;
+    // One increment on leaving verified; a repeated verified write keeps it.
+    if (claim.status === "verified" && status !== "verified") {
+      claim.verificationLosses += 1;
+    }
     claim.status = status;
-    return { ...claim };
+    return publicClaim(claim);
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
     const canonical = id.toLowerCase();
-    const entry = this.topics.find(({ topic }) => topic.id.toLowerCase() === canonical);
-    if (!entry) return null;
-    if ("title" in change) entry.topic = { ...entry.topic, title: change.title };
-    else entry.archived = change.archived;
-    return { ...entry.topic };
+    const record = this.topics.find(({ topic }) => topic.id.toLowerCase() === canonical);
+    if (!record) return null;
+    if ("title" in change) record.topic = { ...record.topic, title: change.title };
+    else record.archived = change.archived;
+    return { ...record.topic };
+  }
+
+  async readBrief(topicId: string): Promise<BriefView | null> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // Read the whole view in one turn: no await between reading the stored
+    // state and projecting it, so no status change can interleave, and the
+    // projection returns detached copies of every stored object.
+    const sources = new Map(record.sources.map((source) => [source.id, source]));
+    const verified: StoredEvidence[] = [];
+    let openCount = 0;
+    let disputedCount = 0;
+    for (const claim of record.claims) {
+      if (claim.status === "verified") {
+        const source = sources.get(claim.sourceId);
+        if (source === undefined) {
+          throw new Error(`Claim ${claim.id} references missing source ${claim.sourceId}`);
+        }
+        verified.push({
+          claimId: claim.id,
+          text: claim.text,
+          sourceId: claim.sourceId,
+          kind: source.kind,
+          value: source.value,
+          verificationLosses: claim.verificationLosses,
+        });
+      } else if (claim.status === "open") {
+        openCount += 1;
+      } else if (claim.status === "disputed") {
+        disputedCount += 1;
+      }
+    }
+    return projectBriefView({
+      topicId: record.topic.id,
+      verified,
+      openCount,
+      disputedCount,
+      snapshots: record.snapshots,
+      liveLosses: new Map(record.claims.map((claim) => [claim.id, claim.verificationLosses])),
+    });
   }
 }
 
@@ -80,6 +164,8 @@ export class TopicStorageModule {
       ],
       providers: [
         PrismaTopicRepository,
+        // Raw statements cannot rely on a configured schema search path.
+        { provide: TOPIC_SCHEMA, useValue: topicSchemaFromUrl(storage.url) },
         { provide: TOPIC_STORE, useExisting: PrismaTopicRepository },
       ],
     };
