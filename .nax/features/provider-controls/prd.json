@@ -3,7 +3,7 @@
   "feature": "provider-controls",
   "branchName": "feat/provider-controls",
   "createdAt": "2026-12-22T12:44:26.775Z",
-  "updatedAt": "2026-12-22T13:57:23.262Z",
+  "updatedAt": "2026-12-22T14:19:26.432Z",
   "userStories": [
     {
       "id": "US-001",
@@ -431,14 +431,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Confirmed dispatch, same-tick duplicate prevention, pending/close behavior, fresh-preview recovery and stale-response isolation require coordinated UI concurrency testing; no authentication sessions or browser credentials are introduced."
+        "reasoning": "Confirmed dispatch, same-tick duplicate prevention, pending/close behavior, fresh-preview recovery and stale-response isolation require coordinated UI concurrency testing; no authentication sessions or browser credentials are introduced.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/app/page.tsx",
@@ -497,6 +500,7 @@
         "costUsd": 0.000057162000000000006,
         "decidedAt": "2026-12-22T13:18:25.113Z"
       },
+      "storyGitRef": "04c43d6da75bc721054f484ecab2b0888641eca83fba4f5ac8dfd0b8d24b297b",
       "outOfScope": [
         "Deduplication across dialogs is excluded because each new preview requires fresh consent."
       ]
