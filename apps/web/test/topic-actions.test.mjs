@@ -971,6 +971,20 @@ function startUpstreamSpy({ active = [], archived = [] } = {}) {
           );
           return;
         }
+        if (
+          routePath.includes("/outputs/") &&
+          routePath.endsWith("/revisions")
+        ) {
+          res.statusCode = req.method === "POST" ? 201 : 200;
+          const kind = routePath.includes("/outputs/Video/") ? "Video" : "Post";
+          res.end(
+            JSON.stringify({
+              ret: 0,
+              data: { topicId: "", kind, history: [], choices: [] },
+            }),
+          );
+          return;
+        }
         if (req.method === "GET") {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
           const list =
@@ -1055,6 +1069,53 @@ test("AC-1: Next forwards GET and POST /api/topics/<A>/brief to /topics/<A>/brie
       url: `/topics/${A.id}/brief`,
       body,
     });
+  } finally {
+    await spy.close();
+  }
+});
+
+test("AC-5: Next forwards GET and POST /api/topics/<A>/outputs/<kind>/revisions with method and submitted JSON preserved", async () => {
+  const spy = await startUpstreamSpy({ active: [A] });
+  try {
+    const getRes = await fetch(
+      `${baseUrl}/api/topics/${A.id}/outputs/Video/revisions`,
+    );
+    assert.equal(getRes.status, 200);
+    const getBody = await getRes.json();
+    assert.equal(getBody.ret, 0);
+
+    const submitted = JSON.stringify({
+      snapshotId: "6b1f0f0e-3a1a-4f5e-9a51-2a3c4d5e6f70",
+      expectedHeadId: null,
+      text: "Saved post revision\nsecond line",
+    });
+    const postRes = await fetch(
+      `${baseUrl}/api/topics/${A.id}/outputs/Post/revisions`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: submitted,
+      },
+    );
+    assert.equal(postRes.status, 201);
+    const postBody = await postRes.json();
+    assert.equal(postBody.ret, 0);
+
+    const forwarded = spy.requests.filter((entry) =>
+      entry.url.startsWith(`/topics/${A.id}/outputs/`),
+    );
+    assert.deepEqual(forwarded, [
+      {
+        method: "GET",
+        url: `/topics/${A.id}/outputs/Video/revisions`,
+        body: "",
+      },
+      {
+        method: "POST",
+        url: `/topics/${A.id}/outputs/Post/revisions`,
+        body: submitted,
+      },
+    ]);
   } finally {
     await spy.close();
   }

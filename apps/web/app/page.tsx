@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
+import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
 import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
@@ -17,6 +18,7 @@ type LoadState =
 type DetailMode =
   | "research"
   | "brief"
+  | "outputs"
   | "view"
   | "rename"
   | "confirm-archive"
@@ -729,7 +731,9 @@ export default function Studio() {
             ? "dialog detail-dialog researching"
             : detailMode === "brief"
               ? "dialog detail-dialog briefing"
-              : "dialog detail-dialog"
+              : detailMode === "outputs"
+                ? "dialog detail-dialog outputting"
+                : "dialog detail-dialog"
         }
         data-role="topic-detail"
         aria-labelledby="topic-detail-heading"
@@ -746,7 +750,9 @@ export default function Studio() {
                   ? "Research"
                   : detailMode === "brief"
                     ? "Brief"
-                    : "Topic details"}
+                    : detailMode === "outputs"
+                      ? "Outputs"
+                      : "Topic details"}
               </h2>
               <button
                 type="button"
@@ -802,6 +808,13 @@ export default function Studio() {
                 onBackToTopics={closeDetail}
               />
             )}
+            {detailMode === "outputs" && (
+              <OutputsPanel
+                key={`outputs-${detailSession}`}
+                topicId={detail.id}
+                format={detail.format}
+              />
+            )}
             {detailMode === "view" && (
               <div className="dialog-actions">
                 <button
@@ -822,6 +835,14 @@ export default function Studio() {
                   onClick={() => setDetailMode("brief")}
                 >
                   Brief
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={pending !== null}
+                  onClick={() => setDetailMode("outputs")}
+                >
+                  Outputs
                 </button>
                 {collection === "active" ? (
                   <>
