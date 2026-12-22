@@ -27,6 +27,14 @@ test("AC-1/2: Post editor labels reflect standalone and Both formats", async (t)
   }
 });
 
+test("AC-3: Post with empty history opens with an empty Markdown draft", async (t) => {
+  const topic = post(13, "Empty draft");
+  const h = await open(t, topic, revisionView(topic.id, "Post", { history: [], choices: [choice(1)] }));
+  const draft = h.outputs().locator('[data-role="outputs-draft"]');
+  assert.equal(await draft.inputValue(), "");
+  assert.match(await h.outputs().locator('[data-role="outputs-markdown-note"]').textContent(), /Markdown.*plain text/);
+});
+
 test("AC-3/4: Post textarea is labeled Markdown and hydrates literal head source", async (t) => {
   const topic = post(3, "Hydrate");
   const source = "# Title\n\n<b>literal</b> & text";
