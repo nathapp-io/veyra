@@ -64,6 +64,7 @@ for (const width of [360, 1280]) {
     control.waitWrite = gate.promise;
     await button("Add claim").click();
     assert(await button("Add claim").isDisabled());
+    await button("Add claim").evaluate((button) => button.form.requestSubmit());
     gate.resolve();
     await button("Reload research").click();
     await group("Open").waitFor();
@@ -80,3 +81,45 @@ for (const width of [360, 1280]) {
       await group(name).waitFor();
   });
 }
+
+test("Saving another citation preserves the evidence for an in-progress claim", async (t) => {
+  const { page, open, button, writes, state } = await studio(t);
+  state.sources.push({ id: "s0", kind: "citation", value: "First report" });
+  await open();
+  await page.getByLabel("Claim text").fill("Observation from the first report");
+  await page.getByLabel("Source URL").fill("https://example.org/second");
+  await button("Add source").click();
+  await page.locator(".research li").nth(1).waitFor();
+  assert.equal(await page.getByLabel("Evidence source").inputValue(), "s0");
+  await button("Add claim").click();
+  await page.locator(".research article").waitFor();
+  assert.equal(writes.at(-1)[2].sourceId, "s0");
+});
+
+test("One pending status change preserves other claims and keyboard focus", async (t) => {
+  const { page, open, state, writes, control } = await studio(t);
+  state.sources.push({ id: "s0", kind: "citation", value: "Notes" });
+  for (const text of ["First", "Second"]) {
+    state.claims.push({ id: text, sourceId: "s0", text, status: "open" });
+  }
+  await open();
+  const gate = Promise.withResolvers();
+  control.waitWrite = gate.promise;
+  const first = page.getByLabel("Status for First");
+  await first.press("v");
+  assert(await first.isDisabled());
+  await first.evaluate((select) => {
+    select.value = "disputed";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  gate.resolve();
+  await page
+    .getByRole("region", { name: "Verified" })
+    .getByLabel("Status for First")
+    .waitFor();
+  await page.waitForSelector("#claim-status-First:focus");
+  assert.equal(await page.getByLabel("Status for Second").inputValue(), "open");
+  assert.deepEqual(writes, [
+    ["PATCH", "/api/topics/1/claims/First", { status: "verified" }],
+  ]);
+});

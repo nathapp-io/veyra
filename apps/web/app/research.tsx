@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import type {
   Research,
   Claim,
@@ -50,6 +50,21 @@ export function ResearchPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
+  const statusFocus = useRef<string | null>(null);
+  const sources = research?.sources;
+  const citationById = useMemo(
+    () => new Map(sources?.map((source) => [source.id, source.value])),
+    [sources],
+  );
+
+  // Moving a claim between groups replaces the original control.
+  useEffect(() => {
+    if (busy || !statusFocus.current) return;
+    const target = document.getElementById(statusFocus.current);
+    statusFocus.current = null;
+    if (document.activeElement === document.body) target?.focus();
+  }, [busy, research, error]);
+
   const sourceId = selected || research?.sources[0]?.id || "";
   const max = kind === "url" ? 2048 : 1000;
 
@@ -115,7 +130,7 @@ export function ResearchPanel({
                     ...research,
                     sources: [...research.sources, source],
                   });
-                  setSelected(source.id);
+                  if (!text.trim()) setSelected(source.id);
                   setValue("");
                 });
               }}
@@ -151,7 +166,8 @@ export function ResearchPanel({
               {Array.from(value).length > max && (
                 <p role="alert">Use up to {max} characters.</p>
               )}
-              <button className="primary"
+              <button
+                className="primary"
                 disabled={
                   busy || !value.trim() || Array.from(value).length > max
                 }
@@ -209,7 +225,8 @@ export function ResearchPanel({
               {Array.from(text).length > 1000 && (
                 <p role="alert">Use up to 1000 characters.</p>
               )}
-              <button className="primary"
+              <button
+                className="primary"
                 disabled={
                   busy ||
                   !sourceId ||
@@ -239,18 +256,17 @@ export function ResearchPanel({
                   <article key={row.id}>
                     <div>
                       <p>{row.text}</p>
-                      <p className="info">
-                        {
-                          research.sources.find((s) => s.id === row.sourceId)
-                            ?.value
-                        }
-                      </p>
+                      <p className="info">{citationById.get(row.sourceId)}</p>
                     </div>
                     <select
+                      id={"claim-status-" + row.id}
                       aria-label={"Status for " + row.text}
                       value={row.status}
                       disabled={busy}
                       onChange={(e) => {
+                        if (document.activeElement === e.currentTarget) {
+                          statusFocus.current = e.currentTarget.id;
+                        }
                         const input: ClaimUpdate = {
                           status: e.target.value as Claim["status"],
                         };

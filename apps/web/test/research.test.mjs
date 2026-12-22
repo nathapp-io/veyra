@@ -46,6 +46,7 @@ test("Research recovery from archived detail, inert citations and confirmed writ
   control.waitWrite = gate.promise;
   await button("Add source").click();
   assert(await button("Add source").isDisabled());
+  await button("Add source").evaluate((button) => button.form.requestSubmit());
   gate.resolve();
   await page.locator("li").filter({ hasText: raw }).waitFor();
   assert.deepEqual(writes[2], [
@@ -85,7 +86,13 @@ for (const delayed of ["read", "source", "claim", "status"]) {
     await page.getByText(/Add a source before/).waitFor();
     const done = page.waitForResponse((r) => r.url().includes("/topics/1/"));
     gate.resolve();
-    await done;
+    assert.equal(await (await done).finished(), null);
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     assert.equal(
       await page.locator(".research li,.research article").count(),
       0,
