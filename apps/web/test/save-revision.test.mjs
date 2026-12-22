@@ -695,6 +695,142 @@ test("AC-8: after a save failure no retry POST occurs until a successful manual 
   );
 });
 
+// --- AC-8: automatic kind loads preserve a save failure's recovery block ---
+
+test("AC-8: switching kinds after a failed brief-only save keeps the block until a manual Reload succeeds", async (t) => {
+  const topic = both(1, "Switch after failed save topic", "Color");
+  const views = {
+    [`${topic.id}:Post`]: revisionView(topic.id, "Post", {
+      history: [],
+      choices: [choice(2), choice(1)],
+    }),
+    [`${topic.id}:Video`]: revisionView(topic.id, "Video", {
+      history: [],
+      choices: [choice(1)],
+    }),
+  };
+  let postAttempts = 0;
+  const { page, outputs, requests } = await openOutputs(
+    t,
+    {
+      active: [topic],
+      views,
+      intercept: async ({ route, request, url }) => {
+        if (
+          request.method() === "POST" &&
+          url.pathname === pathOf(topic.id, "Post")
+        ) {
+          postAttempts += 1;
+          if (postAttempts === 2) {
+            await route.fulfill(httpError(503));
+            return true;
+          }
+        }
+        return false;
+      },
+    },
+    topic.id,
+    "Post",
+  );
+  const { save, draft, brief, saveError } = controls(outputs);
+
+  // A first save succeeds and leaves the confirmed head as a clean baseline.
+  await draft.fill("Saved head");
+  const firstSaved = waitForResponse(page, topic.id, "Post", "POST");
+  await save.click();
+  assert.equal((await firstSaved).status(), 201);
+  await savedText(outputs, "Saved head").waitFor();
+  assert.equal(await draft.inputValue(), "Saved head");
+
+  // Selecting another brief and submitting the unchanged clean text fails.
+  await brief.selectOption(snapshotId(1));
+  assert.equal(await save.isDisabled(), false, "another brief can be saved");
+  await save.click();
+  await saveError.waitFor();
+  assert.equal(postAttempts, 2);
+  assert.equal(
+    await draft.inputValue(),
+    "Saved head",
+    "the clean draft is preserved after the failure",
+  );
+  assert.equal(await save.isDisabled(), true, "resubmission is blocked");
+
+  // Switching away and letting the automatic load return must not clear the
+  // per-kind recovery block or the visible failure.
+  const videoLoaded = waitForResponse(page, topic.id, "Video", "GET");
+  await kindButton(outputs(), "Video").click();
+  await videoLoaded;
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-role="outputs-kinds"] button[aria-pressed="true"]')
+        ?.textContent.trim() === "Video" &&
+      document.querySelector('[data-role="outputs"] [role="status"]') === null,
+  );
+
+  const postLoaded = waitForResponse(page, topic.id, "Post", "GET");
+  await kindButton(outputs(), "Post").click();
+  await postLoaded;
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-role="outputs-kinds"] button[aria-pressed="true"]')
+        ?.textContent.trim() === "Post" &&
+      document.querySelector('[data-role="outputs"] [role="status"]') === null &&
+      document.querySelector('[data-role="outputs-draft"]')?.value ===
+        "Saved head",
+  );
+  assert.equal(
+    await saveError.count(),
+    1,
+    "the save failure stays visible after an automatic load",
+  );
+  assert.equal(
+    await save.isDisabled(),
+    true,
+    "the automatic load does not lift the recovery block",
+  );
+  await save.click({ force: true, timeout: 1000 }).catch(() => null);
+  await page.evaluate(() => {
+    document
+      .querySelector('[data-role="outputs-save"]')
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await page.waitForTimeout(200);
+  assert.equal(postAttempts, 2, "no automatic retry POST is issued");
+
+  // Only a successful manual Reload clears the failure and enables a retry.
+  const reloaded = waitForResponse(page, topic.id, "Post", "GET");
+  await saveError
+    .getByRole("button", { name: "Reload", exact: true })
+    .click();
+  await reloaded;
+  await page.waitForFunction(
+    () => !document.querySelector('[data-role="outputs-save"]')?.disabled,
+  );
+  assert.equal(
+    await saveError.count(),
+    0,
+    "the manual Reload clears the failure",
+  );
+  assert.equal(postAttempts, 2, "the Reload does not save on its own");
+
+  const retried = waitForResponse(page, topic.id, "Post", "POST");
+  await save.click();
+  assert.equal((await retried).status(), 201);
+  assert.equal(postAttempts, 3);
+  assert.deepEqual(
+    JSON.parse(saves(requests)[2].body),
+    JSON.parse(saves(requests)[1].body),
+    "the explicit retry repeats the blocked save payload",
+  );
+  assert.equal(
+    await savedText(outputs, "Saved head").count(),
+    2,
+    "the retried revision is appended",
+  );
+});
+
 // --- AC-9: Reload after a conflict keeps the draft and shows the new head --
 
 test("AC-9: Reload after a conflict retains the draft and shows the newly confirmed head", async (t) => {

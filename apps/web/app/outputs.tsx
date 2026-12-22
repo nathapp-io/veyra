@@ -193,7 +193,9 @@ export function OutputsPanel({
   }, []);
 
   const load = useCallback(
-    async (target: OutputKind) => {
+    // Only an explicit Reload may clear a rejected save's recovery block; an
+    // automatic load (first mount or kind switch) keeps it until then.
+    async (target: OutputKind, manual: boolean) => {
       const token = requestRef.current + 1;
       requestRef.current = token;
       setState((prev) =>
@@ -232,8 +234,8 @@ export function OutputsPanel({
               pending: false,
               error: "",
               saving: loaded.saving,
-              saveError: "",
-              blocked: false,
+              saveError: manual ? "" : loaded.saveError,
+              blocked: manual ? false : loaded.blocked,
             })),
             drafts: {
               ...prev.drafts,
@@ -265,7 +267,7 @@ export function OutputsPanel({
   );
 
   useEffect(() => {
-    void load(kind);
+    void load(kind, false);
   }, [kind, load]);
 
   const editable = state.drafts[kind];
@@ -466,7 +468,7 @@ export function OutputsPanel({
         <button
           type="button"
           className="secondary"
-          onClick={() => void load(kind)}
+          onClick={() => void load(kind, true)}
           disabled={slot.pending || slot.saving}
         >
           Reload outputs
@@ -479,7 +481,7 @@ export function OutputsPanel({
           <button
             type="button"
             className="secondary"
-            onClick={() => void load(kind)}
+            onClick={() => void load(kind, true)}
             disabled={slot.pending || slot.saving}
           >
             Reload
@@ -551,7 +553,7 @@ export function OutputsPanel({
               <button
                 type="button"
                 className="secondary"
-                onClick={() => void load(kind)}
+                onClick={() => void load(kind, true)}
                 disabled={slot.pending || slot.saving}
               >
                 Reload
