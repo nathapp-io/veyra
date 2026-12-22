@@ -27,6 +27,16 @@ export interface AiTestInput extends AiPair {
   prompt: "Reply with OK";
 }
 
+export interface AiSuggestionInput extends AiPair {
+  kind: "topic" | "source" | "claim";
+  query: string;
+  prompt: string;
+}
+
+export interface AiSuggestions {
+  items: string[];
+}
+
 export interface AiTestResult {
   connected: true;
 }
