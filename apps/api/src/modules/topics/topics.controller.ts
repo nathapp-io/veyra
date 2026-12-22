@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
+import type { OutputKind, SaveRevisionInput } from "@veyra/contracts";
 import { TopicsService } from "./topics.service";
 import { CreateTopicDto } from "./create-topic.dto";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
@@ -29,6 +30,32 @@ export class TopicsController {
   @Get(":id/brief")
   async readBrief(@Param("id") id: string) {
     return JsonResponse.Ok(await this.topics.readBrief(uuid(id)));
+  }
+
+  @Get(":id/outputs/:kind/revisions")
+  async readRevisions(@Param("id") id: string, @Param("kind") rawKind: string) {
+    const topicId = uuid(id);
+    const kind = outputKind(rawKind);
+    return JsonResponse.Ok(await this.topics.readRevisions(topicId, kind));
+  }
+
+  @Post(":id/outputs/:kind/revisions")
+  @HttpCode(201)
+  async saveRevision(@Param("id") id: string, @Param("kind") rawKind: string, @Body() body: unknown) {
+    const topicId = uuid(id);
+    const kind = outputKind(rawKind);
+    const input = fields(body, ["snapshotId", "expectedHeadId", "text"]);
+    if (typeof input.snapshotId !== "string" || !isUuid(input.snapshotId) ||
+        (input.expectedHeadId !== null && (typeof input.expectedHeadId !== "string" || !isUuid(input.expectedHeadId)))) {
+      throw new BadRequestException();
+    }
+    const text = revisionText(input.text);
+    const save: SaveRevisionInput = {
+      snapshotId: input.snapshotId.toLowerCase(),
+      expectedHeadId: input.expectedHeadId === null ? null : (input.expectedHeadId as string).toLowerCase(),
+      text,
+    };
+    return JsonResponse.Ok(await this.topics.saveRevision(topicId, kind, save));
   }
 
   @Post(":id/brief")
@@ -84,6 +111,20 @@ export class TopicsController {
   async create(@Body() input: CreateTopicDto) {
     return JsonResponse.Ok(await this.topics.create(input));
   }
+}
+
+function outputKind(value: string): OutputKind {
+  if (value !== "Post" && value !== "Video") throw new BadRequestException();
+  return value;
+}
+
+function revisionText(value: unknown): string {
+  if (typeof value !== "string" || value.includes("\0") || !isWellFormedUnicode(value)) {
+    throw new BadRequestException();
+  }
+  const points = Array.from(value).length;
+  if (points < 1 || points > 4000 || value.trim().length === 0) throw new BadRequestException();
+  return value.trim();
 }
 
 function isUuid(value: string): boolean {

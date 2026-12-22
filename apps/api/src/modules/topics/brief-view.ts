@@ -4,7 +4,13 @@ import type {
   BriefHistoryEntry,
   BriefSnapshot,
   BriefView,
+  Format,
+  OutputKind,
+  OutputRevision,
+  RevisionView,
+  SaveRevisionInput,
 } from "@veyra/contracts";
+import type { RevisionConflict } from "./topic-store";
 
 /**
  * A verified claim together with its private verification counter. Both stores
@@ -87,6 +93,20 @@ function publicSnapshot(snapshot: StoredSnapshot): BriefSnapshot {
 }
 
 /**
+ * The one review rule both views share: a frozen snapshot needs review when
+ * any captured claim's saved counter differs from its live counter, including
+ * a claim that is no longer stored at all.
+ */
+function snapshotNeedsReview(
+  snapshot: StoredSnapshot,
+  liveLosses: ReadonlyMap<string, number>,
+): boolean {
+  return snapshot.evidence.some(
+    (evidence) => liveLosses.get(evidence.claimId) !== evidence.verificationLosses,
+  );
+}
+
+/**
  * Projects the stored state of one topic into its public brief view. History
  * is newest version first, and each entry is flagged for review when any
  * captured claim's saved counter differs from its live counter, or when the
@@ -96,10 +116,7 @@ export function projectBriefView(projection: BriefProjection): BriefView {
   const newestFirst = [...projection.snapshots].sort((a, b) => b.version - a.version);
   const history: BriefHistoryEntry[] = newestFirst.map((snapshot) => ({
     snapshot: publicSnapshot(snapshot),
-    needsReview: snapshot.evidence.some(
-      (evidence) =>
-        projection.liveLosses.get(evidence.claimId) !== evidence.verificationLosses,
-    ),
+    needsReview: snapshotNeedsReview(snapshot, projection.liveLosses),
   }));
   return {
     previewToken: previewToken(
@@ -112,4 +129,142 @@ export function projectBriefView(projection: BriefProjection): BriefView {
     disputedCount: projection.disputedCount,
     history,
   };
+}
+
+/** One stored revision row: the six immutable record fields, as persisted. */
+export interface StoredRevision {
+  id: string;
+  topicId: string;
+  snapshotId: string;
+  kind: OutputKind;
+  version: number;
+  text: string;
+}
+
+/** Everything both stores read to answer one revision view. */
+export interface RevisionProjection {
+  topicId: string;
+  format: Format;
+  kind: OutputKind;
+  snapshots: readonly StoredSnapshot[];
+  /**
+   * Stored revisions handed to the projection. The projection selects the
+   * requested topic and kind, so a store may hand over a whole topic's history
+   * in any order.
+   */
+  revisions: readonly StoredRevision[];
+  /** Live counters of every claim in the topic, keyed by claim id. */
+  liveLosses: ReadonlyMap<string, number>;
+}
+
+/** The output kinds a topic format offers; Both offers either separately. */
+export function supportsOutputKind(format: Format, kind: OutputKind): boolean {
+  return format === "Both" || format === kind;
+}
+
+/**
+ * The revision one save would append, or the domain conflict that stops it.
+ * Both stores run this same plan: the topic's format first, then the selected
+ * snapshot's eligibility, then this kind's own current head. The version is
+ * allocated last, from the requested kind's history only, so a conflict never
+ * consumes one. UUIDs compare case-insensitively, as PostgreSQL does.
+ */
+export function planRevisionAppend(
+  projection: RevisionProjection,
+  input: SaveRevisionInput,
+  id: string,
+): StoredRevision | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const wanted = input.snapshotId.toLowerCase();
+  // Only this topic's snapshots are handed over, so an absent or foreign id
+  // simply finds nothing; a flagged snapshot is never eligible, even after the
+  // claim it captured has regained verification.
+  const snapshot = projection.snapshots.find((row) => row.id.toLowerCase() === wanted);
+  if (snapshot === undefined || snapshotNeedsReview(snapshot, projection.liveLosses)) {
+    return { conflict: true };
+  }
+  // Post and Video are independent sequences: another kind's head is not a
+  // head here, and an empty history accepts a null expectation only.
+  const history = projection.revisions.filter(
+    (revision) => revision.topicId === projection.topicId && revision.kind === projection.kind,
+  );
+  const head = history.reduce<StoredRevision | undefined>(
+    (current, revision) =>
+      current === undefined || revision.version > current.version ? revision : current,
+    undefined,
+  );
+  const expected = input.expectedHeadId === null ? null : input.expectedHeadId.toLowerCase();
+  if ((head?.id.toLowerCase() ?? null) !== expected) {
+    return { conflict: true };
+  }
+  return {
+    id,
+    topicId: projection.topicId,
+    snapshotId: snapshot.id,
+    kind: projection.kind,
+    version: (head?.version ?? 0) + 1,
+    text: input.text,
+  };
+}
+
+/** The public record of one stored revision: exactly its six stored fields. */
+function publicRevision(revision: StoredRevision): OutputRevision {
+  return {
+    id: revision.id,
+    topicId: revision.topicId,
+    snapshotId: revision.snapshotId,
+    kind: revision.kind,
+    version: revision.version,
+    text: revision.text,
+  };
+}
+
+/**
+ * Projects the stored state of one topic into one output kind's revision
+ * view. History holds that kind's revisions newest version first and each
+ * entry carries the brief version and review flag of its linked snapshot;
+ * choices offer the snapshots that same projection leaves unflagged, newest
+ * brief first. A format that does not offer the requested kind is a conflict,
+ * not an error.
+ */
+export function projectRevisionView(
+  projection: RevisionProjection,
+): RevisionView | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const newestBriefFirst = [...projection.snapshots].sort((a, b) => b.version - a.version);
+  const flagged = new Map(
+    newestBriefFirst.map((snapshot) => [
+      snapshot.id,
+      snapshotNeedsReview(snapshot, projection.liveLosses),
+    ]),
+  );
+  const choices = newestBriefFirst
+    .filter((snapshot) => flagged.get(snapshot.id) === false)
+    .map((snapshot) => ({ snapshotId: snapshot.id, briefVersion: snapshot.version }));
+  // Only the requested topic and kind: Post and Video are independent
+  // sequences, and a revision always belongs to the topic of its snapshot.
+  const history = projection.revisions
+    .filter(
+      (revision) =>
+        revision.topicId === projection.topicId && revision.kind === projection.kind,
+    )
+    .sort((a, b) => b.version - a.version)
+    .map((revision) => {
+      const snapshot = newestBriefFirst.find((row) => row.id === revision.snapshotId);
+      if (snapshot === undefined) {
+        throw new Error(
+          `Revision ${revision.id} references missing snapshot ${revision.snapshotId}`,
+        );
+      }
+      return {
+        revision: publicRevision(revision),
+        briefVersion: snapshot.version,
+        needsReview: flagged.get(snapshot.id) === true,
+      };
+    });
+  return { topicId: projection.topicId, kind: projection.kind, history, choices };
 }

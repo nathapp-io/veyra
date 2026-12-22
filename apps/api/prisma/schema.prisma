@@ -63,7 +63,24 @@ model BriefSnapshot {
   direction String
   // Ordered frozen evidence whose entries also carry a private counter.
   evidence  Json
+  // Output revisions that keep this exact frozen brief as their support.
+  revisions OutputRevision[]
 
   @@unique([topicId, version])
+  // The composite reference target that keeps a revision on its own topic.
+  @@unique([topicId, id])
   @@map("brief_snapshots")
+}
+
+model OutputRevision {
+  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId    String        @db.Uuid
+  snapshotId String        @db.Uuid
+  snapshot   BriefSnapshot @relation(fields: [topicId, snapshotId], references: [topicId, id])
+  kind       String
+  version    Int
+  text       String
+
+  @@unique([topicId, kind, version])
+  @@map("output_revisions")
 }

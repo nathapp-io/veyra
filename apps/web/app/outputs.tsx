@@ -1,0 +1,626 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  Format,
+  OutputKind,
+  Result,
+  RevisionView,
+} from "@veyra/contracts";
+
+/**
+ * One output kind's confirmed view, eligible brief selection and request
+ * status. `initialized` marks that a successful load already chose the
+ * default, so later reloads never silently select a replacement even when
+ * the list was previously empty. `blocked` holds a rejected save's text
+ * until a successful manual Reload confirms what persisted.
+ */
+type Slot = {
+  view: RevisionView | null;
+  selection: string | null;
+  initialized: boolean;
+  pending: boolean;
+  error: string;
+  saving: boolean;
+  saveError: string;
+  blocked: boolean;
+};
+
+const EMPTY_SLOT: Slot = {
+  view: null,
+  selection: null,
+  initialized: false,
+  pending: false,
+  error: "",
+  saving: false,
+  saveError: "",
+  blocked: false,
+};
+
+/**
+ * The editable text and whether it holds edits that were never confirmed. A
+ * kind's draft opens empty; a successful save and a confirmed discard both
+ * return it to the confirmed head text.
+ */
+type Draft = {
+  draft: string;
+  dirty: boolean;
+};
+
+const EMPTY_DRAFT: Draft = { draft: "", dirty: false };
+
+type PanelState = {
+  slots: Record<OutputKind, Slot>;
+  drafts: Record<OutputKind, Draft>;
+};
+
+const INITIAL_STATE: PanelState = {
+  slots: { Post: { ...EMPTY_SLOT }, Video: { ...EMPTY_SLOT } },
+  drafts: { Post: { ...EMPTY_DRAFT }, Video: { ...EMPTY_DRAFT } },
+};
+
+const DISCARD_QUESTION = "Discard the unsaved text?";
+const SAVE_FAILURE =
+  "Could not save the revision. Reload outputs to see what persisted, then save again.";
+const TEXT_LIMIT = 4000;
+
+/** Post and Video are offered independently; Both offers each in turn. */
+function offeredKinds(format: Format): OutputKind[] {
+  return format === "Both" ? ["Post", "Video"] : [format];
+}
+
+/** The newest eligible brief choice; choices arrive newest first. */
+function newestChoice(view: RevisionView): string | null {
+  let newest: { snapshotId: string; briefVersion: number } | null = null;
+  for (const candidate of view.choices) {
+    if (newest === null || candidate.briefVersion > newest.briefVersion) {
+      newest = candidate;
+    }
+  }
+  return newest?.snapshotId ?? null;
+}
+
+/** A later load keeps a selection only while the brief stays eligible. */
+function keepSelection(
+  selection: string | null,
+  view: RevisionView,
+): string | null {
+  return selection !== null &&
+    view.choices.some((choice) => choice.snapshotId === selection)
+    ? selection
+    : null;
+}
+
+/** The confirmed head's text, which is the clean draft baseline. */
+function headText(view: RevisionView | null): string {
+  return view?.history[0]?.revision.text ?? "";
+}
+
+/** The head a save must still replace; null on an empty history. */
+function headId(view: RevisionView | null): string | null {
+  return view?.history[0]?.revision.id ?? null;
+}
+
+function isWellFormedUnicode(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Mirrors the HTTP boundary's raw text rules before trimming: 1–4000 Unicode
+ * code points, not blank, no NUL and well-formed, with internal line breaks
+ * preserved.
+ */
+function validRevisionText(value: string): boolean {
+  if (value.includes("\0") || !isWellFormedUnicode(value)) return false;
+  const points = Array.from(value).length;
+  return points >= 1 && points <= TEXT_LIMIT && value.trim().length > 0;
+}
+
+function withSlot(
+  slots: Record<OutputKind, Slot>,
+  target: OutputKind,
+  update: (slot: Slot) => Slot,
+): Record<OutputKind, Slot> {
+  const next: Record<OutputKind, Slot> = { ...slots };
+  next[target] = update(slots[target]);
+  return next;
+}
+
+function withSlotState(
+  state: PanelState,
+  target: OutputKind,
+  update: (slot: Slot) => Slot,
+): PanelState {
+  return { ...state, slots: withSlot(state.slots, target, update) };
+}
+
+/**
+ * A dirty draft that the creator confirmed discarding returns to the confirmed
+ * head text and is clean; a clean draft is left exactly as it is.
+ */
+function discardDraft(state: PanelState, target: OutputKind): PanelState {
+  if (!state.drafts[target].dirty) return state;
+  return {
+    ...state,
+    drafts: {
+      ...state.drafts,
+      [target]: { draft: headText(state.slots[target].view), dirty: false },
+    },
+  };
+}
+
+/**
+ * One topic's Outputs panel: the offered format controls, the brief selector
+ * and plain-text draft on the left, and that kind's confirmed revision history
+ * on the right. Each kind keeps its own confirmed view, selection and draft,
+ * a late response from an earlier request, kind or topic session is discarded,
+ * and a rejected save waits for a manual Reload before it can be retried.
+ */
+export function OutputsPanel({
+  topicId,
+  format,
+  onBack,
+  onDirtyChange,
+}: {
+  topicId: string;
+  format: Format;
+  onBack: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const offered = offeredKinds(format);
+  const [kind, setKind] = useState<OutputKind>(offered[0]);
+  const [state, setState] = useState<PanelState>(INITIAL_STATE);
+  const requestRef = useRef(0);
+  // A save belongs to the kind and mounted session that started it.
+  const saveTokenRef = useRef(0);
+  const sessionRef = useRef(0);
+  const savingRef = useRef(false);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const load = useCallback(
+    // Only an explicit Reload may clear a rejected save's recovery block; an
+    // automatic load (first mount or kind switch) keeps it until then.
+    async (target: OutputKind, manual: boolean) => {
+      const token = requestRef.current + 1;
+      requestRef.current = token;
+      setState((prev) =>
+        withSlotState(prev, target, (slot) => ({
+          ...slot,
+          pending: true,
+          error: "",
+        })),
+      );
+      try {
+        const response = await fetch(
+          `/api/topics/${encodeURIComponent(topicId)}/outputs/${target}/revisions`,
+          { cache: "no-store" },
+        );
+        // A response belongs to the request that started it and to this
+        // mounted topic session; a later request or closed panel supersedes it.
+        if (!aliveRef.current || requestRef.current !== token) return;
+        if (!response.ok) throw Error("Revisions unavailable");
+        const body: Result<RevisionView> = await response.json();
+        if (!aliveRef.current || requestRef.current !== token) return;
+        if (body.ret !== 0 || !body.data) {
+          throw Error("Invalid revisions response");
+        }
+        const view = body.data;
+        setState((prev) => {
+          const loaded = prev.slots[target];
+          const selection = !loaded.initialized
+            ? newestChoice(view)
+            : keepSelection(loaded.selection, view);
+          const held = prev.drafts[target];
+          return {
+            slots: withSlot(prev.slots, target, () => ({
+              view,
+              selection,
+              initialized: true,
+              pending: false,
+              error: "",
+              saving: loaded.saving,
+              saveError: manual ? "" : loaded.saveError,
+              blocked: manual ? false : loaded.blocked,
+            })),
+            drafts: {
+              ...prev.drafts,
+              [target]: {
+                // A Reload keeps whatever the creator holds in the editor. It
+                // is clean only when it already matches the confirmed head, as
+                // after a save whose response was lost.
+                draft: held.draft,
+                dirty: held.draft === headText(view) ? false : held.dirty,
+              },
+            },
+          };
+        });
+      } catch {
+        if (!aliveRef.current || requestRef.current !== token) return;
+        setState((prev) =>
+          withSlotState(prev, target, (slot) => ({
+            ...slot,
+            pending: false,
+            error:
+              slot.view === null
+                ? "Could not load revisions. Check the API and try again."
+                : "Could not refresh revisions. The confirmed history is still shown.",
+          })),
+        );
+      }
+    },
+    [topicId],
+  );
+
+  useEffect(() => {
+    void load(kind, false);
+  }, [kind, load]);
+
+  const editable = state.drafts[kind];
+  const dirty = editable.dirty;
+
+  const dirtyCallback = useRef(onDirtyChange);
+  useEffect(() => {
+    dirtyCallback.current = onDirtyChange;
+  });
+  useEffect(() => {
+    dirtyCallback.current(dirty);
+  }, [dirty]);
+  useEffect(() => () => dirtyCallback.current(false), []);
+
+  /** Unsaved text is only dropped after the creator confirms it. */
+  function canDiscard(target: OutputKind): boolean {
+    if (!state.drafts[target].dirty) return true;
+    return window.confirm(DISCARD_QUESTION);
+  }
+
+  function selectKind(option: OutputKind) {
+    if (option === kind) return;
+    if (!canDiscard(kind)) return;
+    // Leaving the kind drops its draft and its in-flight save, so a late
+    // response can never change the editor the creator moved to.
+    saveTokenRef.current += 1;
+    sessionRef.current += 1;
+    savingRef.current = false;
+    setState((prev) => {
+      const released = withSlotState(prev, kind, (slot) =>
+        slot.saving ? { ...slot, saving: false } : slot,
+      );
+      return discardDraft(released, kind);
+    });
+    setKind(option);
+  }
+
+  function goBack() {
+    if (!canDiscard(kind)) return;
+    setState((prev) => discardDraft(prev, kind));
+    onBack();
+  }
+
+  function selectBrief(snapshotId: string) {
+    setState((prev) =>
+      withSlotState(prev, kind, (slot) => ({
+        ...slot,
+        selection: snapshotId === "" ? null : snapshotId,
+      })),
+    );
+  }
+
+  function editDraft(value: string) {
+    setState((prev) => ({
+      ...prev,
+      drafts: {
+        ...prev.drafts,
+        [kind]: { ...prev.drafts[kind], draft: value, dirty: true },
+      },
+    }));
+  }
+
+  async function saveRevision() {
+    // The guard is synchronous: a second activation before React commits the
+    // disabled form sends nothing.
+    if (savingRef.current) return;
+    const target = kind;
+    const slot = state.slots[target];
+    const text = state.drafts[target].draft;
+    const snapshotId = slot.selection;
+    if (
+      slot.view === null ||
+      snapshotId === null ||
+      slot.pending ||
+      slot.error !== "" ||
+      slot.blocked ||
+      slot.saving ||
+      !validRevisionText(text)
+    ) {
+      return;
+    }
+    // Saving the confirmed head text against its own brief would only
+    // duplicate the head, so an unchanged draft sends nothing. This also keeps
+    // a repeated activation that lands after the first save settled harmless.
+    const head = slot.view.history[0];
+    if (
+      head !== undefined &&
+      text === head.revision.text &&
+      snapshotId === head.revision.snapshotId
+    ) {
+      return;
+    }
+    savingRef.current = true;
+    const token = saveTokenRef.current + 1;
+    saveTokenRef.current = token;
+    const session = sessionRef.current;
+    const current = () =>
+      aliveRef.current &&
+      saveTokenRef.current === token &&
+      sessionRef.current === session;
+    setState((prev) =>
+      withSlotState(prev, target, (pending) => ({
+        ...pending,
+        saving: true,
+        saveError: "",
+      })),
+    );
+    try {
+      const response = await fetch(
+        `/api/topics/${encodeURIComponent(topicId)}/outputs/${target}/revisions`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            snapshotId,
+            expectedHeadId: headId(slot.view),
+            text,
+          }),
+          cache: "no-store",
+        },
+      );
+      if (!current()) return;
+      if (!response.ok) throw Error("Revision save rejected");
+      const body: Result<RevisionView> = await response.json();
+      if (!current()) return;
+      if (body.ret !== 0 || !body.data) {
+        throw Error("Invalid revision response");
+      }
+      const view = body.data;
+      const confirmed = headText(view);
+      setState((prev) => ({
+        slots: withSlot(prev.slots, target, () => ({
+          view,
+          selection: keepSelection(prev.slots[target].selection, view),
+          initialized: true,
+          pending: false,
+          error: "",
+          saving: false,
+          saveError: "",
+          blocked: false,
+        })),
+        drafts: {
+          ...prev.drafts,
+          [target]: { draft: confirmed, dirty: false },
+        },
+      }));
+    } catch {
+      if (!current()) return;
+      setState((prev) =>
+        withSlotState(prev, target, (slot) => ({
+          ...slot,
+          saving: false,
+          blocked: true,
+          saveError: SAVE_FAILURE,
+        })),
+      );
+    } finally {
+      if (current()) savingRef.current = false;
+    }
+  }
+
+  const slot = state.slots[kind];
+  const canSave =
+    slot.view !== null &&
+    slot.selection !== null &&
+    !slot.pending &&
+    slot.error === "" &&
+    !slot.saving &&
+    !slot.blocked &&
+    validRevisionText(editable.draft);
+
+  return (
+    <section className="outputs" aria-label="Topic outputs" data-role="outputs">
+      <div className="outputs-toolbar">
+        <div className="outputs-nav">
+          <button type="button" className="secondary" onClick={goBack}>
+            Back to topic
+          </button>
+          <div
+            className="outputs-kinds"
+            role="group"
+            aria-label="Output format"
+            data-role="outputs-kinds"
+          >
+            {offered.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={kind === option ? "selected" : undefined}
+                aria-pressed={kind === option}
+                onClick={() => selectKind(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => void load(kind, true)}
+          disabled={slot.pending || slot.saving}
+        >
+          Reload outputs
+        </button>
+      </div>
+
+      {slot.error !== "" && (
+        <div className="alert panel" role="alert" data-role="outputs-error">
+          <p>{slot.error}</p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void load(kind, true)}
+            disabled={slot.pending || slot.saving}
+          >
+            Reload
+          </button>
+        </div>
+      )}
+      {slot.pending && (
+        <p className="info" role="status">
+          {slot.view === null ? "Loading revisions…" : "Refreshing revisions…"}
+        </p>
+      )}
+
+      <div className="outputs-panels">
+        <section
+          className="outputs-panel"
+          data-role="outputs-panel"
+          aria-label="Brief and draft"
+        >
+          <h3>{kind} editor</h3>
+          {slot.view !== null &&
+            (slot.view.choices.length === 0 ? (
+              <p
+                className="info outputs-empty"
+                data-role="outputs-choices-empty"
+              >
+                Freeze a brief first.
+              </p>
+            ) : (
+              <div className="field">
+                <label htmlFor="outputs-brief">Brief</label>
+                <select
+                  id="outputs-brief"
+                  data-role="outputs-brief"
+                  value={slot.selection ?? ""}
+                  onChange={(event) => selectBrief(event.target.value)}
+                  disabled={slot.saving}
+                >
+                  {slot.selection === null && (
+                    <option value="">Select a brief</option>
+                  )}
+                  {slot.view.choices.map((choice) => (
+                    <option key={choice.snapshotId} value={choice.snapshotId}>
+                      Brief {choice.briefVersion}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          <div className="field">
+            <label htmlFor="outputs-draft">Draft</label>
+            <textarea
+              id="outputs-draft"
+              data-role="outputs-draft"
+              className="editor"
+              rows={8}
+              placeholder="Write the revision text"
+              value={editable.draft}
+              onChange={(event) => editDraft(event.target.value)}
+              disabled={slot.saving}
+            />
+          </div>
+          {slot.saveError !== "" && (
+            <div
+              className="alert panel"
+              role="alert"
+              data-role="outputs-save-error"
+            >
+              <p>{slot.saveError}</p>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void load(kind, true)}
+                disabled={slot.pending || slot.saving}
+              >
+                Reload
+              </button>
+            </div>
+          )}
+          <div className="outputs-actions">
+            <button
+              type="button"
+              className="primary"
+              data-role="outputs-save"
+              onClick={() => void saveRevision()}
+              disabled={!canSave}
+            >
+              Save revision
+            </button>
+            {slot.saving && (
+              <p className="info" role="status">
+                Saving revision…
+              </p>
+            )}
+          </div>
+          {slot.blocked && (
+            <p className="info" data-role="outputs-save-blocked">
+              Reload outputs to confirm what persisted before saving again.
+            </p>
+          )}
+        </section>
+
+        <section
+          className="outputs-panel"
+          data-role="outputs-panel"
+          aria-label="Revision history"
+        >
+          <h3>Revision history</h3>
+          {slot.view !== null &&
+            (slot.view.history.length === 0 ? (
+              <p className="info outputs-empty" data-role="outputs-empty">
+                No revisions yet.
+              </p>
+            ) : (
+              <ol className="outputs-history" data-role="outputs-history">
+                {slot.view.history.map((entry) => (
+                  <li
+                    key={entry.revision.id}
+                    data-revision-id={entry.revision.id}
+                    data-version={entry.revision.version}
+                  >
+                    <div className="outputs-row-heading">
+                      <h4>
+                        r{entry.revision.version} · Brief {entry.briefVersion}
+                      </h4>
+                      {entry.needsReview && (
+                        <span className="outputs-review" data-role="needs-review">
+                          Needs review
+                        </span>
+                      )}
+                    </div>
+                    <p className="outputs-text" data-part="revision-text">
+                      {entry.revision.text}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            ))}
+        </section>
+      </div>
+    </section>
+  );
+}
