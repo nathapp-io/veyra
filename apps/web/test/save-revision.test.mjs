@@ -1062,6 +1062,60 @@ test("AC-12: confirming discard on Outputs navigation prevents unsaved text from
   );
 });
 
+// --- selecting the already active collection is not navigation -------------
+
+test("selecting the already active collection asks nothing and keeps the dirty-draft guard armed", async (t) => {
+  const topic = post(1, "Active collection topic");
+  const views = {
+    [`${topic.id}:Post`]: revisionView(topic.id, "Post", {
+      history: [],
+      choices: [choice(1)],
+    }),
+  };
+  const { page, outputs, detail } = await openOutputs(
+    t,
+    { active: [topic], views },
+    topic.id,
+    "Post",
+  );
+  const dialogs = dialogControl(page, { accept: true });
+  const { draft } = controls(outputs);
+  await draft.fill("Unsaved active collection text");
+
+  // Activate the collection that is already selected, the way the rail nav
+  // does. The topic dialog stays open for it.
+  await page.evaluate(() => {
+    const nav = document.querySelector('nav[aria-label="Collections"]');
+    const active = Array.from(nav?.querySelectorAll("button") ?? []).find(
+      (button) => button.getAttribute("aria-current") === "page",
+    );
+    active?.click();
+  });
+  await page.waitForTimeout(200);
+
+  assert.deepEqual(
+    dialogs.messages,
+    [],
+    "selecting the already active collection is not navigation and asks nothing",
+  );
+  assert.equal(await outputs().isVisible(), true, "Outputs stays mounted");
+  assert.equal(
+    await draft.inputValue(),
+    "Unsaved active collection text",
+    "the dirty draft is untouched",
+  );
+
+  // The guard is still armed: closing the editor still asks to discard.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+  assert.equal(
+    dialogs.messages.length,
+    1,
+    "closing the editor still confirms the discard",
+  );
+  await detail().waitFor({ state: "hidden" });
+});
+
 // --- AC-13: a late POST response cannot change another editor --------------
 
 test("AC-13: a delayed POST response cannot change the other kind's editor", async (t) => {

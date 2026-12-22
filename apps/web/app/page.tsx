@@ -167,12 +167,15 @@ export default function Studio() {
     outputsDirty.current = dirty;
   }, []);
 
-  /** Unsaved Outputs text is only discarded once the creator confirms it. */
+  /**
+   * Unsaved Outputs text is only discarded once the creator confirms it. The
+   * guard stays armed here: only the panel itself reports that the draft is
+   * gone, when it unmounts or discards, so a confirmation that does not
+   * actually drop the draft cannot silence a later one.
+   */
   const confirmOutputsDiscard = useCallback(() => {
     if (!outputsDirty.current) return true;
-    if (!window.confirm("Discard the unsaved text?")) return false;
-    outputsDirty.current = false;
-    return true;
+    return window.confirm("Discard the unsaved text?");
   }, []);
 
   const load = useCallback(async (which: Collection) => {
@@ -386,9 +389,11 @@ export default function Studio() {
   }
 
   function selectCollection(which: Collection) {
-    if (!confirmOutputsDiscard()) return;
     setDrawerOpen(false);
+    // Selecting the collection already shown navigates nowhere, so it must not
+    // ask to discard the draft that stays on screen.
     if (which === collection) return;
+    if (!confirmOutputsDiscard()) return;
     recoveryToken.current += 1;
     setCollection(which);
     const state = collections[which];
