@@ -1,12 +1,36 @@
-import { Injectable } from "@nestjs/common";
-import type { AiOptions, AiPair } from "@veyra/contracts";
+import { BadRequestException, Injectable } from "@nestjs/common";
+import type { AiOptions, AiPair, AiTestInput, AiTestResult } from "@veyra/contracts";
 
-const PROMPT = "Reply with OK" as const;
+export const PROMPT = "Reply with OK" as const;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+const PROBE_DEADLINE_MS = 15000;
+
+type NaxAiModule = typeof import("@nathapp/nax-ai");
+type DeadlineScheduler = (milliseconds: number, onDeadline: () => void) => () => void;
+
+/** Fixed public failure for every admitted-probe failure; carries no details. */
+export class AiTestFailedError extends Error {
+  constructor() {
+    super("Connection test failed");
+    this.name = "AiTestFailedError";
+  }
+}
 
 @Injectable()
 export class AiService {
   private readonly configuredPairs: AiPair[];
+
+  /**
+   * Replaceable lazy SDK boundary. The package is imported only when a probe
+   * runs, so the API starts without model credentials or client construction.
+   */
+  loadSdk: () => Promise<NaxAiModule> = () => import("@nathapp/nax-ai");
+
+  /** Replaceable timer boundary so tests can drive the one probe deadline. */
+  scheduleDeadline: DeadlineScheduler = (milliseconds, onDeadline) => {
+    const timer = setTimeout(onDeadline, milliseconds);
+    return () => clearTimeout(timer);
+  };
 
   constructor() {
     this.configuredPairs = parsePairs(process.env.VEYRA_AI_PAIRS);
@@ -14,6 +38,60 @@ export class AiService {
 
   options(): AiOptions {
     return { pairs: this.configuredPairs.map(({ provider, modelId }) => ({ provider, modelId })), prompt: PROMPT };
+  }
+
+  async test(input: AiTestInput): Promise<AiTestResult> {
+    const permitted = this.options().pairs.some(
+      (pair) => pair.provider === input.provider && pair.modelId === input.modelId,
+    );
+    if (!permitted) throw new BadRequestException();
+
+    let expired = false;
+    let cancelDeadline: (() => void) | undefined;
+    const deadline = new Promise<"expired">((resolve) => {
+      cancelDeadline = this.scheduleDeadline(PROBE_DEADLINE_MS, () => {
+        expired = true;
+        resolve("expired");
+      });
+    });
+
+    let outcome: "connected" | "failed" | "expired";
+    try {
+      outcome = await Promise.race([this.probe(input, () => expired), deadline]);
+    } catch {
+      throw new AiTestFailedError();
+    } finally {
+      cancelDeadline?.();
+    }
+    if (outcome !== "connected") throw new AiTestFailedError();
+    return { connected: true };
+  }
+
+  private async probe(
+    input: AiTestInput,
+    expired: () => boolean,
+  ): Promise<"connected" | "failed"> {
+    try {
+      const sdk = await this.loadSdk();
+      if (expired()) return "failed";
+      const providers = await sdk.piProviders([input.provider]);
+      if (expired()) return "failed";
+      const client = sdk.createClient({
+        providers,
+        protocols: sdk.piProtocols(),
+        transportRetries: 0,
+      });
+      const model = await client.model(input.provider, input.modelId);
+      if (expired()) return "failed";
+      const result = await client.complete(model, {
+        messages: [{ role: "user", content: PROMPT }],
+      });
+      const matched = result.stopReason === "stop" && typeof result.text === "string" &&
+        result.text.trim() === "OK";
+      return matched ? "connected" : "failed";
+    } catch {
+      return "failed";
+    }
   }
 }
 
