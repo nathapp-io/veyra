@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatPostExport } from "./post-export";
 import type {
   EditorialState,
   Format,
@@ -770,6 +771,50 @@ export function OutputsPanel({
     if (status === "In review") return ["Approved", "Changes requested"];
     return [];
   }
+  async function downloadPost(format: "md" | "txt", captured: RevisionEntry) {
+    const capturedRevision = captured.revision;
+    if (kind !== "Post" || captured.needsReview || captured.editorial?.status !== "Approved") return;
+    try {
+      const response = await fetch(
+        `/api/topics/${encodeURIComponent(topicId)}/outputs/Post/revisions`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) return;
+      const body: unknown = await response.json();
+      if (!isRecord(body) || body.ret !== 0 || !validView(body.data, topicId, "Post")) return;
+      const view = body.data;
+      if (view.history.length === 0) return;
+      let previous = Number.POSITIVE_INFINITY;
+      for (const entry of view.history) {
+        const version = entry.revision.version;
+        if (!Number.isSafeInteger(version) || version <= 0 || version >= previous) return;
+        previous = version;
+      }
+      const fresh = view.history[0];
+      if (
+        fresh === undefined ||
+        fresh.revision.id !== capturedRevision.id ||
+        fresh.revision.version !== capturedRevision.version ||
+        fresh.revision.snapshotId !== capturedRevision.snapshotId ||
+        fresh.revision.text !== capturedRevision.text ||
+        fresh.editorial?.status !== "Approved" ||
+        fresh.needsReview
+      ) return;
+      const file = formatPostExport(fresh.revision, format);
+      const url = URL.createObjectURL(file.blob);
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = file.filename;
+        anchor.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      // A rejected read or local dispatch fails closed; US-003 adds recovery UI.
+    }
+  }
+
   const canSave =
     slot.view !== null &&
     slot.selection !== null &&
@@ -1033,6 +1078,15 @@ export function OutputsPanel({
                               Recorded outcome: {review.recorded}
                             </p>
                           )}
+                          {kind === "Post" &&
+                            isHead &&
+                            entry.editorial?.status === "Approved" &&
+                            !entry.needsReview && (
+                              <div className="outputs-actions" data-role="post-download-actions">
+                                <button type="button" className="primary" onClick={() => void downloadPost("md", entry)}>Markdown</button>
+                                <button type="button" className="secondary" onClick={() => void downloadPost("txt", entry)}>Plain text</button>
+                              </div>
+                            )}
                           {decisionOptions(entry).length > 0 && (
                             <div
                               className="outputs-decisions"
