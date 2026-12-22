@@ -3,7 +3,7 @@
   "feature": "evidence-brief",
   "branchName": "feat/evidence-brief",
   "createdAt": "2026-12-22T02:29:02.572Z",
-  "updatedAt": "2026-12-22T03:17:26.656Z",
+  "updatedAt": "2026-12-22T03:32:29.210Z",
   "userStories": [
     {
       "id": "US-001",
@@ -437,14 +437,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Cross-panel session isolation, immutable history presentation, Next proxy verification and built-browser integration span multiple modules; preview-token views and POST forwarding invoke the strict token override."
+        "reasoning": "Cross-panel session isolation, immutable history presentation, Next proxy verification and built-browser integration span multiple modules; preview-token views and POST forwarding invoke the strict token override.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/app/page.tsx",
@@ -510,7 +513,8 @@
         },
         "costUsd": 0.000075726,
         "decidedAt": "2026-12-22T02:31:48.642Z"
-      }
+      },
+      "storyGitRef": "f145386ad42d340d8b7e62ade56521a2a14096f61eb356634b8c88c3a14853fe"
     },
     {
       "id": "US-006",
