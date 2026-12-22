@@ -3,7 +3,7 @@
     "commands": {
       "test": "bun run --cwd ../.. test",
       "testScoped": [
-        "bun run --cwd ../.. build --filter=@veyra/api",
+        "bun run --cwd ../.. build --filter=@veyra/api --filter=@veyra/web",
         "node --test {{files}}"
       ],
       "typecheck": "bun run type-check",
