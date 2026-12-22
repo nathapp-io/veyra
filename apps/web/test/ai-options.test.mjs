@@ -145,6 +145,7 @@ for (const [label, response] of [
   ["nonzero ret", envelope({ pairs, prompt: "Reply with OK" }, 1)],
   ["malformed envelope", { nope: true }],
   ["invalid pair", envelope({ pairs: [{ provider: "bad value", modelId: "one" }], prompt: "Reply with OK" })],
+  ["identifier with trailing newline", envelope({ pairs: [{ provider: "alpha\n", modelId: "one" }], prompt: "Reply with OK" })],
   ["wrong prompt", envelope({ pairs, prompt: "Changed" })],
 ]) test(`AC-12: ${label} replaces the form with an error`, async () => {
   const { context, page } = await studio({ responses: [response] }); await open(page);

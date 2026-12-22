@@ -114,7 +114,7 @@ function invalidate(
 }
 
 const AI_PROMPT = "Reply with OK" as const;
-const AI_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+const AI_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*(?![\s\S])/;
 
 function isAiPair(value: unknown): value is AiPair {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
