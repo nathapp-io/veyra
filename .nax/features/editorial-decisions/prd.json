@@ -3,7 +3,7 @@
   "feature": "editorial-decisions",
   "branchName": "feat/editorial-decisions",
   "createdAt": "2026-12-22T08:41:18.306Z",
-  "updatedAt": "2026-12-22T09:07:25.402Z",
+  "updatedAt": "2026-12-22T09:25:19.859Z",
   "userStories": [
     {
       "id": "US-001",
@@ -320,14 +320,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Controller/service addition follows established exact-field validation, storage dispatch, conflict mapping and envelope patterns; no identity or access-control changes."
+        "reasoning": "Controller/service addition follows established exact-field validation, storage dispatch, conflict mapping and envelope patterns; no identity or access-control changes.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.controller.ts",
@@ -387,7 +390,8 @@
         },
         "costUsd": 0.00005817,
         "decidedAt": "2026-12-22T08:46:00.280Z"
-      }
+      },
+      "storyGitRef": "540b0922cc2f6c47f0eb2c715daf3ee9f760c5083b7b005048eff7606fcc75b8"
     },
     {
       "id": "US-005",
