@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
 import type { Topic, TopicInput } from "@veyra/contracts";
@@ -16,8 +16,16 @@ export class TopicsService {
   ) {}
 
   /** Newest topic first, read from the store selected at startup. */
-  list(): Promise<Topic[]> {
-    return this.callStore(() => this.store.list());
+  list(archived?: boolean): Promise<Topic[]> {
+    return this.callStore(() => archived === undefined ? this.store.list() : this.store.list(archived));
+  }
+
+  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic> {
+    const saved = await this.callStore(() => this.store.patchTopic(id, change));
+    if (saved === null) {
+      throw new NotFoundException();
+    }
+    return saved;
   }
 
   async create(input: TopicInput): Promise<Topic> {

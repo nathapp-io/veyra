@@ -20,6 +20,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
+      - name: Install Chromium for browser tests
+        run: bunx playwright install --with-deps chromium
       - run: bun run lint
       - run: bun run type-check
       - run: bun run test
