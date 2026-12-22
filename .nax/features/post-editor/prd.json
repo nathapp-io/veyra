@@ -3,7 +3,7 @@
   "feature": "post-editor",
   "branchName": "feat/post-editor",
   "createdAt": "2026-12-22T07:33:18.586Z",
-  "updatedAt": "2026-12-22T07:38:00.718Z",
+  "updatedAt": "2026-12-22T07:50:45.237Z",
   "userStories": [
     {
       "id": "US-001",
@@ -32,8 +32,8 @@
         "post-editor"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
