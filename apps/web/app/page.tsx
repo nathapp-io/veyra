@@ -134,8 +134,10 @@ export default function Studio() {
   // an earlier opening cannot initialize the new session's view or draft.
   const [detailSession, setDetailSession] = useState(0);
   // The unsaved direction draft lives above the Brief/Research switch so it
-  // survives checking sources and is scoped to the currently open topic.
+  // survives checking sources and is scoped to the currently open topic. It is
+  // seeded once per topic session from the initial confirmed head.
   const [direction, setDirection] = useState("");
+  const directionRef = useRef({ initialized: false, touched: false });
   const [researchReturn, setResearchReturn] = useState<"view" | "brief">(
     "view",
   );
@@ -176,6 +178,29 @@ export default function Studio() {
     void load("active");
   }, [load]);
 
+  /** Typing marks the draft as the creator's own, so it is never reseeded. */
+  const editDirection = useCallback((value: string) => {
+    directionRef.current.touched = true;
+    setDirection(value);
+  }, []);
+
+  /**
+   * Seed the draft once per topic session from the initial confirmed head.
+   * Returning from Research, inspecting history or refreshing evidence keeps
+   * whatever the creator has typed.
+   */
+  const initializeDirection = useCallback((value: string) => {
+    if (directionRef.current.initialized) return;
+    directionRef.current.initialized = true;
+    if (!directionRef.current.touched) setDirection(value);
+  }, []);
+
+  /** Closing the topic ends the session, so no draft carries over. */
+  const resetDirection = useCallback(() => {
+    directionRef.current = { initialized: false, touched: false };
+    setDirection("");
+  }, []);
+
   useEffect(() => {
     if (!drawerOpen) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -212,7 +237,7 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle(topic.title);
     setWriteError("");
-    setDirection("");
+    resetDirection();
     setResearchReturn("view");
     setDetailSession((session) => session + 1);
   }
@@ -224,7 +249,7 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
-    setDirection("");
+    resetDirection();
     setResearchReturn("view");
   }
 
@@ -757,7 +782,8 @@ export default function Studio() {
                 key={`brief-${detailSession}`}
                 topicId={detail.id}
                 direction={direction}
-                onDirectionChange={setDirection}
+                onDirectionChange={editDirection}
+                onInitialDirection={initializeDirection}
                 onCheckSources={() => {
                   setResearchReturn("brief");
                   setDetailMode("research");

@@ -764,6 +764,16 @@ dialog.briefing { width: min(920px, 94vw); }
 .brief span,
 .brief h3,
 .brief h4 { overflow-wrap: anywhere; }
+.brief .brief-freeze { display: grid; gap: 12px; min-width: 0; }
+.brief-freeze-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.brief-notice { gap: 12px; padding: 14px 16px; min-width: 0; }
+.brief-notice p { margin: 0; color: var(--ink); }
 .brief-evidence { display: grid; gap: 10px; margin: 0; padding-left: 20px; min-width: 0; }
 .brief-evidence-row { display: grid; gap: 4px; min-width: 0; }
 .brief-evidence-row [data-part="claim"] { color: var(--ink); }

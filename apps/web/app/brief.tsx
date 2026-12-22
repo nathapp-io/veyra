@@ -1,35 +1,100 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { BriefEvidence, BriefView, Result } from "@veyra/contracts";
+import type {
+  BriefEvidence,
+  BriefSnapshot,
+  BriefView,
+  Result,
+} from "@veyra/contracts";
 
 type BriefPhase = "loading" | "ready" | "error" | "missing";
+type Recovery = "" | "conflict" | "rejected" | "lost";
+type Notice = { tone: "error" | "status"; text: string };
+
+/** The API counts raw Unicode code points before trimming. */
+const DIRECTION_LIMIT = 4000;
+
+const RECOVERY_TEXT: Record<Exclude<Recovery, "">, string> = {
+  conflict:
+    "The preview changed or there are no verified claims, so nothing was saved. Your direction is kept. Reload the evidence, then freeze again.",
+  rejected:
+    "Could not save the brief, so nothing was confirmed. Your confirmed preview and direction are kept. Reload the evidence before freezing again.",
+  lost: "The response was lost, so the freeze may have saved. Reload the evidence to check the history before freezing again.",
+};
+
+/** Unpaired surrogates cannot be stored; the API rejects them too. */
+function wellFormed(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Why a draft cannot be frozen, mirroring the API's direction boundary. */
+function directionProblem(raw: string): string {
+  if (raw.includes("\0") || !wellFormed(raw)) {
+    return "The direction contains characters that cannot be saved.";
+  }
+  if (Array.from(raw).length > DIRECTION_LIMIT) {
+    return `Use at most ${DIRECTION_LIMIT} characters before trimming.`;
+  }
+  if (raw.trim() === "") return "Write a direction before freezing the brief.";
+  return "";
+}
+
+/** The newest frozen snapshot, whatever order the history arrives in. */
+function headSnapshot(view: BriefView): BriefSnapshot | null {
+  let head: BriefSnapshot | null = null;
+  for (const entry of view.history) {
+    if (head === null || entry.snapshot.version > head.version) {
+      head = entry.snapshot;
+    }
+  }
+  return head;
+}
 
 /**
  * Shows one topic's live evidence preview, author-written direction and
  * read-only snapshot history. The direction draft is owned by Studio so it
- * survives switching to Research and back. Inspecting an older snapshot never
+ * survives switching to Research and back, and is only initialized from the
+ * confirmed head of this topic session. Inspecting an older snapshot never
  * replaces the live preview.
  */
 export function BriefPanel({
   topicId,
   direction,
   onDirectionChange,
+  onInitialDirection,
   onCheckSources,
   onBackToTopics,
 }: {
   topicId: string;
   direction: string;
   onDirectionChange: (value: string) => void;
+  onInitialDirection: (value: string) => void;
   onCheckSources: () => void;
   onBackToTopics: () => void;
 }) {
   const [view, setView] = useState<BriefView | null>(null);
   const [phase, setPhase] = useState<BriefPhase>("loading");
   const [pending, setPending] = useState(false);
+  const [freezing, setFreezing] = useState(false);
+  const [recovery, setRecovery] = useState<Recovery>("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [attempted, setAttempted] = useState(false);
   const [error, setError] = useState("");
   const [inspected, setInspected] = useState<string | null>(null);
   const requestRef = useRef(0);
   const aliveRef = useRef(true);
   const viewRef = useRef<BriefView | null>(null);
+  // Blocks a second submission before React can render the pending state.
+  const freezeRef = useRef(false);
   const historyRef = useRef<HTMLOListElement>(null);
   const focusVersionRef = useRef<number | null>(null);
 
@@ -78,6 +143,12 @@ export function BriefPanel({
       viewRef.current = body.data;
       setView(body.data);
       setPhase("ready");
+      // Confirmed evidence resolves any earlier write conflict, and the first
+      // confirmed view seeds the session's draft.
+      setRecovery("");
+      setNotice(null);
+      setAttempted(false);
+      onInitialDirection(headSnapshot(body.data)?.direction ?? "");
     } catch {
       if (!aliveRef.current || requestRef.current !== token) return;
       if (viewRef.current === null) {
@@ -91,11 +162,111 @@ export function BriefPanel({
     } finally {
       if (aliveRef.current && requestRef.current === token) setPending(false);
     }
-  }, [topicId]);
+  }, [topicId, onInitialDirection]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function freeze() {
+    // The synchronous guard runs before any pending state renders, so two
+    // submissions in the same tick still leave exactly one write in flight.
+    if (freezeRef.current) return;
+    const current = viewRef.current;
+    if (current === null) return;
+    if (pending) {
+      setAttempted(true);
+      setNotice({
+        tone: "error",
+        text: "Wait for the brief to finish loading before freezing.",
+      });
+      return;
+    }
+    if (recovery !== "") {
+      setAttempted(true);
+      setNotice({ tone: "error", text: RECOVERY_TEXT[recovery] });
+      return;
+    }
+    if (directionProblem(direction) !== "") {
+      setAttempted(true);
+      return;
+    }
+    if (current.verified.length === 0) {
+      setAttempted(true);
+      setNotice({
+        tone: "error",
+        text: "Verify at least one claim in Research before freezing the brief.",
+      });
+      return;
+    }
+
+    freezeRef.current = true;
+    setFreezing(true);
+    setNotice(null);
+    try {
+      const response = await fetch(
+        `/api/topics/${encodeURIComponent(topicId)}/brief`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            direction: direction.trim(),
+            previewToken: current.previewToken,
+          }),
+          cache: "no-store",
+        },
+      );
+      // A late response from a closed or replaced session is discarded.
+      if (!aliveRef.current) return;
+      if (response.status === 404) {
+        viewRef.current = null;
+        setView(null);
+        setInspected(null);
+        setRecovery("");
+        setNotice(null);
+        setPhase("missing");
+        return;
+      }
+      if (response.status === 409) {
+        setRecovery("conflict");
+        setNotice({ tone: "error", text: RECOVERY_TEXT.conflict });
+        return;
+      }
+      if (!response.ok) {
+        setRecovery("rejected");
+        setNotice({ tone: "error", text: RECOVERY_TEXT.rejected });
+        return;
+      }
+      const body: Result<BriefView> = await response.json();
+      if (!aliveRef.current) return;
+      if (body.ret !== 0 || !body.data) {
+        setRecovery("rejected");
+        setNotice({ tone: "error", text: RECOVERY_TEXT.rejected });
+        return;
+      }
+      // The confirmed view carries the new head and a fresh preview token;
+      // later freezes must submit this token, never an automatic replay.
+      viewRef.current = body.data;
+      setView(body.data);
+      setPhase("ready");
+      setRecovery("");
+      setAttempted(false);
+      const head = headSnapshot(body.data);
+      setNotice({
+        tone: "status",
+        text: head
+          ? `Saved snapshot ${head.version}.`
+          : "The brief was saved.",
+      });
+    } catch {
+      if (!aliveRef.current) return;
+      setRecovery("lost");
+      setNotice({ tone: "error", text: RECOVERY_TEXT.lost });
+    } finally {
+      freezeRef.current = false;
+      if (aliveRef.current) setFreezing(false);
+    }
+  }
 
   const orderedHistory = useMemo(
     () =>
@@ -111,9 +282,11 @@ export function BriefPanel({
       : (orderedHistory.find((entry) => entry.snapshot.id === inspected) ??
         null);
   const verified = view?.verified ?? [];
+  const problem = directionProblem(direction);
+  const showHint = problem !== "" && (attempted || direction !== "");
 
   return (
-    <section className="brief" aria-label="Topic brief" aria-busy={pending}>
+    <section className="brief" aria-label="Topic brief" aria-busy={pending || freezing}>
       {phase === "loading" && view === null && (
         <p role="status">Loading brief…</p>
       )}
@@ -151,7 +324,7 @@ export function BriefPanel({
               type="button"
               className="secondary"
               onClick={() => void load()}
-              disabled={pending}
+              disabled={pending || freezing}
             >
               Reload brief
             </button>
@@ -163,7 +336,7 @@ export function BriefPanel({
                 type="button"
                 className="secondary"
                 onClick={() => void load()}
-                disabled={pending}
+                disabled={pending || freezing}
               >
                 Reload
               </button>
@@ -175,15 +348,68 @@ export function BriefPanel({
                 <h3>Evidence brief</h3>
                 <span className="info">Editable preview</span>
               </div>
-              <label className="field">
-                Direction
-                <textarea
-                  rows={4}
-                  value={direction}
-                  placeholder="What should the draft argue?"
-                  onChange={(event) => onDirectionChange(event.target.value)}
-                />
-              </label>
+              <form
+                className="brief-freeze"
+                data-role="freeze-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void freeze();
+                }}
+              >
+                <label className="field">
+                  Direction
+                  <textarea
+                    id="brief-direction"
+                    rows={4}
+                    value={direction}
+                    placeholder="What should the draft argue?"
+                    aria-describedby={showHint ? "brief-direction-hint" : undefined}
+                    onChange={(event) => onDirectionChange(event.target.value)}
+                  />
+                </label>
+                {showHint && (
+                  <p
+                    className="info"
+                    id="brief-direction-hint"
+                    data-role="direction-hint"
+                  >
+                    {problem}
+                  </p>
+                )}
+                <div className="brief-freeze-actions">
+                  <button type="submit" className="primary">
+                    Freeze brief
+                  </button>
+                  {freezing && (
+                    <span className="info" role="status">
+                      Freezing…
+                    </span>
+                  )}
+                </div>
+                {notice !== null && (
+                  <div
+                    className={
+                      notice.tone === "error"
+                        ? "alert panel brief-notice"
+                        : "panel brief-notice"
+                    }
+                    role={notice.tone === "error" ? "alert" : "status"}
+                    data-role="freeze-message"
+                  >
+                    <p>{notice.text}</p>
+                    {recovery !== "" && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void load()}
+                        disabled={pending || freezing}
+                      >
+                        Reload evidence
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
               <section aria-label="Verified material">
                 <h3>Verified material</h3>
                 {verified.length === 0 ? (
@@ -208,6 +434,7 @@ export function BriefPanel({
                   type="button"
                   className="secondary"
                   onClick={onCheckSources}
+                  disabled={freezing}
                 >
                   Check sources
                 </button>
