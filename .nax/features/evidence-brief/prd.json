@@ -3,7 +3,7 @@
   "feature": "evidence-brief",
   "branchName": "feat/evidence-brief",
   "createdAt": "2026-12-22T02:29:02.572Z",
-  "updatedAt": "2026-12-22T03:08:22.187Z",
+  "updatedAt": "2026-12-22T03:17:26.656Z",
   "userStories": [
     {
       "id": "US-001",
@@ -334,14 +334,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Two existing controller/service files reuse uuid, fields, evidenceText, callStore and the storage filter; the routes are standard additive changes, but preview-token validation mandates the strict token strategy."
+        "reasoning": "Two existing controller/service files reuse uuid, fields, evidenceText, callStore and the storage filter; the routes are standard additive changes, but preview-token validation mandates the strict token strategy.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.controller.ts",
@@ -401,7 +404,8 @@
         },
         "costUsd": 0.000066696,
         "decidedAt": "2026-12-22T02:31:48.642Z"
-      }
+      },
+      "storyGitRef": "01b5cf5e64df51285b3984d5c36fcc78a3fd8082ff2bfde7b45b78b41aa20b7d"
     },
     {
       "id": "US-005",
