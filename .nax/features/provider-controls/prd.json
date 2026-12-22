@@ -3,7 +3,7 @@
   "feature": "provider-controls",
   "branchName": "feat/provider-controls",
   "createdAt": "2026-12-22T12:44:26.775Z",
-  "updatedAt": "2026-12-22T12:44:26.775Z",
+  "updatedAt": "2026-12-22T13:21:48.139Z",
   "userStories": [
     {
       "id": "US-001",
@@ -25,14 +25,17 @@
         "typescript"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Two-file additive type contract and compiler-fixture change using an established pattern; no runtime security logic or new dependencies."
+        "reasoning": "Two-file additive type contract and compiler-fixture change using an established pattern; no runtime security logic or new dependencies.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -42,7 +45,53 @@
         "packages/contracts/src/ai-contracts.test.ts"
       ],
       "workdir": "packages/contracts",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.88,
+        "answers": {
+          "difficulty": 0.94,
+          "config_or_rename": 0.19,
+          "new_subsystem": 0.15,
+          "security_critical": 0.04,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.15
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 955,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00004011,
+        "decidedAt": "2026-12-22T13:18:25.113Z"
+      },
+      "storyGitRef": "ffd0732b0bc14b45eba195da1116d5e3bfb3aa8be1f5624d93ab762256bed904"
     },
     {
       "id": "US-002",
@@ -91,7 +140,52 @@
         "apps/api/test/ai-options.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.91,
+        "answers": {
+          "difficulty": 2.07,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.9,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.12
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1231,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00005170200000000001,
+        "decidedAt": "2026-12-22T13:18:25.113Z"
+      }
     },
     {
       "id": "US-003",
@@ -143,11 +237,56 @@
       "expectedFiles": [
         "apps/api/test/ai-test.test.mjs"
       ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.73,
+        "answers": {
+          "difficulty": 2.27,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.95,
+          "novel_algorithm": 0.05,
+          "convention_heavy": 0.07
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1472,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006182400000000001,
+        "decidedAt": "2026-12-22T13:18:25.113Z"
+      },
       "outOfScope": [
         "Server replay and cross-client locks are unnecessary for independent direct requests. The SDK owns credentials. A timeout cannot recall an in-flight call."
-      ],
-      "workdir": "apps/api",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-004",
@@ -199,11 +338,56 @@
       "expectedFiles": [
         "apps/web/test/ai-options.test.mjs"
       ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.88,
+        "answers": {
+          "difficulty": 2.12,
+          "config_or_rename": 0,
+          "new_subsystem": 0.95,
+          "security_critical": 0.26,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.34
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1367,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000057414,
+        "decidedAt": "2026-12-22T13:18:25.113Z"
+      },
       "outOfScope": [
         "Sharing choices across tabs is unnecessary because each dialog starts fresh."
-      ],
-      "workdir": "apps/web",
-      "workdirSource": "stated"
+      ]
     },
     {
       "id": "US-005",
@@ -254,11 +438,56 @@
       "expectedFiles": [
         "apps/web/test/ai-send.test.mjs"
       ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.68,
+        "answers": {
+          "difficulty": 2.32,
+          "config_or_rename": 0,
+          "new_subsystem": 0.94,
+          "security_critical": 0.23,
+          "novel_algorithm": 0.07,
+          "convention_heavy": 0.1
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1361,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000057162000000000006,
+        "decidedAt": "2026-12-22T13:18:25.113Z"
+      },
       "outOfScope": [
         "Deduplication across dialogs is excluded because each new preview requires fresh consent."
-      ],
-      "workdir": "apps/web",
-      "workdirSource": "stated"
+      ]
     }
   ],
   "analysis": "Repository findings and architecture: This is an additive enhancement to the existing Bun/Turbo monorepo, not a greenfield application. Root scripts orchestrate build, type-check, lint and test, with Node 24 and Playwright already available (package.json:5-25). No dependency changes are needed. The supplied integration baseline is 17d6c5a; the working files inspected are the implementation context, not a request to reset to that commit. The spec's 'Modifies: None' cannot literally prohibit edits because its explicit targets require extending existing files; interpret it as preserving existing assertions and topic behavior, while modifying the contracts barrel, AppModule registration, Studio, CSS and Next rewrites as directed. Implementation order is strictly US-001 -> US-002 -> US-003 -> US-004 -> US-005, with the binding workdirs retained. No implementation or validation commands were run while drafting this PRD.\n\nContracts: packages/contracts/src/index.ts:1-14 contains type/interface-only exports and Result<T> with numeric ret and data:T; keep Result unchanged. Add AiPair with two required string fields, AiOptions with pairs:AiPair[] and prompt:'Reply with OK', AiTestInput with provider/modelId and the same literal prompt, and AiTestResult with connected:true, all erased types with no runtime exports. packages/contracts/src/editorial-contracts.test.ts:1-29 demonstrates import type, Equal/Expect and @ts-expect-error compiler fixtures; lines 96-118 use void references to keep fixtures intentional. packages/contracts/tsconfig.json:1 already includes src/**/*.ts, and packages/contracts/package.json:5-8 provides bun run type-check rather than a runtime test script. Author ai-contracts.test.ts in this established style, exercising both positive and negative assignments. Existing consumers include apps/api/src/modules/topics/topics.controller.ts:4, apps/api/src/modules/topics/topics.service.ts:4 and apps/web/app/page.tsx:7, plus the topic repositories, brief/research/output panels and post-export helper. Additive type-only exports should require no changes to these consumers or their existing assertions.\n\nAPI wiring and conventions: apps/api/src/app.module.ts:16-33 configures logging with request/response autoLogging disabled, retains StatusController, and dynamically imports TopicsModule.register(). Register the new AiController and singleton Nest AiService without removing or changing that topics registration; they can be declared directly in AppModule, so no additional AI module file is necessary. apps/api/src/modules/topics/topics.controller.ts:10-25 demonstrates constructor injection and JsonResponse.Ok; lines 46-48 accept unknown bodies; lines 225-231 demonstrate exact own-key checks and BadRequestException. The new controller should use unknown at the trust boundary rather than trust TypeScript types or DTO coercion. Explicitly use HTTP 200 for the POST, since Nest's default POST status is 201. apps/api/src/app-wiring.ts:6-18 creates the actual Fastify/Nest app with global pipes, filters and security configuration; test observable HTTP results through that harness, not a controller mock. apps/api/test/topics.test.mjs:1-27 shows Node test imports, dist/app-wiring.js, per-app init/close, removal/restoration of ambient VEYRA_DATABASE_URL and Fastify injection. New API tests must mirror database-free isolation, additionally saving/restoring VEYRA_AI_PAIRS and any synthetic credential environment. apps/api/package.json:9-14 builds dist before Node test files consume it; use the existing build/test pipeline. Leave topic assertions and existing database suites untouched.\n\nConfiguration and admission: Parse VEYRA_AI_PAIRS once for each application/service instance, not once at module import and not on every request. Missing/invalid configuration becomes an empty snapshot without logging raw input. Validate the entire JSON array before deduplication; each entry must be a non-null non-array object with exactly provider and modelId own keys. Both strings must match the full ASCII identifier grammar without trimming, normalization or case folding. Be careful that JavaScript's $ anchor can match before a final newline: enforce whole-string matching so trailing whitespace never passes. Preserve original order and exact case and deduplicate tuples without delimiter collisions, since '/' and ':' are legal inside either identifier; a tuple encoding or nested sets avoids conflating different pairs. Membership is operator permission only, never evidence that credentials exist or are usable. AiService.options():AiOptions is the shared source for GET and POST admission; GET must call it once with no arguments and POST must obtain membership through it with no arguments. Validate exact POST shape, string fields, literal prompt and exact case-sensitive tuple membership before invoking the lazy SDK loader. No draft content, user-supplied instructions or credentials are accepted by the endpoint.\n\nProbe integration and safety: apps/api/src/modules/ai/nax-ai.ts:2-24 is read-only: draftPost lazily imports @nathapp/nax-ai but adds writing instructions and cannot be reused for the probe. Keep the separate replaceable lazy-loading boundary in ai.service.ts so app.get(AiService) or an equivalent existing Nest seam can replace/spy on it before the actual endpoint is exercised. Do not mock away the controller, HTTP routing, admission, model resolution or completion request construction. apps/api/package.json:18 pins the already installed SDK; node_modules/@nathapp/nax-ai/dist/client.d.ts:27-50 confirms transportRetries?:number, async model(provider,model), and complete(model,request). After admission, use piProviders([provider]), piProtocols(), createClient with transportRetries:0, model(provider,modelId), and exactly one complete call with only the single user message built from the server constant. Never call draftPost. Success requires stopReason==='stop' and text.trim()==='OK'; response text itself is never returned. Set one 15000 ms deadline before loader/setup and carry it across provider setup, model resolution and completion. A Promise.race alone is insufficient: if timeout wins while loading or resolving a model, the resumed asynchronous chain must check expiry before progressing to complete. Maintain first-settlement semantics, clear timers, consume late rejections and never automatically retry. Already transmitted requests cannot be recalled. Normalize all setup/model/completion exceptions, non-success results and timeouts to status 503 with public message 'Connection test failed', preventing the global filter/logger from receiving raw provider diagnostics. Verify response tuples and capture application logs with synthetic secret markers; neither config errors nor probe paths may leak credentials, exceptions or provider output. Use fake SDK methods and controlled time only, never ambient real providers.\n\nWeb integration: apps/web/app/page.tsx:115-160 owns collection/search/draft/detail state independently; lines 164-170 keep existing topic request and dialog refs. Topic sessions already use identity/token guards (page.tsx:135-146, 185-209, 254-283), which offer a pattern for ignoring stale AI reads/writes without coupling them to topic state. The rail currently exposes Topics and Archive at page.tsx:480-504; add Nax-AI access, including from the phone drawer, without changing the selected collection or search query (Search topics is page.tsx:527). Existing topic creation/detail dialogs at page.tsx:663-761 are always mounted, and their refs/effects are unrelated: the new AI dialog specifically must be conditionally mounted only while open. Do not refactor or unmount existing topic dialogs as part of this feature. Use a separate AI session identity and local state for loading/error/empty/selecting/preview/pending/success/failure; fresh openings have empty explicit selections and make one fresh options GET. Provider choices preserve first-seen order; model choices filter the selected provider and retain order. Changing provider always clears model even if a modelId is shared. A validated successful options envelope is required before rendering choices; treat fetched JSON as unknown, check ret, data shape, literal prompt and exact valid pair fields/identifiers. Preview captures an immutable AiTestInput, renders provider/model/prompt read-only, and warns of provider charges. Cancel destroys that preview and returns to editable selection. US-004 must never dispatch; US-005 alone wires Send test.\n\nWeb concurrency and recovery: Opening/closing/cancelling/previewing never contacts a provider. Only an explicit Send test may POST the exact captured preview using application/json. A synchronous ref guard, not only setState or disabled styling, must block duplicate sends in the current dialog before React commits pending UI. Consume a confirmation so failure cannot reuse Send test; recover through a fresh Preview request followed by another explicit Send test. During pending state only Close is an enabled dialog action. On dismissal invalidate the session immediately; stale GET and POST success/failure must not initialize, replace, or release a guard belonging to a reopened session. Optional aborting is resource cleanup, not a promise to cancel dispatched provider work. Validate AiTestResult at runtime rather than trusting a type assertion; only HTTP success with ret:0 and data.connected===true produces Connected, all other outcomes display only Connection test failed. Keep topic state, especially Search topics, intact. No cross-tab state, persistence or cross-dialog deduplication is needed.\n\nReference and styling: docs/ui/studio.js:824-856 illustrates Preview request but is simulation-only and sends editorial content; docs/ui/studio.js:922-927 shows Settings provider/model controls. Borrow the review-before-send interaction, not demo providers, auto-selection, sample suggestions, global settings or claims that nothing leaves the browser. apps/web/app/studio.css:46-56 sets 44 px buttons; lines 464-470 bound dialogs to min(510px,94vw) and 90dvh; lines 511-523 give form controls a 44 px minimum; lines 614-648 supply the phone drawer layout. Extend narrowly scoped AI styles, preserving all existing layouts and wrapping long legal identifiers/prompt summaries so the finished dialog fits at 390 px without horizontal overflow. apps/web/next.config.mjs:3-23 contains exact topic and mapped nested-topic rewrites. Preserve them verbatim and append only /api/ai/options -> http://127.0.0.1:8080/ai/options and /api/ai/test -> http://127.0.0.1:8080/ai/test in the corresponding stories; do not introduce a broad AI wildcard proxy.\n\nVerification and migration: apps/web/test/studio-browser.test.mjs:1-82 launches built Next on a free loopback port using existing Playwright with installed-Chrome fallback; lines 114-174 intercept real browser actions and synthetic HTTP responses. Mirror this infrastructure in new ai-options.test.mjs and ai-send.test.mjs, intercepting both AI routes to prevent accidental real API/provider traffic and keeping existing topic assertions untouched. Use delayed gates for stale responses and synchronous event retriggering for duplicate-send protection; measure visible phone controls and overflow. apps/web/package.json:7-11 uses next build --webpack and node --test test/*.test.mjs, so build before browser execution. No Prisma schema/data migrations, lockfile edits, new dependencies, credential provisioning or changes to topic behavior are required. Rollout is opt-in: absent/invalid VEYRA_AI_PAIRS leaves the studio fully usable with No providers configured; changing the allowlist requires restarting that application. Main risks are partial config acceptance, normalization changing exact membership, leaking provider diagnostics through global filters/logs, default POST 201, accidental SDK retry/instruction injection, late work starting after timeout, stale UI sessions, reusing consent after failure, same-tick duplicate dispatch and disturbing the existing topic dialogs/phone layout. The acceptance tests are the completion boundary; verification remains entirely synthetic.\n\nRefine-pass audit: Compared every explicit spec AC by story and ordinal: US-001 AC1-7, US-002 AC1-10, US-003 AC1-15, US-004 AC1-14 and US-005 AC1-14. All 60 remain verbatim in their original stories, including exact/case-sensitive ordering, resolved-model arguments, success-and-rejection completion calls, ignored envelope metadata, through-late-success settlement history, shared-model clearing and existing Search topics qualifiers. Every story already has observable negative cases, so no invented failure behavior is needed. Added three directly specified compatibility checks: Result's unchanged numeric/generic shape, retained TopicsModule routing and unchanged search state during selection/preview. These derive from explicit Integration targets, not new feature scope. All eleven feature exclusions and the three story-local deferrals remain verbatim at their correct levels. Context and creation lists match the spec; binding IDs, workdirs and dependencies are unchanged. US-004 uses medium/tdd-simple because existing modal, request-token and browser-interception patterns suffice for selection/preview; US-005 retains complex/lite for synchronous submission guards and delayed send recovery. API allowlist/probe stories retain the mandatory security strategy. The new topic-route regression uses the actual fresh empty per-application memory store documented at apps/api/src/modules/topics/topic-storage.module.ts:66-95, not an invented endpoint or fixture behavior.",
