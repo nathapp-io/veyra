@@ -8,7 +8,8 @@ export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
-  list(): Promise<Topic[]>;
+  list(archived?: boolean): Promise<Topic[]>;
+  patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;
 }
 
 /**

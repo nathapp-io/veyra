@@ -10,7 +10,16 @@ Use Node.js 24 and Bun 1.4.5. Run `bun run type-check` to check the API, web app
 
 ```sh
 bun install --frozen-lockfile
+bunx playwright install chromium
 bun run dev
+```
+
+Before running the web workspace tests directly, install Chromium (above) and build the app first because the browser tests launch the built Next app:
+
+```sh
+cd apps/web
+bun run build
+bun run test
 ```
 
 Open [the studio](http://127.0.0.1:3000). Both servers bind to loopback. The web app forwards `/api/topics` to `http://127.0.0.1:8080/topics`. Check API availability at [liveness](http://127.0.0.1:8080/liveness).
