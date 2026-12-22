@@ -33,7 +33,7 @@ function convertLine(line: string): string {
   let index = 0;
   while (index < line.length) {
     const remaining = line.slice(index);
-    const link = /^\[([^\[\]]+)\]\((https?:\/\/[^\s()]+)\)/.exec(remaining);
+    const link = /^\[([^\x5B\x5D]+)\]\((https?:\/\/[^\s()]+)\)/.exec(remaining);
     if (link) {
       output.push(`${link[1]} (${link[2]})`);
       index += link[0].length;
