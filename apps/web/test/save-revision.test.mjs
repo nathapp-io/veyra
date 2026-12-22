@@ -891,7 +891,7 @@ test("AC-9: Reload after a conflict retains the draft and shows the newly confir
   );
   const { save, draft, saveError, history } = controls(outputs);
   await savedText(outputs, "Original head").waitFor();
-  assert.equal(await draft.inputValue(), "", "the draft opens empty");
+  assert.equal(await draft.inputValue(), "Original head", "the Post draft opens from the confirmed head");
   await draft.fill("My draft");
   await save.click();
   await saveError.waitFor();

@@ -948,6 +948,15 @@ dialog.outputting { width: min(1040px, 94vw); }
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.outputs-compare-button { justify-self: start; min-height: 44px; }
+.outputs-comparison { display: grid; gap: 12px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.outputs-comparison-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.outputs-comparison-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; }
+.outputs-comparison-side { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.outputs-comparison-side h4 { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .outputs-comparison-pair { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 700px) {
   .outputs-panels { grid-template-columns: minmax(0, 1fr); }
 }

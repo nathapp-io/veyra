@@ -205,7 +205,7 @@ test("AC-3: on Both, switching from Post to Video replaces the Post history with
   const postResponse = outputsResponse(page, topic.id, "Post");
   await openOutputs(topic.id);
   await postResponse;
-  await outputs().getByText("Post revision two", { exact: true }).waitFor();
+  await outputs().locator('[data-role="outputs-history"]').getByText("Post revision two", { exact: true }).waitFor();
   assert.equal(
     await outputs().getByText("Video revision one", { exact: true }).count(),
     0,
@@ -216,7 +216,7 @@ test("AC-3: on Both, switching from Post to Video replaces the Post history with
     .getByRole("button", { name: "Video", exact: true })
     .click();
   await videoResponse;
-  await outputs().getByText("Video revision one", { exact: true }).waitFor();
+  await outputs().locator('[data-role="outputs-history"]').getByText("Video revision one", { exact: true }).waitFor();
   assert.equal(
     await outputs().getByText("Post revision two", { exact: true }).count(),
     0,
@@ -291,12 +291,12 @@ test("AC-4: a late Post response after switching to Video cannot replace the act
       .getByRole("button", { name: "Video", exact: true })
       .click();
     await videoResponse;
-    await outputs().getByText("Active video history", { exact: true }).waitFor();
+    await outputs().locator('[data-role="outputs-history"]').getByText("Active video history", { exact: true }).waitFor();
 
     gate.resolve();
     await page.waitForTimeout(200);
     assert.equal(
-      await outputs().getByText("Active video history", { exact: true }).count(),
+      await outputs().locator('[data-role="outputs-history"]').getByText("Active video history", { exact: true }).count(),
       1,
       "the active Video history stays",
     );
@@ -371,6 +371,7 @@ test("AC-4: a late response for a previous topic cannot replace the active histo
     await openOutputs(fast.id);
     await fastResponse;
     await outputs()
+      .locator('[data-role="outputs-history"]')
       .getByText("Active fast topic history", { exact: true })
       .waitFor();
 
@@ -378,6 +379,7 @@ test("AC-4: a late response for a previous topic cannot replace the active histo
     await page.waitForTimeout(200);
     assert.equal(
       await outputs()
+        .locator('[data-role="outputs-history"]')
         .getByText("Active fast topic history", { exact: true })
         .count(),
       1,
@@ -630,7 +632,7 @@ test("AC-10: empty choices display Freeze a brief first", async (t) => {
     .waitFor();
   assert.equal(await outputs().locator('[data-role="outputs-brief"]').count(), 0);
   assert.equal(
-    await outputs().getByText("Saved without eligible brief", { exact: true }).count(),
+    await outputs().locator('[data-role="outputs-history"]').getByText("Saved without eligible brief", { exact: true }).count(),
     1,
     "the saved history still shows beside the empty choices",
   );
@@ -822,6 +824,7 @@ test("AC-12: a failed initial GET shows a visible error with Reload and recovers
   await reloadButton.click();
   await retry;
   await outputs()
+    .locator('[data-role="outputs-history"]')
     .getByText("Recovered after reload", { exact: true })
     .waitFor();
   assert.equal(await outputs().getByRole("alert").count(), 0);
@@ -863,7 +866,7 @@ test("AC-12: a failed reload shows an error with Reload while preserving the con
   const initial = outputsResponse(page, topic.id, "Post");
   await openOutputs(topic.id);
   await initial;
-  await outputs().getByText("Confirmed history stays", { exact: true }).waitFor();
+  await outputs().locator('[data-role="outputs-history"]').getByText("Confirmed history stays", { exact: true }).waitFor();
   const select = outputs().locator('[data-role="outputs-brief"]');
   await select.selectOption(snapshotId(1));
   await outputs().locator('[data-role="outputs-draft"]').fill("Keep this draft");
@@ -882,7 +885,7 @@ test("AC-12: a failed reload shows an error with Reload while preserving the con
     true,
   );
   assert.equal(
-    await outputs().getByText("Confirmed history stays", { exact: true }).count(),
+    await outputs().locator('[data-role="outputs-history"]').getByText("Confirmed history stays", { exact: true }).count(),
     1,
     "the confirmed history stays visible",
   );
@@ -900,7 +903,7 @@ test("AC-12: a failed reload shows an error with Reload while preserving the con
     () => !document.querySelector('[data-role="outputs"] [role="alert"]'),
   );
   assert.equal(
-    await outputs().getByText("Confirmed history stays", { exact: true }).count(),
+    await outputs().locator('[data-role="outputs-history"]').getByText("Confirmed history stays", { exact: true }).count(),
     1,
   );
   assert.equal(await select.inputValue(), snapshotId(1));
@@ -952,7 +955,7 @@ test("AC-12: a failed GET for a second kind keeps each kind's confirmed view sep
   const initial = outputsResponse(page, topic.id, "Post");
   await openOutputs(topic.id);
   await initial;
-  await outputs().getByText("Confirmed Post history", { exact: true }).waitFor();
+  await outputs().locator('[data-role="outputs-history"]').getByText("Confirmed Post history", { exact: true }).waitFor();
   await outputs().locator('[data-role="outputs-brief"]').selectOption(snapshotId(1));
 
   const failedVideo = outputsResponse(page, topic.id, "Video");
@@ -978,7 +981,7 @@ test("AC-12: a failed GET for a second kind keeps each kind's confirmed view sep
     .getByRole("button", { name: "Post", exact: true })
     .click();
   await backToPost;
-  await outputs().getByText("Confirmed Post history", { exact: true }).waitFor();
+  await outputs().locator('[data-role="outputs-history"]').getByText("Confirmed Post history", { exact: true }).waitFor();
   assert.equal(
     await outputs().locator('[data-role="outputs-brief"]').inputValue(),
     snapshotId(1),
@@ -1019,7 +1022,7 @@ for (const width of [768, 1440]) {
     const response = outputsResponse(page, topic.id, "Post");
     await openOutputs(topic.id);
     await response;
-    await outputs().getByText("Panel layout history", { exact: true }).waitFor();
+    await outputs().locator('[data-role="outputs-history"]').getByText("Panel layout history", { exact: true }).waitFor();
     const panels = outputs().locator('[data-role="outputs-panel"]');
     assert.equal(await panels.count(), 2);
     const geometry = await panels.evaluateAll((els) =>
