@@ -3,7 +3,7 @@
   "feature": "post-editor",
   "branchName": "feat/post-editor",
   "createdAt": "2026-12-22T07:33:18.586Z",
-  "updatedAt": "2026-12-22T07:58:23.816Z",
+  "updatedAt": "2026-12-22T08:04:48.094Z",
   "userStories": [
     {
       "id": "US-001",
@@ -248,14 +248,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Restoration adds bounded local staging and eligibility/pending controls to the existing comparison, deliberately reusing the already-tested save, duplicate and recovery mechanisms without a new persistence integration."
+        "reasoning": "Restoration adds bounded local staging and eligibility/pending controls to the existing comparison, deliberately reusing the already-tested save, duplicate and recovery mechanisms without a new persistence integration.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/web/app/outputs.tsx",
@@ -314,6 +317,7 @@
         "costUsd": 0.000067158,
         "decidedAt": "2026-12-22T07:37:43.591Z"
       },
+      "storyGitRef": "ccc8ada435ebbf818d560484230ce5f2b8b7d724467abf907b12cd2fbf2fe0df",
       "outOfScope": [
         "Atomic compare-and-set on the server and durable replay receipts remain outside this browser change because V05 already rejects stale heads."
       ]
