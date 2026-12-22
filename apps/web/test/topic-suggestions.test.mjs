@@ -68,7 +68,56 @@ test("AC-6: invalid review edits cannot be applied", async () => {
     node.dispatchEvent(new Event("input", { bubbles: true }));
   });
   assert.equal(await page.getByRole("button", { name: "Use idea" }).isEnabled(), false, "unpaired surrogate cannot be applied");
+  await page.getByLabel("Review suggestion").fill("x".repeat(160));
+  assert.equal(await page.getByRole("button", { name: "Use idea" }).isEnabled(), true, "a 160-code-point topic review is allowed");
+  await page.getByLabel("Review suggestion").fill("x".repeat(160) + " ");
+  assert.equal(await page.getByRole("button", { name: "Use idea" }).isEnabled(), false, "trailing padding does not shrink an over-limit topic edit");
+  await page.getByLabel("Review suggestion").fill(" " + "x".repeat(160));
+  assert.equal(await page.getByRole("button", { name: "Use idea" }).isEnabled(), false, "leading padding does not shrink an over-limit topic edit");
+  await page.getByLabel("Review suggestion").fill(" First ");
+  assert.equal(await page.getByRole("button", { name: "Use idea" }).isEnabled(), true, "a padded edit under the limit stays applicable");
   assert.equal(mutations.length, 0); await close(context);
+});
+
+test("AC-13: an edited review holds the next request until it is applied or discarded", async () => {
+  const { context, page, suggestions, mutations } = await setup({ results: [{ body: ok({ items: ["First"] }) }, { status: 503, body: ok(null) }] });
+  await preview(page);
+  await page.getByRole("button", { name: "Review First" }).first().click();
+  await page.getByLabel("Review suggestion").fill("Edited topic");
+  assert.equal(await page.getByRole("button", { name: "Preview request" }).isDisabled(), true, "the open review holds the next request");
+  assert.equal(await page.getByLabel("Suggestion query").isDisabled(), true, "the reviewed request's controls are locked");
+  assert.equal(await page.getByLabel("Suggestion provider").isDisabled(), true);
+  await page.waitForTimeout(100);
+  assert.equal(suggestions.length, 1, "no request left while the edit was open");
+  assert.equal(await page.getByLabel("Review suggestion").inputValue(), "Edited topic");
+  await page.getByRole("button", { name: "Discard" }).click();
+  assert.equal(await page.getByLabel("Review suggestion").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Preview request" }).isDisabled(), false);
+  await page.getByRole("button", { name: "Preview request" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("alert").getByText("Suggestions unavailable", { exact: false }).waitFor();
+  assert.equal(suggestions.length, 2);
+  assert.equal(await page.getByLabel("Review suggestion").count(), 0, "the failed request leaves no review");
+  assert.equal(await page.getByRole("list", { name: "Unverified suggestions" }).count(), 0, "the failed request leaves no items");
+  assert.equal(await page.getByLabel("Suggestion query").inputValue(), "Photography");
+  assert.equal(mutations.length, 0);
+  await close(context);
+});
+
+test("AC-9, AC-13: an applied review survives a later failed request", async () => {
+  const { context, page, suggestions, mutations } = await setup({ results: [{ body: ok({ items: ["First"] }) }, { status: 503, body: ok(null) }] });
+  await preview(page);
+  await page.getByRole("button", { name: "Review First" }).first().click();
+  await page.getByLabel("Review suggestion").fill("Applied topic");
+  await page.getByRole("button", { name: "Use idea" }).click();
+  assert.equal(await page.getByLabel("Title").inputValue(), "Applied topic");
+  await page.getByRole("button", { name: "Preview request" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("alert").getByText("Suggestions unavailable", { exact: false }).waitFor();
+  assert.equal(suggestions.length, 2);
+  assert.equal(await page.getByLabel("Title").inputValue(), "Applied topic");
+  assert.equal(mutations.length, 0);
+  await close(context);
 });
 
 test("AC-7, AC-8: Title typed during pending Send remains unchanged by apply or discard", async () => {
@@ -102,7 +151,7 @@ test("AC-12, AC-13, AC-14: failure retains query and manual edits and consumes p
   const { context, page } = await setup({ results: [{ body: { ret: -1, data: null } }] });
   await page.getByLabel("Title").fill("Manual"); await page.getByRole("button", { name: "Explore ideas" }).click();
   await page.getByLabel("Suggestion provider").selectOption("alpha"); await page.getByLabel("Suggestion model").selectOption("one"); await page.getByLabel("Suggestion query").fill("Photography"); await page.getByRole("button", { name: "Preview request" }).click(); await page.getByRole("button", { name: "Send" }).click();
-  await page.getByRole("alert").waitFor(); assert.equal(await page.getByLabel("Suggestion query").inputValue(), "Photography"); assert.equal(await page.getByLabel("Title").inputValue(), "Manual");
+  await page.getByRole("alert").getByText("Suggestions unavailable", { exact: false }).waitFor(); assert.equal(await page.getByLabel("Suggestion query").inputValue(), "Photography"); assert.equal(await page.getByLabel("Title").inputValue(), "Manual");
   assert.equal(await page.getByRole("button", { name: "Send" }).count(), 0); assert.equal(await page.getByRole("button", { name: "Preview request" }).count(), 1); await close(context);
 });
 

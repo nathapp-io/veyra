@@ -1,27 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { studio } from "./research-browser.mjs";
+import { studio, spyStudio } from "./research-browser.mjs";
 
 const envelope = (data) => ({ ret: 0, data });
+const NAMES = { source: "Explore citations", claim: "Explore claims" };
 
-async function assistance(page, kind, items = ["https://example.org/lead"]) {
+/** Each kind's assistance is addressed by its own accessible name, never by position. */
+const panelFor = (page, kind) => page.getByRole("region", { name: NAMES[kind] });
+
+async function routes(page, items, reply) {
   const calls = [];
   await page.route("**/api/ai/options", (route) => route.fulfill({ json: envelope({ prompt: "Reply with OK", pairs: [{ provider: "alpha", modelId: "one" }] }) }));
   await page.route("**/api/ai/suggest", async (route) => {
     calls.push(route.request().postDataJSON());
+    if (reply) return reply(route, calls.length);
     await route.fulfill({ json: envelope({ items }) });
   });
-  const panel = kind === "source" ? page.locator(".suggestion-panel").first() : page.locator(".suggestion-panel").last();
-  await panel.getByRole("button", { name: "Explore ideas" }).click();
+  return calls;
+}
+
+async function previewFor(page, kind) {
+  const panel = panelFor(page, kind);
+  await panel.getByRole("button", { name: NAMES[kind] }).click();
   await panel.getByLabel("Suggestion provider").selectOption("alpha");
   await panel.getByLabel("Suggestion model").selectOption("one");
   await panel.getByLabel("Suggestion query").fill("Lens");
   await panel.getByRole("button", { name: "Preview request" }).click();
+  return panel;
+}
+
+async function assistance(page, kind, items = ["https://example.org/lead"]) {
+  const calls = await routes(page, items);
+  await previewFor(page, kind);
   return calls;
 }
 
 async function send(page, kind) {
-  const panel = kind === "source" ? page.locator(".suggestion-panel").first() : page.locator(".suggestion-panel").last();
+  const panel = panelFor(page, kind);
   const prompt = `Suggest ${kind} ideas as a JSON array of strings. Input: Lens`;
   assert.equal(await panel.getByTestId("suggestion-prompt").innerText(), prompt);
   await panel.getByRole("button", { name: "Send", exact: true }).click();
@@ -33,7 +48,7 @@ test("AC-1–6, 11: manual citation assistance previews/sends only the canonical
   await open();
   await page.getByLabel("Source type").selectOption("citation");
   const calls = await assistance(page, "source");
-  const panel = page.locator(".suggestion-panel").first();
+  const panel = panelFor(page, "source");
   await panel.getByText("Provider: alpha", { exact: true }).waitFor();
   await send(page, "source");
   assert.deepEqual(calls, [{ provider: "alpha", modelId: "one", kind: "source", query: "Lens", prompt: "Suggest source ideas as a JSON array of strings. Input: Lens" }]);
@@ -56,7 +71,7 @@ test("AC-12–13: Apply rejects invalid edits and is disabled for populated or b
   await open();
   await page.getByLabel("Source type").selectOption("citation");
   await assistance(page, "source", ["Valid lead"]);
-  const panel = page.locator(".suggestion-panel").first();
+  const panel = panelFor(page, "source");
   await send(page, "source");
   await panel.getByRole("button", { name: "Review Valid lead" }).click();
   const review = panel.getByLabel("Review suggestion");
@@ -71,6 +86,12 @@ test("AC-12–13: Apply rejects invalid edits and is disabled for populated or b
     } else await review.fill(invalid);
     assert.equal(await apply.isDisabled(), true, `invalid review rejected: ${JSON.stringify(invalid.slice(0, 20))}`);
   }
+  await review.fill("x".repeat(1000));
+  assert.equal(await apply.isDisabled(), false, "a 1000-code-point citation review is allowed");
+  await review.fill("x".repeat(1000) + " ");
+  assert.equal(await apply.isDisabled(), true, "trailing padding does not shrink an over-limit citation edit");
+  await review.fill(" " + "x".repeat(1000));
+  assert.equal(await apply.isDisabled(), true, "leading padding does not shrink an over-limit citation edit");
   await review.fill("Valid lead");
   await page.getByRole("textbox", { name: "Citation", exact: true }).fill("Already present");
   assert.equal(await apply.isDisabled(), true);
@@ -97,7 +118,7 @@ test("AC-4, 8–10: claim suggestions bind to selected evidence and explicit sav
   const calls = await assistance(page, "claim", ["Suggested claim"]);
   await send(page, "claim");
   assert.deepEqual(calls, [{ provider: "alpha", modelId: "one", kind: "claim", query: "Lens", prompt: "Suggest claim ideas as a JSON array of strings. Input: Lens" }]);
-  const panel = page.locator(".suggestion-panel").last();
+  const panel = panelFor(page, "claim");
   await panel.getByRole("button", { name: "Review Suggested claim" }).click();
   const review = panel.getByLabel("Review suggestion");
   const apply = panel.getByRole("button", { name: "Use idea" });
@@ -111,6 +132,10 @@ test("AC-4, 8–10: claim suggestions bind to selected evidence and explicit sav
     } else await review.fill(invalid);
     assert.equal(await apply.isDisabled(), true, `invalid claim review rejected: ${JSON.stringify(invalid.slice(0, 20))}`);
   }
+  await review.fill("x".repeat(1000));
+  assert.equal(await apply.isDisabled(), false, "a 1000-code-point claim review is allowed");
+  await review.fill("x".repeat(1000) + " ");
+  assert.equal(await apply.isDisabled(), true, "trailing padding does not shrink an over-limit claim edit");
   await review.fill("Final claim");
   await panel.getByRole("button", { name: "Use idea" }).click();
   assert.equal(await page.getByLabel("Claim text").inputValue(), "Final claim");
@@ -133,17 +158,17 @@ test("AC-14–15: changing claim source or citation mode invalidates ready and p
     await gate.promise;
     await route.fulfill({ json: envelope({ items: ["Late idea"] }) });
   });
-  const claim = page.locator(".suggestion-panel").last();
-  await claim.getByRole("button", { name: "Explore ideas" }).click();
+  const claim = panelFor(page, "claim");
+  await claim.getByRole("button", { name: NAMES.claim }).click();
   await claim.getByLabel("Suggestion provider").selectOption("alpha");
   await claim.getByLabel("Suggestion model").selectOption("one");
   await claim.getByLabel("Suggestion query").fill("Lens");
   await claim.getByRole("button", { name: "Preview request" }).click();
   await page.getByLabel("Evidence source").selectOption("s2");
   await page.getByLabel("Evidence source").selectOption("s1");
-  const resetClaim = page.locator(".suggestion-panel").last();
+  const resetClaim = panelFor(page, "claim");
   assert.equal(await resetClaim.getByTestId("suggestion-preview").count(), 0);
-  await resetClaim.getByRole("button", { name: "Explore ideas" }).click();
+  await resetClaim.getByRole("button", { name: NAMES.claim }).click();
   await resetClaim.getByLabel("Suggestion provider").selectOption("alpha");
   await resetClaim.getByLabel("Suggestion model").selectOption("one");
   await resetClaim.getByLabel("Suggestion query").fill("Lens");
@@ -152,26 +177,55 @@ test("AC-14–15: changing claim source or citation mode invalidates ready and p
   await page.getByLabel("Evidence source").selectOption("s2");
   gate.resolve();
   await page.waitForTimeout(100);
-  const freshClaim = page.locator(".suggestion-panel").last();
-  assert.equal(await freshClaim.getByRole("button", { name: "Explore ideas" }).count(), 1);
+  const freshClaim = panelFor(page, "claim");
+  assert.equal(await freshClaim.getByRole("button", { name: NAMES.claim }).count(), 1);
   assert.equal(await freshClaim.getByText("Late idea", { exact: true }).count(), 0);
   await page.getByLabel("Source type").selectOption("citation");
-  const citation = page.locator(".suggestion-panel").first();
-  await citation.getByRole("button", { name: "Explore ideas" }).click();
+  const citation = panelFor(page, "source");
+  await citation.getByRole("button", { name: NAMES.source }).click();
   await citation.getByLabel("Suggestion provider").selectOption("alpha");
   await citation.getByLabel("Suggestion model").selectOption("one");
   await citation.getByLabel("Suggestion query").fill("Lens");
   await citation.getByRole("button", { name: "Preview request" }).click();
   await page.getByLabel("Source type").selectOption("url");
   await page.getByLabel("Source type").selectOption("citation");
-  const freshCitation = page.locator(".suggestion-panel").first();
-  assert.equal(await freshCitation.getByRole("button", { name: "Explore ideas" }).count(), 1);
+  const freshCitation = panelFor(page, "source");
+  assert.equal(await freshCitation.getByRole("button", { name: NAMES.source }).count(), 1);
   assert.equal(await freshCitation.getByTestId("suggestion-preview").count(), 0);
   assert.equal(calls.length, 1);
 });
 
-async function openAssistance(page, panel, kind) {
-  await panel.getByRole("button", { name: "Explore ideas" }).click();
+test("AC-13: an open claim review blocks a new request until it is discarded, and a later failure leaves none", async (t) => {
+  const { page, open, state } = await studio(t);
+  state.sources.push({ id: "s1", kind: "citation", value: "Evidence" });
+  await open();
+  const calls = await routes(page, null, (route, count) =>
+    count === 1 ? route.fulfill({ json: envelope({ items: ["Suggested claim"] }) }) : route.fulfill({ status: 503, body: "unavailable" }),
+  );
+  const claim = await previewFor(page, "claim");
+  await claim.getByRole("button", { name: "Send", exact: true }).click();
+  await claim.getByRole("button", { name: "Review Suggested claim" }).click();
+  await claim.getByLabel("Review suggestion").fill("Edited claim");
+  assert.equal(await claim.getByRole("button", { name: "Preview request" }).isDisabled(), true, "a review holds the next request");
+  assert.equal(await claim.getByLabel("Suggestion query").isDisabled(), true, "the reviewed request's controls are locked");
+  assert.equal(await claim.getByLabel("Suggestion provider").isDisabled(), true);
+  assert.equal(await claim.getByLabel("Review suggestion").inputValue(), "Edited claim");
+  await page.waitForTimeout(100);
+  assert.equal(calls.length, 1, "no request left while the edit was open");
+  await claim.getByRole("button", { name: "Discard" }).click();
+  assert.equal(await claim.getByLabel("Review suggestion").count(), 0);
+  assert.equal(await claim.getByRole("button", { name: "Preview request" }).isDisabled(), false);
+  await claim.getByRole("button", { name: "Preview request" }).click();
+  await claim.getByRole("button", { name: "Send", exact: true }).click();
+  await claim.getByText("Suggestions unavailable", { exact: true }).waitFor();
+  assert.equal(calls.length, 2);
+  assert.equal(await claim.getByLabel("Review suggestion").count(), 0, "the failed request leaves no review");
+  assert.equal(await claim.getByRole("list", { name: "Unverified suggestions" }).count(), 0, "the failed request leaves no items");
+  assert.equal(await page.getByLabel("Claim text").inputValue(), "");
+});
+
+async function openAssistance(panel, name, kind) {
+  await panel.getByRole("button", { name }).click();
   await panel.getByLabel("Suggestion provider").selectOption("alpha");
   await panel.getByLabel("Suggestion model").selectOption("one");
   await panel.getByLabel("Suggestion query").fill("Lens");
@@ -184,8 +238,30 @@ async function leaveResearch(page, button) {
   await button("Close").click();
 }
 
+test("AC-14: Alpha–Beta–Alpha invalidates a settled claim list and its open review", async (t) => {
+  const { page, open, state, button } = await studio(t);
+  state.sources.push({ id: "s1", kind: "citation", value: "Alpha evidence" });
+  await routes(page, ["Settled claim idea"]);
+  await open();
+  const claim = await previewFor(page, "claim");
+  await claim.getByRole("button", { name: "Send", exact: true }).click();
+  await claim.getByRole("button", { name: "Review Settled claim idea" }).click();
+  await claim.getByLabel("Review suggestion").fill("Edited claim review");
+  await leaveResearch(page, button);
+  await open("Beta");
+  await leaveResearch(page, button);
+  await open();
+  const fresh = panelFor(page, "claim");
+  await fresh.getByRole("button", { name: NAMES.claim }).waitFor();
+  assert.equal(await fresh.getByTestId("suggestion-preview").count(), 0, "no preview survives");
+  assert.equal(await fresh.getByRole("list", { name: "Unverified suggestions" }).count(), 0, "no returned list survives");
+  assert.equal(await fresh.getByLabel("Review suggestion").count(), 0, "no review survives");
+  assert.equal(await page.getByText("Edited claim review").count(), 0, "the edited review is gone");
+  assert.equal(await fresh.getByText("Settled claim idea", { exact: true }).count(), 0);
+});
+
 for (const outcome of ["success", "failure"]) {
-  test(`AC-14: topic switching invalidates ready and pending claim sessions (${outcome})`, async (t) => {
+  test(`AC-14: topic switching invalidates pending claim sessions (${outcome})`, async (t) => {
     const { page, open, state, button } = await studio(t);
     state.sources.push({ id: "s1", kind: "citation", value: "Alpha evidence" });
     const gate = Promise.withResolvers();
@@ -196,21 +272,16 @@ for (const outcome of ["success", "failure"]) {
       return route.fulfill({ json: envelope({ items: ["Stale topic idea"] }) });
     });
     await open();
-    const claim = page.locator(".suggestion-panel").last();
-    await openAssistance(page, claim, "ready");
-    await leaveResearch(page, button);
-    await open();
-    const freshReady = page.locator(".suggestion-panel").last();
-    assert.equal(await freshReady.getByTestId("suggestion-preview").count(), 0);
-    await openAssistance(page, freshReady, "pending");
+    const claim = panelFor(page, "claim");
+    await openAssistance(claim, NAMES.claim, "pending");
     await leaveResearch(page, button);
     await open("Beta");
     await leaveResearch(page, button);
     await open();
     gate.resolve();
     await page.waitForTimeout(100);
-    const freshPending = page.locator(".suggestion-panel").last();
-    assert.equal(await freshPending.getByRole("button", { name: "Explore ideas" }).count(), 1);
+    const freshPending = panelFor(page, "claim");
+    assert.equal(await freshPending.getByRole("button", { name: NAMES.claim }).count(), 1);
     assert.equal(await freshPending.getByText("Stale topic idea", { exact: true }).count(), 0);
     assert.equal(await freshPending.getByRole("alert").count(), 0);
   });
@@ -230,8 +301,8 @@ for (const exit of ["mode", "research"]) {
       });
       await open();
       await page.getByLabel("Source type").selectOption("citation");
-      const sourcePanel = page.locator(".suggestion-panel").first();
-      await openAssistance(page, sourcePanel, "pending");
+      const sourcePanel = panelFor(page, "source");
+      await openAssistance(sourcePanel, NAMES.source, "pending");
       if (exit === "mode") {
         await page.getByLabel("Source type").selectOption("url");
         await page.getByLabel("Source type").selectOption("citation");
@@ -242,10 +313,26 @@ for (const exit of ["mode", "research"]) {
       }
       gate.resolve();
       await page.waitForTimeout(100);
-      const freshSource = page.locator(".suggestion-panel").first();
-      assert.equal(await freshSource.getByRole("button", { name: "Explore ideas" }).count(), 1);
+      const freshSource = panelFor(page, "source");
+      assert.equal(await freshSource.getByRole("button", { name: NAMES.source }).count(), 1);
       assert.equal(await freshSource.getByText("Stale citation", { exact: true }).count(), 0);
       assert.equal(await freshSource.getByRole("alert").count(), 0);
     });
   }
 }
+
+test("AC-1: Studio-to-Research mounts the shared panel with source and claim kinds", async (t) => {
+  const { page, open, state } = await spyStudio(t);
+  state.sources.push({ id: "s1", kind: "citation", value: "Saved evidence" });
+  await open();
+  const kinds = () => page.evaluate(() => window.__suggestionSpy.mounts.map((mount) => mount.kind));
+  await page.getByRole("button", { name: "Explore claims" }).waitFor();
+  assert.deepEqual([...new Set(await kinds())], ["claim"], "URL mode offers only claim assistance");
+  await page.getByLabel("Source type").selectOption("citation");
+  await page.getByRole("button", { name: "Explore citations" }).waitFor();
+  await page.getByRole("button", { name: "Explore claims" }).waitFor();
+  assert.deepEqual([...new Set(await kinds())].sort(), ["claim", "source"]);
+  await page.getByRole("button", { name: "Explore citations" }).click();
+  await page.getByRole("button", { name: "Explore claims" }).click();
+  assert.deepEqual(await page.evaluate(() => window.__suggestionSpy.opened), ["source", "claim"]);
+});

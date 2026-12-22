@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { startSuggestionSpy } from "./suggestion-spy-bundle.mjs";
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url));
 const nextBin = fileURLToPath(
@@ -73,10 +74,12 @@ after(async () => {
   server?.kill();
 });
 
-export async function studio(t, width = 360) {
+/** One page of the studio at `url` with the topic API intercepted. */
+async function studioAt(t, url, width, init) {
   const page = await browser.newPage({ viewport: { width, height: 800 } });
   t.after(() => page.close());
   page.setDefaultTimeout(4500);
+  if (init) await page.addInitScript(init);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const state = { sources: [], claims: [] };
   const writes = [];
@@ -120,7 +123,7 @@ export async function studio(t, width = 360) {
     if (control.lost) return route.abort();
     return send(row);
   });
-  await page.goto(baseUrl);
+  await page.goto(url);
   async function open(name = "Alpha") {
     await page
       .getByRole("button", { name: new RegExp("^Open " + name) })
@@ -129,4 +132,19 @@ export async function studio(t, width = 360) {
     await button("Research").click();
   }
   return { page, open, button, state, writes, control, requests };
+}
+
+export function studio(t, width = 360) {
+  return studioAt(t, baseUrl, width);
+}
+
+/**
+ * The real Studio rendered from a test-only bundle whose SuggestionPanel
+ * import is replaced by the spy, so the suite can read the props it mounts.
+ */
+export async function spyStudio(t, width = 360) {
+  const url = await startSuggestionSpy(t);
+  return studioAt(t, url, width, () => {
+    window.__suggestionSpy = { mounts: [], opened: [] };
+  });
 }
