@@ -669,15 +669,36 @@ export function OutputsPanel({
             <section className="outputs-comparison" data-role="post-comparison" aria-label="Saved Post comparison">
               <div className="outputs-comparison-toolbar">
                 <h4>Compare saved Posts</h4>
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={() => {
-                    const selectedId = comparisonId;
-                    setComparisonId(null);
-                    if (selectedId !== null) compareButtonsRef.current.get(selectedId)?.focus();
-                  }}
-                >Close comparison</button>
+                <div className="outputs-comparison-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    data-role="outputs-restore"
+                    disabled={slot.selection === null || slot.pending || slot.saving || slot.error !== ""}
+                    onClick={() => {
+                      if (!canDiscard("Post")) return;
+                      setState((prev) => ({
+                        ...prev,
+                        drafts: {
+                          ...prev.drafts,
+                          Post: {
+                            draft: comparisonOlder.revision.text,
+                            dirty: comparisonOlder.revision.text !== headText(prev.slots.Post.view),
+                          },
+                        },
+                      }));
+                    }}
+                  >Restore as new draft</button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      const selectedId = comparisonId;
+                      setComparisonId(null);
+                      if (selectedId !== null) compareButtonsRef.current.get(selectedId)?.focus();
+                    }}
+                  >Close comparison</button>
+                </div>
               </div>
               <div className="outputs-comparison-pair">
                 {[comparisonOlder, comparisonHead].map((entry) => (
