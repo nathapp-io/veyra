@@ -37,9 +37,11 @@ async function request<T>(
 export function ResearchPanel({
   topicId,
   onBack,
+  backLabel = "Back to topic",
 }: {
   topicId: string;
   onBack: () => void;
+  backLabel?: string;
 }) {
   const base = "/api/topics/" + encodeURIComponent(topicId);
   const [research, setResearch] = useState<Research | null>(null);
@@ -102,7 +104,7 @@ export function ResearchPanel({
   return (
     <section className="research" aria-label="Topic research" aria-busy={busy}>
       <button className="secondary" type="button" onClick={onBack}>
-        Back to topic
+        {backLabel}
       </button>
       {error && (
         <div role="alert">

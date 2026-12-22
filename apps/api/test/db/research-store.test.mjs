@@ -33,6 +33,8 @@ test(
         const before = await rows();
         await apply("0003_research");
         assert.deepEqual(await rows(), before);
+        // The current client reads the claim counter added by 0004.
+        await apply("0004_evidence_brief");
       },
     });
     const cleanup = new AsyncDisposableStack();

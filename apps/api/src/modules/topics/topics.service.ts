@@ -1,12 +1,16 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { ClaimInput, ClaimUpdate, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { BriefView, ClaimInput, ClaimUpdate, FreezeBriefInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
   TopicStorageUnavailableError,
 } from "./topic-store";
+
+function isFreezeConflict(value: BriefView | { readonly conflict: true }): value is { readonly conflict: true } {
+  return "conflict" in value && value.conflict === true;
+}
 
 @Injectable()
 export class TopicsService {
@@ -28,6 +32,17 @@ export class TopicsService {
 
   research(id: string) {
     return this.existing(() => this.store.research(id));
+  }
+
+  readBrief(id: string): Promise<BriefView> {
+    return this.existing(() => this.store.readBrief(id));
+  }
+
+  async freezeBrief(id: string, input: FreezeBriefInput): Promise<BriefView> {
+    const result = await this.callStore(() => this.store.freezeBrief(id, input));
+    if (result === null) throw new NotFoundException();
+    if (isFreezeConflict(result)) throw new ConflictException();
+    return result;
   }
 
   addSource(id: string, input: SourceInput) {

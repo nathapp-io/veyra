@@ -954,6 +954,23 @@ function startUpstreamSpy({ active = [], archived = [] } = {}) {
       req.on("end", () => {
         requests.push({ method: req.method, url: req.url, body });
         res.setHeader("Content-Type", "application/json");
+        const routePath = (req.url ?? "").split("?")[0];
+        if (routePath.endsWith("/brief")) {
+          res.statusCode = req.method === "POST" ? 201 : 200;
+          res.end(
+            JSON.stringify({
+              ret: 0,
+              data: {
+                previewToken: "a".repeat(64),
+                verified: [],
+                openCount: 0,
+                disputedCount: 0,
+                history: [],
+              },
+            }),
+          );
+          return;
+        }
         if (req.method === "GET") {
           const url = new URL(req.url ?? "/", "http://127.0.0.1");
           const list =
@@ -1002,6 +1019,42 @@ test('AC-13: Next forwards PATCH /api/topics/<A> to /topics/<A> with {"archived"
     assert.equal(patches.length, 1);
     assert.equal(patches[0].url, `/topics/${A.id}`);
     assert.equal(patches[0].body, '{"archived":true}');
+  } finally {
+    await spy.close();
+  }
+});
+
+test("AC-1: Next forwards GET and POST /api/topics/<A>/brief to /topics/<A>/brief with the POST body unchanged", async () => {
+  const spy = await startUpstreamSpy({ active: [A] });
+  try {
+    const getRes = await fetch(`${baseUrl}/api/topics/${A.id}/brief`);
+    assert.equal(getRes.status, 200);
+    await getRes.text();
+    const body = JSON.stringify({
+      direction: "Lead with the savings",
+      previewToken: "a".repeat(64),
+    });
+    const postRes = await fetch(`${baseUrl}/api/topics/${A.id}/brief`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    assert.equal(postRes.status, 201);
+    await postRes.text();
+    const briefs = spy.requests.filter(
+      (entry) => entry.url === `/topics/${A.id}/brief`,
+    );
+    assert.equal(briefs.length, 2);
+    assert.deepEqual(briefs[0], {
+      method: "GET",
+      url: `/topics/${A.id}/brief`,
+      body: "",
+    });
+    assert.deepEqual(briefs[1], {
+      method: "POST",
+      url: `/topics/${A.id}/brief`,
+      body,
+    });
   } finally {
     await spy.close();
   }
