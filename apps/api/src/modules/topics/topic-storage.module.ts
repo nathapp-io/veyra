@@ -13,7 +13,12 @@ import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../..
 import { prismaOptions } from "../../config/prisma";
 import { projectBriefView, type BriefProjection, type StoredEvidence, type StoredSnapshot } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
-import { TOPIC_STORE, type FreezeBriefResult, type TopicStore } from "./topic-store";
+import {
+  TOPIC_STORE,
+  TopicConflictError,
+  type FreezeBriefResult,
+  type TopicStore,
+} from "./topic-store";
 
 /** A stored claim with the private counter its snapshot copies share. */
 interface MemoryClaim extends Claim {
@@ -44,6 +49,11 @@ class MemoryTopicStore implements TopicStore {
   private readonly byId = new Map<string, MemoryTopic>();
 
   async insert(topic: Topic): Promise<Topic> {
+    // PostgreSQL rejects a duplicate primary key, so the memory backlog keeps
+    // the record accepted first instead of replacing its lookup entry.
+    if (this.find(topic.id) !== undefined) {
+      throw new TopicConflictError(topic.id);
+    }
     const record: MemoryTopic = {
       topic: { ...topic },
       archived: false,
@@ -97,12 +107,18 @@ class MemoryTopicStore implements TopicStore {
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
-    const canonical = id.toLowerCase();
-    const record = this.topics.find(({ topic }) => topic.id.toLowerCase() === canonical);
+    const record = this.find(id);
     if (!record) return null;
     if ("title" in change) record.topic = { ...record.topic, title: change.title };
     else record.archived = change.archived;
     return { ...record.topic };
+  }
+
+  /** UUIDs are case-insensitive in PostgreSQL, so lookups are too. */
+  private find(id: string): MemoryTopic | undefined {
+    if (this.byId.has(id)) return this.byId.get(id);
+    const canonical = id.toLowerCase();
+    return this.topics.find(({ topic }) => topic.id.toLowerCase() === canonical);
   }
 
   async readBrief(topicId: string): Promise<BriefView | null> {

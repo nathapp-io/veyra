@@ -3,6 +3,17 @@ import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
 
+/**
+ * Raised when a topic id is already stored; the accepted record is kept. Both
+ * stores signal a duplicate the same way, as PostgreSQL rejects the id.
+ */
+export class TopicConflictError extends Error {
+  constructor(readonly topicId: string) {
+    super(`Topic ${topicId} already exists`);
+    this.name = "TopicConflictError";
+  }
+}
+
 /** A domain conflict, not a rejected storage operation (HTTP mapping is external). */
 export interface BriefFreezeConflict {
   readonly conflict: true;

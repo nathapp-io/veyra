@@ -31,7 +31,7 @@ import {
   type StoredEvidence,
   type StoredSnapshot,
 } from "./brief-view";
-import type { FreezeBriefResult, TopicStore } from "./topic-store";
+import { TopicConflictError, type FreezeBriefResult, type TopicStore } from "./topic-store";
 
 /**
  * The configured schema raw statements must address: generated queries are
@@ -39,13 +39,8 @@ import type { FreezeBriefResult, TopicStore } from "./topic-store";
  */
 export const TOPIC_SCHEMA = Symbol("TOPIC_SCHEMA");
 
-/** Raised when a topic id is already stored; the original record is kept. */
-export class TopicConflictError extends Error {
-  constructor(readonly topicId: string) {
-    super(`Topic ${topicId} already exists`);
-    this.name = "TopicConflictError";
-  }
-}
+// A stored duplicate keeps the record accepted first, in both stores.
+export { TopicConflictError };
 
 @Injectable()
 export class PrismaTopicRepository
