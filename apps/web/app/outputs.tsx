@@ -389,10 +389,9 @@ export function OutputsPanel({
           throw Error("Invalid revisions response");
         }
         const view = body.data;
-        if (manual && recoveryRef.current[target] !== "") {
-          if (!validView(view, topicId, target)) {
-            throw Error("Incomplete revisions response");
-          }
+        // An incomplete view never replaces the confirmed one, manual or not.
+        if (!validView(view, topicId, target)) {
+          throw Error("Incomplete revisions response");
         }
         if (manual) {
           setRecovery((prev) => ({ ...prev, [target]: "" }));
