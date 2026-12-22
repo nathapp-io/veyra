@@ -1,0 +1,323 @@
+{
+  "project": "veyra",
+  "feature": "post-export",
+  "branchName": "feat/post-export",
+  "createdAt": "2026-12-22T10:56:49.618Z",
+  "updatedAt": "2026-12-22T11:37:12.646Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Format Post files",
+      "description": "**Goal** — Add a pure saved-Post formatter returning a correctly named UTF-8 Blob for Markdown or plain text.\n\n**Motivation** — Creators need a local file tied to the saved Post that still qualifies at download time.\n\n**Approach** — File format design, verbatim:\nUse UTF-8 without an added BOM. For topic 00000000-0000-4000-8000-000000000001 and version 2, suggest topic-00000000-0000-4000-8000-000000000001-post-r2.md or the same stem with .txt. For example, the saved Markdown\n\n```text\n# Café\nSee **this** [guide](https://example.test/a_b#step).\n```\n\nbecomes\n\n```text\nCafé\nSee this guide (https://example.test/a_b#step).\n```\n\nUse a small literal subset for text. Remove one leading heading marker (one to six hashes followed by a space). Scan left to right, treating simple inline links and bare HTTP(S) URLs as opaque before stripping paired double stars, single stars or single backticks around simple words. A simple link has a nonempty plain label and a whitespace-free HTTP(S) destination without parentheses. Preserve other characters. A line with unsupported bracket syntax can fall back to the original line unchanged.\n\nBuild a pure formatter for saved Post revisions. Exercise the TypeScript module with Node 24. Implement in app/post-export.ts and exercise it in test/post-export.test.mjs. Use native Blob with text/markdown;charset=utf-8 or text/plain;charset=utf-8 as appropriate. Preserve CRLF, trailing spaces, final line endings and original Unicode bytes when no conversion is called for. Do not copy the mock studio's broad character removal.\n\n**Scope** — In: pure filename/Blob generation, literal txt scanning and formatter tests. Out: saved-review buttons and fresh-read eligibility/dispatch in US-002; pending-attempt coordination and recovery UI in US-003. Exclude full Markdown parsing, HTML rendering and formatting inside nested constructs. Exclude AI, remote conversion, workers and external link fetching.\n\n**Interface** — The specified call shape is formatPostExport(revision, format), returning file.filename and file.blob. Its implementation contract is:\n```typescript\nexport function formatPostExport(\n  revision: OutputRevision,\n  format: \"md\" | \"txt\",\n): { filename: string; blob: Blob };\n```\nOutputRevision is the existing shared type; use a type-only import so the pure module can execute under Node 24 without Next.js or DOM setup.",
+      "acceptanceCriteria": [
+        "[unit] formatPostExport(revision, \"md\").filename equals topic-{revision.topicId}-post-r2.md when revision is a saved Post at version 2.",
+        "[unit] formatPostExport(revision, \"txt\").filename equals topic-{revision.topicId}-post-r12.txt when revision.version is 12.",
+        "[unit] formatPostExport(revision, \"md\").blob.type equals text/markdown;charset=utf-8.",
+        "[unit] formatPostExport(revision, \"txt\").blob.type equals text/plain;charset=utf-8.",
+        "[unit] formatPostExport(revision, \"md\").blob.arrayBuffer() resolves to the original UTF-8 bytes when revision.text contains \"# Café\" with CRLF, a Markdown link and trailing spaces.",
+        "[unit] formatPostExport(revision, \"txt\").blob.arrayBuffer() resolves to UTF-8 \"Café\" followed by CRLF, \"茶\" and final CRLF when revision.text is \"# Café\" followed by CRLF, \"茶\" and final CRLF.",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"Title\" when revision.text is \"###### Title\".",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"#tag and a_b\" when revision.text is \"#tag and a_b\".",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"bold soft code\" when revision.text is \"**bold** *soft* `code`\".",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"See this guide (https://example.test/a_b#step).\" when revision.text is \"See **this** [guide](https://example.test/a_b#step).\".",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"A (http://a.test) B (https://b.test?q=x&n=1)\" when revision.text is \"[A](http://a.test) [B](https://b.test?q=x&n=1)\".",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"https://a.test/x_y#p*z*\" when revision.text is \"https://a.test/x_y#p*z*\", preserving that entire bare URL.",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"[broken](https://a.test\" when revision.text is \"[broken](https://a.test\", preserving the literal line.",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"[local](./a)\" when revision.text is \"[local](./a)\", preserving the literal line.",
+        "[unit] formatPostExport(revision, \"txt\").blob.text() resolves to \"A *literal\" when revision.text is \"A *literal\", preserving the unmatched star."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-export",
+        "formatter"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Two new files implement a bounded literal scanner and pure Blob formatting with native APIs; byte preservation and URL opacity need focused unit tests but no new runtime abstraction or dependency.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "docs/ui/studio.js",
+        "apps/web/package.json"
+      ],
+      "expectedFiles": [
+        "apps/web/app/post-export.ts",
+        "apps/web/test/post-export.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.77,
+        "answers": {
+          "difficulty": 1.82,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.02,
+          "novel_algorithm": 0.07,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1212,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000050904,
+        "decidedAt": "2026-12-22T11:09:17.822Z"
+      },
+      "storyGitRef": "8af8413bd0f7d354b675955320325cab5979dfd0c9bba6abedbf93368f836a5d"
+    },
+    {
+      "id": "US-002",
+      "title": "Download a verified Post",
+      "description": "**Goal** — Add Markdown and Plain text downloads to the saved Approved Post review and dispatch only the matching eligible head from one fresh revisions read.\n\n**Motivation** — Copying from the editor can include unsaved work, and yesterday's approval can survive a change to the evidence.\n\n**Approach** — Shared approach design, verbatim:\nFollow the [studio example](../ui/studio.js) in the saved head's Private review region, including archived topics. A download belongs to a saved revision, independent of the editable draft and Video status. Recheck the captured Post against one fresh read. Eligibility is point-in-time at that read. No server write is needed.\n\nIntegration design, verbatim:\nGrounded at 8af8413. Baselines locate current code only. Implement the targets.\n\n- Baseline: OutputsPanel in apps/web/app/outputs.tsx shows the head at slot.view.history[0] with decisions. Target: retain topicId, format, onBack and onDirtyChange props and add two downloads to the saved Post review. Reuse the session and pending patterns around selectKind and goBack.\n- Read-only: GET /api/topics/{topicId}/outputs/Post/revisions with no-store returns Result<RevisionView> with ret 0 and data on success. validView(value, topicId, kind) validates identity and entry shapes but does not establish descending version order. RevisionEntry carries revision, needsReview and optional editorial.status. OutputRevision carries id, topicId, snapshotId, kind, version and text. The existing [browser fixture](../../apps/web/test/outputs-browser.mjs) supplies studio and revisionView.\n- New web helper in app/post-export.ts. Example wiring for a matching head, with format md or txt and revision from the checked response.\n\n```text\nfile = formatPostExport(revision, format)\ncreate a temporary browser URL for the file's blob\nstart a download with file.filename\nrelease the temporary URL after dispatch even on failure\n```\n\nAdd saved review controls and validate a fresh read before dispatch. Use the built studio and synthetic browser responses. Exercise the formatter seam with a spy in a mounted panel or a browser module substitution during testing. US-002 exercises formatPostExport from both download buttons after a fresh read.\n\nOnly an unflagged Approved Post head offers these separate download controls, labeled exactly Markdown then Plain text, including archived Both topics with Draft Video. Capture the saved revision at click time, not the dirty editor or selected brief. Accept only HTTP success, parseable ret 0 with data, validView for the captured topic/Post, nonempty history whose versions are strictly decreasing positive safe integers, and a fresh head matching captured id, version, snapshotId and text. The checked head must still have editorial.status Approved and needsReview false. Reject every failed or inconsistent read without calling the formatter or initiating a file; do not weaken validView or change unrelated history ordering. Feed the checked response's revision to the formatter with md/txt. Dispatch locally through a temporary object URL and clean up after dispatch even when initiation throws. Export must leave unsaved Post text intact and issue no write. Put controls outside decision-actions so editorial expectations remain unchanged.\n\n**Scope** — In: outputs.tsx integration, fresh-read identity/eligibility validation, formatter wiring, local dispatch/cleanup and test/post-download.test.mjs. Out: US-001's conversion implementation; US-003's complete cross-attempt/navigation/recovery state machine and recovery tests. Exclude publishing, sharing, clipboard actions and Video downloads. Exclude API, database and shared contract changes. Use the existing revisions read. Exclude atomicity across devices after the successful read. Another client can change state before the browser saves the file.\n\n**Interface** — Keep OutputsPanel's existing topicId, format, onBack and onDirtyChange props unchanged. Use GET /api/topics/{topicId}/outputs/Post/revisions with { cache: \"no-store\" }, existing Result<RevisionView>/validView(value, topicId, kind), and US-001's formatPostExport(revision, format) returning { filename, blob }. The checked revision must be the formatter argument.",
+      "acceptanceCriteria": [
+        "[integration] Opening an archived Both topic with an unflagged Approved Post r2 and Draft Video shows the exact download label list [Markdown, Plain text] in Post r2 Private review.",
+        "[integration] In the mounted studio only an unflagged Approved Post head offers downloads across empty history, Draft, In review, Changes requested, Recheck over Approved, historical Approved and Approved Video fixtures.",
+        "[integration] Clicking either download in an active Post topic issues one fresh GET /api/topics/{topicId}/outputs/Post/revisions with cache no-store.",
+        "[integration] With a spy on formatPostExport, clicking Markdown and resolving a matching eligible GET calls it once with the checked head revision and \"md\".",
+        "[integration] With a spy on formatPostExport, clicking Plain text and resolving a matching eligible GET calls it once with the checked head revision and \"txt\".",
+        "[integration] Clicking Markdown with a dirty editor yields one browser download record equal to {filename: topic-{topicId}-post-r2.md, bytes: saved r2 UTF-8}.",
+        "[integration] Clicking Plain text on approved r2 with \"[A](https://a.test)\" yields one browser download record equal to {filename: topic-{topicId}-post-r2.txt, bytes: UTF-8 of \"A (https://a.test)\"}.",
+        "[integration] After a successful Markdown dispatch the browser releases the temporary object URL.",
+        "[integration] Clicking either download produces no file for a non-success HTTP response, invalid JSON, nonzero ret or missing data.",
+        "[integration] A fresh GET failing validView for the captured topic and Post produces no download.",
+        "[integration] A fresh GET with empty history or versions outside strictly decreasing positive safe integers produces no download.",
+        "[integration] A fresh GET whose head differs from the captured revision in id, version, snapshotId or text produces no download even if approved.",
+        "[integration] A fresh GET whose head lacks Approved status produces no download.",
+        "[integration] A fresh GET whose Approved head has needsReview true produces no download.",
+        "[integration] A successful download leaves the unsaved Post draft intact in the editor."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-export",
+        "browser"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One existing component and one new test file integrate the upstream formatter using existing validView and studio fixtures; fresh-read checks and native Blob/anchor dispatch are bounded standard patterns, while cross-attempt recovery remains in US-003.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/app/post-export.ts",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/editorial-review.test.mjs",
+        "docs/ui/studio.js"
+      ],
+      "expectedFiles": [
+        "apps/web/test/post-download.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.91,
+        "answers": {
+          "difficulty": 2.07,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.17,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.28
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1556,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00006535200000000001,
+        "decidedAt": "2026-12-22T11:09:17.822Z"
+      },
+      "storyGitRef": "58bd1247ded35de712ef297a2020ddfbe64d1f695105613a20d6ec4290c6acaf"
+    },
+    {
+      "id": "US-003",
+      "title": "Recover interrupted exports",
+      "description": "**Goal** — Extend the mounted Outputs panel with synchronous export locking, stale-attempt suppression and explicit verification-versus-local-download recovery.\n\n**Motivation** — Creators need a local file tied to the saved Post that still qualifies at download time.\n\n**Approach** — Failure Handling design, verbatim:\nFail closed. A failed or inconsistent read offers manual Reload before retry. Discard superseded results silently. A local file initiation error permits another explicit click with a fresh check.\n\nShared approach design, verbatim:\nFollow the [studio example](../ui/studio.js) in the saved head's Private review region, including archived topics. A download belongs to a saved revision, independent of the editable draft and Video status. Recheck the captured Post against one fresh read. Eligibility is point-in-time at that read. No server write is needed.\n\nGuard concurrent attempts and delayed results. Give the creator a recovery path in the mounted studio. US-003 verifies a pending second click cannot invoke it again. The existing GET supplies all data. Reuse the session and pending patterns around selectKind and goBack.\n\nImplement one synchronous export-in-flight guard shared by both formats, backed by rendered pending state, so a second click before React renders cannot issue another GET or invoke formatPostExport again. Disable downloads during a save, revisions load, blocked-save recovery or decision recovery. While export verification is pending, Save and all Reload entry points are disabled and their handlers must not bypass the lock. Keep accepted kind switching/back navigation available under existing discard-confirmation behavior, but immediately invalidate the export generation on departure, topic/mount change or unmount. A Post -> Video -> Post return cannot restore the old attempt. Ignore superseded success and failure after both fetch and JSON parsing and before dispatch or error mutation. A stale completion must not unlock a newer attempt or contaminate a reopened panel. The session here is a UI request lifecycle, not authentication.\n\nA current network failure or any rejected verification response displays exactly \"Could not verify Post. Reload to retry.\" in Private review, blocks both downloads, and exposes an explicit manual Reload recovery path using the existing read. This block survives Post -> Video -> Post even if the automatic Post read succeeds and survives a failed manual Reload. Only a successful manual Reload clears it; eligibility is then based solely on the returned head, so a newer Draft never inherits the previous approval. Reload itself never starts a download; another explicit button click is required. Preserve any dirty draft according to existing load behavior.\n\nCatch local file initiation failures separately: display exactly \"Download failed. Try again.\" in Private review, release any allocated object URL even on dispatch exception, and allow a new explicit click with its own fresh verification GET rather than forcing Reload or reusing cached verification. A successful export also releases pending state so a later other-format click performs its own fresh GET. Do not attempt to detect cancellation or disk errors after dispatch. Modify outputs.tsx to implement these runtime state transitions and create test/post-export-recovery.test.mjs using deterministic held requests, rejected responses, dispatch exceptions and the formatPostExport spy seam established by US-002.\n\n**Scope** — In: concurrency/ref guards, lifecycle invalidation, interaction locks, export error UI, manual-Reload latch semantics and recovery integration tests. Out: US-001's formatter conversion and US-002's base saved-review eligibility/dispatch interface; preserve these rather than redesigning them. Exclude API, database and shared contract changes. Use the existing revisions read. Exclude authentication and access control in the private loopback studio. Exclude detecting browser cancellation or disk errors after dispatch because the page lacks a completion signal.\n\n**Interface** — Keep OutputsPanel's public props and formatPostExport(revision, format) unchanged. Reuse the existing explicit load(kind, true) manual-Reload entry points, distinguishing them from load(kind, false) automatic loads. Every retry invokes GET /api/topics/{topicId}/outputs/Post/revisions with cache no-store and rechecks the captured saved head before formatter invocation. Use the exact Private review error messages above.",
+      "acceptanceCriteria": [
+        "[integration] While a Markdown GET is held, triggering Plain text also results in just one export GET in total.",
+        "[integration] With a formatPostExport spy, triggering Markdown twice before resolving the held matching GET results in only one call with the checked revision and \"md\".",
+        "[integration] The mounted Post review disables downloads during a save, a revisions load or a blocked save or decision recovery.",
+        "[integration] While an export GET is held with a valid dirty draft, the enabled subset of [Save, Reload outputs] is empty.",
+        "[integration] Switching to Video and back before the old Post export response arrives prevents that response from starting a file.",
+        "[integration] Closing Outputs and reopening the same topic before the old export fails leaves the new panel free of that stale error.",
+        "[integration] A failed network read or any rejected export response displays \"Could not verify Post. Reload to retry.\" in Private review.",
+        "[integration] After failed verification, recording enabled download labels immediately, after Post to Video to Post with a successful automatic read, and after failed manual Reload yields the trace [[], [], []].",
+        "[integration] After failed verification a successful manual Reload of an eligible head enables a new explicit download.",
+        "[integration] The browser download count stays zero through failed verification and successful manual Reload until another explicit click.",
+        "[integration] A successful manual Reload showing a newer Draft leaves the old approval ineligible for download.",
+        "[integration] A browser download dispatch exception displays \"Download failed. Try again.\" in Private review.",
+        "[integration] A dispatch exception releases the allocated object URL.",
+        "[integration] Clicking Markdown after a local dispatch failure starts a fresh verification GET.",
+        "[integration] After a successful Markdown download a subsequent Plain text click starts its own fresh verification GET."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "post-export",
+        "recovery",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Extends asynchronous UI state across export/save/load/decision coordination and kind/mount generations, with sticky manual recovery and exception-safe resource cleanup. UI session refs are lifecycle guards, not security sessions.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "apps/web/app/outputs.tsx",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/editorial-actions.test.mjs",
+        "apps/web/test/post-download.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/test/post-export-recovery.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.75,
+        "answers": {
+          "difficulty": 2.2,
+          "config_or_rename": 0,
+          "new_subsystem": 0.93,
+          "security_critical": 0.01,
+          "novel_algorithm": 0.14,
+          "convention_heavy": 0.4
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1483,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000062286,
+        "decidedAt": "2026-12-22T11:09:17.822Z"
+      },
+      "storyGitRef": "5d1c0b7c7daf32844f07069337f928c04807ad50a515e69e174a153a12eaf4c7",
+      "outOfScope": [
+        "Atomicity beyond the server read is best effort because the browser cannot lock another client's writes."
+      ]
+    }
+  ],
+  "analysis": "Goal and completion: deliver V08 local Markdown and plain-text downloads of the current saved, unflagged Approved Post from its Private review region, including archived topics and Both topics regardless of Video state. Files identify the saved topic/version and preserve Unicode and links. Completion requires the pure formatter, real mounted-panel fresh-read/download behavior, and concurrency/recovery behavior in exactly US-001 -> US-002 -> US-003. Grounding is the spec's 8af8413 baseline, but the inspected working tree also contains Post editor/comparison/restore behavior that must remain intact.\n\nArchitecture and affected files: apps/web is an existing Next.js 16.5.3 / React 19.2 application, not greenfield (apps/web/package.json:7-19). OutputsPanel is the feature integration point and currently accepts topicId, format, onBack and onDirtyChange (apps/web/app/outputs.tsx:319-330). Its sole discovered application consumer imports it in apps/web/app/page.tsx:5 and mounts it under detailMode === outputs with an outputs-${detailSession} key and all four existing props (apps/web/app/page.tsx:834-842). Preserve this API, keyed mount lifecycle, navigation, dirty notifications, and active/archived access; no parent contract change is needed. Add apps/web/app/post-export.ts in US-001; import and invoke its named formatPostExport export from the panel in US-002; extend panel guards and recovery in US-003. Although the spec's Modifies section says None, its integration target necessarily modifies outputs.tsx; the accompanying clarification means existing editorial test expectations must not be rewritten to accommodate downloads. Create the three specified new test files, with post-export.test.mjs in US-001, post-download.test.mjs in US-002, and post-export-recovery.test.mjs in US-003.\n\nContracts and boundary validation: packages/contracts/src/index.ts:11-14 defines Result<T> with ret/data; :83-91 defines OutputRevision with id, topicId, snapshotId, kind, version and text; :93-106 defines RevisionEntry and RevisionView, including needsReview, optional editorial state, history and choices. EditorialState uses exactly In review, Approved or Changes requested (:70-73); absence means Draft in the panel (apps/web/app/outputs.tsx:103-105). headReview makes needsReview outrank recorded approval as Recheck (:112-120). validEntry checks identities/shapes and only Number.isInteger(version) (:197-216); validView checks topic/kind, all entries, unique ids/versions and choices, but does not prove positive safe integers or decreasing order (:220-245). The export read must therefore add its own nonempty-history and whole-history strictly decreasing positive safe-integer version checks without globally changing save/load/render ordering semantics. In particular, apps/web/test/post-restore.test.mjs:94 anchors rendering HTTP 201 history in returned order. Capture the saved Post head at activation; GET /api/topics/{topicId}/outputs/Post/revisions with cache no-store; require HTTP success, parseable success envelope with ret 0 and data, validView(data, capturedTopicId, Post), valid version order, and a checked head matching captured id/version/snapshotId/text with Approved and needsReview false. Pass the checked response's head revision, not the editor or an earlier object, to formatPostExport. Do not introduce API, database or shared-contract changes or writes. Eligibility is point-in-time at this one successful read, not a server lock or a second fetch.\n\nFormatter architecture: keep the helper pure, using a type-only OutputRevision import, native Blob and no DOM/Next/runtime alias dependency so Node 24 can execute the TypeScript module directly. It should expose formatPostExport(revision, format) returning filename and blob for md/txt. The filename is topic-{topicId}-post-r{version}.{format}; MIME values are text/markdown;charset=utf-8 and text/plain;charset=utf-8. Do not add a BOM, normalize CRLF, trim trailing spaces, normalize Unicode or add a final newline. Markdown is byte-faithful UTF-8 source. Plain text is deliberately a small line-oriented literal conversion: remove one leading 1-6 hash heading marker followed by a space; scan left-to-right with supported inline HTTP(S) links and bare HTTP(S) URLs opaque before removing paired **, * or backticks around simple words. Link labels are nonempty/plain and destinations have no whitespace or parentheses. Preserve underscores, URL punctuation, unmatched delimiters and unsupported characters; unsupported bracket lines may return the original entire line. Preserve original line separators and final line ending. docs/ui/studio.js:668-705 establishes the Approved Post review labels and placement and :774-794 demonstrates a local Blob/anchor/object URL download, but its broad text stripping, MIME handling, mutable revision numbering and lack of a server freshness check are mock-only and must NOT be copied as production semantics. No Markdown dependency, rendering, link fetch, worker or conversion service is needed.\n\nExisting state and lifecycle: Slot carries view, pending, saving, error, blocked and saveError (apps/web/app/outputs.tsx:18-37); editable drafts live separately (:44-58). The panel uses requestRef, saveTokenRef, sessionRef, savingRef and aliveRef plus synchronous decision state (:336-379). These are mounted UI request generations, not authentication sessions or security credentials. load(target, manual) reads no-store, rejects invalid views, suppresses superseded requests, and only a successful manual Reload clears decision recovery/save blocks (:426-510). It preserves held dirty Post text (:470-505). selectKind increments save/session generations and preserves existing confirmed-discard semantics; goBack delegates to the parent after discard handling (:521-550). Extend these patterns rather than replacing unrelated save/editor logic. Invalidate export attempts synchronously on accepted kind changes/back navigation and component teardown, and isolate any topic/mount generation so leaving and reopening the same topic cannot revive an old result or error. A Post -> Video -> Post round trip must never make an old export current again. Check liveness after fetch and after JSON parsing, and before dispatch/error/finalization. A stale attempt's finally must not release a newer attempt's pending lock.\n\nConcurrency and recovery design: export requires a synchronous in-flight guard as well as rendered disabled controls, analogous to saveRevision's immediate guard (apps/web/app/outputs.tsx:571-635). Guard both formats through a shared attempt so same-tick repeated clicks cannot issue a second GET or call the formatter twice. Disable downloads during saves, revision loads, save recovery and decision recovery; while export verification is pending disable Save and every manual Reload entry point and guard their handlers, without disabling kind navigation needed to supersede an export. Existing manual-load entry guard currently only checks decidingRef (:430); saveRevision currently checks savingRef/decidingRef (:574); toolbar Reload and alert Reload controls are at :799-846 and :917-925; canSave is at :752-760. These all need consistent export coordination. Do not erase draft edits on successful export. Keep export verification recovery distinct from local download initiation failure and from existing decision recovery. A current failed/invalid/inconsistent read displays exactly Could not verify Post. Reload to retry. within Private review and latches downloads off. A successful automatic Post reload on kind return must not clear this latch; failed manual Reload also must not clear it. Only a successful explicit manual Reload clears it, re-evaluating the returned head, and never auto-downloads. A newer Draft must not borrow old approval. A local formatting/object-URL/dispatch initiation failure displays exactly Download failed. Try again. and permits a new explicit click that performs another fresh GET. Release every allocated object URL after dispatch, including exceptions, without claiming browser save completion.\n\nRendering impact: the current head is state.slots[kind].view.history[0] (apps/web/app/outputs.tsx:727-728). Only that row receives the named saved-review region (:967-969, :1017-1026); its saved text is rendered once (:1038-1045), while decision controls live in a dedicated decision-actions container (:1053-1096). Add separate Markdown and Plain text download controls in this Post head region, not inside decision-actions, historical rows, comparison panes or Video review. Existing decisionOptions and recovery behavior (:736-751, :661-723) must retain expectations. Comparison/restore code (:1113-1179) and dirty callbacks (:512-518) must remain functional. Export eligibility does not depend on selected brief, draft dirtiness or Video approval. Download error state belongs inside Private review, while manual Reload remains an explicit user action.\n\nTest infrastructure and seams: root package.json:5-7 pins Node 24.x and :20-25 supplies Playwright/TypeScript; apps/web/package.json:7-12 builds with next build --webpack and runs node --test test/*.test.mjs. apps/web/tsconfig.json:4-8 lists app/**/*.tsx rather than all .ts, but the imported helper will be reached through outputs.tsx; avoid expanding scope unnecessarily. Native Node 24 type stripping supports a pure helper with erased type imports; there is no existing direct TypeScript unit-test pattern found in apps/web/test. The browser fixture starts the already-built Next studio and launches Chromium, falling back to installed Chrome (apps/web/test/outputs-browser.mjs:1-77). It provides Post/Both/Video fixtures, revisionEntry, approved and revisionView (:81-165), active/archived fixture collections and mutable views (:222-278), and studio(t, options) with a fresh browser context, request capture, intercept callbacks and page routing (:294-375). It exposes page/context/fixture/requests/navigation helpers (:422-439). Its captured request records contain method/path/body, not fetch cache configuration (:316-327), so observe browser fetch options separately to prove no-store. Hold synthetic routes with explicit gates to test races deterministically. Instrument browser URL allocation/release and anchor dispatch and collect exact filename/blob bytes or Playwright download bytes; assert no downloads on negative cases. A formatter spy in a mounted panel or browser module substitution is required to prove the checked-revision seam from both buttons and suppression of the second pending click; output-file assertions alone do not establish this seam. Keep this test-only instrumentation out of the production UI contract.\n\nRegression anchors: apps/web/test/editorial-review.test.mjs:27-53 provides saved-review selectors/opening helpers; :60-190 anchors empty-history/head-only review; :193-240 anchors independence from draft/brief. It has separate decision-actions selectors, so downloads should remain separate. apps/web/test/editorial-actions.test.mjs:190-216 covers synchronous decision/pending locks; :218-255 covers dirty draft preservation and stale mounted responses; :272-392 covers malformed-response recovery persisting through automatic loads and clearing only on successful manual Reload. Reuse these patterns without weakening existing assertions. Also preserve save-revision.test.mjs request/draft/error fixture patterns (:20-72), post-editor.test.mjs behavior for clean/dirty reload and late reads (tests at :57, :66, :77, :87), post-compare.test.mjs:27-80 saved-only comparison/navigation behavior, and post-restore.test.mjs:27-105 restore/save/order behavior. New tests belong to the corresponding feature story and are part of implementation, not standalone test stories.\n\nRisks and migration: principal risks are corrupting literal Markdown or EOLs during txt conversion, stripping URL syntax, trusting validView as an ordering guarantee, exporting the unsaved draft, approving based on stale evidence, mixing export state with decision recovery, premature UI-only locks, stale async results after navigation/unmount, and leaking object URLs on thrown dispatch. Preserve old confirmation prompts and enabled-state expectations outside export activity; treat allocated browser resources with cleanup even when initiation throws. No persistence or data migration, API rollout or new runtime dependency is required. Delivery is additive helper -> verified download UI -> strengthened lifecycle/recovery, all scoped to apps/web. The page cannot detect browser cancellation/disk errors after dispatch or guarantee atomicity against another client's later writes. No authentication or access-control implementation is part of these UI lifecycle changes.",
+  "outOfScope": [
+    "Exclude publishing, sharing, clipboard actions and Video downloads.",
+    "Exclude AI, remote conversion, workers and external link fetching.",
+    "Exclude API, database and shared contract changes. Use the existing revisions read.",
+    "Exclude full Markdown parsing, HTML rendering and formatting inside nested constructs.",
+    "Exclude authentication and access control in the private loopback studio.",
+    "Exclude atomicity across devices after the successful read. Another client can change state before the browser saves the file.",
+    "Exclude detecting browser cancellation or disk errors after dispatch because the page lacks a completion signal."
+  ],
+  "routingProfile": "native-codex-ds"
+}
