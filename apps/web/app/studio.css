@@ -710,3 +710,86 @@ dialog.researching { width: min(820px, 94vw); }
 .research article { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 0; border-bottom: 1px solid #40425f; }
 .research article div { flex: 1 1 260px; }
 .research article .info { margin-top: 6px; }
+
+/* Brief */
+dialog.briefing { width: min(920px, 94vw); }
+.briefing .detail { grid-template-columns: minmax(0, 1fr); }
+.brief { display: grid; gap: 18px; min-width: 0; overflow-wrap: anywhere; }
+.brief-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.brief-toolbar .eyebrow { margin: 0; }
+.brief-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+  min-width: 0;
+}
+.brief-panel {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #40425f;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.brief-panel h3 { font-size: 17px; }
+.brief-panel h4 { font-size: 16px; }
+.brief-panel section { display: grid; gap: 10px; min-width: 0; }
+.brief-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.brief .field { min-width: 0; }
+.brief .field-label { font-size: 14px; font-weight: 550; }
+.brief textarea {
+  width: 100%;
+  max-width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: #13142c;
+  border: 1px solid #40425f;
+  border-radius: 9px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.brief p,
+.brief li,
+.brief span,
+.brief h3,
+.brief h4 { overflow-wrap: anywhere; }
+.brief-evidence { display: grid; gap: 10px; margin: 0; padding-left: 20px; min-width: 0; }
+.brief-evidence-row { display: grid; gap: 4px; min-width: 0; }
+.brief-evidence-row [data-part="claim"] { color: var(--ink); }
+.brief-counts { margin: 0; }
+.brief-counts > span { font-weight: 650; color: var(--mist); font-variant-numeric: tabular-nums; }
+.brief-history { display: grid; gap: 10px; margin: 0; padding-left: 20px; min-width: 0; }
+.brief-history > li {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #40425f;
+}
+.brief-history > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #ff998b;
+  background: #ff998b1a;
+  border: 1px solid #ff998b;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.brief-snapshot { gap: 12px; }
+.brief-snapshot .field { gap: 4px; }
