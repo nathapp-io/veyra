@@ -44,24 +44,48 @@ after(async () => { await browser?.close(); server?.kill(); });
 
 const pairs = [{ provider: "alpha", modelId: "one" }, { provider: "alpha", modelId: "two" }, { provider: "beta", modelId: "two" }];
 const envelope = (data, ret = 0) => ({ ret, data });
+
+/** A deferred interception: the scenario decides when the options route settles. */
+function delayed() {
+  let settle;
+  const promise = new Promise((resolve) => { settle = resolve; });
+  return { promise, resolve: settle };
+}
+
+/** Wait until `predicate` holds for the responses the options route delivered. */
+async function waitForDelivered(fulfilled, predicate) {
+  const deadline = Date.now() + 5000;
+  while (!predicate(fulfilled)) {
+    if (Date.now() > deadline) {
+      throw Error(`the options route delivered ${JSON.stringify(fulfilled)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function studio({ responses = [], width = 1200 } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
+  page.setDefaultTimeout(10000);
   const gets = [];
   const posts = [];
+  const fulfilled = [];
   let next = 0;
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/ai/options") gets.push(request.method());
     if (new URL(request.url()).pathname === "/api/ai/test" && request.method() === "POST") posts.push(request.postData());
   });
   await page.route("**/api/ai/options", async (route) => {
-    const response = responses[Math.min(next++, responses.length - 1)] ?? envelope({ pairs, prompt: "Reply with OK" });
-    if (response instanceof Promise) return response;
+    // A fixture may be a deferred promise, so the scenario decides when this
+    // interception is answered; the response still travels the normal path.
+    const fixture = responses[Math.min(next++, responses.length - 1)] ?? envelope({ pairs, prompt: "Reply with OK" });
+    const response = fixture instanceof Promise ? await fixture : fixture;
     await route.fulfill({ status: response.status ?? 200, contentType: "application/json", body: JSON.stringify(response.body ?? response) });
+    fulfilled.push(response);
   });
   await page.route("**/api/ai/test", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(envelope({ connected: true })) }));
   await page.goto(`${baseUrl}/`);
-  return { context, page, gets, posts };
+  return { context, page, gets, posts, fulfilled };
 }
 async function open(page) { await page.getByRole("button", { name: "Nax-AI" }).click(); }
 const providerSelect = (page) => page.getByLabel("Provider");
@@ -162,11 +186,16 @@ test("AC-13: reopening after failure makes a fresh successful load", async () =>
   await context.close();
 });
 test("AC-14: dismissed late options cannot replace the reopened session", async () => {
-  let release; const pending = new Promise((resolve) => { release = resolve; });
-  const { context, page } = await studio({ responses: [pending, envelope({ pairs: [pairs[2]], prompt: "Reply with OK" })] });
+  const late = delayed();
+  const lateEnvelope = envelope({ pairs: [pairs[0]], prompt: "Reply with OK" });
+  const { context, page, fulfilled } = await studio({ responses: [late.promise, envelope({ pairs: [pairs[2]], prompt: "Reply with OK" })] });
   await open(page); await page.getByRole("button", { name: "Close Nax-AI" }).click(); await open(page);
   await page.getByLabel("Provider").waitFor();
-  release(envelope({ pairs: [pairs[0]], prompt: "Reply with OK" }));
+  assert.deepEqual(await values(providerSelect(page)), ["", "beta"]);
+  late.resolve(lateEnvelope);
+  // The dismissed session's response really is delivered, and only then must
+  // the reopened choices stay as they were.
+  await waitForDelivered(fulfilled, (entries) => entries.includes(lateEnvelope));
   await page.waitForTimeout(50);
   assert.deepEqual(await values(providerSelect(page)), ["", "beta"]);
   await context.close();

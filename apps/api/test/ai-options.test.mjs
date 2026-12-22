@@ -3,6 +3,16 @@ import test, { after } from "node:test";
 import { createApp } from "../dist/app-wiring.js";
 import { AiService } from "../dist/modules/ai/ai.service.js";
 
+// The ordinary database-free suite must stay isolated from a developer's
+// ambient database configuration: remove it before any application is created
+// and put it back when this file is done.
+const ambientDatabaseUrl = process.env.VEYRA_DATABASE_URL;
+delete process.env.VEYRA_DATABASE_URL;
+after(() => {
+  if (ambientDatabaseUrl === undefined) delete process.env.VEYRA_DATABASE_URL;
+  else process.env.VEYRA_DATABASE_URL = ambientDatabaseUrl;
+});
+
 const ambient = process.env.VEYRA_AI_PAIRS;
 after(() => {
   if (ambient === undefined) delete process.env.VEYRA_AI_PAIRS;
