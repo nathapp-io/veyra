@@ -3,7 +3,7 @@
   "feature": "post-export",
   "branchName": "feat/post-export",
   "createdAt": "2026-12-22T10:56:49.618Z",
-  "updatedAt": "2026-12-22T11:13:50.238Z",
+  "updatedAt": "2026-12-22T11:23:09.479Z",
   "userStories": [
     {
       "id": "US-001",
@@ -133,14 +133,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "One existing component and one new test file integrate the upstream formatter using existing validView and studio fixtures; fresh-read checks and native Blob/anchor dispatch are bounded standard patterns, while cross-attempt recovery remains in US-003."
+        "reasoning": "One existing component and one new test file integrate the upstream formatter using existing validView and studio fixtures; fresh-read checks and native Blob/anchor dispatch are bounded standard patterns, while cross-attempt recovery remains in US-003.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/web/app/outputs.tsx",
@@ -198,7 +201,8 @@
         },
         "costUsd": 0.00006535200000000001,
         "decidedAt": "2026-12-22T11:09:17.822Z"
-      }
+      },
+      "storyGitRef": "58bd1247ded35de712ef297a2020ddfbe64d1f695105613a20d6ec4290c6acaf"
     },
     {
       "id": "US-003",
