@@ -5,18 +5,27 @@ import type {
   BriefView,
   Claim,
   FreezeBriefInput,
+  OutputKind,
   Research,
   ResearchSource,
   Topic,
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
-import { projectBriefView, type BriefProjection, type StoredEvidence, type StoredSnapshot } from "./brief-view";
+import {
+  projectBriefView,
+  projectRevisionView,
+  type BriefProjection,
+  type StoredEvidence,
+  type StoredRevision,
+  type StoredSnapshot,
+} from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
   TOPIC_STORE,
   TopicConflictError,
   type FreezeBriefResult,
+  type ReadRevisionsResult,
   type TopicStore,
 } from "./topic-store";
 
@@ -33,6 +42,8 @@ interface MemoryTopic {
   claims: MemoryClaim[];
   /** Append-only frozen copies, never rebuilt from the live research. */
   snapshots: StoredSnapshot[];
+  /** Append-only output histories, one version sequence per output kind. */
+  revisions: StoredRevision[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -60,6 +71,7 @@ class MemoryTopicStore implements TopicStore {
       sources: [],
       claims: [],
       snapshots: [],
+      revisions: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -125,6 +137,22 @@ class MemoryTopicStore implements TopicStore {
     const record = this.byId.get(topicId);
     if (!record) return null;
     return projectBriefView(this.briefProjection(record));
+  }
+
+  async readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // Nothing here yields between reading the brief state and the revisions,
+    // so flags, choices and history come from one state of the topic.
+    const projection = this.briefProjection(record);
+    return projectRevisionView({
+      topicId: record.topic.id,
+      format: record.topic.format,
+      kind,
+      snapshots: projection.snapshots,
+      revisions: record.revisions,
+      liveLosses: projection.liveLosses,
+    });
   }
 
   async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {

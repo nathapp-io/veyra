@@ -1,4 +1,14 @@
-import type { BriefView, Claim, FreezeBriefInput, Research, ResearchSource, Topic } from "@veyra/contracts";
+import type {
+  BriefView,
+  Claim,
+  FreezeBriefInput,
+  OutputKind,
+  Research,
+  ResearchSource,
+  RevisionView,
+  SaveRevisionInput,
+  Topic,
+} from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
@@ -21,6 +31,17 @@ export interface BriefFreezeConflict {
 
 export type FreezeBriefResult = BriefView | BriefFreezeConflict | null;
 
+/** A domain conflict on a revision read or save (HTTP mapping is external). */
+export interface RevisionConflict {
+  readonly conflict: true;
+}
+
+/** A revision view, a domain conflict, or null for a missing topic. */
+export type ReadRevisionsResult = RevisionView | RevisionConflict | null;
+
+/** The result of appending one revision: the full view, a conflict or null. */
+export type SaveRevisionResult = RevisionView | RevisionConflict | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -36,6 +57,21 @@ export interface TopicStore {
   readBrief(topicId: string): Promise<BriefView | null>;
   /** Append a frozen copy, or return a conflict for stale/ineligible input. */
   freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult>;
+  /**
+   * One output kind's revision history and its eligible brief choices, or null
+   * for a missing topic and a conflict for a format that does not offer the
+   * requested kind.
+   */
+  readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult>;
+  /**
+   * Appends one revision to a kind's history. Optional until US-003 implements
+   * the atomic append in both stores, so this intermediate story compiles.
+   */
+  saveRevision?(
+    topicId: string,
+    kind: OutputKind,
+    input: SaveRevisionInput,
+  ): Promise<SaveRevisionResult>;
 }
 
 /**

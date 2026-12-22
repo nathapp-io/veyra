@@ -4,7 +4,12 @@ import type {
   BriefHistoryEntry,
   BriefSnapshot,
   BriefView,
+  Format,
+  OutputKind,
+  OutputRevision,
+  RevisionView,
 } from "@veyra/contracts";
+import type { RevisionConflict } from "./topic-store";
 
 /**
  * A verified claim together with its private verification counter. Both stores
@@ -87,6 +92,20 @@ function publicSnapshot(snapshot: StoredSnapshot): BriefSnapshot {
 }
 
 /**
+ * The one review rule both views share: a frozen snapshot needs review when
+ * any captured claim's saved counter differs from its live counter, including
+ * a claim that is no longer stored at all.
+ */
+function snapshotNeedsReview(
+  snapshot: StoredSnapshot,
+  liveLosses: ReadonlyMap<string, number>,
+): boolean {
+  return snapshot.evidence.some(
+    (evidence) => liveLosses.get(evidence.claimId) !== evidence.verificationLosses,
+  );
+}
+
+/**
  * Projects the stored state of one topic into its public brief view. History
  * is newest version first, and each entry is flagged for review when any
  * captured claim's saved counter differs from its live counter, or when the
@@ -96,10 +115,7 @@ export function projectBriefView(projection: BriefProjection): BriefView {
   const newestFirst = [...projection.snapshots].sort((a, b) => b.version - a.version);
   const history: BriefHistoryEntry[] = newestFirst.map((snapshot) => ({
     snapshot: publicSnapshot(snapshot),
-    needsReview: snapshot.evidence.some(
-      (evidence) =>
-        projection.liveLosses.get(evidence.claimId) !== evidence.verificationLosses,
-    ),
+    needsReview: snapshotNeedsReview(snapshot, projection.liveLosses),
   }));
   return {
     previewToken: previewToken(
@@ -112,4 +128,83 @@ export function projectBriefView(projection: BriefProjection): BriefView {
     disputedCount: projection.disputedCount,
     history,
   };
+}
+
+/** One stored revision row: the six immutable record fields, as persisted. */
+export interface StoredRevision {
+  id: string;
+  topicId: string;
+  snapshotId: string;
+  kind: OutputKind;
+  version: number;
+  text: string;
+}
+
+/** Everything both stores read to answer one revision view. */
+export interface RevisionProjection {
+  topicId: string;
+  format: Format;
+  kind: OutputKind;
+  snapshots: readonly StoredSnapshot[];
+  revisions: readonly StoredRevision[];
+  /** Live counters of every claim in the topic, keyed by claim id. */
+  liveLosses: ReadonlyMap<string, number>;
+}
+
+/** The output kinds a topic format offers; Both offers either separately. */
+export function supportsOutputKind(format: Format, kind: OutputKind): boolean {
+  return format === "Both" || format === kind;
+}
+
+/** The public record of one stored revision: exactly its six stored fields. */
+function publicRevision(revision: StoredRevision): OutputRevision {
+  return {
+    id: revision.id,
+    topicId: revision.topicId,
+    snapshotId: revision.snapshotId,
+    kind: revision.kind,
+    version: revision.version,
+    text: revision.text,
+  };
+}
+
+/**
+ * Projects the stored state of one topic into one output kind's revision
+ * view. History is newest version first and each entry carries the brief
+ * version and review flag of its linked snapshot; choices offer the snapshots
+ * that same projection leaves unflagged, newest brief first. A format that
+ * does not offer the requested kind is a conflict, not an error.
+ */
+export function projectRevisionView(
+  projection: RevisionProjection,
+): RevisionView | RevisionConflict {
+  if (!supportsOutputKind(projection.format, projection.kind)) {
+    return { conflict: true };
+  }
+  const newestBriefFirst = [...projection.snapshots].sort((a, b) => b.version - a.version);
+  const flagged = new Map(
+    newestBriefFirst.map((snapshot) => [
+      snapshot.id,
+      snapshotNeedsReview(snapshot, projection.liveLosses),
+    ]),
+  );
+  const choices = newestBriefFirst
+    .filter((snapshot) => flagged.get(snapshot.id) === false)
+    .map((snapshot) => ({ snapshotId: snapshot.id, briefVersion: snapshot.version }));
+  const history = [...projection.revisions]
+    .sort((a, b) => b.version - a.version)
+    .map((revision) => {
+      const snapshot = newestBriefFirst.find((row) => row.id === revision.snapshotId);
+      if (snapshot === undefined) {
+        throw new Error(
+          `Revision ${revision.id} references missing snapshot ${revision.snapshotId}`,
+        );
+      }
+      return {
+        revision: publicRevision(revision),
+        briefVersion: snapshot.version,
+        needsReview: flagged.get(snapshot.id) === true,
+      };
+    });
+  return { topicId: projection.topicId, kind: projection.kind, history, choices };
 }

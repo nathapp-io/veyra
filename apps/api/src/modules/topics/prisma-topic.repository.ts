@@ -14,6 +14,7 @@ import type {
   Claim,
   Format,
   FreezeBriefInput,
+  OutputKind,
   Research,
   ResearchSource,
   Style,
@@ -27,11 +28,18 @@ import {
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
   projectBriefView,
+  projectRevisionView,
   type BriefProjection,
   type StoredEvidence,
+  type StoredRevision,
   type StoredSnapshot,
 } from "./brief-view";
-import { TopicConflictError, type FreezeBriefResult, type TopicStore } from "./topic-store";
+import {
+  TopicConflictError,
+  type FreezeBriefResult,
+  type ReadRevisionsResult,
+  type TopicStore,
+} from "./topic-store";
 
 /**
  * The configured schema raw statements must address: generated queries are
@@ -209,6 +217,73 @@ export class PrismaTopicRepository
   async readBrief(topicId: string): Promise<BriefView | null> {
     const projection = await this.readBriefProjection(this.tx.getClient<PrismaClient>(), topicId);
     return projection === null ? null : projectBriefView(projection);
+  }
+
+  async readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> {
+    // One statement reads the format, the frozen briefs, their live claim
+    // counters and the requested history, so flags, choices and history of a
+    // single view always describe the same state of the database.
+    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+      relationLoadStrategy: "join",
+      where: { id: topicId },
+      select: {
+        id: true,
+        format: true,
+        sources: {
+          select: { claims: { select: { id: true, verificationLosses: true } } },
+        },
+        briefSnapshots: {
+          select: {
+            id: true,
+            topicId: true,
+            version: true,
+            direction: true,
+            evidence: true,
+            revisions: {
+              where: { kind },
+              select: {
+                id: true,
+                topicId: true,
+                snapshotId: true,
+                kind: true,
+                version: true,
+                text: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!topic) return null;
+    const snapshots: StoredSnapshot[] = topic.briefSnapshots.map(row => ({
+      id: row.id,
+      topicId: row.topicId,
+      version: row.version,
+      direction: row.direction,
+      evidence: storedEvidence(row.evidence),
+    }));
+    const revisions: StoredRevision[] = topic.briefSnapshots
+      .flatMap(row => row.revisions)
+      .map(row => ({
+        id: row.id,
+        topicId: row.topicId,
+        snapshotId: row.snapshotId,
+        kind: row.kind as OutputKind,
+        version: row.version,
+        text: row.text,
+      }));
+    return projectRevisionView({
+      topicId: topic.id,
+      format: topic.format as Format,
+      kind,
+      snapshots,
+      revisions,
+      liveLosses: new Map(
+        topic.sources
+          .flatMap(source => source.claims)
+          .map(claim => [claim.id, claim.verificationLosses]),
+      ),
+    });
   }
 
   async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {
