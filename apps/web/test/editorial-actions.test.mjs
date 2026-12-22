@@ -156,6 +156,19 @@ test("AC-6 and AC-7: dialog names the capture and Escape cancels", async (t) => 
   await h.page.keyboard.press("Escape");
   await dialog(h).waitFor({ state: "hidden" });
   assert.equal(h.requests.filter(isDecision).length, 0);
+  // Escape must not close Outputs; focus returns to the originating action.
+  assert.equal(await h.outputs().isVisible(), true);
+  assert.equal(await act(h, "Approve r2").evaluate((el) => el === document.activeElement), true);
+});
+
+test("AC-5: Tab stays inside the confirmation dialog", async (t) => {
+  const topic = post(1, "T");
+  const h = await open(t, topic, { [`${topic.id}:Post`]: viewOf(topic, "Post", [head(topic, "Post", inReview())]) });
+  await act(h, "Approve r2").click();
+  for (let i = 0; i < 4; i++) {
+    await h.page.keyboard.press("Tab");
+    assert.equal(await dialog(h).evaluate((el) => el.contains(document.activeElement)), true);
+  }
 });
 
 test("AC-8: blank and over-500 notes block confirmation", async (t) => {
@@ -262,6 +275,8 @@ const bad = {
   "500": ({ route }) => route.fulfill(httpError(500)),
   "200 not 201": ({ route }) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ret: 0, data: null }) }),
   "wrong editorial": ({ route }) => route.fulfill(entryReply({ id: id(1) }, "Post", changesRequested("x"))),
+  "editorial with revisionId": ({ route }) => route.fulfill(entryReply({ id: id(1) }, "Post", { status: "In review", revisionId: "another-id" })),
+  "whitespace note": ({ route }) => route.fulfill(entryReply({ id: id(1) }, "Post", changesRequested("   "))),
   "malformed json": ({ route }) => route.fulfill({ status: 201, contentType: "application/json", body: "{" }),
   "incomplete view": ({ route }) => route.fulfill(ok({ topicId: id(1), kind: "Post" }, 201)),
 };

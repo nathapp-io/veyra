@@ -180,15 +180,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function validEditorial(value: unknown): boolean {
   if (!isRecord(value)) return false;
+  const keys = Object.keys(value).sort().join(",");
   if (value.status === "In review" || value.status === "Approved") {
-    return value.note === undefined && !("note" in value);
+    return keys === "status";
   }
   return (
     value.status === "Changes requested" &&
+    keys === "note,status" &&
     typeof value.note === "string" &&
-    value.note.length > 0
+    value.note.trim().length > 0 &&
+    value.note === value.note.trim()
   );
 }
 
@@ -197,6 +203,9 @@ function validEntry(value: unknown, topicId: string, kind: OutputKind): boolean 
   const revision = value.revision;
   return (
     typeof revision.id === "string" &&
+    UUID_PATTERN.test(revision.id) &&
+    typeof revision.snapshotId === "string" &&
+    UUID_PATTERN.test(revision.snapshotId) &&
     revision.topicId === topicId &&
     typeof revision.snapshotId === "string" &&
     revision.kind === kind &&
@@ -220,6 +229,10 @@ function validView(
     value.kind === kind &&
     Array.isArray(value.history) &&
     value.history.every((entry) => validEntry(entry, topicId, kind)) &&
+    new Set(value.history.map((e) => (e as RevisionEntry).revision.id)).size ===
+      value.history.length &&
+    new Set(value.history.map((e) => (e as RevisionEntry).revision.version))
+      .size === value.history.length &&
     Array.isArray(value.choices) &&
     value.choices.every(
       (option) =>
@@ -329,6 +342,14 @@ export function OutputsPanel({
   const decisionTokenRef = useRef(0);
   const [deciding, setDeciding] = useState<OutputKind | null>(null);
   const [dialog, setDialog] = useState<DecisionDialog | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  function closeDialog() {
+    setDialog(null);
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener?.isConnected) opener.focus();
+  }
   const [recovery, setRecovery] = useState<Record<OutputKind, string>>({
     Post: "",
     Video: "",
@@ -354,10 +375,39 @@ export function OutputsPanel({
   useEffect(() => {
     if (dialog === null) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !decidingRef.current) setDialog(null);
+      if (event.key === "Tab") {
+        const root = dialogRef.current;
+        if (root === null) return;
+        const items = Array.from(
+          root.querySelectorAll<HTMLElement>("button, textarea"),
+        ).filter((el) => !(el as HTMLButtonElement).disabled);
+        if (items.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+        if (!root.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      if (event.key !== "Escape") return;
+      // The decision dialog owns Escape; the parent topic dialog must not cancel.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!decidingRef.current) closeDialog();
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [dialog]);
 
   const load = useCallback(
@@ -623,6 +673,20 @@ export function OutputsPanel({
     if (decidingRef.current || dialog === null) return;
     const sent = dialog;
     if (sent.status === "Changes requested" && !validNote(sent.note)) return;
+    const live = state.slots[sent.kind];
+    if (
+      savingRef.current ||
+      sent.kind !== kind ||
+      live.saving ||
+      live.pending ||
+      live.blocked ||
+      recovery[sent.kind] !== "" ||
+      live.view?.history[0]?.revision.id !== sent.revisionId
+    ) {
+      setRecovery((prev) => ({ ...prev, [sent.kind]: STALE_MESSAGE }));
+      setDialog(null);
+      return;
+    }
     const note = sent.note.trim();
     decidingRef.current = true;
     const token = decisionTokenRef.current + 1;
@@ -988,7 +1052,8 @@ export function OutputsPanel({
                                     slot.saving ||
                                     slot.error !== ""
                                   }
-                                  onClick={() =>
+                                  onClick={(event) => {
+                                    openerRef.current = event.currentTarget;
                                     setDialog({
                                       topicId,
                                       kind,
@@ -996,8 +1061,8 @@ export function OutputsPanel({
                                       version: entry.revision.version,
                                       status,
                                       note: "",
-                                    })
-                                  }
+                                    });
+                                  }}
                                 >
                                   {decisionLabel(status, entry.revision.version)}
                                 </button>
@@ -1073,6 +1138,7 @@ export function OutputsPanel({
       {dialog !== null && (
         <div className="outputs-dialog-backdrop">
           <div
+            ref={dialogRef}
             className="outputs-dialog"
             role="dialog"
             aria-modal="true"
@@ -1113,7 +1179,7 @@ export function OutputsPanel({
                 type="button"
                 className="secondary"
                 disabled={locked}
-                onClick={() => setDialog(null)}
+                onClick={closeDialog}
               >
                 Cancel
               </button>

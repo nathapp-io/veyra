@@ -1043,8 +1043,8 @@ dialog.outputting { width: min(1040px, 94vw); }
   overflow: auto;
   padding: 20px;
   border-radius: 12px;
-  background: var(--surface, #fff);
-  color: inherit;
+  background: var(--card);
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 
