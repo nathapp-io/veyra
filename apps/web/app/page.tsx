@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
+import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
 import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
@@ -17,6 +18,7 @@ type LoadState =
 type DetailMode =
   | "research"
   | "brief"
+  | "outputs"
   | "view"
   | "rename"
   | "confirm-archive"
@@ -157,6 +159,24 @@ export default function Studio() {
   });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const detailRef = useRef<HTMLDialogElement>(null);
+  // The Outputs draft lives inside the panel, so the panel reports whether it
+  // holds unsaved text and the navigation below asks before dropping it.
+  const outputsDirty = useRef(false);
+
+  const setOutputsDirty = useCallback((dirty: boolean) => {
+    outputsDirty.current = dirty;
+  }, []);
+
+  /**
+   * Unsaved Outputs text is only discarded once the creator confirms it. The
+   * guard stays armed here: only the panel itself reports that the draft is
+   * gone, when it unmounts or discards, so a confirmation that does not
+   * actually drop the draft cannot silence a later one.
+   */
+  const confirmOutputsDiscard = useCallback(() => {
+    if (!outputsDirty.current) return true;
+    return window.confirm("Discard the unsaved text?");
+  }, []);
 
   const load = useCallback(async (which: Collection) => {
     const token = requests.current[which] + 1;
@@ -237,6 +257,7 @@ export default function Studio() {
   }
 
   function openTopic(topic: Topic) {
+    if (!confirmOutputsDiscard()) return;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
@@ -252,6 +273,7 @@ export default function Studio() {
 
   function closeDetail() {
     if (pendingRef.current) return;
+    if (!confirmOutputsDiscard()) return;
     recoveryToken.current += 1;
     applyDetail(null);
     setDetailMode("view");
@@ -368,7 +390,10 @@ export default function Studio() {
 
   function selectCollection(which: Collection) {
     setDrawerOpen(false);
+    // Selecting the collection already shown navigates nowhere, so it must not
+    // ask to discard the draft that stays on screen.
     if (which === collection) return;
+    if (!confirmOutputsDiscard()) return;
     recoveryToken.current += 1;
     setCollection(which);
     const state = collections[which];
@@ -729,7 +754,9 @@ export default function Studio() {
             ? "dialog detail-dialog researching"
             : detailMode === "brief"
               ? "dialog detail-dialog briefing"
-              : "dialog detail-dialog"
+              : detailMode === "outputs"
+                ? "dialog detail-dialog outputting"
+                : "dialog detail-dialog"
         }
         data-role="topic-detail"
         aria-labelledby="topic-detail-heading"
@@ -746,7 +773,9 @@ export default function Studio() {
                   ? "Research"
                   : detailMode === "brief"
                     ? "Brief"
-                    : "Topic details"}
+                    : detailMode === "outputs"
+                      ? "Outputs"
+                      : "Topic details"}
               </h2>
               <button
                 type="button"
@@ -802,6 +831,15 @@ export default function Studio() {
                 onBackToTopics={closeDetail}
               />
             )}
+            {detailMode === "outputs" && (
+              <OutputsPanel
+                key={`outputs-${detailSession}`}
+                topicId={detail.id}
+                format={detail.format}
+                onBack={() => setDetailMode("view")}
+                onDirtyChange={setOutputsDirty}
+              />
+            )}
             {detailMode === "view" && (
               <div className="dialog-actions">
                 <button
@@ -822,6 +860,14 @@ export default function Studio() {
                   onClick={() => setDetailMode("brief")}
                 >
                   Brief
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={pending !== null}
+                  onClick={() => setDetailMode("outputs")}
+                >
+                  Outputs
                 </button>
                 {collection === "active" ? (
                   <>

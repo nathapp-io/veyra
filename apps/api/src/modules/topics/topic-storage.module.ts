@@ -5,18 +5,31 @@ import type {
   BriefView,
   Claim,
   FreezeBriefInput,
+  OutputKind,
   Research,
   ResearchSource,
+  SaveRevisionInput,
   Topic,
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
-import { projectBriefView, type BriefProjection, type StoredEvidence, type StoredSnapshot } from "./brief-view";
+import {
+  planRevisionAppend,
+  projectBriefView,
+  projectRevisionView,
+  type BriefProjection,
+  type RevisionProjection,
+  type StoredEvidence,
+  type StoredRevision,
+  type StoredSnapshot,
+} from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
   TOPIC_STORE,
   TopicConflictError,
   type FreezeBriefResult,
+  type ReadRevisionsResult,
+  type SaveRevisionResult,
   type TopicStore,
 } from "./topic-store";
 
@@ -33,6 +46,8 @@ interface MemoryTopic {
   claims: MemoryClaim[];
   /** Append-only frozen copies, never rebuilt from the live research. */
   snapshots: StoredSnapshot[];
+  /** Append-only output histories, one version sequence per output kind. */
+  revisions: StoredRevision[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -60,6 +75,7 @@ class MemoryTopicStore implements TopicStore {
       sources: [],
       claims: [],
       snapshots: [],
+      revisions: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -125,6 +141,53 @@ class MemoryTopicStore implements TopicStore {
     const record = this.byId.get(topicId);
     if (!record) return null;
     return projectBriefView(this.briefProjection(record));
+  }
+
+  async readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // Nothing here yields between reading the brief state and the revisions,
+    // so flags, choices and history come from one state of the topic.
+    return projectRevisionView(this.revisionProjection(record, kind));
+  }
+
+  async saveRevision(
+    topicId: string,
+    kind: OutputKind,
+    input: SaveRevisionInput,
+  ): Promise<SaveRevisionResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // Do not yield between check and append: a competing save or a status
+    // change runs entirely before or entirely after this operation.
+    const projection = this.revisionProjection(record, kind);
+    const append = planRevisionAppend(projection, input, randomUUID());
+    if ("conflict" in append) return append;
+    // Project before publishing the append; callers only receive detached data.
+    const view = projectRevisionView({
+      ...projection,
+      revisions: [...projection.revisions, append],
+    });
+    record.revisions.push(append);
+    return view;
+  }
+
+  /**
+   * The topic's state as one revision view reads it: the frozen briefs with
+   * their live counters plus the whole append-only history. Both the shared
+   * projection and the shared append plan select the requested kind out of it,
+   * so Post and Video never mix.
+   */
+  private revisionProjection(record: MemoryTopic, kind: OutputKind): RevisionProjection {
+    const brief = this.briefProjection(record);
+    return {
+      topicId: record.topic.id,
+      format: record.topic.format,
+      kind,
+      snapshots: brief.snapshots,
+      revisions: record.revisions,
+      liveLosses: brief.liveLosses,
+    };
   }
 
   async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {

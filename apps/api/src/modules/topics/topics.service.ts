@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { BriefView, ClaimInput, ClaimUpdate, FreezeBriefInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { BriefView, ClaimInput, ClaimUpdate, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
@@ -9,6 +9,10 @@ import {
 } from "./topic-store";
 
 function isFreezeConflict(value: BriefView | { readonly conflict: true }): value is { readonly conflict: true } {
+  return "conflict" in value && value.conflict === true;
+}
+
+function isRevisionConflict(value: RevisionView | { readonly conflict: true }): value is { readonly conflict: true } {
   return "conflict" in value && value.conflict === true;
 }
 
@@ -36,6 +40,20 @@ export class TopicsService {
 
   readBrief(id: string): Promise<BriefView> {
     return this.existing(() => this.store.readBrief(id));
+  }
+
+  async readRevisions(id: string, kind: OutputKind): Promise<RevisionView> {
+    const result = await this.callStore(() => this.store.readRevisions(id, kind));
+    if (result === null) throw new NotFoundException();
+    if (isRevisionConflict(result)) throw new ConflictException();
+    return result;
+  }
+
+  async saveRevision(id: string, kind: OutputKind, input: SaveRevisionInput): Promise<RevisionView> {
+    const result = await this.callStore(() => this.store.saveRevision(id, kind, input));
+    if (result === null) throw new NotFoundException();
+    if (isRevisionConflict(result)) throw new ConflictException();
+    return result;
   }
 
   async freezeBrief(id: string, input: FreezeBriefInput): Promise<BriefView> {
