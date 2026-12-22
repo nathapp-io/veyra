@@ -193,7 +193,7 @@ function validEditorial(value: unknown): boolean {
     value.status === "Changes requested" &&
     keys === "note,status" &&
     typeof value.note === "string" &&
-    value.note.trim().length > 0 &&
+    validNote(value.note) &&
     value.note === value.note.trim()
   );
 }
@@ -238,6 +238,7 @@ function validView(
       (option) =>
         isRecord(option) &&
         typeof option.snapshotId === "string" &&
+        UUID_PATTERN.test(option.snapshotId) &&
         typeof option.briefVersion === "number",
     )
   );

@@ -582,7 +582,7 @@ test("AC-7: switching from Post to Video on Both shows only Video's review state
 for (const width of [390, 768, 1440]) {
   test(`AC-10: at ${width}px the saved review region fits the viewport with a long unbroken change reason`, async (t) => {
     const topic = post(1, `Unbroken reason ${width}`);
-    const reason = `Reason-${"z".repeat(600)}`;
+    const reason = `Reason-${"z".repeat(450)}`;
     const views = {
       [`${topic.id}:Post`]: revisionView(topic.id, "Post", {
         history: [

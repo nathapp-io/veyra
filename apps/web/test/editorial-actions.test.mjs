@@ -324,6 +324,43 @@ for (const [name, handler] of Object.entries(bad)) {
   });
 }
 
+// Malformed views whose head matches the submitted Approved decision.
+const malformed = {
+  "NUL historical note": (view) => {
+    view.history.push(head({ id: view.topicId }, "Post", changesRequested("a\0b"), { version: 1, revision: 9 }));
+  },
+  "unpaired surrogate historical note": (view) => {
+    view.history.push(head({ id: view.topicId }, "Post", changesRequested("a\ud800b"), { version: 1, revision: 9 }));
+  },
+  "over-500 historical note": (view) => {
+    view.history.push(head({ id: view.topicId }, "Post", changesRequested("n".repeat(501)), { version: 1, revision: 9 }));
+  },
+  "non-UUID choice id": (view) => {
+    view.choices[0] = { ...view.choices[0], snapshotId: "not-a-uuid" };
+  },
+};
+
+for (const [name, mutate] of Object.entries(malformed)) {
+  test(`AC-14: ${name} in a matching 201 is rejected and manual Reload`, async (t) => {
+    const topic = post(1, "T");
+    const mk = () => {
+      const v = viewOf(topic, "Post", [head(topic, "Post", approved())]);
+      mutate(v);
+      return v;
+    };
+    const h = await open(t, topic, { [`${topic.id}:Post`]: viewOf(topic, "Post", [head(topic, "Post", inReview())]) },
+      ({ route }) => route.fulfill(ok(mk(), 201)));
+    await act(h, "Approve r2").click();
+    await confirmBtn(h).click();
+    await h.outputs().locator('[data-role="decision-error"]').waitFor();
+    h.fixture.setView(topic.id, "Post", mk());
+    await h.outputs().getByRole("button", { name: "Reload outputs" }).click();
+    await h.outputs().locator('[data-role="outputs-error"]').waitFor();
+    assert.deepEqual(await actions(h), []);
+    assert.equal(h.requests.filter(isDecision).length, 1);
+  });
+}
+
 test("AC-15: manual Reload after a lost response offers only the returned head's actions", async (t) => {
   const topic = post(1, "T");
   const h = await open(t, topic, { [`${topic.id}:Post`]: viewOf(topic, "Post", [head(topic, "Post", inReview())]) },
