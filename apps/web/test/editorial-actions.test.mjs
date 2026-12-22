@@ -101,10 +101,18 @@ test("AC-4: controls at rest per state for both kinds", async (t) => {
   await h.outputs().locator('[data-role="saved-review"]').waitFor();
   await h.page.waitForFunction(() => document.querySelector('[data-role="saved-review"]')?.getAttribute("aria-label")?.startsWith("Video"));
   assert.deepEqual(await actions(h), ["Approve r2", "Request changes"]);
-  for (const [s, ed] of [["Approved", approved()], ["Changes", changesRequested("n")]]) {
-    const t2 = post(1, "F");
-    const h2 = await open(t, t2, { [`${t2.id}:Post`]: viewOf(t2, "Post", [head(t2, "Post", ed)]) });
-    assert.deepEqual(await actions(h2), [], s);
+  for (const kind of ["Post", "Video"]) {
+    for (const [s, ed] of [["Approved", approved()], ["Changes", changesRequested("n")]]) {
+      const t2 = kind === "Post" ? post(1, "F") : both(1, "F");
+      const views = { [`${t2.id}:${kind}`]: viewOf(t2, kind, [head(t2, kind, ed)]) };
+      if (kind === "Video") views[`${t2.id}:Post`] = viewOf(t2, "Post", [head(t2, "Post", undefined)]);
+      const h2 = await open(t, t2, views);
+      if (kind === "Video") {
+        await h2.outputs().getByRole("button", { name: "Video", exact: true }).click();
+        await h2.page.waitForFunction(() => document.querySelector('[data-role="saved-review"]')?.getAttribute("aria-label")?.startsWith("Video"));
+      }
+      assert.deepEqual(await actions(h2), [], `${kind} ${s}`);
+    }
   }
 });
 
@@ -225,8 +233,9 @@ test("AC-12: late success after leaving the topic is discarded", async (t) => {
   await act(h, "Approve r2").click();
   await confirmBtn(h).click();
   await h.page.getByText("Recording decision…").waitFor();
-  await h.page.reload();
-  await h.waitForCollection([a.id, b.id]);
+  // Navigate in-app (no reload) while the decision is still pending.
+  await h.outputs().getByRole("button", { name: "Back to topic" }).dispatchEvent("click");
+  await h.closeDetail();
   await h.openOutputs(b.id);
   await h.outputs().locator('[data-role="saved-review"]').waitFor();
   g.release();
