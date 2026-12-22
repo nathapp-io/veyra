@@ -16,6 +16,8 @@ import {
 
 const briefRequests = (requests, topicId) =>
   requests.filter((entry) => entry.path === `/api/topics/${topicId}/brief`);
+const writes = (requests, topicId) =>
+  briefRequests(requests, topicId).filter((entry) => entry.method === "POST");
 
 // --- AC-2: opening Brief fetches the topic's own brief ---------------------
 
@@ -431,6 +433,175 @@ test("AC-8: Check sources opens the same topic's Research and returning to Brief
     await page.getByLabel("Direction").inputValue(),
     "Keep this unsaved direction",
   );
+});
+
+// --- AC-13: a Research round trip whose returning refresh fails ------------
+
+test("AC-13: a Research round trip whose returning refresh fails keeps the confirmed preview, counts, history and draft", async (t) => {
+  const topic = post(1, "Round trip failure");
+  const items = [
+    evidence("c1", "Confirmed claim", "https://example.org/confirmed"),
+  ];
+  const confirmed = briefView({
+    verified: items,
+    openCount: 3,
+    disputedCount: 2,
+    history: [
+      historyEntry(snapshot(topic.id, 2, "Second frozen", items), false),
+      historyEntry(snapshot(topic.id, 1, "First frozen", items), true),
+    ],
+  });
+  const refreshed = briefView({
+    previewToken: "b".repeat(64),
+    verified: [
+      ...items,
+      evidence("c2", "Newly verified claim", "https://example.org/second"),
+    ],
+    openCount: 3,
+    disputedCount: 2,
+    history: confirmed.history,
+  });
+  const research = {
+    sources: [{ id: "s1", kind: "citation", value: "Field notes" }],
+    claims: [
+      {
+        id: "c2",
+        sourceId: "s1",
+        text: "Newly verified claim",
+        status: "verified",
+      },
+    ],
+  };
+  const draft = "Keep this direction across Research";
+  let failRefresh = false;
+  const created = snapshot(topic.id, 3, draft, refreshed.verified);
+  const { brief, openBrief, button, page, fixture, requests } = await studio(t, {
+    active: [topic],
+    briefs: { [topic.id]: confirmed },
+    research: { [topic.id]: research },
+    intercept: async ({ route, request, url }) => {
+      if (
+        failRefresh &&
+        request.method() === "GET" &&
+        url.pathname === `/api/topics/${topic.id}/brief`
+      ) {
+        await route.fulfill(httpError(503));
+        return true;
+      }
+      if (
+        request.method() === "POST" &&
+        url.pathname === `/api/topics/${topic.id}/brief`
+      ) {
+        await route.fulfill(
+          ok(
+            briefView({
+              previewToken: "c".repeat(64),
+              verified: refreshed.verified,
+              openCount: 3,
+              disputedCount: 2,
+              history: [historyEntry(created, false), ...confirmed.history],
+            }),
+            201,
+          ),
+        );
+        return true;
+      }
+      return false;
+    },
+  });
+
+  await openBrief(topic.id);
+  await brief().getByText("Confirmed claim", { exact: true }).waitFor();
+  await page.getByLabel("Direction").fill(draft);
+  assert.equal(briefRequests(requests, topic.id).length, 1);
+
+  await button("Check sources").click();
+  await page.getByRole("region", { name: "Topic research", exact: true }).waitFor();
+  failRefresh = true;
+  await page
+    .getByRole("button", { name: "Back to brief", exact: true })
+    .click();
+  await brief().waitFor();
+
+  // Returning still asks the server for a fresh preview, and reports the
+  // failed refresh instead of replacing the confirmed view.
+  const alert = brief().getByRole("alert");
+  await alert.waitFor();
+  assert.match(await alert.textContent(), /could not refresh/i);
+  assert.equal(briefRequests(requests, topic.id).length, 2);
+  assert.equal(
+    briefRequests(requests, topic.id).at(-1).method,
+    "GET",
+    "the return refreshed the preview",
+  );
+  assert.equal(
+    await brief().getByText("Confirmed claim", { exact: true }).count(),
+    1,
+    "the confirmed preview is still shown",
+  );
+  assert.equal(
+    (await brief().locator('[data-role="open-count"]').textContent()).trim(),
+    "3",
+  );
+  assert.equal(
+    (await brief().locator('[data-role="disputed-count"]').textContent()).trim(),
+    "2",
+  );
+  assert.deepEqual(
+    await brief()
+      .locator('[data-role="brief-history"] > li')
+      .evaluateAll((els) => els.map((el) => el.dataset.version)),
+    ["2", "1"],
+  );
+  assert.equal(await brief().locator('[data-role="needs-review"]').count(), 1);
+  assert.equal(
+    await page.getByLabel("Direction").inputValue(),
+    draft,
+    "the preserved direction stays visible",
+  );
+
+  // The unrefreshed preview cannot be frozen: a successful reload is required.
+  await button("Freeze brief").click();
+  const message = brief().locator('[data-role="freeze-message"]');
+  await message.waitFor();
+  assert.match(
+    ((await message.textContent()) ?? "").trim(),
+    /reload/i,
+    "the recovery guidance asks for a reload before freezing",
+  );
+  assert.equal(
+    writes(requests, topic.id).length,
+    0,
+    "no stale preview token is submitted",
+  );
+
+  // A successful reload confirms the fresh evidence, keeps the draft and
+  // lets a fresh explicit freeze submit the refreshed preview token.
+  failRefresh = false;
+  fixture.setBrief(topic.id, refreshed);
+  await alert.getByRole("button", { name: "Reload", exact: true }).click();
+  await brief().getByText("Newly verified claim", { exact: true }).waitFor();
+  assert.equal(await brief().locator('[data-role="brief-alert"]').count(), 0);
+  assert.equal(
+    await page.getByLabel("Direction").inputValue(),
+    draft,
+    "the reload does not clear the draft",
+  );
+  assert.equal(writes(requests, topic.id).length, 0, "reloading never writes");
+
+  await button("Freeze brief").click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-role="brief-label"]')
+        ?.textContent?.trim() === "Snapshot 3",
+  );
+  const posts = writes(requests, topic.id);
+  assert.equal(posts.length, 1, "the refreshed preview froze once");
+  assert.deepEqual(JSON.parse(posts[0].body), {
+    direction: draft,
+    previewToken: refreshed.previewToken,
+  });
 });
 
 // --- AC-9: failed initial load and Retry -----------------------------------

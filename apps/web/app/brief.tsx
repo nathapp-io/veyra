@@ -7,7 +7,7 @@ import type {
 } from "@veyra/contracts";
 
 type BriefPhase = "loading" | "ready" | "error" | "missing";
-type Recovery = "" | "conflict" | "rejected" | "lost";
+type Recovery = "" | "conflict" | "rejected" | "lost" | "stale";
 type Notice = { tone: "error" | "status"; text: string };
 
 /** The API counts raw Unicode code points before trimming. */
@@ -19,6 +19,8 @@ const RECOVERY_TEXT: Record<Exclude<Recovery, "">, string> = {
   rejected:
     "Could not save the brief, so nothing was confirmed. Your confirmed preview and direction are kept. Reload the evidence before freezing again.",
   lost: "The response was lost, so the freeze may have saved. Reload the evidence to check the history before freezing again.",
+  stale:
+    "The evidence could not be refreshed, so the preview is not confirmed. Your direction is kept. Reload the evidence before freezing again.",
 };
 
 /** Unpaired surrogates cannot be stored; the API rejects them too. */
@@ -61,13 +63,15 @@ function headSnapshot(view: BriefView): BriefSnapshot | null {
 
 /**
  * Shows one topic's live evidence preview, author-written direction and
- * read-only snapshot history. The direction draft is owned by Studio so it
- * survives switching to Research and back, and is only initialized from the
- * confirmed head of this topic session. Inspecting an older snapshot never
- * replaces the live preview.
+ * read-only snapshot history. The direction draft and the last confirmed view
+ * are owned by Studio so they survive switching to Research and back, and are
+ * only initialized from the confirmed head of this topic session. Inspecting
+ * an older snapshot never replaces the live preview.
  */
 export function BriefPanel({
   topicId,
+  view,
+  onView,
   direction,
   onDirectionChange,
   onInitialDirection,
@@ -75,14 +79,18 @@ export function BriefPanel({
   onBackToTopics,
 }: {
   topicId: string;
+  /** The confirmed view of this topic session, or null before the first read. */
+  view: BriefView | null;
+  onView: (view: BriefView | null) => void;
   direction: string;
   onDirectionChange: (value: string) => void;
   onInitialDirection: (value: string) => void;
   onCheckSources: () => void;
   onBackToTopics: () => void;
 }) {
-  const [view, setView] = useState<BriefView | null>(null);
-  const [phase, setPhase] = useState<BriefPhase>("loading");
+  const [phase, setPhase] = useState<BriefPhase>(
+    view === null ? "loading" : "ready",
+  );
   const [pending, setPending] = useState(false);
   const [freezing, setFreezing] = useState(false);
   const [recovery, setRecovery] = useState<Recovery>("");
@@ -92,7 +100,7 @@ export function BriefPanel({
   const [inspected, setInspected] = useState<string | null>(null);
   const requestRef = useRef(0);
   const aliveRef = useRef(true);
-  const viewRef = useRef<BriefView | null>(null);
+  const viewRef = useRef<BriefView | null>(view);
   // Blocks a second submission before React can render the pending state.
   const freezeRef = useRef(false);
   const historyRef = useRef<HTMLOListElement>(null);
@@ -104,6 +112,21 @@ export function BriefPanel({
       aliveRef.current = false;
     };
   }, []);
+
+  // The session's confirmed view is the source of truth: a remount after
+  // Research starts from it while the returning read is still unanswered.
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
+  /** Publish one confirmed view synchronously and to the topic session. */
+  const applyView = useCallback(
+    (next: BriefView | null) => {
+      viewRef.current = next;
+      onView(next);
+    },
+    [onView],
+  );
 
   // Closing the inspected snapshot removes the focused button, so return
   // keyboard focus to the matching history control.
@@ -130,9 +153,9 @@ export function BriefPanel({
       // session; a later request or a closed topic supersedes it.
       if (!aliveRef.current || requestRef.current !== token) return;
       if (response.status === 404) {
-        viewRef.current = null;
-        setView(null);
+        applyView(null);
         setInspected(null);
+        setRecovery("");
         setPhase("missing");
         return;
       }
@@ -140,8 +163,7 @@ export function BriefPanel({
       const body: Result<BriefView> = await response.json();
       if (body.ret !== 0 || !body.data) throw Error("Invalid brief response");
       if (!aliveRef.current || requestRef.current !== token) return;
-      viewRef.current = body.data;
-      setView(body.data);
+      applyView(body.data);
       setPhase("ready");
       // Confirmed evidence resolves any earlier write conflict, and the first
       // confirmed view seeds the session's draft.
@@ -155,6 +177,9 @@ export function BriefPanel({
         setPhase("error");
         setError("Could not load the brief. Check the API and try again.");
       } else {
+        // The confirmed view stays on screen, but the evidence is no longer
+        // confirmed current, so freezing it waits for a successful refresh.
+        setRecovery("stale");
         setError(
           "Could not refresh the brief. The confirmed preview is still shown.",
         );
@@ -162,7 +187,7 @@ export function BriefPanel({
     } finally {
       if (aliveRef.current && requestRef.current === token) setPending(false);
     }
-  }, [topicId, onInitialDirection]);
+  }, [topicId, onInitialDirection, applyView]);
 
   useEffect(() => {
     void load();
@@ -219,8 +244,7 @@ export function BriefPanel({
       // A late response from a closed or replaced session is discarded.
       if (!aliveRef.current) return;
       if (response.status === 404) {
-        viewRef.current = null;
-        setView(null);
+        applyView(null);
         setInspected(null);
         setRecovery("");
         setNotice(null);
@@ -246,8 +270,7 @@ export function BriefPanel({
       }
       // The confirmed view carries the new head and a fresh preview token;
       // later freezes must submit this token, never an automatic replay.
-      viewRef.current = body.data;
-      setView(body.data);
+      applyView(body.data);
       setPhase("ready");
       setRecovery("");
       setAttempted(false);

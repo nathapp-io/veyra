@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
 import { ResearchPanel } from "./research";
-import type { Format, Result, Style, Topic } from "@veyra/contracts";
+import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
 type FormatFilter = "All topics" | Format;
@@ -138,6 +138,10 @@ export default function Studio() {
   // seeded once per topic session from the initial confirmed head.
   const [direction, setDirection] = useState("");
   const directionRef = useRef({ initialized: false, touched: false });
+  // The last confirmed brief view lives here too: opening Research unmounts
+  // BriefPanel, and a failed refresh on return must still show the confirmed
+  // preview, counts and history of this topic session.
+  const [briefView, setBriefView] = useState<BriefView | null>(null);
   const [researchReturn, setResearchReturn] = useState<"view" | "brief">(
     "view",
   );
@@ -201,6 +205,9 @@ export default function Studio() {
     setDirection("");
   }, []);
 
+  /** A new topic session starts without the previous session's confirmed view. */
+  const resetBriefView = useCallback(() => setBriefView(null), []);
+
   useEffect(() => {
     if (!drawerOpen) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -238,6 +245,7 @@ export default function Studio() {
     setRenameTitle(topic.title);
     setWriteError("");
     resetDirection();
+    resetBriefView();
     setResearchReturn("view");
     setDetailSession((session) => session + 1);
   }
@@ -250,6 +258,7 @@ export default function Studio() {
     setRenameTitle("");
     setWriteError("");
     resetDirection();
+    resetBriefView();
     setResearchReturn("view");
   }
 
@@ -781,6 +790,8 @@ export default function Studio() {
               <BriefPanel
                 key={`brief-${detailSession}`}
                 topicId={detail.id}
+                view={briefView}
+                onView={setBriefView}
                 direction={direction}
                 onDirectionChange={editDirection}
                 onInitialDirection={initializeDirection}
