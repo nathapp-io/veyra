@@ -3,7 +3,7 @@
   "feature": "assisted-research",
   "branchName": "feat/assisted-research",
   "createdAt": "2026-12-22T15:44:25.373Z",
-  "updatedAt": "2026-12-22T16:33:28.213Z",
+  "updatedAt": "2026-12-22T16:46:47.838Z",
   "userStories": [
     {
       "id": "US-001",
@@ -539,14 +539,17 @@
       "dependencies": [
         "US-005"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Wires the completed shared panel into ResearchPanel's existing citation/claim drafts with guarded callbacks and keyed invalidation; source/claim saves and open grouping already exist, and research-browser.mjs supplies real-Studio request capture for ordinary browser TDD."
+        "reasoning": "Wires the completed shared panel into ResearchPanel's existing citation/claim drafts with guarded callbacks and keyed invalidation; source/claim saves and open grouping already exist, and research-browser.mjs supplies real-Studio request capture for ordinary browser TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -605,6 +608,7 @@
         "costUsd": 0.00007211400000000001,
         "decidedAt": "2026-12-22T15:46:51.644Z"
       },
+      "storyGitRef": "e3c476119a11b5de768cde187303e64c3adb267683ae502216b7af49d7bf2dc5",
       "outOfScope": [
         "No cross-client draft locking is needed because unpublished suggestions stay in one panel."
       ]
