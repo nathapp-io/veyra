@@ -146,6 +146,11 @@ export interface RevisionProjection {
   format: Format;
   kind: OutputKind;
   snapshots: readonly StoredSnapshot[];
+  /**
+   * Stored revisions handed to the projection. The projection selects the
+   * requested topic and kind, so a store may hand over a whole topic's history
+   * in any order.
+   */
   revisions: readonly StoredRevision[];
   /** Live counters of every claim in the topic, keyed by claim id. */
   liveLosses: ReadonlyMap<string, number>;
@@ -170,10 +175,11 @@ function publicRevision(revision: StoredRevision): OutputRevision {
 
 /**
  * Projects the stored state of one topic into one output kind's revision
- * view. History is newest version first and each entry carries the brief
- * version and review flag of its linked snapshot; choices offer the snapshots
- * that same projection leaves unflagged, newest brief first. A format that
- * does not offer the requested kind is a conflict, not an error.
+ * view. History holds that kind's revisions newest version first and each
+ * entry carries the brief version and review flag of its linked snapshot;
+ * choices offer the snapshots that same projection leaves unflagged, newest
+ * brief first. A format that does not offer the requested kind is a conflict,
+ * not an error.
  */
 export function projectRevisionView(
   projection: RevisionProjection,
@@ -191,7 +197,13 @@ export function projectRevisionView(
   const choices = newestBriefFirst
     .filter((snapshot) => flagged.get(snapshot.id) === false)
     .map((snapshot) => ({ snapshotId: snapshot.id, briefVersion: snapshot.version }));
-  const history = [...projection.revisions]
+  // Only the requested topic and kind: Post and Video are independent
+  // sequences, and a revision always belongs to the topic of its snapshot.
+  const history = projection.revisions
+    .filter(
+      (revision) =>
+        revision.topicId === projection.topicId && revision.kind === projection.kind,
+    )
     .sort((a, b) => b.version - a.version)
     .map((revision) => {
       const snapshot = newestBriefFirst.find((row) => row.id === revision.snapshotId);

@@ -222,7 +222,8 @@ export class PrismaTopicRepository
   async readRevisions(topicId: string, kind: OutputKind): Promise<ReadRevisionsResult> {
     // One statement reads the format, the frozen briefs, their live claim
     // counters and the requested history, so flags, choices and history of a
-    // single view always describe the same state of the database.
+    // single view always describe the same state of the database. The kind
+    // filter narrows the rows here; the shared projection selects the kind too.
     const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
       relationLoadStrategy: "join",
       where: { id: topicId },

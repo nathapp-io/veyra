@@ -143,7 +143,9 @@ class MemoryTopicStore implements TopicStore {
     const record = this.byId.get(topicId);
     if (!record) return null;
     // Nothing here yields between reading the brief state and the revisions,
-    // so flags, choices and history come from one state of the topic.
+    // so flags, choices and history come from one state of the topic. The
+    // topic's whole history is handed over: the shared projection selects the
+    // requested kind, so Post and Video never mix.
     const projection = this.briefProjection(record);
     return projectRevisionView({
       topicId: record.topic.id,
