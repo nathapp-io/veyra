@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
 import { TopicsService } from "./topics.service";
@@ -24,6 +24,25 @@ export class TopicsController {
   @Get(":id/research")
   async research(@Param("id") id: string) {
     return JsonResponse.Ok(await this.topics.research(uuid(id)));
+  }
+
+  @Get(":id/brief")
+  async readBrief(@Param("id") id: string) {
+    return JsonResponse.Ok(await this.topics.readBrief(uuid(id)));
+  }
+
+  @Post(":id/brief")
+  @HttpCode(201)
+  async freezeBrief(@Param("id") id: string, @Body() body: unknown) {
+    const topicId = uuid(id);
+    const { direction, previewToken } = fields(body, ["direction", "previewToken"]);
+    if (typeof direction !== "string" || typeof previewToken !== "string" ||
+        !/^[0-9a-f]{64}$/.test(previewToken) || !validDirection(direction)) {
+      throw new BadRequestException();
+    }
+    return JsonResponse.Ok(await this.topics.freezeBrief(topicId, {
+      direction: direction.trim(), previewToken,
+    }));
   }
 
   @Post(":id/sources")
@@ -86,6 +105,12 @@ function validTitle(title: string): boolean {
   // Reuse the creation @Length predicate so supplementary characters and
   // presentation sequences (for example U+FE0F) count the same way.
   return length(title, 1, 160) && title.trim().length > 0;
+}
+
+function validDirection(value: string): boolean {
+  if (value.includes("\0") || !isWellFormedUnicode(value)) return false;
+  const points = Array.from(value).length;
+  return points >= 1 && points <= 4000 && value.trim().length > 0;
 }
 
 function isWellFormedUnicode(value: string): boolean {

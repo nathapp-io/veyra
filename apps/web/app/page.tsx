@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BriefPanel } from "./brief";
 import { ResearchPanel } from "./research";
-import type { Format, Result, Style, Topic } from "@veyra/contracts";
+import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
 type FormatFilter = "All topics" | Format;
@@ -13,7 +14,13 @@ type LoadState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready"; rows: Topic[] };
-type DetailMode = "research" | "view" | "rename" | "confirm-archive" | "confirm-restore";
+type DetailMode =
+  | "research"
+  | "brief"
+  | "view"
+  | "rename"
+  | "confirm-archive"
+  | "confirm-restore";
 type WriteKind = "title" | "archive" | "restore";
 type PendingKind = WriteKind | "reload";
 
@@ -123,6 +130,21 @@ export default function Studio() {
   const [saveError, setSaveError] = useState("");
   const [detail, setDetail] = useState<Topic | null>(null);
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
+  // Each opening of a topic is a distinct session, so delayed responses from
+  // an earlier opening cannot initialize the new session's view or draft.
+  const [detailSession, setDetailSession] = useState(0);
+  // The unsaved direction draft lives above the Brief/Research switch so it
+  // survives checking sources and is scoped to the currently open topic. It is
+  // seeded once per topic session from the initial confirmed head.
+  const [direction, setDirection] = useState("");
+  const directionRef = useRef({ initialized: false, touched: false });
+  // The last confirmed brief view lives here too: opening Research unmounts
+  // BriefPanel, and a failed refresh on return must still show the confirmed
+  // preview, counts and history of this topic session.
+  const [briefView, setBriefView] = useState<BriefView | null>(null);
+  const [researchReturn, setResearchReturn] = useState<"view" | "brief">(
+    "view",
+  );
   const [renameTitle, setRenameTitle] = useState("");
   const [pending, setPending] = useState<PendingKind | null>(null);
   const [writeError, setWriteError] = useState("");
@@ -160,6 +182,32 @@ export default function Studio() {
     void load("active");
   }, [load]);
 
+  /** Typing marks the draft as the creator's own, so it is never reseeded. */
+  const editDirection = useCallback((value: string) => {
+    directionRef.current.touched = true;
+    setDirection(value);
+  }, []);
+
+  /**
+   * Seed the draft once per topic session from the initial confirmed head.
+   * Returning from Research, inspecting history or refreshing evidence keeps
+   * whatever the creator has typed.
+   */
+  const initializeDirection = useCallback((value: string) => {
+    if (directionRef.current.initialized) return;
+    directionRef.current.initialized = true;
+    if (!directionRef.current.touched) setDirection(value);
+  }, []);
+
+  /** Closing the topic ends the session, so no draft carries over. */
+  const resetDirection = useCallback(() => {
+    directionRef.current = { initialized: false, touched: false };
+    setDirection("");
+  }, []);
+
+  /** A new topic session starts without the previous session's confirmed view. */
+  const resetBriefView = useCallback(() => setBriefView(null), []);
+
   useEffect(() => {
     if (!drawerOpen) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -196,6 +244,10 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle(topic.title);
     setWriteError("");
+    resetDirection();
+    resetBriefView();
+    setResearchReturn("view");
+    setDetailSession((session) => session + 1);
   }
 
   function closeDetail() {
@@ -205,6 +257,9 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
+    resetDirection();
+    resetBriefView();
+    setResearchReturn("view");
   }
 
   /** Reload the collection behind a failed write and sync the detail to it. */
@@ -669,7 +724,13 @@ export default function Studio() {
 
       <dialog
         ref={detailRef}
-        className={detailMode === "research" ? "dialog detail-dialog researching" : "dialog detail-dialog"}
+        className={
+          detailMode === "research"
+            ? "dialog detail-dialog researching"
+            : detailMode === "brief"
+              ? "dialog detail-dialog briefing"
+              : "dialog detail-dialog"
+        }
         data-role="topic-detail"
         aria-labelledby="topic-detail-heading"
         onCancel={(event) => {
@@ -680,7 +741,13 @@ export default function Studio() {
         {detail !== null && (
           <div className="detail">
             <div className="detail-heading">
-              <h2 id="topic-detail-heading">{detailMode === "research" ? "Research" : "Topic details"}</h2>
+              <h2 id="topic-detail-heading">
+                {detailMode === "research"
+                  ? "Research"
+                  : detailMode === "brief"
+                    ? "Brief"
+                    : "Topic details"}
+              </h2>
               <button
                 type="button"
                 className="secondary"
@@ -710,12 +777,51 @@ export default function Studio() {
               </div>
             )}
             {detailMode === "research" && (
-              <ResearchPanel key={detail.id} topicId={detail.id} onBack={() => setDetailMode("view")} />
+              <ResearchPanel
+                key={`research-${detailSession}`}
+                topicId={detail.id}
+                backLabel={
+                  researchReturn === "brief" ? "Back to brief" : "Back to topic"
+                }
+                onBack={() => setDetailMode(researchReturn)}
+              />
+            )}
+            {detailMode === "brief" && (
+              <BriefPanel
+                key={`brief-${detailSession}`}
+                topicId={detail.id}
+                view={briefView}
+                onView={setBriefView}
+                direction={direction}
+                onDirectionChange={editDirection}
+                onInitialDirection={initializeDirection}
+                onCheckSources={() => {
+                  setResearchReturn("brief");
+                  setDetailMode("research");
+                }}
+                onBackToTopics={closeDetail}
+              />
             )}
             {detailMode === "view" && (
               <div className="dialog-actions">
-                <button type="button" className="primary" disabled={pending !== null} onClick={() => setDetailMode("research")}>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={pending !== null}
+                  onClick={() => {
+                    setResearchReturn("view");
+                    setDetailMode("research");
+                  }}
+                >
                   Research
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={pending !== null}
+                  onClick={() => setDetailMode("brief")}
+                >
+                  Brief
                 </button>
                 {collection === "active" ? (
                   <>

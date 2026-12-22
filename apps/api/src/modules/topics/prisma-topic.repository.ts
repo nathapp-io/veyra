@@ -1,5 +1,5 @@
 /// <reference lib="es2024.string" />
-import { Inject, Injectable, type OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import {
   TRANSACTION_MANAGER,
   type ITransactionManager,
@@ -9,22 +9,38 @@ import {
   PrismaService,
   type PrismaClientLike,
 } from "@nathapp/nestjs-prisma";
-import type { Claim, Format, Research, ResearchSource, Style, Topic } from "@veyra/contracts";
+import type {
+  BriefView,
+  Claim,
+  Format,
+  FreezeBriefInput,
+  Research,
+  ResearchSource,
+  Style,
+  Topic,
+} from "@veyra/contracts";
 import {
   Prisma,
   PrismaClient,
   type Topic as TopicRow,
 } from "../../generated/prisma/client.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
-import type { TopicStore } from "./topic-store";
+import {
+  projectBriefView,
+  type BriefProjection,
+  type StoredEvidence,
+  type StoredSnapshot,
+} from "./brief-view";
+import { TopicConflictError, type FreezeBriefResult, type TopicStore } from "./topic-store";
 
-/** Raised when a topic id is already stored; the original record is kept. */
-export class TopicConflictError extends Error {
-  constructor(readonly topicId: string) {
-    super(`Topic ${topicId} already exists`);
-    this.name = "TopicConflictError";
-  }
-}
+/**
+ * The configured schema raw statements must address: generated queries are
+ * qualified by Prisma, raw ones would fall back to the session search path.
+ */
+export const TOPIC_SCHEMA = Symbol("TOPIC_SCHEMA");
+
+// A stored duplicate keeps the record accepted first, in both stores.
+export { TopicConflictError };
 
 @Injectable()
 export class PrismaTopicRepository
@@ -34,6 +50,7 @@ export class PrismaTopicRepository
   constructor(
     @Inject(TRANSACTION_MANAGER) tx: ITransactionManager,
     private readonly prisma: PrismaService<PrismaClient>,
+    @Optional() @Inject(TOPIC_SCHEMA) private readonly schema?: string,
   ) {
     super(tx);
   }
@@ -153,13 +170,32 @@ export class PrismaTopicRepository
     return { ...claim };
   }
 
+  /**
+   * Changes one claim's status and keeps its private verification counter:
+   * the counter moves exactly once when the claim leaves `verified`, inside
+   * the same transaction as the status write.
+   */
   async setClaimStatus(topicId: string, claimId: string, status: Claim["status"]) {
-    const [row] = await this.tx.getClient<PrismaClient>().claim.updateManyAndReturn({
-      where: { topicId, id: claimId },
-      data: { status },
-      select: { id: true, sourceId: true, text: true },
+    return this.tx.run(async () => {
+      const db = this.tx.getClient<PrismaClient>();
+      // The topic row serializes this transition with every snapshot freeze.
+      await this.lockTopic(db, topicId);
+      const current = await db.claim.findFirst({
+        where: { topicId, id: claimId },
+        select: { status: true },
+      });
+      if (!current) return null;
+      const leavingVerified = current.status === "verified" && status !== "verified";
+      const [row] = await db.claim.updateManyAndReturn({
+        where: { topicId, id: claimId },
+        data: {
+          status,
+          ...(leavingVerified ? { verificationLosses: { increment: 1 } } : {}),
+        },
+        select: { id: true, sourceId: true, text: true },
+      });
+      return row ? { ...row, status } : null;
     });
-    return row ? { ...row, status } : null;
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
@@ -169,6 +205,161 @@ export class PrismaTopicRepository
     });
     return rows.length ? this.toDomain(rows[0]) : null;
   }
+
+  async readBrief(topicId: string): Promise<BriefView | null> {
+    const projection = await this.readBriefProjection(this.tx.getClient<PrismaClient>(), topicId);
+    return projection === null ? null : projectBriefView(projection);
+  }
+
+  async freezeBrief(topicId: string, input: FreezeBriefInput): Promise<FreezeBriefResult> {
+    return this.tx.run(async () => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const projection = await this.readBriefProjection(db, topicId);
+      if (projection === null) return null;
+      const view = projectBriefView(projection);
+      if (input.previewToken !== view.previewToken || projection.verified.length === 0) {
+        return { conflict: true };
+      }
+      // Allocate from visible snapshot rows, not a sequence: rollbacks must
+      // restore availability. The topic lock serializes allocation; the unique
+      // (topicId, version) constraint is the final storage backstop.
+      const row = await db.briefSnapshot.create({
+        data: {
+          topicId: projection.topicId,
+          version: projection.snapshots.reduce((max, snapshot) => Math.max(max, snapshot.version), 0) + 1,
+          direction: input.direction.trim(),
+          evidence: projection.verified.map(evidence => ({ ...evidence })),
+        },
+      });
+      const snapshot: StoredSnapshot = {
+        id: row.id,
+        topicId: row.topicId,
+        version: row.version,
+        direction: row.direction,
+        evidence: storedEvidence(row.evidence),
+      };
+      // The consistent state read under the lock plus our own appended row;
+      // no second live read can mix later evidence into the returned view.
+      return projectBriefView({ ...projection, snapshots: [...projection.snapshots, snapshot] });
+    });
+  }
+
+  private async readBriefProjection(db: PrismaClient, topicId: string): Promise<BriefProjection | null> {
+    // Join in one statement: the claims and the snapshots of one topic are
+    // then read from the same consistent view of the database.
+    const topic = await db.topic.findUnique({
+      relationLoadStrategy: "join",
+      where: { id: topicId },
+      select: {
+        id: true,
+        sources: {
+          select: {
+            id: true,
+            kind: true,
+            value: true,
+            claims: {
+              select: {
+                id: true,
+                sourceId: true,
+                text: true,
+                status: true,
+                verificationLosses: true,
+                seq: true,
+              },
+            },
+          },
+        },
+        briefSnapshots: {
+          select: { id: true, topicId: true, version: true, direction: true, evidence: true },
+        },
+      },
+    });
+    if (!topic) return null;
+    const claims = topic.sources
+      .flatMap(source => source.claims.map(claim => ({ ...claim, source })))
+      .sort((a, b) => a.seq - b.seq);
+    const verified: StoredEvidence[] = claims
+      .filter(claim => claim.status === "verified")
+      .map(claim => ({
+        claimId: claim.id,
+        text: claim.text,
+        sourceId: claim.sourceId,
+        kind: claim.source.kind as ResearchSource["kind"],
+        value: claim.source.value,
+        verificationLosses: claim.verificationLosses,
+      }));
+    const snapshots: StoredSnapshot[] = topic.briefSnapshots.map(row => ({
+      id: row.id,
+      topicId: row.topicId,
+      version: row.version,
+      direction: row.direction,
+      evidence: storedEvidence(row.evidence),
+    }));
+    return {
+      topicId: topic.id,
+      verified,
+      openCount: claims.filter(claim => claim.status === "open").length,
+      disputedCount: claims.filter(claim => claim.status === "disputed").length,
+      snapshots,
+      liveLosses: new Map(claims.map(claim => [claim.id, claim.verificationLosses])),
+    };
+  }
+
+  /**
+   * Locks the topic row every brief write shares: a competing status
+   * transition or snapshot freeze on the same topic waits for this
+   * transaction to finish. Nothing is locked for a topic that is not stored.
+   */
+  private async lockTopic(db: PrismaClient, topicId: string): Promise<void> {
+    // Raw SQL is not schema-qualified by Prisma, so name the schema here.
+    const topics = this.schema === undefined
+      ? '"topics"'
+      : `${quoteIdentifier(this.schema)}."topics"`;
+    await db.$queryRawUnsafe(
+      `SELECT "id" FROM ${topics} WHERE "id" = $1::uuid FOR UPDATE`,
+      topicId,
+    );
+  }
+}
+
+/** One stored JSONB evidence value as the private shape it was frozen with. */
+function storedEvidence(value: Prisma.JsonValue): StoredEvidence[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError("Stored brief evidence must be an array");
+  }
+  return value.map((entry) => {
+    const fields = entry !== null && typeof entry === "object" && !Array.isArray(entry)
+      ? (entry as Record<string, Prisma.JsonValue>)
+      : {};
+    const { claimId, text, sourceId, kind, value: citation, verificationLosses } = fields;
+    if (
+      typeof claimId !== "string" ||
+      typeof text !== "string" ||
+      typeof sourceId !== "string" ||
+      (kind !== "url" && kind !== "citation") ||
+      typeof citation !== "string" ||
+      typeof verificationLosses !== "number" ||
+      !Number.isInteger(verificationLosses) ||
+      verificationLosses < 0
+    ) {
+      throw new TypeError("Stored brief evidence entry is malformed");
+    }
+    return {
+      claimId,
+      text,
+      sourceId,
+      kind,
+      value: citation,
+      verificationLosses,
+    };
+  });
+}
+
+/** A PostgreSQL quoted identifier: doubling embedded quotes keeps it exact. */
+function quoteIdentifier(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
 }
 
 function isUniqueViolation(error: unknown): boolean {
