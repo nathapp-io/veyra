@@ -82,8 +82,15 @@ export async function exerciseBriefHttp(databaseUrl) {
     assert.equal((await inject("GET", unknown)).statusCode, 404);
     assert.equal((await inject("POST", unknown, { direction: "valid", previewToken: initial.previewToken })).statusCode, 404);
     const current = await store.readBrief(topic.id);
-    const max = { direction: "😀".repeat(2000), previewToken: current.previewToken };
-    assert.equal((await inject("POST", topic.id, max)).statusCode, 201);
+    const max = { direction: "😀".repeat(4000), previewToken: current.previewToken };
+    assert.equal(Array.from(max.direction).length, 4000, "the fixture is exactly 4000 code points");
+    const beforeOverLimit = calls.length;
+    const overLimit = await inject("POST", topic.id, { ...max, direction: max.direction + " " });
+    assert.equal(overLimit.statusCode, 400);
+    assert.equal(calls.length, beforeOverLimit, "reject excess padding before storage");
+    const accepted = await inject("POST", topic.id, max);
+    assert.equal(accepted.statusCode, 201);
+    assert.equal(accepted.json().data.history[0].snapshot.direction, max.direction);
     const stale = await inject("POST", topic.id, { direction: "stale attempt", previewToken: current.previewToken });
     assert.equal(stale.statusCode, 409);
     assert.equal((await store.readBrief(topic.id)).history.length, 2);

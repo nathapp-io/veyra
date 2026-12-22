@@ -169,8 +169,9 @@ async function waitForInput(page, label, expected, timeout = 5000) {
 
 // --- AC-2: a Research round trip keeps the typed direction -----------------
 
-test("AC-2: checking sources preserves the typed direction when returning with refreshed evidence", async (t) => {
+test("AC-2: after checking sources, freezing sends the preserved draft with the refreshed preview token", async (t) => {
   const topic = post(1, "Round trip draft");
+  const draft = "My own direction for this draft";
   const items = [
     evidence("c1", "Initial preview claim", "https://example.org/first"),
   ];
@@ -184,11 +185,20 @@ test("AC-2: checking sources preserves the typed direction when returning with r
     ],
   });
   const refreshed = briefView({
+    previewToken: token2,
     verified: [
       ...items,
       evidence("c2", "Newly verified claim", "https://example.org/second"),
     ],
     history: first.history,
+  });
+  const saved = briefView({
+    previewToken: token3,
+    verified: refreshed.verified,
+    history: [
+      historyEntry(snapshot(topic.id, 2, draft, refreshed.verified)),
+      ...refreshed.history,
+    ],
   });
   const research = {
     sources: [{ id: "s1", kind: "citation", value: "Field notes" }],
@@ -205,13 +215,19 @@ test("AC-2: checking sources preserves the typed direction when returning with r
     active: [topic],
     briefs: { [topic.id]: first },
     research: { [topic.id]: research },
+    intercept: async ({ route, request, url }) => {
+      if (request.method() === "POST" && url.pathname === briefPath(topic.id)) {
+        await route.fulfill(ok(saved, 201));
+        return true;
+      }
+      return false;
+    },
   });
 
   await openBrief(topic.id);
   await brief().getByText("Initial preview claim", { exact: true }).waitFor();
   await waitForInput(page, "Direction", "Latest frozen direction");
 
-  const draft = "My own direction for this draft";
   await page.getByLabel("Direction").fill(draft);
   await button("Check sources").click();
   const panel = page.getByRole("region", {
@@ -231,6 +247,19 @@ test("AC-2: checking sources preserves the typed direction when returning with r
     draft,
     "the unsaved draft survives with the refreshed evidence",
   );
+  assert.notEqual(refreshed.previewToken, first.previewToken);
+  assert.equal(writes(requests, topic.id).length, 0);
+
+  await button("Freeze brief").click();
+  await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 2");
+  assert.deepEqual(writes(requests, topic.id).map(captured), [
+    { direction: draft, previewToken: refreshed.previewToken },
+  ]);
+  assert.deepEqual(await versions(brief()), ["2", "1"]);
+  await button("Open snapshot 2").click();
+  const savedDetail = brief().locator('[data-role="snapshot-detail"]');
+  await waitForText(savedDetail.locator('[data-role="snapshot-direction"]'), draft);
+  await savedDetail.getByText("Newly verified claim", { exact: true }).waitFor();
 });
 
 // --- AC-3: closing or changing the topic discards the draft ----------------
