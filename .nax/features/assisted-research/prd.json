@@ -1,0 +1,347 @@
+{
+  "project": "veyra",
+  "feature": "assisted-research",
+  "branchName": "feat/assisted-research",
+  "createdAt": "2026-12-22T15:44:25.373Z",
+  "updatedAt": "2026-12-22T15:44:25.373Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define suggestion contracts",
+      "description": "**Goal** — Extend the type-only contracts barrel with the input and output types for assisted topic, source and claim discovery.\n\n**Motivation** — Creators currently enter each idea and research lead manually.\n\n**Approach** — Read-only references include AiPair, AiOptions, Result<T>, TopicInput, SourceInput and ClaimInput in packages/contracts/src/index.ts.\n\nExtend the type-only barrel. Exercise typed fixtures with bun run type-check.\n\nAdd AiSuggestionInput with required string provider, modelId, query and prompt fields and kind restricted to topic, source or claim; reuse the AiPair shape without modifying it. Add AiSuggestions with items:string[]. Preserve all existing exports and Result<T>. Put positive assignments and @ts-expect-error negative fixtures in packages/contracts/src/suggestion-contracts.test.ts, following ai-contracts.test.ts. These are compile-time contract behaviors, not a new runtime validator.\n\n**Scope** — In: extend packages/contracts/src/index.ts with additive suggestion types and add their typed fixtures. Out: runtime completion parsing (US-002), HTTP admission/SDK access (US-003), browser interaction (US-004–US-006), and changes to the shapes or semantics of existing exported contracts.\n\n**Interface** — AiSuggestionInput accepts {provider:\"alpha\",modelId:\"one\",kind:\"topic\",query:\"Photography\",prompt:\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}. Result<AiSuggestions> accepts {ret:0,data:{items:[\"Camera\"]}}. AiSuggestionInput.kind additionally accepts \"source\" and \"claim\", never \"post\".",
+      "acceptanceCriteria": [
+        "[unit] An AiSuggestionInput fixture from the barrel accepts {provider:\"alpha\",modelId:\"one\",kind:\"topic\",query:\"Photography\",prompt:\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}.",
+        "[unit] Assigning source and claim as kind alternatives in AiSuggestionInput succeeds.",
+        "[unit] Assigning kind \"post\" to AiSuggestionInput fails type checking.",
+        "[unit] Omitting any of provider, modelId, kind, query or prompt from AiSuggestionInput fails type checking.",
+        "[unit] Non-string provider, modelId, query or prompt values fail AiSuggestionInput type checking.",
+        "[unit] A Result<AiSuggestions> fixture accepts {ret:0,data:{items:[\"Camera\"]}}.",
+        "[unit] AiSuggestions rejects a fixture with a numeric items member at type check time."
+      ],
+      "tags": [
+        "feature",
+        "contracts",
+        "typescript"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "simple",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Purely additive type-only declarations with compile-time fixture behavior; no runtime integration or new dependency."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "packages/contracts/src/ai-contracts.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/contracts/src/suggestion-contracts.test.ts"
+      ],
+      "workdir": "packages/contracts",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-002",
+      "title": "Validate model output",
+      "description": "**Goal** — Introduce the pure API-local parseSuggestions boundary that accepts only complete, well-formed suggestion lists.\n\n**Motivation** — Creators currently enter each idea and research lead manually.\n\n**Approach** — Treat strings as Unicode code points for limits. Query length is 1–1000 before trimming with nonblank content. Parse the entire stopped completion as JSON. Accept one to three strings, each NUL-free, well-formed Unicode, nonblank after trimming, single-line (no CR or LF) and at most 160 points for topic or 1000 for source and claim after trimming. Preserve order and duplicates. Reject the entire list on any invalid member.\n\nAn internal parser may be shared within the API package.\n\nIntroduce parseSuggestions(kind, text) returning AiSuggestions or null. Test the complete input classes in isolation.\n\nImplement only the completion-list portion here; query admission belongs to US-003. Take unknown completion text, reject nonstrings, JSON.parse the entire text, require an array of length 1–3, validate every member, and return trimmed items only after the entire list is accepted. Detect lone surrogate code units as well as NUL; count Unicode code points rather than UTF-16 length. Check CR/LF remaining after trimming, not line terminators removed by trimming. Never extract fenced JSON, salvage valid siblings, sort or deduplicate. Use the new contracts as type-only imports. Add isolation tests in apps/api/test/suggestions.test.mjs against the compiled module.\n\n**Scope** — In: apps/api/src/modules/ai/suggestions.ts and pure parser tests. Out: body/query/pair admission, deadline and SDK requests (US-003); browser validation and review (US-005).\n\n**Interface** — parseSuggestions(kind, text) returning AiSuggestions or null. The kind is AiSuggestionInput[\"kind\"]; the completion parameter accepts unknown so non-string inputs return null. Success is {items:[\"B\",\"A\",\"B\"]} for topic text '[\" B \",\"A\",\"B\"]'.",
+      "acceptanceCriteria": [
+        "[unit] Calling parseSuggestions(\"topic\", '[\" B \",\"A\",\"B\"]') returns {items:[\"B\",\"A\",\"B\"]}.",
+        "[unit] Calling parseSuggestions for any supported kind with one valid JSON string in an array returns that single trimmed item in items.",
+        "[unit] parseSuggestions returns null for non-string completion text, malformed JSON, fenced JSON or trailing commentary.",
+        "[unit] parseSuggestions returns null for JSON primitives, null or object roots.",
+        "[unit] parseSuggestions returns null for arrays of zero or four items.",
+        "[unit] parseSuggestions returns null for a valid sibling beside a number, boolean, null, array or object.",
+        "[unit] parseSuggestions returns null for a valid sibling beside an empty or whitespace-only string.",
+        "[unit] parseSuggestions rejects the whole list for a string with NUL or an unpaired surrogate.",
+        "[unit] parseSuggestions returns null for embedded CR or LF remaining after trimming an item.",
+        "[unit] parseSuggestions accepts a space-padded topic of 160 supplementary Unicode characters after trimming.",
+        "[unit] parseSuggestions rejects the entire topic list when one trimmed item has 161 code points.",
+        "[unit] parseSuggestions accepts padded source and claim items of 1000 code points after trimming.",
+        "[unit] parseSuggestions rejects the entire source or claim list when one trimmed item has 1001 code points."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "validation",
+        "unicode"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A deterministic pure parser plus isolated tests; Unicode correctness requires care but no asynchronous integration or security credential handling."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/api/src/modules/ai/ai.service.ts",
+        "apps/api/test/ai-test.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/src/modules/ai/suggestions.ts",
+        "apps/api/test/suggestions.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-003",
+      "title": "Request suggestions",
+      "description": "**Goal** — Expose a validated POST /ai/suggest that sends exactly the confirmed prompt to the selected configured model and returns parsed suggestions or a sanitized failure.\n\n**Motivation** — The V09 connection check establishes access but offers no way to explore leads while retaining editorial control.\n\n**Approach** — POST /ai/suggest accepts JSON such as {\"provider\":\"alpha\",\"modelId\":\"one\",\"kind\":\"topic\",\"query\":\"Photography\",\"prompt\":\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}. Build the preview locally in the browser. On Send the server independently reconstructs the prompt and checks exact equality. Both concatenate \"Suggest \", the kind, \" ideas as a JSON array of strings. Input: \" and the unchanged query. Only that prompt goes to the selected model. The response is {\"ret\":0,\"data\":{\"items\":[\"Compare two cameras\"]}} with optional standard envelope metadata. The browser uses /api prefixes.\n\nTreat strings as Unicode code points for limits. Query length is 1–1000 before trimming with nonblank content. Parse the entire stopped completion as JSON. Accept one to three strings, each NUL-free, well-formed Unicode, nonblank after trimming, single-line (no CR or LF) and at most 160 points for topic or 1000 for source and claim after trimming. Preserve order and duplicates. Reject the entire list on any invalid member.\n\nReject invalid input before SDK access. Return a generic 503 on admitted failure including a 30 second deadline.\n\nRead-only references include AiPair, AiOptions, Result<T>, TopicInput, SourceInput and ClaimInput in packages/contracts/src/index.ts. AiService.options(): AiOptions supplies startup pairs. AiService.loadSdk() and scheduleDeadline(milliseconds, onDeadline) illustrate replaceable boundaries. The fixed probe in apps/api/src/modules/ai/ai.service.ts and AiTestFailedFilter illustrate deadline and error handling. The SDK call pattern below is illustrative apart from the observable constraints in the criteria.\n\n```ts\nconst providers = await sdk.piProviders([input.provider])\nconst client = sdk.createClient({ providers, protocols: sdk.piProtocols(), transportRetries: 0 })\nconst model = await client.model(input.provider, input.modelId)\nconst result = await client.complete(model, { messages: [{ role: \"user\", content: input.prompt }] })\n```\n\nBaseline: AiController serves options and test. Target: also expose POST /ai/suggest using AiSuggestionInput and AiSuggestions. An internal parser may be shared within the API package.\n\nExtend AiController and AiService with the confirmed endpoint. Exercise Fastify injection with fake SDK and controlled time. Use AiSuggestionInput and return Result<AiSuggestions>. Validate an unknown body as an object containing exactly provider, modelId, kind, query and prompt, all strings with a supported kind; validate the raw query code-point limit/nonblank content, exact reconstructed prompt and case-sensitive configured pair before loadSdk. Return HTTP 200 through the existing success envelope. Feed only stopped completion text unchanged to parseSuggestions. Use a separate suggestion error and ai-suggestions-failed.filter.ts for ret -503/message Suggestions unavailable so fixed V09 behavior stays untouched. The single admission deadline must cover all awaited stages. Gate continuation after setup awaits so late setup cannot call complete after timeout. Do not log request text, output, credentials or provider errors.\n\n**Scope** — In: extend the existing AiController and AiService, integrate the upstream parser, add the suggestion-specific failure filter and fake-SDK injection tests for strict admission, configured-pair checks, SDK dispatch, request-wide deadline and sanitized envelopes. Out: Next rewrites/preview (US-004), panel send/review (US-005), Research binding (US-006). Exclude changes to the fixed V09 test, dependencies and provider configuration. Exclude real providers in tests. Use synthetic fixtures with fake SDK and intercepted browser requests. Exclude remote deployment, authentication and tenant isolation for this loopback studio. The SDK owns credential storage, validation and expiry. Exclude rate limiting, replay protection and cross-client deduplication. Each valid direct request is independent. Exclude recall of already transmitted data and guaranteed provider cancellation after timeout. Server replay protection and cancellation of dispatched calls are excluded because each admitted request is independent.\n\n**Interface** — POST /ai/suggest takes AiSuggestionInput and returns Result<AiSuggestions>; parseSuggestions(kind, text) returns AiSuggestions or null. AiService.options(): AiOptions; AiService.loadSdk(); scheduleDeadline(milliseconds, onDeadline). HTTP 400 is pre-admission rejection; HTTP 503 has ret -503 and message \"Suggestions unavailable\".",
+      "acceptanceCriteria": [
+        "[integration] Inject POST /ai/suggest with matching prompt for each kind at query lengths 1 and 1000 code points. A stopped completion '[\" A \"]' yields HTTP 200.",
+        "[integration] The example POST /ai/suggest with stopped completion '[\" A \"]' returns {ret:0,data:{items:[\"A\"]}} allowing standard envelope metadata.",
+        "[integration] POST /ai/suggest returns 400 for non-object JSON, arrays, missing or extra keys, non-string fields, unsupported kind, blank query, 1001 raw query code points or a prompt differing from \"Suggest \" + kind + \" ideas as a JSON array of strings. Input: \" + query including original whitespace.",
+        "[integration] POST /ai/suggest returns 400 for absent configuration, case mismatch or a provider and modelId combined across different configured pairs.",
+        "[integration] A loadSdk spy records zero calls for every rejected POST /ai/suggest input above.",
+        "[integration] For the example POST /ai/suggest the fake SDK records model(\"alpha\",\"one\").",
+        "[integration] The fake client factory on POST /ai/suggest receives transportRetries zero.",
+        "[integration] For a permitted POST /ai/suggest the fake client records one complete call with the resolved model and exactly {messages:[{role:\"user\",content:input.prompt}]}.",
+        "[integration] A parser spy during POST /ai/suggest records parseSuggestions with the requested kind and unchanged stopped completion text.",
+        "[integration] POST /ai/suggest maps SDK load, provider setup, model or completion rejection, non-stop finish and null parser result to HTTP 503.",
+        "[integration] Each admitted POST /ai/suggest failure returns the public error envelope with ret -503 and message \"Suggestions unavailable\".",
+        "[integration] Advancing a controlled clock to 30000 ms from admission during SDK load, provider setup, model resolution or completion yields the same generic 503 failure.",
+        "[integration] Resolving a delayed setup step after the POST /ai/suggest deadline produces zero subsequent complete calls.",
+        "[integration] Captured application logs for successful and failed POST /ai/suggest omit synthetic query, output, credentials and provider error markers.",
+        "[integration] POST /ai/suggest failure responses omit synthetic query, output, credential and provider diagnostic markers."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "ai",
+        "security",
+        "privacy"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "three-session-tdd",
+        "reasoning": "The endpoint extends existing AiController/AiService and mirrors AiTestFailedFilter plus the existing fake-SDK/deadline tests; configured-model admission and credential/diagnostic redaction retain the security override despite the standard bounded implementation."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/api/src/modules/ai/suggestions.ts",
+        "apps/api/src/modules/ai/ai.service.ts",
+        "apps/api/src/modules/ai/ai.controller.ts",
+        "apps/api/test/ai-test.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/src/modules/ai/ai-suggestions-failed.filter.ts",
+        "apps/api/test/ai-suggest.test.mjs"
+      ],
+      "outOfScope": [
+        "Server replay protection and cancellation of dispatched calls are excluded because each admitted request is independent.",
+        "Exclude changes to the fixed V09 test, dependencies and provider configuration.",
+        "Exclude remote deployment, authentication and tenant isolation for this loopback studio. The SDK owns credential storage, validation and expiry."
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-004",
+      "title": "Preview a request",
+      "description": "**Goal** — Add optional Explore ideas assistance to New topic with configured-pair loading and a frozen local request preview, stopping before model transmission or suggestion editing.\n\n**Motivation** — The V09 connection check establishes access but offers no way to explore leads while retaining editorial control.\n\n**Approach** — Offer one optional assistant in New topic and contextual actions in Research. Each invocation targets one of topic, source (manual citation) or claim.\n\nPOST /ai/suggest accepts JSON such as {\"provider\":\"alpha\",\"modelId\":\"one\",\"kind\":\"topic\",\"query\":\"Photography\",\"prompt\":\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}. Build the preview locally in the browser. On Send the server independently reconstructs the prompt and checks exact equality. Both concatenate \"Suggest \", the kind, \" ideas as a JSON array of strings. Input: \" and the unchanged query. Only that prompt goes to the selected model. The response is {\"ret\":0,\"data\":{\"items\":[\"Compare two cameras\"]}} with optional standard envelope metadata. The browser uses /api prefixes.\n\nTreat strings as Unicode code points for limits. Query length is 1–1000 before trimming with nonblank content.\n\nKeep manual editing available if options fail. Dismissal invalidates pending results locally.\n\nBaseline: Next rewrites options and test. Target: also forward /api/ai/suggest.\n\nBaseline: Studio in apps/web/app/page.tsx owns draftTitle and create(). Target: offer optional suggestions beside the New topic form using a shared SuggestionPanel with kind, disabled and onApply(text) props. Placing the panel outside submitting forms can avoid accidental submits.\n\nWire the suggestion rewrite and mount SuggestionPanel in New topic. Build a frozen AiSuggestionInput from explicit selection and user text. Use built Next with intercepted routes.\n\nCreate apps/web/app/suggestion-panel.tsx as a reusable component ready for all three kinds, mounting it for kind topic only in this story. Opening Explore ideas starts one options GET for the mounted session. Validate its success envelope/pair data; empty/malformed/failed options disable assistance without disabling the manual topic form. Do not preselect a pair, even when only one is configured. Keep query separate from Title, require an explicit configured pair and raw 1–1000-code-point nonblank query, and snapshot all five request fields on Preview. The locked preview identifies the pair, displays the exact generated prompt without normalizing query whitespace, and warns of charges. Do not use AiOptions.prompt as the suggestion prompt: its Reply with OK value belongs only to the unchanged V09 probe. A populated manual Title must not prevent opening, previewing or cancelling Explore ideas; empty-only application is enforced in US-005. Cancel restores unchanged editable pair/query state with no POST. Explicit dismissal and closing New topic must end the panel session, including any pending options read; the existing dialog DOM is not automatically unmounted by closing it. Use non-submit controls and mobile styling in the existing studio.css as needed. Follow docs/ui/studio.js for preview and discard interactions, not its simulated transmission or automatic save behavior.\n\n**Scope** — In: add the exact suggestion rewrite, create the shared panel interface/options/editable query/frozen preview/cancel, mount it beside the existing Studio New topic form, invalidate dismissed options reads, adjust existing studio.css if required, and add intercepted-browser/390px control-sizing tests. Out: send, response lists and editable suggestion review (US-005); Research mounts/source binding (US-006). US-004 only: Defer sending and editing suggestions to US-005 so preview can be verified separately. Exclude changes to the fixed V09 test, dependencies and provider configuration. Exclude real providers in tests. Use synthetic fixtures with fake SDK and intercepted browser requests.\n\n**Interface** — SuggestionPanel has kind, disabled and onApply(text) props; kind is AiSuggestionInput[\"kind\"], disabled is boolean, and onApply receives a string. Preview stores an AiSuggestionInput with exactly provider, modelId, kind, query and prompt. GET /api/ai/options returns Result<AiOptions>. /api/ai/suggest forwards to http://127.0.0.1:8080/ai/suggest; this story does not send it.",
+      "acceptanceCriteria": [
+        "[integration] Resolving the Next rewrite for /api/ai/suggest targets http://127.0.0.1:8080/ai/suggest.",
+        "[integration] Opening Explore ideas in New topic triggers GET /api/ai/options once through the intercepted browser route.",
+        "[integration] A successful AiOptions response offers only configured provider and model pairs.",
+        "[integration] Explore ideas starts without a selection even with a single configured pair.",
+        "[integration] Empty pairs, malformed options, nonzero ret, HTTP and network failures from /api/ai/options make assistance unavailable.",
+        "[integration] New topic still accepts a manual title after options fail.",
+        "[integration] Preview stays disabled without an explicit pair or for blank or over-1000-code-point query before trimming.",
+        "[integration] Preview identifies the selected alpha/one pair.",
+        "[integration] Preview at one and 1000 query code points shows exactly \"Suggest topic ideas as a JSON array of strings. Input: \" followed by the unchanged query.",
+        "[integration] The New topic preview warns of possible provider charges before confirmation.",
+        "[integration] Changing the selected pair or query is unavailable while Explore ideas Preview is locked.",
+        "[integration] Cancelling Preview returns to editable inputs with the same pair and query.",
+        "[integration] Opening, previewing and cancelling Explore ideas produces no browser POST even with a valid manual title.",
+        "[integration] Reopening New topic after dismissal during a delayed options read ignores the previous session's late options.",
+        "[integration] At 390 px viewport width every interactive Explore ideas control through preview is at least 44 px tall."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "ai",
+        "preview",
+        "accessibility"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "One new panel, Studio mounting and one rewrite reuse the existing AiDialog options/preview/mounted-session patterns; intercepted browser tests already provide delayed-options and mobile-control scaffolding, so standard component TDD is sufficient."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/web/app/page.tsx",
+        "apps/web/next.config.mjs",
+        "apps/web/test/ai-options.test.mjs",
+        "docs/ui/studio.js"
+      ],
+      "expectedFiles": [
+        "apps/web/app/suggestion-panel.tsx",
+        "apps/web/test/suggestion-preview.test.mjs"
+      ],
+      "outOfScope": [
+        "Sending and editing suggestions belong to US-005.",
+        "US-004 only: Defer sending and editing suggestions to US-005 so preview can be verified separately."
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-005",
+      "title": "Review topic suggestions",
+      "description": "**Goal** — Complete the shared panel's confirmed Send, unverified list, separate editable review and empty-only application into the New topic Title draft.\n\n**Motivation** — Creators currently enter each idea and research lead manually.\n\n**Approach** — Show generated leads as unverified text. Use a dedicated editable review field. Applying a suggestion fills an empty destination only. The existing form still requires explicit save.\n\nThe following completion rules describe the API parser; the browser receives Result<AiSuggestions>, not raw stopped completion text, and independently validates the envelope and every returned item.\n\nTreat strings as Unicode code points for limits. Query length is 1–1000 before trimming with nonblank content. Parse the entire stopped completion as JSON. Accept one to three strings, each NUL-free, well-formed Unicode, nonblank after trimming, single-line (no CR or LF) and at most 160 points for topic or 1000 for source and claim after trimming. Preserve order and duplicates. Reject the entire list on any invalid member.\n\nKeep manual editing available if options fail. Failed sends preserve edits and require a fresh preview. Dismissal invalidates pending results locally.\n\nWire the shared panel send, review and apply actions. Exercise delayed Playwright fixtures from New topic.\n\nSend only the frozen five-field AiSuggestionInput confirmed in US-004 to POST /api/ai/suggest; never derive a new request from mutable controls at Send time. Use a synchronous pending guard in addition to disabled UI to prevent same-tick duplicate dispatch. Validate unknown browser response envelopes and all items using the same all-or-nothing text rules as the API, allowing standard envelope metadata. Present the returned list under Unverified in original order, including duplicates, as inert React text. Selecting an item initializes a separate review field without changing Title. Use idea validates the edited review value as NUL-free, well-formed Unicode, nonblank, single-line and at most 160 code points; reject multiline edits rather than deleting line breaks to pass validation. Apply through the parent onApply only when the destination is still empty and not saving. The parent rechecks current Title at application time, so text typed during Send cannot be overwritten. The disabled prop must gate application when Title is populated or saving; a populated Title alone must not block the preview/cancel flow required by US-004. Discard never changes Title. Continue to support source/claim validation limits through the shared kind prop for US-006, without mounting Research yet. Preview, Send, Discard and Use idea must not call any topic save endpoint. Only the existing Create topic form submits later edits and its selected format/style.\n\nNetwork, HTTP, JSON, ret and item-shape failures show only Suggestions unavailable, clear all usable suggestions, preserve query and manual form edits, and consume the preview so another Send requires fresh Preview. Dismissing assistance or closing New topic invalidates both successful and failed late settlements, even if a new panel opens before settlement. Adapt the existing V09 send/ref lifecycle pattern without changing the fixed connection-check behavior. Follow docs/ui/studio.js for preview and discard interactions, not its direct-save behavior.\n\n**Scope** — In: shared send/result validation/review/apply/discard state, empty-only topic draft wiring, unchanged explicit Create topic payloads and delayed browser tests. Out: Research mounting/source-bound application (US-006) and automatic saves. US-005 only: Exclude cross-tab coordination because pending state belongs to a single panel. Exclude persistence of suggestion sessions, new storage and background jobs. Only existing explicit form saves persist data. Exclude changes to the fixed V09 test, dependencies and provider configuration. Exclude real providers in tests. Use synthetic fixtures with fake SDK and intercepted browser requests.\n\n**Interface** — SuggestionPanel retains kind, disabled and onApply(text) props. POST /api/ai/suggest sends exactly {provider:\"alpha\",modelId:\"one\",kind:\"topic\",query:\"Photography\",prompt:\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}; success is Result<AiSuggestions>. The shared browser item validator returns no usable list on any invalid sibling. The user-facing failure is \"Suggestions unavailable\".",
+      "acceptanceCriteria": [
+        "[integration] A browser Send from the confirmed Photography preview reaches the intercepted POST /api/ai/suggest with exactly {provider:\"alpha\",modelId:\"one\",kind:\"topic\",query:\"Photography\",prompt:\"Suggest topic ideas as a JSON array of strings. Input: Photography\"}.",
+        "[integration] Repeating Send synchronously and while pending produces no additional /api/ai/suggest request.",
+        "[integration] New topic renders the returned list in order under an Unverified heading.",
+        "[integration] HTML-looking New topic items render as inert text.",
+        "[integration] Choosing a New topic item opens an editable review value initialized to its text.",
+        "[integration] Use idea applies the edited review value to an empty Title only when NUL-free, well-formed Unicode, single-line, nonblank and at most 160 code points.",
+        "[integration] Use idea or Discard leaves a populated Title unchanged even if typed while Send was pending.",
+        "[integration] Preview, Send, Discard and Use idea cause zero /api/topics mutations.",
+        "[integration] Explicit creation after editing an applied title triggers one POST /api/topics with {title:\"Final\",format:\"Both\",style:\"Color\"} for those selections.",
+        "[integration] Network error, non-2xx status, invalid JSON, nonzero ret or malformed items including one invalid sibling show \"Suggestions unavailable\".",
+        "[integration] Each such failure leaves zero usable items in New topic.",
+        "[integration] Failed Send to /api/ai/suggest retains the query.",
+        "[integration] Failed Send preserves manual New topic edits.",
+        "[integration] After failure a new Send is unavailable until a fresh Preview.",
+        "[integration] Dismissing the panel or closing New topic before settlement prevents a late success or failure appearing in a reopened session."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "ai",
+        "editorial-control",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Adds send/review/apply to the existing panel and one Studio callback using AiDialog's established synchronous send ref and dismissal guard; existing delayed Playwright fixtures can verify the bounded state transitions without a new integration architecture."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/web/app/page.tsx",
+        "apps/web/app/suggestion-panel.tsx",
+        "apps/web/next.config.mjs",
+        "apps/web/test/ai-send.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/test/topic-suggestions.test.mjs"
+      ],
+      "outOfScope": [
+        "Cross-tab coordination is excluded because pending state belongs to one panel.",
+        "US-005 only: Exclude cross-tab coordination because pending state belongs to a single panel.",
+        "Exclude persistence of suggestion sessions, new storage and background jobs. Only existing explicit form saves persist data."
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    },
+    {
+      "id": "US-006",
+      "title": "Review research leads",
+      "description": "**Goal** — Reuse SuggestionPanel in Research for manual citation leads and locally source-bound claim drafts without introducing automatic saves or verification.\n\n**Motivation** — Creators currently enter each idea and research lead manually.\n\n**Approach** — Offer one optional assistant in New topic and contextual actions in Research. Each invocation targets one of topic, source (manual citation) or claim. Show generated leads as unverified text. Use a dedicated editable review field. Applying a suggestion fills an empty destination only. The existing form still requires explicit save. Bind claims to the selected saved source locally.\n\nBaseline: ResearchPanel in apps/web/app/research.tsx owns kind, value, sourceId and text. Target: offer the same panel for citation and claim drafts. A session key including topic, mode and claim source can isolate late responses. Follow docs/ui/studio.js for preview and discard interactions.\n\nConnect SuggestionPanel to ResearchPanel for manual citations and source-bound claims. Exercise both paths through the existing Research screen. For the component spy, a test-only browser bundle of the real Studio with SuggestionPanel intercepted at import is an option. Use built Next for user flows.\n\nThe following completion rules remain enforced by the API parser; Research reuses the shared panel's validation of Result<AiSuggestions> and its items, without receiving or parsing raw completion text. Edited review fields separately reject multiline values before application.\n\nTreat strings as Unicode code points for limits. Query length is 1–1000 before trimming with nonblank content. Parse the entire stopped completion as JSON. Accept one to three strings, each NUL-free, well-formed Unicode, nonblank after trimming, single-line (no CR or LF) and at most 160 points for topic or 1000 for source and claim after trimming. Preserve order and duplicates. Reject the entire list on any invalid member.\n\nKeep manual editing available if options fail. Failed sends preserve edits and require a fresh preview. Dismissal invalidates pending results locally.\n\nMount the same real shared panel for Manual citation with kind source and New claim with kind claim. URL mode gets no generated-source assistance. Claim assistance requires a saved source, using the effective sourceId (explicit selection or first saved source). The preview and Send contain only selected provider/model and unchanged query in the canonical kind-specific prompt: \"Suggest \" + kind + \" ideas as a JSON array of strings. Input: \" + query. Saved citations, claims, source identifiers and topic identifiers must not be added to this request. Keep claim source binding entirely local. For both paths, use a separate editable review and validate edited values as NUL-free, well-formed Unicode, nonblank, single-line and at most 1000 code points. Recheck destination emptiness, Research busy state and original claim source at application time. A URL-looking generated citation is still inert citation text, not a link or URL fetch.\n\nApplying only fills the existing draft value or text. The creator can edit it again and explicitly Add source or Add claim through existing handlers. Preserve exact SourceInput/ClaimInput payloads; rely on the existing API's status open result and render it in Open. Do not send status mutations or automatically verify. Invalidate ready and pending claim sessions on any topic/source transition, and citation sessions when leaving Research or switching Manual citation to URL. Switching back must create a fresh generation rather than reviving old suggestions. Use keyed remounts/generation invalidation so previously pending success and failure are both inert. Read the static UI reference for interaction only; do not copy its simulated direct Add as open claim persistence. Capture every save through the real Studio-to-Research flow.\n\n**Scope** — In: Research mounts, source/citation modes, shared-panel reuse, empty-only apply, local saved-source binding, busy guards, lifecycle invalidation, unchanged explicit Add source/Add claim handlers and browser/component-spy verification. Out: changing the already-implemented endpoint or New topic send workflow; editing the shared panel is in scope only as needed for its Research use. US-006 only: Exclude cross-client draft locking because unpublished suggestions stay in one panel. Exclude web search, URL fetching and automatic source verification. Treat generated sources as manual citation leads only. Defer assisted writing to V11. Exclude publishing, video generation and changes to approval state. Exclude persistence of suggestion sessions, new storage and background jobs. Only existing explicit form saves persist data. Exclude real providers in tests. Use synthetic fixtures with fake SDK and intercepted browser requests.\n\n**Interface** — SuggestionPanel retains kind, disabled and onApply(text) props. POST /api/ai/suggest takes exactly {provider:\"alpha\",modelId:\"one\",kind,query:\"Lens\",prompt:\"Suggest \" + kind + \" ideas as a JSON array of strings. Input: Lens\"}. Explicit source save uses SourceInput {kind:\"citation\",value:\"Final citation\"}; explicit claim save uses ClaimInput {sourceId:selectedId,text:\"Final claim\"}. Every saved generated claim starts unverified (status \"open\").",
+      "acceptanceCriteria": [
+        "[integration] Navigating from Studio into Research and opening assistance with a saved source reaches a SuggestionPanel spy with kind \"source\" for Manual citation and \"claim\" for New claim.",
+        "[integration] Research Preview identifies the selected provider and model pair.",
+        "[integration] Research Preview for each kind shows exactly \"Suggest \" + kind + \" ideas as a JSON array of strings. Input: \" + query.",
+        "[integration] Research Send for each kind reaches the intercepted POST /api/ai/suggest with exactly {provider:\"alpha\",modelId:\"one\",kind,query:\"Lens\",prompt:\"Suggest \" + kind + \" ideas as a JSON array of strings. Input: Lens\"} even with saved evidence.",
+        "[integration] Applying an edited source lead fills the empty Citation field under Manual citation as inert text even for a URL-looking value.",
+        "[integration] Explicit Add source after applying and editing triggers POST /api/topics/{id}/sources with {kind:\"citation\",value:\"Final citation\"} for that value.",
+        "[integration] Research claim assistance is unavailable without a saved source.",
+        "[integration] Applying an edited claim fills only the empty Claim text for the originally selected saved source.",
+        "[integration] Explicit Add claim after editing triggers POST /api/topics/{id}/claims with exactly {sourceId:selectedId,text:\"Final claim\"} for that value.",
+        "[integration] A saved generated claim returned with status \"open\" appears in the Open group.",
+        "[integration] Research preview, send, discard and apply produce no topic, source, claim or status mutation requests.",
+        "[integration] Research Apply stays disabled whenever the destination is populated or ResearchPanel is busy.",
+        "[integration] Research Apply rejects NUL, unpaired surrogates, blank, multiline or over-1000-code-point edited citation or claim values.",
+        "[integration] Switching topic or changing the selected claim source invalidates ready and pending claim suggestions even after switching back.",
+        "[integration] Leaving Research or switching Manual citation to URL invalidates ready and pending citation suggestions even after returning."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "ai",
+        "research",
+        "editorial-control",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "pending",
+      "passes": false,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Wires the completed shared panel into ResearchPanel's existing citation/claim drafts with guarded callbacks and keyed invalidation; source/claim saves and open grouping already exist, and research-browser.mjs supplies real-Studio request capture for ordinary browser TDD."
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "apps/web/app/suggestion-panel.tsx",
+        "apps/web/app/research.tsx",
+        "apps/web/test/research-browser.mjs",
+        "apps/web/test/ai-send.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/test/research-suggestions.test.mjs"
+      ],
+      "outOfScope": [
+        "No cross-client draft locking is needed because unpublished suggestions stay in one panel.",
+        "US-006 only: Exclude cross-client draft locking because unpublished suggestions stay in one panel.",
+        "Exclude web search, URL fetching and automatic source verification. Treat generated sources as manual citation leads only.",
+        "Defer assisted writing to V11. Exclude publishing, video generation and changes to approval state.",
+        "Exclude persistence of suggestion sessions, new storage and background jobs. Only existing explicit form saves persist data."
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated"
+    }
+  ],
+  "analysis": "This is an additive V10 enhancement to an existing loopback content studio, not a greenfield application. Goal and completion boundary: creators can explicitly select a configured model, preview exactly what will be transmitted, send once per confirmed preview, review unverified topic/citation/claim leads in a separate editable field, and apply only into an empty local draft. Only the existing explicit form saves persist anything; generated claims start open, never verified. The six binding stories execute sequentially with the specified package workdirs.\n\nArchitecture and contracts: The workspace is Bun/Turbo with Node 24 and existing Playwright tooling (package.json:1-26). Despite the stack summary naming Fastify, the API actually uses Nest controllers/services on Fastify through AppFactory.createFastifyApp; global pipes, filters and logging are already installed (apps/api/src/app-wiring.ts:1-18). AiController and AiService are already registered in the root API module (apps/api/src/app.module.ts:8-9,29-30), so adding a method to that controller needs no new module. The contracts package exposes only src/index.ts through its types entry and has no runtime entry or runtime-test script (packages/contracts/package.json:1-13). Existing Result<T>, AiPair, AiOptions and fixed-probe types are at packages/contracts/src/index.ts:11-34; TopicInput is at :3-7 and source/claim contracts at :36-59. Extend this type-only barrel additively with AiSuggestionInput (provider/modelId strings, kind topic|source|claim, query/prompt strings) and AiSuggestions (items:string[]); do not change existing interfaces. Existing barrel fixtures use type-only imports and @ts-expect-error to verify negative assignments (packages/contracts/src/ai-contracts.test.ts:1-29). New suggestion fixtures belong in a separate suggestion-contracts.test.ts and are exercised by bun run type-check in packages/contracts. Both API and web import @veyra/contracts; keep runtime parsing local to the API/web rather than introducing a runtime contracts module or a web-to-API import.\n\nAPI integration: AiService takes a startup snapshot of VEYRA_AI_PAIRS and options() returns defensive pair copies (apps/api/src/modules/ai/ai.service.ts:20-40). Its existing fixed connection test verifies exact configured tuples, lazily loads @nathapp/nax-ai, uses transportRetries:0, checks stopReason and has replaceable loadSdk and scheduleDeadline boundaries (same file:26-96). The V09 timer is 15000 ms at :6; preserve that fixed probe unchanged and give suggestions a separate 30000 ms admission deadline. AiController currently exposes GET options and POST test with strict unknown-body validation and JsonResponse.Ok (apps/api/src/modules/ai/ai.controller.ts:1-43). Add POST suggest, validate exactly the five required string fields with supported kind, raw query length 1-1000 Unicode code points and nonblank trimmed content, reconstruct the canonical prompt from the UNCHANGED query, compare exact equality, and verify the provider/modelId tuple before touching loadSdk. Do not use AiOptions.prompt for suggestion prompts: it remains the fixed V09 literal Reply with OK. Valid direct requests are independent, not server-deduplicated. Forward only one user message containing the confirmed prompt to the resolved selected model, with no research evidence, topic/source identifiers, hidden system message or extra completion fields. The parser must be a replaceable/observable API-local boundary so integration tests can spy on parseSuggestions(kind, unchanged stopped text). Its pure implementation parses the whole JSON completion, rejects the entire list on any invalid member, retains order and duplicates and returns trimmed strings. Validate NUL and Unicode well-formedness explicitly: Array.from counts supplementary pairs correctly but does not itself reject lone surrogates. CR/LF tests concern characters remaining AFTER item trimming. Do not extract fenced snippets or repair malformed JSON.\n\nError handling and privacy: AiTestFailedFilter responds with a dedicated sanitized JsonResponse.Error and bypasses diagnostic exposure (apps/api/src/modules/ai/ai-test-failed.filter.ts:1-27). Add a separate ai-suggestions-failed.filter.ts and suggestion-specific sanitized error in the service, rather than changing the fixed test's error text or deadline. All admitted setup/model/completion failures, non-stop output, parse rejection and timeout become HTTP 503, ret -503, message Suggestions unavailable, without raw error details or content in responses/logs. Keep invalid input as 400 before SDK loading. A request-wide timer starts after admission and includes SDK load/provider setup/model resolution/completion; check expiration after awaited setup steps so resuming a timed-out step cannot dispatch complete. Race and settle safely without promising cancellation of an already-dispatched model call. Credential leakage prevention and configured-pair admission warrant strict three-session-tdd for US-003; SDK credential ownership and configuration remain untouched. API tests already use createApp(), Fastify server.inject(), fake SDK call capture, deferred promises, replaceable clocks and diagnostic capture (apps/api/test/ai-test.test.mjs:1-266,545-694). Mirror those seams in the new ai-suggest.test.mjs without changing existing assertions. Pure parser cases belong in suggestions.test.mjs against built dist output.\n\nWeb architecture and insertion points: apps/web/app/page.tsx is a client Studio component, importing ResearchPanel (page.tsx:1-7). Its existing AiDialog at :151-294 is the separate V09 fixed connection-check flow. It provides useful patterns for explicit pair selection, locked previews, a synchronous ref send guard, generic error rendering and mounted-session invalidation (page.tsx:151-229), but must remain observably unchanged. Its parseAiOptions validates envelopes, pair identifiers and the fixed options prompt (page.tsx:116-137). The new shared SuggestionPanel should independently validate options and use the same configured-pair semantics, with no selection even for one pair. It owns only ephemeral query/pair/preview/request/items/review state; required parent props are kind, disabled and onApply(text). Use type=button on assistance actions and place panels outside submitting forms wherever practical to avoid accidental persistence. New topic's draftTitle/create() stay in Studio (page.tsx:303-311,568-609), with the dialog/form at :831-925. The dialog element remains mounted when closed, so assistance must be conditionally unmounted or explicitly given a new generation on every dismissal/reopening, not merely hidden. Add the panel next to the title form and recheck destination emptiness at apply time, including manual text entered during a pending model request. Preserve manual title/format/style edits throughout options/send failure. Existing create() trims and saves through /api/topics; for Both/Color preserve its exact existing payload, with no assistance-triggered mutation. Add only the exact /api/ai/suggest rewrite beside options/test (apps/web/next.config.mjs:3-24). Existing routes must remain intact.\n\nUI validation and lifecycle risks: Existing titleLength intentionally follows class-validator and subtracts variation-selector presentation sequences (page.tsx:65-80); suggestion limits instead count actual Unicode code points, including variation selectors. Do not reuse or modify the existing manual-title policy to implement suggestion review validation. Query limits use raw, pre-trim text; preserve raw query whitespace in preview and POST. The API trims generated items before applying item content/length rules, including checking CR/LF remaining after trimming. The dedicated edited-review field must satisfy its separate Apply criteria: reject multiline edited values rather than stripping line breaks to make them usable. Keep existing manual-field validation policies unchanged. Validate intercepted success envelopes and each returned item again in the browser; static TypeScript types are not a runtime trust boundary. A mixed-validity response exposes no usable siblings. Render all generated and edited content via React text/value nodes, never HTML or automatically created links. The preview freezes provider/model/kind/query/prompt, locks editing, warns about charges, and cancellation restores the same inputs without any POST. US-004 ends at preview/cancel; US-005 adds send, failure recovery, item choice, separate review edit and local apply. Use a synchronous ref/generation guard for duplicate Send before React rerenders, and generation identity for pending options, success and failure so dismissal makes every old settlement inert. A failed send consumes its preview, clears usable items and leaves query/manual drafts intact; only a fresh preview permits another send. UI session identity is local component lifecycle state, not authentication.\n\nResearch integration: ResearchPanel owns source kind/value, selected evidence source, claim text and busy state (apps/web/app/research.tsx:37-92). sourceId is selected or the first saved source (:70); use this effective saved ID for claim binding, not only the selected state which can be empty. Existing source and claim forms build SourceInput and ClaimInput and explicitly POST after trimming (:125-149,191-210); claim groups map open to Open (:12-17,267-303). Mount the same real SuggestionPanel for citation only with kind source and for claims with kind claim. Keep URL source entry entirely manual. Disable apply whenever busy, destination nonempty or (for claim) no saved source; apply callbacks must recheck current state and original source identity. Keep sourceId/topicId/evidence strictly local, outside the five-field model request. Invalidate both ready and pending sessions on topic/mode/source changes, including A-to-B-to-A transitions; a keyed remount or monotonically changing generation is needed, not just comparing returned IDs. Studio conditionally mounts ResearchPanel and supplies a detail-session key (page.tsx:977-989), which already helps when leaving Research/topic sessions. Changing a claim source or citation mode inside Research still needs explicit invalidation. No API/storage modifications should be necessary for generated claims: TopicsService.addClaim already constructs status open (apps/api/src/modules/topics/topics.service.ts:78-87), and existing controller source/claim handlers already receive the required exact payloads (apps/api/src/modules/topics/topics.controller.ts:84-99). Do not introduce generated flags, automatic status changes or provenance storage.\n\nDesign reference versus functional authority: docs/ui/studio.js:825-856 illustrates preview then discard/apply, but is a static simulation that sends existing sources and directly adds an open claim. Follow its interaction sequence only: V10 ACs instead require unchanged query-only prompt transmission, a separate editable review, empty-only local application and an explicit later save. Do not copy the mockup's simulation disclaimer or direct persistence. Styling lives in apps/web/app/studio.css, imported by layout.tsx:1; global controls already use 44px minimum heights (studio.css:37-51,511-543), with AI preview styles at :698-706 and research textarea rules at :715-716. Extend that existing stylesheet if needed, rather than assuming globals.css exists; verify every Explore ideas interactive control through preview at 390px measures at least 44px.\n\nTests, affected consumers and execution: packages/contracts/src/ai-contracts.test.ts remains a regression anchor. apps/api/test/ai-test.test.mjs and ai-options.test.mjs protect the fixed probe/startup options; all API tests run node --test test/*.test.mjs against built dist (apps/api/package.json:5-17). Web uses Next 16/React 19 with a webpack build and node:test/Playwright (apps/web/package.json:5-16). Existing ai-options.test.mjs:1-211 and ai-send.test.mjs:1-548 launch built Next on free loopback ports and intercept browser AI routes, including delayed fixtures, same-tick Send activations, privacy and mobile geometry. Mirror these in suggestion-preview.test.mjs and topic-suggestions.test.mjs. Research tests use research-browser.mjs:1-132, which serves the real built Studio, stubs topic reads/writes and returns open claims. research.test.mjs:1-101 and claims.test.mjs:1-125 cover inert citations, explicit payloads, busy state, late navigation, source binding and manual draft preservation. New research-suggestions.test.mjs should navigate through the real Studio, intercept AI requests and capture every mutation; optionally use a test-only bundle of real Studio with SuggestionPanel intercepted at import for the specific shared-component prop spy. Do not replace the real production flow with a fake Research implementation or hit real providers. Root turbo.json:3-12 orders test after build; direct package test execution requires current dist/.next. Run package bun run type-check and existing build/test scripts as validation, not acceptance criteria, and never relax baseline assertions. Existing context files and upstream-created files are listed separately from each story's new outputs.\n\nCompatibility, migration and risks: No database schema change, dependency update, provider-config migration, background worker, persistent suggestion state or backfill is needed. Roll forward additively: contracts, pure parser, endpoint, preview-only UI, topic send/review, then Research wiring. Existing manual saves, research status controls, approval flows and fixed V09 options/test remain the backward-compatibility boundary. Main risks are Unicode code-unit/code-point confusion, over-normalizing raw query whitespace, partial acceptance of malformed lists, leaking provider diagnostics through global filters/loggers, reusing the 15-second probe timer, dispatch after timed-out setup, stale panel results resurrecting after navigation, overwriting edits made while sending, mistakenly transmitting saved evidence and accidental form submission. Tests target each boundary with synthetic data and controlled settlement; the only persisted results are creator-approved existing form payloads.\n\nRefine audit: enumerated all 80 specification acceptance criteria and matched them to the same story and ordinal in this PRD: US-001 has 7, US-002 has 13, and US-003 through US-006 each have 15. All assertions and qualifying clauses remain unchanged, including original whitespace, unchanged stopped completion text, raw pre-trim limits, selected-source binding, saved evidence, existing explicit payloads and switching back/returning. Every story has explicit negative paths. All criteria are observable via typed assignments/diagnostics, parser returns, HTTP responses, SDK/parser spies, logs, browser state, geometry or captured requests; none uses deprecated verification tags or shell checks. Existing Result fixtures, manual-title availability, exact explicit save payloads, inert citations and open grouping provide compatibility anchors; preserve baseline probe and manual-flow assertions without relaxation. No out-of-spec acceptance criteria or suggestedCriteria were added. All eleven feature-level exclusions and the three separate story-local deferrals remain verbatim at their proper levels. ContextFiles include every spec-recommended context file within the five-file cap and never include the current story's outputs. All six binding workdirs and dependencies remain exact. The additive API endpoint follows existing controller/service/filter/fake-SDK/clock patterns, and the panel flows reuse the existing AiDialog state/ref/lifecycle pattern; medium routing is sufficient for these bounded extensions, with strict three-session-tdd retained for API admission and credential redaction. Clarified description boundaries between extending the barrel versus altering existing contracts, raw model JSON versus browser envelopes, preview availability with a populated Title versus Apply disabling, and parser trimming versus edited-review multiline rejection.",
+  "outOfScope": [
+    "Exclude web search, URL fetching and automatic source verification. Treat generated sources as manual citation leads only.",
+    "Defer assisted writing to V11. Exclude publishing, video generation and changes to approval state.",
+    "Exclude persistence of suggestion sessions, new storage and background jobs. Only existing explicit form saves persist data.",
+    "Exclude changes to the fixed V09 test, dependencies and provider configuration.",
+    "Exclude real providers in tests. Use synthetic fixtures with fake SDK and intercepted browser requests.",
+    "Exclude remote deployment, authentication and tenant isolation for this loopback studio. The SDK owns credential storage, validation and expiry.",
+    "Exclude rate limiting, replay protection and cross-client deduplication. Each valid direct request is independent.",
+    "Exclude recall of already transmitted data and guaranteed provider cancellation after timeout.",
+    "US-004 only: Defer sending and editing suggestions to US-005 so preview can be verified separately.",
+    "US-005 only: Exclude cross-tab coordination because pending state belongs to a single panel.",
+    "US-006 only: Exclude cross-client draft locking because unpublished suggestions stay in one panel."
+  ],
+  "routingProfile": "native-codex-ds"
+}
