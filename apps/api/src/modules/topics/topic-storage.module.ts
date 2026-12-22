@@ -4,6 +4,7 @@ import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
   BriefView,
   Claim,
+  DecisionInput,
   FreezeBriefInput,
   OutputKind,
   Research,
@@ -14,11 +15,13 @@ import type {
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
 import {
+  planDecision,
   planRevisionAppend,
   projectBriefView,
   projectRevisionView,
   type BriefProjection,
   type RevisionProjection,
+  type StoredDecision,
   type StoredEvidence,
   type StoredRevision,
   type StoredSnapshot,
@@ -48,6 +51,11 @@ interface MemoryTopic {
   snapshots: StoredSnapshot[];
   /** Append-only output histories, one version sequence per output kind. */
   revisions: StoredRevision[];
+  /**
+   * Optional editorial decisions, one per revision; a revision with no entry
+   * is Draft. Private to the store until recordDecision writes it (US-003).
+   */
+  decisions: StoredDecision[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -76,6 +84,7 @@ class MemoryTopicStore implements TopicStore {
       claims: [],
       snapshots: [],
       revisions: [],
+      decisions: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -172,6 +181,25 @@ class MemoryTopicStore implements TopicStore {
     return view;
   }
 
+  async recordDecision(
+    topicId: string,
+    kind: OutputKind,
+    input: DecisionInput,
+  ): Promise<ReadRevisionsResult> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    // No yield between check and publish: competing operations run wholly
+    // before or after this one.
+    const projection = this.revisionProjection(record, kind);
+    const plan = planDecision(projection, input);
+    if ("conflict" in plan) return plan;
+    const stored: StoredDecision = { ...plan.decision };
+    const others = record.decisions.filter((row) => row.revisionId !== stored.revisionId);
+    const view = projectRevisionView({ ...projection, decisions: [...others, stored] });
+    record.decisions = [...others, stored];
+    return view;
+  }
+
   /**
    * The topic's state as one revision view reads it: the frozen briefs with
    * their live counters plus the whole append-only history. Both the shared
@@ -186,6 +214,7 @@ class MemoryTopicStore implements TopicStore {
       kind,
       snapshots: brief.snapshots,
       revisions: record.revisions,
+      decisions: record.decisions,
       liveLosses: brief.liveLosses,
     };
   }

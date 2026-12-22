@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { BriefView, ClaimInput, ClaimUpdate, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
@@ -51,6 +51,18 @@ export class TopicsService {
 
   async saveRevision(id: string, kind: OutputKind, input: SaveRevisionInput): Promise<RevisionView> {
     const result = await this.callStore(() => this.store.saveRevision(id, kind, input));
+    if (result === null) throw new NotFoundException();
+    if (isRevisionConflict(result)) throw new ConflictException();
+    return result;
+  }
+
+  /**
+   * Records one review decision on the exact current head of a kind. A missing
+   * topic is a 404, an invalid transition a 409 and a failed storage call the
+   * sanitized 503 of the shared filter.
+   */
+  async recordDecision(id: string, kind: OutputKind, input: DecisionInput): Promise<RevisionView> {
+    const result = await this.callStore(() => this.store.recordDecision(id, kind, input));
     if (result === null) throw new NotFoundException();
     if (isRevisionConflict(result)) throw new ConflictException();
     return result;

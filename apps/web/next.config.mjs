@@ -14,6 +14,7 @@ export default {
         "claims/:claimId",
         "brief",
         "outputs/:kind/revisions",
+        "outputs/:kind/decisions",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `http://127.0.0.1:8080/topics/:id/${path}`,
