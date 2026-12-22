@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BriefPanel } from "./brief";
 import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
+import { SuggestionPanel } from "./suggestion-panel";
 import type { AiOptions, AiPair, AiTestInput, AiTestResult, BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
@@ -914,6 +915,7 @@ export default function Studio() {
             </button>
           </div>
         </form>
+        {dialogOpen && <SuggestionPanel kind="topic" disabled={saving} onApply={() => {}} />}
       </dialog>
 
       <dialog

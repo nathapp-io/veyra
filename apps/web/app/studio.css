@@ -1067,3 +1067,17 @@ dialog.outputting { width: min(1040px, 94vw); }
 .outputs-dialog button {
   min-height: 44px;
 }
+
+.suggestion-panel { display: grid; gap: 14px; margin-top: 18px; min-width: 0; }
+.suggestion-content { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.suggestion-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.suggestion-heading h3 { font-size: 17px; }
+.suggestion-panel textarea { width: 100%; min-height: 88px; resize: vertical; font: inherit; color: inherit; background: #13142c; border: 1px solid #40425f; border-radius: 9px; padding: 12px; }
+.suggestion-preview { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; overflow-wrap: anywhere; }
+.suggestion-preview > div { display: grid; gap: 5px; }
+.suggestion-preview p { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .suggestion-content { padding: 12px; }
+  .suggestion-panel .dialog-actions { flex-wrap: wrap; }
+  .suggestion-panel .dialog-actions button { flex: 1 1 auto; }
+}
