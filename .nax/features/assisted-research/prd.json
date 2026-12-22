@@ -3,7 +3,7 @@
   "feature": "assisted-research",
   "branchName": "feat/assisted-research",
   "createdAt": "2026-12-22T15:44:25.373Z",
-  "updatedAt": "2026-12-22T15:49:48.714Z",
+  "updatedAt": "2026-12-22T15:55:39.731Z",
   "userStories": [
     {
       "id": "US-001",
@@ -120,14 +120,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "A deterministic pure parser plus isolated tests; Unicode correctness requires care but no asynchronous integration or security credential handling."
+        "reasoning": "A deterministic pure parser plus isolated tests; Unicode correctness requires care but no asynchronous integration or security credential handling.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -184,7 +187,8 @@
         },
         "costUsd": 0.000044814,
         "decidedAt": "2026-12-22T15:46:51.644Z"
-      }
+      },
+      "storyGitRef": "441f6920b779d8e9970cda60e58612626a1168267374e7bf7b6a7db786e40c78"
     },
     {
       "id": "US-003",
