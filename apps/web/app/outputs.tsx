@@ -226,6 +226,11 @@ export function OutputsPanel({
             ? newestChoice(view)
             : keepSelection(loaded.selection, view);
           const held = prev.drafts[target];
+          const heldText = target === "Post"
+            ? loaded.blocked || held.dirty
+              ? held.draft
+              : headText(view)
+            : held.draft;
           return {
             slots: withSlot(prev.slots, target, () => ({
               view,
@@ -243,8 +248,13 @@ export function OutputsPanel({
                 // A Reload keeps whatever the creator holds in the editor. It
                 // is clean only when it already matches the confirmed head, as
                 // after a save whose response was lost.
-                draft: held.draft,
-                dirty: held.draft === headText(view) ? false : held.dirty,
+                draft: heldText,
+                dirty:
+                  target === "Post"
+                    ? heldText !== headText(view)
+                    : heldText === headText(view)
+                      ? false
+                      : held.dirty,
               },
             },
           };
@@ -501,6 +511,11 @@ export function OutputsPanel({
           aria-label="Brief and draft"
         >
           <h3>{kind} editor</h3>
+          {kind === "Post" && (
+            <p className="info" data-role="outputs-post-format">
+              {format === "Both" ? "Companion post" : "Standalone"}
+            </p>
+          )}
           {slot.view !== null &&
             (slot.view.choices.length === 0 ? (
               <p
@@ -532,6 +547,11 @@ export function OutputsPanel({
             ))}
           <div className="field">
             <label htmlFor="outputs-draft">Draft</label>
+            {kind === "Post" && (
+              <p className="info" data-role="outputs-markdown-note">
+                Markdown in plain text
+              </p>
+            )}
             <textarea
               id="outputs-draft"
               data-role="outputs-draft"
