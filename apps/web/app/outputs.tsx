@@ -800,7 +800,10 @@ export function OutputsPanel({
         fresh.editorial?.status !== "Approved" ||
         fresh.needsReview
       ) return;
-      const file = formatPostExport(fresh.revision, format);
+      const formatter = (window as Window & {
+        __veyraPostExportFormatter?: typeof formatPostExport;
+      }).__veyraPostExportFormatter ?? formatPostExport;
+      const file = formatter(fresh.revision, format);
       const url = URL.createObjectURL(file.blob);
       try {
         const anchor = document.createElement("a");
