@@ -292,6 +292,7 @@ export default function Studio() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  const draftTitleRef = useRef("");
   const [draftFormat, setDraftFormat] = useState<Format>("Post");
   const [draftStyle, setDraftStyle] = useState<Style>("Color");
   const [saving, setSaving] = useState(false);
@@ -567,6 +568,7 @@ export default function Studio() {
   }
 
   function openDialog() {
+    draftTitleRef.current = "";
     setDraftTitle("");
     setDraftFormat("Post");
     setDraftStyle("Color");
@@ -854,7 +856,7 @@ export default function Studio() {
             <input
               id="topic-title"
               value={draftTitle}
-              onChange={(event) => setDraftTitle(event.target.value)}
+              onChange={(event) => { draftTitleRef.current = event.target.value; setDraftTitle(event.target.value); }}
               placeholder="What do you want to explore?"
               disabled={saving}
               required
@@ -915,7 +917,12 @@ export default function Studio() {
             </button>
           </div>
         </form>
-        {dialogOpen && <SuggestionPanel kind="topic" disabled={saving} onApply={() => {}} />}
+        {dialogOpen && <SuggestionPanel kind="topic" disabled={saving} applyDisabled={draftTitle.trim() !== ""} onApply={(text) => {
+          if (!saving && draftTitleRef.current.trim() === "") {
+            draftTitleRef.current = text;
+            setDraftTitle(text);
+          }
+        }} />}
       </dialog>
 
       <dialog
