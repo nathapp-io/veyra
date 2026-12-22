@@ -3,7 +3,7 @@
   "feature": "output-revisions",
   "branchName": "feat/output-revisions",
   "createdAt": "2026-12-22T04:40:53.416Z",
-  "updatedAt": "2026-12-22T05:47:55.050Z",
+  "updatedAt": "2026-12-22T06:02:44.415Z",
   "userStories": [
     {
       "id": "US-001",
@@ -427,14 +427,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "New React panel integrates shell navigation, asynchronous topic/kind state, nuanced selector refresh rules, responsive UI and a separately verified real Next proxy."
+        "reasoning": "New React panel integrates shell navigation, asynchronous topic/kind state, nuanced selector refresh rules, responsive UI and a separately verified real Next proxy.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/app/page.tsx",
@@ -494,7 +497,8 @@
         },
         "costUsd": 0.000071148,
         "decidedAt": "2026-12-22T04:50:15.296Z"
-      }
+      },
+      "storyGitRef": "1a174f95e4159b03981941fe9a81c9d8fed485f8fa8a1625bcfe40434406699e"
     },
     {
       "id": "US-006",
