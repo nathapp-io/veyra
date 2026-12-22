@@ -3,7 +3,7 @@
   "feature": "editorial-decisions",
   "branchName": "feat/editorial-decisions",
   "createdAt": "2026-12-22T08:41:18.306Z",
-  "updatedAt": "2026-12-22T09:25:19.859Z",
+  "updatedAt": "2026-12-22T09:35:43.861Z",
   "userStories": [
     {
       "id": "US-001",
@@ -419,14 +419,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "Read-only review presentation and one rewrite extend existing Outputs state, wrapping styles and mounted-browser/proxy harnesses; decision mutation and recovery complexity remain in US-006."
+        "reasoning": "Read-only review presentation and one rewrite extend existing Outputs state, wrapping styles and mounted-browser/proxy harnesses; decision mutation and recovery complexity remain in US-006.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/web/app/outputs.tsx",
@@ -484,7 +487,8 @@
         },
         "costUsd": 0.000058128,
         "decidedAt": "2026-12-22T08:46:00.280Z"
-      }
+      },
+      "storyGitRef": "52a856bd77b2410f8427127e0019d173ef8d1054b0bf259f4cce1e3452ce3127"
     },
     {
       "id": "US-006",
