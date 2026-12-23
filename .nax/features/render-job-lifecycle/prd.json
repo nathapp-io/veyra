@@ -3,7 +3,7 @@
   "feature": "render-job-lifecycle",
   "branchName": "feat/render-job-lifecycle",
   "createdAt": "2026-12-23T15:12:09.019Z",
-  "updatedAt": "2026-12-23T15:20:03.169Z",
+  "updatedAt": "2026-12-23T15:46:48.322Z",
   "userStories": [
     {
       "id": "US-001",
@@ -127,14 +127,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Admission spans two stores, an additive Prisma migration and serialization with media/evidence writes; existing topic-lock and transaction patterns support complex rather than expert routing with three-session-lite race tests."
+        "reasoning": "Admission spans two stores, an additive Prisma migration and serialization with media/evidence writes; existing topic-lock and transaction patterns support complex rather than expert routing with three-session-lite race tests.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/prisma/schema.prisma",
@@ -195,7 +198,8 @@
         },
         "costUsd": 0.000031836000000000005,
         "decidedAt": "2026-12-23T15:15:57.725Z"
-      }
+      },
+      "storyGitRef": "9fcf9110474414d48c9c23461f72d48f111893a90a044159f5f12d498c9a656b"
     },
     {
       "id": "US-003",
