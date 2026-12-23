@@ -214,7 +214,7 @@ class MemoryTopicStore implements TopicStore {
   }
 
   async importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null> {
-    const record = this.byId.get(topicId);
+    const record = this.find(topicId);
     if (!record) return null;
     const bytes = Buffer.from(input.base64, "base64");
     const meta: MediaAsset = {
@@ -229,7 +229,7 @@ class MemoryTopicStore implements TopicStore {
   }
 
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {
-    const record = this.byId.get(topicId);
+    const record = this.find(topicId);
     if (!record) return null;
     return record.media.map(({ meta }) => ({ ...meta }));
   }
@@ -240,7 +240,7 @@ class MemoryTopicStore implements TopicStore {
   }
 
   async readMedia(topicId: string, revisionId: string): Promise<MediaView | null> {
-    const record = this.byId.get(topicId);
+    const record = this.find(topicId);
     const revision = record && this.videoRevision(record, revisionId);
     if (!record || !revision) return null;
     // Snapshot the slots before yielding; imports are append-only.
@@ -255,7 +255,7 @@ class MemoryTopicStore implements TopicStore {
     revisionId: string,
     input: MediaSelection,
   ): Promise<MediaView | MediaConflict | null> {
-    const record = this.byId.get(topicId);
+    const record = this.find(topicId);
     const revision = record && this.videoRevision(record, revisionId);
     if (!record || !revision) return null;
     // Validate and publish without yielding: no race window.

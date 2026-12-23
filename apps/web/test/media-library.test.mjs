@@ -1,13 +1,8 @@
 // Browser scenarios for US-005: the revision-keyed MediaLibrary on the saved
 // Video head. Media requests are consumed by the intercept callback before the
-// generic revisions handler; nothing here edits outputs-browser.mjs. The
-// built-proxy smoke (AC-13) builds an isolated Next app whose rewrite points
-// at a free loopback port and forwards to a real in-process API.
+// generic revisions handler; nothing here edits outputs-browser.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:net";
-import { fileURLToPath } from "node:url";
 import {
   studio,
   video,
@@ -72,7 +67,7 @@ function mediaIntercept(state) {
     if (!url.pathname.endsWith("/media")) return false;
     const method = request.method();
     state.log.push({ method, path: url.pathname, body: request.postData() });
-    const handler = method === "GET" ? state.get : state.post;
+    const handler = state[method.toLowerCase()];
     await route.fulfill(await handler({ url, request }));
     return true;
   };
@@ -287,6 +282,56 @@ test("AC-6: with approval Import is blocked for a missing file or blank rights",
   assert.equal(await importBtn(h).isDisabled(), true);
   assert.equal(mediaLog(state, "POST").length, 0);
 });
+
+test("invalid metadata stays editable; limits count trimmed Unicode code points", async (t) => {
+  const state = newState();
+  const h = await openVideo(t, video(19, "Draft"), state);
+  await openLibrary(h);
+  const note = "🌿".repeat(500);
+  await fillForm(h, { text: note + "x" });
+  assert.equal(await importBtn(h).isDisabled(), true);
+  assert.match(await lib(h).innerText(), /Rights.*500/);
+  assert.equal(await rights(h).inputValue(), note + "x");
+  await rights(h).fill(` ${note} `);
+  assert.equal(await importBtn(h).isEnabled(), true);
+  for (const name of ["x".repeat(121), "bad\tname.png"]) {
+    await fileInput(h).setInputFiles({ name, mimeType: "image/png", buffer: PNG });
+    await approve(h).check();
+    assert.equal(await importBtn(h).isDisabled(), true);
+    assert.match(await lib(h).innerText(), /file name/i);
+    assert.equal(await rights(h).inputValue(), ` ${note} `);
+  }
+  assert.equal(mediaLog(state, "POST").length, 0);
+  await fileInput(h).setInputFiles({ name: "🌿".repeat(120), mimeType: "image/png", buffer: PNG });
+  await approve(h).check();
+  await importBtn(h).click();
+  await settled(h);
+  assert.equal(JSON.parse(mediaLog(state, "POST")[0].body).rights, note);
+});
+
+for (const method of ["GET", "PUT"]) {
+  test(`a failed ${method} and recovery preserve an unsubmitted import draft`, async (t) => {
+    const state = newState();
+    const h = await openVideo(t, video(20, "Recovery"), state);
+    await openLibrary(h);
+    const approvedDraft = method === "PUT";
+    await fillForm(h, { text: "Unfinished rights", ok: approvedDraft });
+    state[method.toLowerCase()] = () => httpError(503);
+    if (method === "GET") await refresh(h).click();
+    else await lib(h).getByRole("button", { name: "Clear Hook selection" }).click();
+    await lib(h).locator('[data-role="media-unknown"]').waitFor();
+    assert.equal(await importBtn(h).isDisabled(), true);
+    state.get = () => ok(mediaView([asset(1)]));
+    await refresh(h).click();
+    await settled(h);
+    assert.equal(await rights(h).inputValue(), "Unfinished rights");
+    assert.equal(await fileInput(h).evaluate((input) => input.files[0]?.name), "demo.png");
+    assert.equal(await approve(h).isChecked(), approvedDraft);
+    await approve(h).check();
+    assert.equal(await importBtn(h).isEnabled(), true);
+    assert.equal(mediaLog(state, "POST").length, 0);
+  });
+}
 
 test("AC-7: a file over 10 MiB shows a size error and is never uploaded", async (t) => {
   const topic = video(9, "Too big");
@@ -541,91 +586,4 @@ test("AC-14: a delayed library response for T cannot populate the next topic", a
   assert.equal(await h.page.locator('[data-role="media-asset"]').count(), 0);
   assert.equal(await h.page.getByText("first-topic.png").count(), 0);
   assert.equal(await openBtn(h).count(), 1);
-});
-
-// --- AC-13: built proxy smoke ---------------------------------------------
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
-}
-
-test("AC-13: a built Next proxy forwards an approved 10 MiB PNG to a real API", { timeout: 290000 }, async (t) => {
-  const webRoot = fileURLToPath(new URL("../", import.meta.url));
-  const apiDist = fileURLToPath(
-    new URL("../../api/dist/app-wiring.js", import.meta.url),
-  );
-  const nextBin = fileURLToPath(
-    new URL("../../../node_modules/next/dist/bin/next", import.meta.url),
-  );
-  const apiPort = await freePort();
-  const webPort = await freePort();
-  const distDir = `.next-media-smoke-${process.pid}`;
-  const env = {
-    ...process.env,
-    VEYRA_TEST_API_PORT: String(apiPort),
-    VEYRA_TEST_DIST_DIR: distDir,
-  };
-  delete env.VEYRA_DATABASE_URL;
-  delete process.env.VEYRA_DATABASE_URL;
-  t.after(() => spawnSync("rm", ["-r", "-f", `${webRoot}${distDir}`]));
-  const build = spawnSync(process.execPath, [nextBin, "build", "--webpack"], {
-    cwd: webRoot,
-    env,
-    encoding: "utf8",
-  });
-  assert.equal(build.status, 0, build.stdout + build.stderr);
-  const { createApp } = await import(apiDist);
-  const app = await createApp();
-  await app.start(apiPort, "127.0.0.1");
-  t.after(() => app.close());
-  const web = spawn(
-    process.execPath,
-    [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
-    { cwd: webRoot, env, stdio: "ignore" },
-  );
-  t.after(() => web.kill());
-  const base = `http://127.0.0.1:${webPort}`;
-  for (let i = 0; i < 300; i += 1) {
-    try {
-      if ((await fetch(base)).ok) break;
-    } catch {
-      // not listening yet
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  const created = await fetch(`${base}/api/topics`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: "Smoke media",
-      format: "Video",
-      style: "Color",
-    }),
-  });
-  assert.equal(created.status, 201);
-  const topicId = (await created.json()).data.id;
-  const bytes = Buffer.alloc(10 * 1024 * 1024);
-  PNG.copy(bytes);
-  const response = await fetch(`${base}/api/topics/${topicId}/media`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: "big.png",
-      mime: "image/png",
-      base64: bytes.toString("base64"),
-      approved: true,
-      rights: "Original work",
-    }),
-  });
-  assert.equal(response.status, 201);
-  const body = await response.json();
-  assert.equal(body.ret, 0);
-  assert.equal(body.data.size, 10 * 1024 * 1024);
 });

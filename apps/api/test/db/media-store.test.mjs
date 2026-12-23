@@ -170,31 +170,51 @@ databaseCase("US-003 AC-15 direct slot inserts fail the composite foreign keys",
   await insert(a.subject.id, a.revisionId, a.asset.id);
 });
 
+async function waitForTopicLock(fixture, blockerPid) {
+  // fixture.query uses the independent admin connection, not the Prisma pool.
+  const deadline = Date.now() + 3000;
+  do {
+    const { rowCount } = await fixture.query({
+      text: `SELECT 1 FROM pg_stat_activity
+             WHERE application_name = $1 AND wait_event_type = 'Lock'
+               AND $2::int = ANY(pg_blocking_pids(pid))
+               AND query LIKE '%"topics" WHERE "id" = $1::uuid FOR UPDATE%'`,
+      values: [`veyra-topic-store-${fixture.schema}`, blockerPid],
+      query_timeout: 1000,
+    });
+    if (rowCount === 1) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } while (Date.now() < deadline);
+  assert.fail("the second Hook replacement never waited on the first transaction's topic lock");
+}
+
 databaseCase("US-003 AC-12 a replacement waiting on the topic lock lands after the earlier commit", async (t) => {
-  const { store, tx } = await context(t);
+  const { fixture, store, tx } = await context(t);
   const { subject, asset, revisionId } = await seeded(store);
   const b = await store.importMedia(subject.id, example());
-  let held, release;
-  const holding = new Promise((resolve) => (held = resolve));
-  const gate = new Promise((resolve) => (release = resolve));
+  const holding = Promise.withResolvers();
+  const gate = Promise.withResolvers();
   const first = tx.run(async () => {
     const view = await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: asset.id });
-    held(view);
-    await gate;
+    const [{ pid }] = await tx.getClient().$queryRaw`SELECT pg_backend_pid() AS pid`;
+    holding.resolve({ view, pid });
+    await gate.promise;
     return view;
   });
+  first.catch(holding.reject);
   let second;
   try {
-    const firstView = await holding;
-    assert.equal(firstView.slots.Hook, asset.id);
-    let settled = false;
+    const { view, pid } = await holding.promise;
+    assert.equal(view.slots.Hook, asset.id);
     second = store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: b.id });
-    second.then(() => (settled = true), () => (settled = true));
-    // The first transaction still holds the topic lock, so the competing call must wait.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(settled, false);
+    const blocked = await Promise.race([
+      waitForTopicLock(fixture, pid).then(() => true),
+      second.then(() => false),
+    ]);
+    assert.ok(blocked, "replacement completed before the first commit");
   } finally {
-    release();
+    gate.resolve();
+    await Promise.allSettled([first, second]);
   }
   const firstResult = await first;
   const secondResult = await second;

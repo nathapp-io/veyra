@@ -81,9 +81,17 @@ scenario("AC-3/4: size boundaries", async () => {
     h.calls.length = 0;
     const over = await h.post(JSON.stringify({ ...good, base64: big(10485761) }));
     assert.equal(over.statusCode, 413);
-    const wire = await h.post(JSON.stringify({ ...good, base64: "A".repeat(16777216) }));
-    assert.equal(wire.statusCode, 413);
     assert.deepEqual(h.calls, []);
+    // ASCII JSON + trailing whitespace isolates the wire limit from decoded size.
+    const wire = JSON.stringify(good).padEnd(16 * 1024 * 1024);
+    const accepted = await h.post(wire);
+    assert.equal(accepted.statusCode, 201);
+    assert.equal(accepted.json().data.size, PNG.length);
+    h.calls.length = 0;
+    assert.equal((await h.post(wire + " ")).statusCode, 413);
+    assert.deepEqual(h.calls, []);
+    const topic = JSON.stringify({ title: "Small", format: "Post" }).padEnd(1024 * 1024 + 1);
+    assert.equal((await h.inject("POST", "/topics", topic)).statusCode, 413);
   } finally { await h.app.close(); }
 });
 

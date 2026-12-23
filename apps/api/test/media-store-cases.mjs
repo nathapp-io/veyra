@@ -95,6 +95,17 @@ export async function videoSeed(store) {
 const view = (revisionId, assets, slots = {}) => ({ revisionId, assets, slots: { ...empty(), ...slots } });
 
 export const sharedSlotCases = [
+  ["AC-1", "media operations accept mixed-case topic UUIDs", async (store) => {
+    const { subject, asset, revisionId } = await videoSeed(store);
+    const id = subject.id.toUpperCase();
+    const added = await store.importMedia(id, example());
+    assert.ok(added);
+    assert.deepEqual(await store.listMedia(id), [asset, added]);
+    const expectedView = view(revisionId, [asset, added], { Hook: added.id });
+    assert.deepEqual(await store.setMedia(id, revisionId, { slot: "Hook", assetId: added.id }), expectedView);
+    assert.deepEqual(await store.readMedia(id, revisionId), expectedView);
+    assert.deepEqual(await store.readMedia(subject.id, revisionId), expectedView);
+  }],
   ["AC-1", "readMedia returns the example view with six null slots", async (store) => {
     const { subject, asset, revisionId } = await videoSeed(store);
     assert.deepEqual(await store.readMedia(subject.id, revisionId), view(revisionId, [asset]));

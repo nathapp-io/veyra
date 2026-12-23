@@ -18,6 +18,27 @@ const UNKNOWN_MESSAGE =
 const SIZE_MESSAGE = "That file is over 10 MiB. Choose a smaller file.";
 const TYPE_MESSAGE = "Choose a PNG, JPEG, WAV or MP4 file.";
 
+// Match the API's raw character checks and trimmed Unicode code-point limits.
+function nameError(name: string): string {
+  if (/[\p{Cc}\p{Cs}/\\]/u.test(name)) {
+    return "Rename the file: the file name cannot contain slashes, control characters or invalid Unicode.";
+  }
+  const length = Array.from(name.trim()).length;
+  return length < 1 || length > 120
+    ? "Rename the file: the file name must contain 1–120 characters."
+    : "";
+}
+
+function noteError(note: string): string {
+  if (note.includes("\0") || /\p{Cs}/u.test(note)) {
+    return "Rights cannot contain NUL or invalid Unicode. Remove those characters.";
+  }
+  const length = Array.from(note.trim()).length;
+  return length < 1 || length > 500
+    ? "Rights must contain 1–500 characters."
+    : "";
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -167,14 +188,12 @@ export function MediaLibrary({
         throw Error("Invalid media response");
       }
       setView(data);
-      setProposed({});
       setPhase("ready");
       setMessage("");
       return true;
     } catch {
       if (generationRef.current !== generation) return false;
       setView(null);
-      resetForm();
       setPhase("unknown");
       setMessage(UNKNOWN_MESSAGE);
       return false;
@@ -187,7 +206,9 @@ export function MediaLibrary({
     const generation = generationRef.current;
     setPending("load");
     try {
-      await fetchLibrary(generation);
+      if (await fetchLibrary(generation) && generationRef.current === generation) {
+        setProposed({});
+      }
     } finally {
       if (generationRef.current === generation) {
         busyRef.current = false;
@@ -240,12 +261,16 @@ export function MediaLibrary({
       return;
     }
     setFile(next);
+    setFileError(nameError(next.name));
   }
 
+  const rightsError = noteError(rights);
+  const hasDraft = file !== null || rights !== "" || approved || fileError !== "";
   const canImport =
+    phase === "ready" &&
     pending === "" &&
     file !== null &&
-    rights.trim() !== "" &&
+    rightsError === "" &&
     approved &&
     fileError === "";
 
@@ -363,6 +388,7 @@ export function MediaLibrary({
             <ul className="media-assets" data-role="media-assets">
               {view.assets.map((asset) => (
                 <li key={asset.id} data-role="media-asset">
+                  <span data-part="id">{asset.id}</span> ·{" "}
                   <span data-part="name">{asset.name}</span> ·{" "}
                   <span data-part="mime">{asset.mime}</span> ·{" "}
                   <span data-part="size">{asset.size}</span> bytes ·{" "}
@@ -380,54 +406,64 @@ export function MediaLibrary({
             }
             onAssign={(slot, id) => void assign(slot, id)}
           />
-          <div className="media-import" data-role="media-form">
-            <label>
-              Media file
-              <input
-                key={inputKey}
-                type="file"
-                data-role="media-file"
-                accept={MIMES.join(",")}
-                disabled={pending !== ""}
-                onChange={(event) =>
-                  chooseFile(event.target.files?.[0] ?? null)
-                }
-              />
-            </label>
-            {fileError !== "" && (
-              <p className="alert" role="alert" data-role="media-error">
-                {fileError}
-              </p>
-            )}
-            <label>
-              Rights
-              <textarea
-                data-role="media-rights"
-                value={rights}
-                disabled={pending !== ""}
-                onChange={(event) => setRights(event.target.value)}
-              />
-            </label>
-            <label className="media-approve">
-              <input
-                type="checkbox"
-                data-role="media-approve"
-                checked={approved}
-                disabled={pending !== ""}
-                onChange={(event) => setApproved(event.target.checked)}
-              />
-              I have permission to use this file
-            </label>
-            <div className="outputs-actions">
-              <button
-                type="button"
-                className="primary"
-                data-role="media-import"
-                disabled={!canImport}
-                onClick={() => void importMedia()}
-              >
-                Import
-              </button>
+        </>
+      )}
+      {/* Keep the native file input mounted across unrelated GET/PUT errors. */}
+      {(phase === "ready" || hasDraft) && (
+        <div className="media-import" data-role="media-form">
+          <label>
+            Media file
+            <input
+              key={inputKey}
+              type="file"
+              data-role="media-file"
+              accept={MIMES.join(",")}
+              disabled={pending !== ""}
+              onChange={(event) =>
+                chooseFile(event.target.files?.[0] ?? null)
+              }
+            />
+          </label>
+          {fileError !== "" && (
+            <p className="alert" role="alert" data-role="media-error">
+              {fileError}
+            </p>
+          )}
+          <label>
+            Rights
+            <textarea
+              data-role="media-rights"
+              value={rights}
+              disabled={pending !== ""}
+              onChange={(event) => setRights(event.target.value)}
+            />
+          </label>
+          {rights !== "" && rightsError !== "" && (
+            <p className="alert" role="alert" data-role="media-rights-error">
+              {rightsError}
+            </p>
+          )}
+          <label className="media-approve">
+            <input
+              type="checkbox"
+              data-role="media-approve"
+              checked={approved}
+              disabled={pending !== ""}
+              onChange={(event) => setApproved(event.target.checked)}
+            />
+            I have permission to use this file
+          </label>
+          <div className="outputs-actions">
+            <button
+              type="button"
+              className="primary"
+              data-role="media-import"
+              disabled={!canImport}
+              onClick={() => void importMedia()}
+            >
+              Import
+            </button>
+            {phase === "ready" && (
               <button
                 type="button"
                 className="secondary"
@@ -437,9 +473,9 @@ export function MediaLibrary({
               >
                 Refresh
               </button>
-            </div>
+            )}
           </div>
-        </>
+        </div>
       )}
     </section>
   );
@@ -506,7 +542,7 @@ function MediaChecklist({
                 <option value="">No choice</option>
                 {options.map((asset) => (
                   <option key={asset.id} value={asset.id}>
-                    {asset.name} ({asset.mime})
+                    {asset.name} ({asset.mime}) · {asset.size} bytes · {asset.id} · {asset.rights}
                   </option>
                 ))}
               </select>

@@ -126,13 +126,50 @@ test("AC-2, AC-3: visual selectors offer image/video only; Audio only WAV", asyn
   assert.deepEqual(await select(h, "Audio").locator("option").evaluateAll((o) => o.map((x) => x.value)), ["", "W"]);
 });
 
-test("AC-4: choosing A for Hook and confirming sends exactly the example PUT", async (t) => {
-  const topic = video(23, "Put");
-  const state = newState();
-  const h = await open(t, topic, state);
-  await select(h, "Hook").selectOption("A");
+test("same-name imports link each selector option to its rights and identifier", async (t) => {
+  const assets = ["Personal", "Licensed"].map((rights, index) =>
+    asset(`import-${index}`, "image/png", { name: "same.png", rights }),
+  );
+  const h = await open(t, video(35, "Duplicates"), newState({ get: () => ok(view(assets)) }));
+  for (const { id, rights } of assets) {
+    const row = h.page.locator('[data-role="media-asset"]').filter({ hasText: rights });
+    assert.ok((await row.innerText()).includes(id));
+    const label = await select(h, "Hook").locator(`option[value="${id}"]`).innerText();
+    assert.ok(label.includes(id) && label.includes(rights));
+  }
+});
+
+test("confirming Hook retains the independent Setup proposal", async (t) => {
+  const state = newState({
+    get: () => ok(view(library)),
+    put: () => ok(view(library, { Hook: "B" })),
+  });
+  const h = await open(t, video(36, "Proposals"), state);
+  await select(h, "Hook").selectOption("B");
+  await select(h, "Setup").selectOption("C");
   await confirm(h, "Hook").click();
   await settled(h);
+  assert.equal(await select(h, "Setup").inputValue(), "C");
+  assert.equal(await h.page.locator('[data-role="media-missing-slot"][data-slot="Setup"]').count(), 1);
+  await confirm(h, "Setup").click();
+  await settled(h);
+  assert.equal(puts(state)[1].body, '{"slot":"Setup","assetId":"C"}');
+});
+
+test("AC-4: choosing A for Hook and confirming sends exactly the example PUT", async (t) => {
+  const topic = video(23, "Put");
+  const state = newState({
+    get: () => ok(view(library, { ...full, Hook: null })),
+    put: () => ok(view(library, full)),
+  });
+  const h = await open(t, topic, state);
+  await select(h, "Hook").selectOption("A");
+  assert.equal(await h.page.locator('[data-role="media-ready"]').count(), 0);
+  await confirm(h, "Hook").click();
+  await settled(h);
+  assert.equal(await select(h, "Hook").inputValue(), "A");
+  assert.equal(await h.page.locator('[data-role="media-ready"]').count(), 1);
+  assert.deepEqual(state.log.map((e) => e.method), ["GET", "PUT"]);
   assert.equal(puts(state).length, 1);
   assert.equal(puts(state)[0].path, mediaPath(topic.id));
   assert.equal(puts(state)[0].body, '{"slot":"Hook","assetId":"A"}');
@@ -140,11 +177,17 @@ test("AC-4: choosing A for Hook and confirming sends exactly the example PUT", a
 
 test("AC-5: clearing Audio sends a null assetId", async (t) => {
   const topic = video(24, "Clear");
-  const state = newState();
+  const state = newState({
+    get: () => ok(view(library, { ...full, Audio: "W" })),
+    put: () => ok(view(library, full)),
+  });
   const h = await open(t, topic, state);
+  assert.equal(await select(h, "Audio").inputValue(), "W");
   await slot(h, "Audio").locator('[data-role="media-clear"]').click();
   await settled(h);
   assert.equal(puts(state)[0].body, '{"slot":"Audio","assetId":null}');
+  assert.equal(await select(h, "Audio").inputValue(), "");
+  assert.deepEqual(state.log.map((e) => e.method), ["GET", "PUT"]);
 });
 
 test("AC-6, AC-7: pending PUT blocks a second one and withholds Media ready", async (t) => {
@@ -335,9 +378,26 @@ test("AC-14: on Both an assignment leaves the approved Post download available",
 
 test("AC-15: at 375px keyboard users reach and confirm Takeaway without horizontal scroll", async (t) => {
   const topic = video(33, "Narrow");
-  const state = newState({ get: () => ok(view(library, full)) });
+  const assets = [...library, asset("long", "image/png", {
+    name: "x".repeat(116) + ".png", rights: "r".repeat(500),
+  })];
+  const state = newState({ get: () => ok(view(assets, full)) });
   const h = await open(t, topic, state, { opts: { width: 375, height: 800 } });
-  await select(h, "Takeaway").focus();
+  const dialog = h.page.locator("dialog.outputting[open]");
+  assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  // Follow the actual tab order from opening the library, including Result.
+  const preceding = slot(h, "Result").locator('[data-role="media-clear"]:focus');
+  for (let i = 0; i < 100 && !(await preceding.count()); i++) {
+    await h.page.keyboard.press("Tab");
+  }
+  assert.equal(await preceding.count(), 1);
+  await h.page.keyboard.press("Tab");
+  assert.equal(await select(h, "Takeaway").evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const bounds = el.closest("dialog").getBoundingClientRect();
+    return el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none" &&
+      rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+  }), true);
   await h.page.keyboard.type("B");
   assert.equal(await select(h, "Takeaway").inputValue(), "B");
   await h.page.keyboard.press("Tab");
