@@ -1,7 +1,7 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Query, UseFilters } from "@nestjs/common";
+import { BadRequestException, PayloadTooLargeException, Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
-import type { DecisionInput, OutputKind, SaveRevisionInput } from "@veyra/contracts";
+import type { MediaImport, MediaSelection, DecisionInput, OutputKind, SaveRevisionInput } from "@veyra/contracts";
 import { TopicsService } from "./topics.service";
 import { CreateTopicDto } from "./create-topic.dto";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
@@ -65,6 +65,26 @@ export class TopicsController {
     const kind = outputKind(rawKind);
     const input = decisionInput(body);
     return JsonResponse.Ok(await this.topics.recordDecision(topicId, kind, input));
+  }
+
+  @Post(":id/media")
+  @HttpCode(201)
+  async importMedia(@Param("id") id: string, @Body() body: unknown) {
+    const topicId = uuid(id);
+    return JsonResponse.Ok(await this.topics.importMedia(topicId, mediaImport(body)));
+  }
+
+  @Get(":id/outputs/Video/revisions/:revisionId/media")
+  async readMedia(@Param("id") id: string, @Param("revisionId") revisionId: string) {
+    const topicId = uuid(id);
+    return JsonResponse.Ok(await this.topics.readMedia(topicId, uuid(revisionId)));
+  }
+
+  @Put(":id/outputs/Video/revisions/:revisionId/media")
+  async setMedia(@Param("id") id: string, @Param("revisionId") revisionId: string, @Body() body: unknown) {
+    const topicId = uuid(id);
+    const rev = uuid(revisionId);
+    return JsonResponse.Ok(await this.topics.setMedia(topicId, rev, mediaSelection(body)));
   }
 
   @Post(":id/brief")
@@ -244,4 +264,53 @@ function validUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+const MEDIA_MAX_BYTES = 10485760;
+const MEDIA_SLOT_NAMES = ["Hook", "Setup", "Change", "Result", "Takeaway", "Audio"];
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function mediaSelection(body: unknown): MediaSelection {
+  const input = fields(body, ["slot", "assetId"]);
+  if (typeof input.slot !== "string" || !MEDIA_SLOT_NAMES.includes(input.slot)) throw new BadRequestException();
+  const assetId = input.assetId === null ? null : uuid(input.assetId);
+  return { slot: input.slot as MediaSelection["slot"], assetId };
+}
+
+function mediaText(value: unknown, max: number, name: boolean): string {
+  if (typeof value !== "string" || value.includes("\0") || !isWellFormedUnicode(value)) throw new BadRequestException();
+  if (name && /[\p{Cc}/\\]/u.test(value)) throw new BadRequestException();
+  const text = value.trim();
+  const points = Array.from(text).length;
+  if (points < 1 || points > max) throw new BadRequestException();
+  if (name && /[\p{Cc}/\\]/u.test(text)) throw new BadRequestException();
+  return text;
+}
+
+function startsWith(bytes: Buffer, at: number, ascii: number[]): boolean {
+  return bytes.length >= at + ascii.length && ascii.every((b, i) => bytes[at + i] === b);
+}
+
+function mediaImport(body: unknown): MediaImport {
+  const input = fields(body, ["name", "mime", "base64", "approved", "rights"]);
+  if (typeof input.mime !== "string" || typeof input.base64 !== "string" || input.approved !== true) {
+    throw new BadRequestException();
+  }
+  const name = mediaText(input.name, 120, true);
+  const rights = mediaText(input.rights, 500, false);
+  const mime = input.mime;
+  if (mime !== "image/png" && mime !== "image/jpeg" && mime !== "audio/wav" && mime !== "video/mp4") {
+    throw new BadRequestException();
+  }
+  const text = input.base64;
+  if (text.length === 0 || text.length % 4 !== 0 || !BASE64.test(text)) throw new BadRequestException();
+  const bytes = Buffer.from(text, "base64");
+  if (bytes.toString("base64") !== text) throw new BadRequestException();
+  if (bytes.length > MEDIA_MAX_BYTES) throw new PayloadTooLargeException();
+  const ok = mime === "image/png" ? startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    : mime === "image/jpeg" ? startsWith(bytes, 0, [0xff, 0xd8, 0xff])
+    : mime === "audio/wav" ? startsWith(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, 8, [0x57, 0x41, 0x56, 0x45])
+    : startsWith(bytes, 4, [0x66, 0x74, 0x79, 0x70]);
+  if (!ok) throw new BadRequestException();
+  return { name, mime, base64: text, approved: true, rights };
 }

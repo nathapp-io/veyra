@@ -17,6 +17,8 @@ datasource db {
 model Topic {
   sources        ResearchSource[]
   briefSnapshots BriefSnapshot[]
+  mediaAssets    MediaAsset[]
+  mediaSlots     MediaSlot[]
   id             String           @id @db.Uuid
   title          String
   format         String
@@ -82,8 +84,11 @@ model OutputRevision {
   text       String
   // Optional one-to-one review state; a missing row means Draft.
   decision   EditorialDecision?
+  mediaSlots MediaSlot[]
 
   @@unique([topicId, kind, version])
+  // The composite reference target for media slots.
+  @@unique([topicId, id])
   @@map("output_revisions")
 }
 
@@ -94,4 +99,35 @@ model EditorialDecision {
   note       String?
 
   @@map("editorial_decisions")
+}
+
+model MediaAsset {
+  id      String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId String @db.Uuid
+  topic   Topic  @relation(fields: [topicId], references: [id])
+  name    String
+  mime    String
+  size    Int
+  rights  String
+  // Private decoded bytes; metadata-only reads never select them.
+  bytes   Bytes
+  seq     Int    @unique @default(autoincrement())
+  slots   MediaSlot[]
+
+  // The composite reference target for per-revision slots.
+  @@unique([topicId, id])
+  @@map("media_assets")
+}
+
+model MediaSlot {
+  topicId    String         @db.Uuid
+  topic      Topic          @relation(fields: [topicId], references: [id])
+  revisionId String         @db.Uuid
+  revision   OutputRevision @relation(fields: [topicId, revisionId], references: [topicId, id])
+  slot       String
+  assetId    String         @db.Uuid
+  asset      MediaAsset     @relation(fields: [topicId, assetId], references: [topicId, id])
+
+  @@id([topicId, revisionId, slot])
+  @@map("media_slots")
 }

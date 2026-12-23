@@ -1264,3 +1264,41 @@ dialog.outputting { width: min(1040px, 94vw); }
   text-align: center;
   overflow-wrap: anywhere;
 }
+
+.media-library { display: grid; gap: 8px; min-width: 0; }
+.media-library h5 { margin: 0; }
+.media-assets { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.media-import { display: grid; gap: 8px; }
+.media-import label { display: grid; gap: 4px; }
+.media-import label.media-approve { display: flex; align-items: center; gap: 8px; }
+.media-import textarea { min-height: 60px; }
+
+.media-slots,
+.media-slot {
+  min-width: 0;
+  max-width: 100%;
+}
+.media-slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-end;
+  margin-block: 0.5rem;
+}
+.media-slot label {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.media-slot select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.media-slot button:focus-visible,
+.media-slot select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.media-assets li {
+  overflow-wrap: anywhere;
+}

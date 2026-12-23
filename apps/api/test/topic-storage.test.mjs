@@ -285,6 +285,46 @@ for (const driverFailure of [false, true]) {
   });
 }
 
+test("Prisma debug diagnostics exclude private media even on driver rejection", async () => {
+  const rights = "synthetic-rights-marker-71ae";
+  const base64 = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("synthetic-media-marker"),
+  ]).toString("base64");
+  const script = `
+    import assert from "node:assert/strict";
+    import "./dist/app-wiring.js";
+    import { prismaOptions } from "./dist/config/prisma.js";
+    import pg from "pg";
+    pg.Pool.prototype.query = async ({ text }) => {
+      if (text.includes('INSERT INTO') && text.includes('media_assets')) console.error('media insert reached pg');
+      throw new Error('synthetic rejection');
+    };
+    const options = prismaOptions('postgresql://127.0.0.1:1/veyra');
+    const client = new options.client(options.clientOptions);
+    const bytes = Buffer.from(${JSON.stringify(base64)}, 'base64');
+    try {
+      await assert.rejects(async () => client.mediaAsset.create({ data: {
+        topicId: crypto.randomUUID(), name: 'private.png', mime: 'image/png',
+        size: bytes.length, rights: ${JSON.stringify(rights)}, bytes,
+      }}));
+    } finally {
+      await client.$disconnect();
+    }
+  `;
+  const env = { ...process.env, DEBUG: "prisma:*" };
+  delete env.NODE_TEST_CONTEXT;
+  const { stdout, stderr } = await promisify(execFile)(
+    process.execPath, ["--input-type=module", "-e", script],
+    { cwd: new URL("..", import.meta.url), env, timeout: 15000 },
+  );
+  const output = stdout + stderr;
+  assert.match(output, /media insert reached pg/);
+  assert.match(output, /prisma:client/);
+  for (const marker of [rights, base64, "synthetic-media-marker", "private.png"]) {
+    assert.equal(output.includes(marker), false, `diagnostics exposed ${marker}`);
+  }
+});
+
 test("direct Prisma setup rejects schema truncation and deadline overrides", () => {
   for (const query of ["schema=" + "x".repeat(64), "query_timeout=600000", "query_timeout="]) {
     assert.throws(() => prismaOptions("postgresql://localhost/veyra?" + query), /Invalid topic database URL/);

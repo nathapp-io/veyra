@@ -7,6 +7,7 @@
     },
     "dev": { "cache": false, "persistent": true },
     "test": { "dependsOn": ["build"] },
+    "@veyra/web#test": { "dependsOn": ["build", "@veyra/api#build"] },
     "lint": {},
     "type-check": { "dependsOn": ["^build"] }
   }

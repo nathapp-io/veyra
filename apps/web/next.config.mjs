@@ -1,15 +1,25 @@
+// Test-only: an isolated smoke process may redirect the loopback API port and
+// build directory. Production keeps 127.0.0.1:8080 and the default .next.
+const API = `http://127.0.0.1:${process.env.VEYRA_TEST_API_PORT ?? "8080"}`;
+
 export default {
   devIndicators: false,
+  ...(process.env.VEYRA_TEST_DIST_DIR
+    ? { distDir: process.env.VEYRA_TEST_DIST_DIR }
+    : {}),
+  // A 10 MiB media import is about 14 MiB of base64 JSON; the API enforces its
+  // own 16 MiB wire limit.
+  experimental: { proxyClientMaxBodySize: "16mb" },
   async rewrites() {
     return [
-      { source: "/api/topics", destination: "http://127.0.0.1:8080/topics" },
-      { source: "/api/ai/options", destination: "http://127.0.0.1:8080/ai/options" },
-      { source: "/api/ai/suggest", destination: "http://127.0.0.1:8080/ai/suggest" },
-      { source: "/api/ai/test", destination: "http://127.0.0.1:8080/ai/test" },
-      { source: "/api/ai/draft-post", destination: "http://127.0.0.1:8080/ai/draft-post" },
+      { source: "/api/topics", destination: `${API}/topics` },
+      { source: "/api/ai/options", destination: `${API}/ai/options` },
+      { source: "/api/ai/suggest", destination: `${API}/ai/suggest` },
+      { source: "/api/ai/test", destination: `${API}/ai/test` },
+      { source: "/api/ai/draft-post", destination: `${API}/ai/draft-post` },
       {
         source: "/api/topics/:id",
-        destination: "http://127.0.0.1:8080/topics/:id",
+        destination: `${API}/topics/:id`,
       },
       ...[
         "research",
@@ -17,11 +27,13 @@ export default {
         "claims",
         "claims/:claimId",
         "brief",
+        "media",
         "outputs/:kind/revisions",
         "outputs/:kind/decisions",
+        "outputs/Video/revisions/:revisionId/media",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
-        destination: `http://127.0.0.1:8080/topics/:id/${path}`,
+        destination: `${API}/topics/:id/${path}`,
       })),
     ];
   },
