@@ -3,7 +3,7 @@
   "feature": "video-storyboard",
   "branchName": "feat/video-storyboard",
   "createdAt": "2026-12-23T09:14:11.718Z",
-  "updatedAt": "2026-12-23T11:32:44.383Z",
+  "updatedAt": "2026-12-23T11:56:46.385Z",
   "userStories": [
     {
       "id": "US-001",
@@ -410,14 +410,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/app/outputs.tsx",
@@ -475,7 +478,8 @@
         },
         "costUsd": 0.000038031,
         "decidedAt": "2026-12-23T10:32:48.437Z"
-      }
+      },
+      "storyGitRef": "424bd67cd2d94b8dda57d695f05330bf869a5d9d27bd155cdabc9e51d96d7841"
     },
     {
       "id": "US-006",
