@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApp } from "../dist/app-wiring.js";
 import { TOPIC_STORE, TopicStorageUnavailableError } from "../dist/modules/topics/topic-store.js";
+import { renderSeed } from "./render-store-cases.mjs";
 
 const T = "11111111-1111-4111-8111-111111111111";
 const R = "22222222-2222-4222-8222-222222222222";
@@ -63,3 +64,37 @@ test("US-004 maps null resources, conflicts and storage outages", async()=>{
   for(const r of results){assert.equal(r.statusCode,503);assert.equal(r.json().ret,-503);assert.equal(r.body.includes("postgres"),false);}
  } finally {await h.app.close();}
 });
+
+async function exerciseHttpLifecycle(databaseUrl) {
+ const previous=process.env.VEYRA_DATABASE_URL;
+ if(databaseUrl===null) delete process.env.VEYRA_DATABASE_URL; else process.env.VEYRA_DATABASE_URL=databaseUrl;
+ const app=await createApp();
+ try {
+  await app.init();
+  const store=app.get(TOPIC_STORE);
+  const seed=await renderSeed(store,{title:"HTTP lifecycle replay"});
+  const inject=(method,url,payload)=>app.getHttpAdapter().getInstance().inject({method,url,payload:JSON.stringify(payload),headers:{"content-type":"application/json"}});
+  const path=`/topics/${seed.subject.id}/outputs/Video/revisions/${seed.revisionId}/render-job`;
+  const queued=await inject("POST",path,{slots:seed.slots});
+  assert.equal(queued.statusCode,200,queued.body);
+  const id=queued.json().data.id;
+  const claimed=await inject("POST","/render-jobs/claim",{});
+  assert.equal(claimed.statusCode,200,claimed.body);
+  assert.equal(claimed.json().data.id,id);
+  const lease=claimed.json().data.lease;
+  const progress=await inject("POST",`/render-jobs/${id}/report`,{lease,progress:50});
+  assert.equal(progress.statusCode,200,progress.body);
+  const finishBody={lease,progress:100};
+  const finish=await inject("POST",`/render-jobs/${id}/report`,finishBody);
+  assert.equal(finish.statusCode,200,finish.body);
+  assert.deepEqual(finish.json().data.receipt,{version:1,jobId:id});
+  const replay=await inject("POST",`/render-jobs/${id}/report`,finishBody);
+  assert.equal(replay.statusCode,409,replay.body);
+ } finally {
+  await app.close();
+  if(previous===undefined) delete process.env.VEYRA_DATABASE_URL; else process.env.VEYRA_DATABASE_URL=previous;
+ }
+}
+
+test("US-004 AC-14 HTTP finish replay conflicts on the real memory store",()=>exerciseHttpLifecycle(null));
+export { exerciseHttpLifecycle };
