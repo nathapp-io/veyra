@@ -708,6 +708,8 @@ test("AC-10: malformed or mismatched responses show unknown status with Refresh"
     assert.equal(await unknown.count(), 1, label);
     assert.equal(await h.status().count(), 0, label);
     assert.equal(await h.refresh().isEnabled(), true, label);
+    // An ambiguous Refresh leaves Queue unavailable until a successful one.
+    assert.equal(await h.queue().isDisabled(), true, label);
     // Recover to a shown job so the next case starts from a known display.
     apiReply = () => jsonOk(valid);
     const recovered = h.page.waitForResponse((response) =>
@@ -716,6 +718,7 @@ test("AC-10: malformed or mismatched responses show unknown status with Refresh"
     await h.refresh().click();
     await recovered;
     await h.status().waitFor();
+    assert.equal(await h.queue().isEnabled(), true, label);
   }
 });
 
@@ -745,6 +748,51 @@ test("AC-11: an ambiguous admission leaves Queue unavailable until a successful 
     assert.equal(apiLog.length, 2, label);
     assert.equal(await h.queue().isEnabled(), true, label);
   }
+});
+
+test("AC-11: an ambiguous lookup leaves Queue unavailable until a successful Refresh", async (t) => {
+  apiLog = [];
+  apiReply = () => ({ destroy: true });
+  const h = await openStudio(t);
+  // Queue is available before the lookup fails, so the block is the lookup's.
+  assert.equal(await h.queue().isEnabled(), true);
+  await h.refresh().click();
+  await h.page.locator('[data-role="render-unknown"]').waitFor();
+  assert.equal(await h.queue().isDisabled(), true);
+  assert.equal(apiLog.length, 1);
+  await h.queue().click({ force: true, timeout: 500 }).catch(() => {});
+  assert.equal(apiLog.length, 1, "Queue never replays after an ambiguous lookup");
+  apiReply = () => jsonOk(null);
+  await h.refresh().click();
+  await h.page.locator('[data-role="render-empty"]').waitFor();
+  assert.equal(apiLog.length, 2);
+  assert.equal(await h.queue().isEnabled(), true);
+});
+
+test("AC-11: an unresolved ambiguity survives a selection change until Refresh confirms", async (t) => {
+  apiLog = [];
+  apiReply = () => ({ destroy: true });
+  const h = await openStudio(t, {
+    put: ({ revisionId: rev }) => mediaView({ ...CONFIRMED, Hook: B }, rev),
+  });
+  await h.refresh().click();
+  await h.page.locator('[data-role="render-unknown"]').waitFor();
+  assert.equal(await h.queue().isDisabled(), true);
+  // Confirming other saved slots clears the display but not the ambiguity.
+  await h.select("Hook").selectOption(B);
+  await h.confirm("Hook").click();
+  await h.page.waitForFunction(
+    () =>
+      document.querySelector('[data-role="media-pending"]') === null &&
+      document.querySelector('[data-role="render-status"]') === null,
+  );
+  assert.equal(await h.queue().isDisabled(), true);
+  assert.equal(apiLog.filter((entry) => entry.method === "POST").length, 0);
+  // A successful Refresh of the new selection is what makes Queue available.
+  apiReply = () => jsonOk(null);
+  await h.refresh().click();
+  await h.page.locator('[data-role="render-empty"]').waitFor();
+  assert.equal(await h.queue().isEnabled(), true);
 });
 
 // --- AC-12 ----------------------------------------------------------------

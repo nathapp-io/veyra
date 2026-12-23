@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import socket
 import sys
+import threading
+import time
 import urllib.request
 from typing import Any
 
@@ -21,6 +25,93 @@ _JOB_KEYS = {"id", "topicId", "revisionId", "slots", "state", "progress", "recei
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
         return None
+
+
+class _Deadline:
+    """One monotonic budget for a whole HTTP operation.
+
+    A socket timeout bounds one blocking call, so a peer that trickles a byte
+    at a time keeps resetting it. This deadline instead shuts the socket down
+    when the budget is spent, so connecting, reading the headers and reading
+    the complete body all share the same ten seconds.
+    """
+
+    def __init__(self, budget: float) -> None:
+        self._end = time.monotonic() + budget
+        self._lock = threading.Lock()
+        self._socket: socket.socket | None = None
+        self.expired = False
+        self._timer = threading.Timer(budget, self._expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def remaining(self) -> float:
+        return self._end - time.monotonic()
+
+    def watch(self, sock: socket.socket) -> None:
+        """Track one connected socket: cap its next call and abort at the end."""
+        with self._lock:
+            self._socket = sock
+            expired = self.expired
+        self._cap(sock)
+        if expired:
+            self._abort(sock)
+
+    def _cap(self, sock: socket.socket) -> None:
+        try:
+            sock.settimeout(max(self.remaining(), 0.001))
+        except OSError:
+            return
+
+    def _expire(self) -> None:
+        with self._lock:
+            self.expired = True
+            sock = self._socket
+        if sock is not None:
+            self._abort(sock)
+
+    @staticmethod
+    def _abort(sock: socket.socket) -> None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            return
+
+    def spent(self) -> bool:
+        return self.expired or self.remaining() <= 0
+
+    def close(self) -> None:
+        self._timer.cancel()
+
+
+class _DeadlineHTTPHandler(urllib.request.HTTPHandler):
+    """Plain HTTP whose every connection is watched by one request deadline."""
+
+    def __init__(self, deadline: _Deadline) -> None:
+        super().__init__()
+        self._deadline = deadline
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        deadline = self._deadline
+
+        class _Connection(http.client.HTTPConnection):
+            def connect(self) -> None:
+                super().connect()
+                if self.sock is not None:
+                    deadline.watch(self.sock)
+
+        return self.do_open(_Connection, req)
+
+
+def _opener(deadline: _Deadline) -> Any:
+    """One direct opener: no environment proxy, no redirects, one deadline."""
+    return urllib.request.build_opener(
+        # The claim and report carry a private lease to the local API, so the
+        # ambient proxy settings must never be able to see the request.
+        urllib.request.ProxyHandler({}),
+        _NoRedirect,
+        _DeadlineHTTPHandler(deadline),
+    )
 
 
 def _is_uuid(value: object) -> bool:
@@ -47,17 +138,26 @@ def _validate_claim(value: object) -> dict[str, Any]:
     return value
 
 
-def _request(opener: Any, path: str, payload: dict[str, object]) -> object:
+def _request(path: str, payload: dict[str, object]) -> object:
     request = urllib.request.Request(
         _BASE_URL + path,
         data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
     )
-    with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
-        if response.getcode() != 200:
-            raise ValueError("unexpected status")
-        envelope = json.loads(response.read())
+    deadline = _Deadline(_TIMEOUT_SECONDS)
+    try:
+        with _opener(deadline).open(request, timeout=_TIMEOUT_SECONDS) as response:
+            if response.getcode() != 200:
+                raise ValueError("unexpected status")
+            body = response.read()
+    finally:
+        deadline.close()
+    # A response that arrived after the budget is spent is a timed-out
+    # operation too, even when no single socket call ever reached the timeout.
+    if deadline.spent():
+        raise ValueError("operation timed out")
+    envelope = json.loads(body)
     if not isinstance(envelope, dict) or set(envelope) != {"ret", "data"}:
         raise ValueError("invalid response envelope")
     if type(envelope["ret"]) is not int or envelope["ret"] != 0:
@@ -90,15 +190,14 @@ def _validate_job(value: object, claim: dict[str, Any], progress: int) -> None:
 
 
 def _run() -> str:
-    opener = urllib.request.build_opener(_NoRedirect)
-    claim_value = _request(opener, "/render-jobs/claim", {})
+    claim_value = _request("/render-jobs/claim", {})
     if claim_value is None:
         return "idle"
     claim = _validate_claim(claim_value)
     path = f"/render-jobs/{claim['id']}/report"
-    first = _request(opener, path, {"lease": claim["lease"], "progress": 50})
+    first = _request(path, {"lease": claim["lease"], "progress": 50})
     _validate_job(first, claim, 50)
-    second = _request(opener, path, {"lease": claim["lease"], "progress": 100})
+    second = _request(path, {"lease": claim["lease"], "progress": 100})
     _validate_job(second, claim, 100)
     return f"prepared {claim['id']}"
 

@@ -288,7 +288,8 @@ export function MediaLibrary({
 
   /**
    * Drop the prior preparation display and every response still in flight for
-   * an older saved selection.
+   * an older saved selection. An unresolved ambiguity is not cleared here: only
+   * a validated Refresh of the current selection confirms the new one.
    */
   function adoptSelection(next: MediaView) {
     const identity = selectionOf(
@@ -303,7 +304,6 @@ export function MediaLibrary({
     renderGenerationRef.current += 1;
     renderBusyRef.current = false;
     setRenderView(RENDER_IDLE);
-    setRenderBlocked(false);
     setRenderPending("");
   }
 
@@ -471,8 +471,10 @@ export function MediaLibrary({
       } catch {
         if (stale()) return;
         setRenderView({ kind: "unknown" });
-        // Only an ambiguous admission withholds Queue until Refresh confirms.
-        if (method === "POST") setRenderBlocked(true);
+        // Ambiguity withholds Queue whatever the request was: a failed or
+        // malformed admission and a failed or malformed lookup both leave the
+        // saved selection's preparation unconfirmed until Refresh succeeds.
+        setRenderBlocked(true);
       }
     } finally {
       if (!stale()) {

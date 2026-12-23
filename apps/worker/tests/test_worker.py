@@ -1,10 +1,14 @@
+import http.server
 import io
 import json
+import os
 import runpy
 import sys
+import threading
+import time
 import urllib.request
-from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from typing import Self, cast
 from unittest.mock import patch
 
@@ -162,6 +166,127 @@ def test_mismatched_completion_receipt_fails_without_retry() -> None:
 def test_envelope_must_be_exact_with_integer_zero_ret(response: Response) -> None:
     code, out, err, _ = invoke([response])
     assert (code, out, err) == (1, "", "Preparation failed\n")
+
+
+class _Api(http.server.ThreadingHTTPServer):
+    """A loopback stand-in for the local API that records every request."""
+
+    daemon_threads = True
+
+    def __init__(self, handler: type[http.server.BaseHTTPRequestHandler]) -> None:
+        super().__init__(("127.0.0.1", 0), handler)
+        self.requests: list[tuple[str, object]] = []
+        address = cast(tuple[str, int], self.server_address)
+        self.url = f"http://127.0.0.1:{address[1]}"
+
+    def record(self, path: str, raw: bytes) -> None:
+        self.requests.append((path, json.loads(raw)))
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+
+class _IdleHandler(http.server.BaseHTTPRequestHandler):
+    """Answers the claim with a null job, like an idle loopback API."""
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        cast(_Api, self.server).record(self.path, self.rfile.read(length))
+        payload = b'{"ret":0,"data":null}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+
+# One byte every 200 ms: never a pause a socket timeout could fire on, yet far
+# more than ten seconds of body in total.
+_TRICKLE_PAUSE = 0.2
+_TRICKLE_SECONDS = 25
+
+
+class _TrickleHandler(http.server.BaseHTTPRequestHandler):
+    """Trickles a response body that never completes on its own."""
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        cast(_Api, self.server).record(self.path, self.rfile.read(length))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        # More bytes than are ever sent, so no body ever completes.
+        self.send_header("Content-Length", "10000000")
+        self.end_headers()
+        stop = time.monotonic() + _TRICKLE_SECONDS
+        try:
+            while time.monotonic() < stop:
+                self.wfile.write(b" ")
+                self.wfile.flush()
+                time.sleep(_TRICKLE_PAUSE)
+        except OSError:
+            return
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+
+@contextmanager
+def loopback(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[_Api]:
+    server = _Api(handler)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def run_cli(server: _Api) -> tuple[int, str, str]:
+    """Run the real module entry point against one loopback server."""
+    namespace = runpy.run_module("veyra_worker.__main__", run_name="veyra_worker_cli")
+    namespace["_BASE_URL"] = server.url
+    main = cast(Callable[[], int], namespace["main"])
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        code = main()
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def test_http_proxy_never_receives_the_loopback_claim() -> None:
+    """US-005 AC-1: the private loopback request stays direct with HTTP_PROXY set."""
+    with loopback(_IdleHandler) as server, patch.dict(
+        os.environ,
+        {"HTTP_PROXY": "http://proxy.invalid:8888", "http_proxy": "http://proxy.invalid:8888"},
+        clear=False,
+    ):
+        # No loopback exemption: only an opener without a proxy handler still
+        # reaches the local API instead of proxy.invalid.
+        os.environ.pop("NO_PROXY", None)
+        os.environ.pop("no_proxy", None)
+        code, out, err = run_cli(server)
+    assert (code, out, err) == (0, "idle\n", "")
+    assert server.requests == [("/render-jobs/claim", {})]
+
+
+def test_ten_second_deadline_bounds_a_trickling_response() -> None:
+    """US-005 AC-11: a body that never times out a socket still hits the deadline."""
+    with loopback(_TrickleHandler) as server:
+        started = time.monotonic()
+        code, out, err = run_cli(server)
+        elapsed = time.monotonic() - started
+    assert (code, out, err) == (1, "", "Preparation failed\n")
+    # Only the claim was ever sent: a timed out claim is never followed by a report.
+    assert [path for path, _ in server.requests] == ["/render-jobs/claim"]
+    # Stopped by the ten second budget, long before the trickle would end.
+    assert elapsed < 15, elapsed
+    assert elapsed >= 10 - 1, elapsed
 
 
 @pytest.mark.parametrize("responses", [

@@ -270,6 +270,113 @@ databaseCase("AC-8 a claim waiting on the job row takes the deadline reached dur
 });
 
 /**
+ * A claim that had to wait for a newer row's lock decides again with the time
+ * it samples after the wait. The older attempt's lease reaches its deadline
+ * during that wait, so the older, now expired row is the oldest eligible job
+ * and is claimed instead of the newer row whose lock the claim waited on.
+ */
+databaseCase("AC-2 a claim waiting on a newer row takes an older lease that expired during the wait", async (t) => {
+  const { fixture, clock, first, second } = await twoConnections(t);
+  const older = await queuedJob(first, { title: "Older attempt" });
+  clock.advance(1000);
+  const newer = await queuedJob(first, { title: "Newer attempt" });
+  // The older job is claimed first and runs while the newer one stays queued.
+  const original = await first.claimRender();
+  assert.equal(original.id, older.job.id);
+  assert.equal((await first.reportRender(older.job.id, original.lease, 50)).progress, 50);
+  let waiting;
+  let held;
+  try {
+    held = await lockJobRow(fixture, newer.job.id);
+    // One millisecond short of the older deadline: the older row cannot be
+    // claimed yet, so the claimant selects the newer queued row and waits
+    // there for the lock this session holds.
+    clock.advance(LEASE_MS - 1);
+    waiting = second.claimRender();
+    await sleep(50);
+    // The older lease reaches its deadline while the claim waits for the lock.
+    clock.advance(1);
+    await held.release();
+  } catch (error) {
+    if (held) await held.abort();
+    if (waiting) await waiting.catch(() => {});
+    throw error;
+  }
+  const reclaimed = await waiting;
+  assert.ok(reclaimed, "the expired attempt must be claimed");
+  assert.equal(reclaimed.id, older.job.id, "the oldest eligible row is claimed after the wait");
+  assert.notEqual(reclaimed.lease, original.lease);
+  // The older row holds the new attempt starting at zero.
+  const claimedRow = await jobRow(fixture, older.job.id);
+  assert.equal(claimedRow.state, "running");
+  assert.equal(claimedRow.progress, 0);
+  assert.equal(claimedRow.lease, reclaimed.lease);
+  // The newer admission was not claimed, so its row is untouched and queued.
+  const queuedRow = await jobRow(fixture, newer.job.id);
+  assert.equal(queuedRow.state, "queued");
+  assert.equal(queuedRow.progress, 0);
+  assert.equal(queuedRow.lease, null);
+  // The attempt's previous lease cannot advance the attempt just started.
+  assert.deepEqual(await first.reportRender(older.job.id, original.lease, 50), { conflict: true });
+});
+
+/**
+ * The saved selection and the job matching it are read under the topic lock
+ * every slot write takes, so a lookup interleaved with a media change and the
+ * completion of the earlier job never answers with a prepared job for a
+ * selection the revision no longer holds: at every instant one of the two,
+ * never the prepared job of the superseded selection, was the current state.
+ */
+databaseCase("AC-14 a lookup interleaved with a media change and an old job completion reads one state", async (t) => {
+  const { fixture, first, second } = await twoConnections(t);
+  const { seed, job } = await queuedJob(first, { title: "Interleaved lookup" });
+  const claim = await first.claimRender();
+  assert.equal(claim.id, job.id);
+  assert.equal((await first.reportRender(job.id, claim.lease, 50)).progress, 50);
+  let lookup;
+  let held;
+  try {
+    // This session does what a slot write does: it takes the topic lock, then
+    // replaces one saved slot and completes the job of the previous selection.
+    // The job table is held too, so a lookup that reads the selection first
+    // reaches its job read only after both changes are committed.
+    await fixture.query("BEGIN");
+    await fixture.query('SELECT "id" FROM topics WHERE "id" = $1::uuid FOR UPDATE', [seed.subject.id]);
+    await fixture.query("LOCK TABLE render_jobs IN ACCESS EXCLUSIVE MODE");
+    await fixture.query(
+      'UPDATE media_slots SET "assetId" = $1::uuid WHERE "topicId" = $2::uuid AND "revisionId" = $3::uuid AND "slot" = $4',
+      [seed.other.id, seed.subject.id, seed.revisionId, "Change"],
+    );
+    await fixture.query(
+      `UPDATE render_jobs SET "state" = 'prepared', "progress" = 100, "receiptVersion" = 1,
+        "lease" = NULL, "leaseExpiresAt" = NULL WHERE "id" = $1::uuid`,
+      [job.id],
+    );
+    held = {
+      release: () => fixture.query("COMMIT"),
+      abort: () => fixture.query("ROLLBACK").catch(() => {}),
+    };
+    lookup = second.readRender(seed.subject.id, seed.revisionId);
+    await sleep(100);
+    await held.release();
+  } catch (error) {
+    if (held) await held.abort();
+    if (lookup) await lookup.catch(() => {});
+    throw error;
+  }
+  // The completed job is the job of the superseded selection, so the lookup of
+  // the revision's current selection finds no job at all.
+  assert.deepEqual(await lookup, { job: null });
+  // Both later lookups agree with it: the new selection has no job, and the
+  // old job still stands prepared for the input it froze.
+  assert.deepEqual(await first.readRender(seed.subject.id, seed.revisionId), { job: null });
+  const row = await jobRow(fixture, job.id);
+  assert.equal(row.state, "prepared");
+  assert.equal(row.progress, 100);
+  assert.equal(row.receiptVersion, 1);
+});
+
+/**
  * A claim requested while the lease was live and serialized before the deadline
  * passes must leave the running attempt alone: nothing is stored or renewed.
  */
