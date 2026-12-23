@@ -427,17 +427,31 @@ test("AC-12: failed or ambiguous POST offers Refresh and never retries", async (
 
 test("AC-11: after an ambiguous import Refresh leaves no file, rights or approval", async (t) => {
   const topic = video(14, "Lost response");
-  const state = newState({ post: () => httpError(500) });
+  let committed = false;
+  const state = newState({
+    get: () => ok(mediaView(committed ? [asset(1), asset(2)] : [asset(1)])),
+    post: () => {
+      committed = true;
+      return httpError(500);
+    },
+  });
   const h = await openVideo(t, topic, state);
   await openLibrary(h);
   await fillForm(h);
   await importBtn(h).click();
   await h.page.locator('[data-role="media-unknown"]').waitFor();
   await refresh(h).click();
+  await h.page.waitForFunction(
+    () => document.querySelectorAll('[data-role="media-asset"]').length === 2,
+  );
   await importBtn(h).waitFor();
   assert.equal(await importBtn(h).isDisabled(), true);
   assert.equal(await approve(h).isChecked(), false);
   assert.equal(await rights(h).inputValue(), "");
+  await fillForm(h, { file: false });
+  assert.equal(await rights(h).inputValue(), "Original work");
+  assert.equal(await approve(h).isChecked(), true);
+  assert.equal(await importBtn(h).isDisabled(), true);
   assert.equal(mediaLog(state, "POST").length, 1);
 });
 

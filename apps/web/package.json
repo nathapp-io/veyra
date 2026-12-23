@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1",
     "type-check": "next typegen && tsc --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "bun run --cwd ../api build && node --test test/*.test.mjs",
     "lint": "oxlint -c ../../packages/oxlint-config/config.json app"
   },
   "dependencies": {

@@ -171,20 +171,34 @@ databaseCase("US-003 AC-15 direct slot inserts fail the composite foreign keys",
 });
 
 databaseCase("US-003 AC-12 a replacement waiting on the topic lock lands after the earlier commit", async (t) => {
-  const { fixture, store } = await context(t);
+  const { store, tx } = await context(t);
   const { subject, asset, revisionId } = await seeded(store);
   const b = await store.importMedia(subject.id, example());
-  await fixture.query("BEGIN");
-  await fixture.query('SELECT "id" FROM topics WHERE "id" = $1::uuid FOR UPDATE', [subject.id]);
-  const waiting = store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: b.id });
+  let held, release;
+  const holding = new Promise((resolve) => (held = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  const first = tx.run(async () => {
+    const view = await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: asset.id });
+    held(view);
+    await gate;
+    return view;
+  });
+  let second;
   try {
-    await fixture.query(
-      'INSERT INTO media_slots ("topicId", "revisionId", slot, "assetId") VALUES ($1,$2,\'Hook\',$3)',
-      [subject.id, revisionId, asset.id],
-    );
-    await fixture.query("COMMIT");
+    const firstView = await holding;
+    assert.equal(firstView.slots.Hook, asset.id);
+    let settled = false;
+    second = store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: b.id });
+    second.then(() => (settled = true), () => (settled = true));
+    // The first transaction still holds the topic lock, so the competing call must wait.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(settled, false);
   } finally {
-    await waiting;
+    release();
   }
+  const firstResult = await first;
+  const secondResult = await second;
+  assert.equal(firstResult.slots.Hook, asset.id);
+  assert.equal(secondResult.slots.Hook, b.id);
   assert.equal((await store.readMedia(subject.id, revisionId)).slots.Hook, b.id);
 });

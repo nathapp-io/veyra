@@ -211,7 +211,7 @@ test("AC-10: failed, malformed or mismatched responses are unknown with Refresh"
     assert.equal(await h.page.locator('[data-role="media-ready"]').count(), 0);
     assert.equal(await h.page.locator('[data-role="media-refresh"]').count(), 1);
   }
-  for (const put of [() => httpError(500), () => ok(view(library, full, revisionId(999))), () => ({ status: 200, contentType: "application/json", body: "{" })]) {
+  for (const put of [() => ok(view(library, full), 202), () => ({ status: 200, contentType: "application/json", body: JSON.stringify({ ret: 0, data: view(library, full), extra: 1 }) }), () => httpError(500), () => ok(view(library, full, revisionId(999))), () => ({ status: 200, contentType: "application/json", body: "{" })]) {
     const state = newState({ get: () => ok(view(library, full)), put });
     const h = await open(t, video(28, "Bad put"), state);
     await select(h, "Hook").selectOption("B");

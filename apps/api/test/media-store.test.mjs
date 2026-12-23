@@ -46,9 +46,25 @@ test("US-003 AC-12 memory concurrent Hook replacements publish in call order", a
 test("US-003 readMedia stays consistent with a concurrent import and assignment", async (t) => {
   const store = await memoryStore(t);
   const { subject, revisionId } = await videoSeed(store);
+  const realList = store.listMedia.bind(store);
+  let reached, release;
+  const atList = new Promise((r) => (reached = r));
+  const gate = new Promise((r) => (release = r));
+  let first = true;
+  store.listMedia = async (id) => {
+    const snapshot = await realList(id);
+    if (first) {
+      first = false;
+      reached();
+      await gate;
+    }
+    return snapshot;
+  };
   const reading = store.readMedia(subject.id, revisionId);
+  await atList;
   const added = await store.importMedia(subject.id, example());
   await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: added.id });
+  release();
   const view = await reading;
   for (const id of Object.values(view.slots)) {
     if (id !== null) assert.ok(view.assets.some((a) => a.id === id));
