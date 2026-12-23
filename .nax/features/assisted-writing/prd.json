@@ -3,7 +3,7 @@
   "feature": "assisted-writing",
   "branchName": "feat/assisted-writing",
   "createdAt": "2026-12-23T02:37:37.871Z",
-  "updatedAt": "2026-12-23T03:17:36.715Z",
+  "updatedAt": "2026-12-23T03:34:47.619Z",
   "userStories": [
     {
       "id": "US-001",
@@ -420,14 +420,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Confirmed-request fidelity, runtime response validation and several independent asynchronous invalidation boundaries demand isolated browser-driven verification."
+        "reasoning": "Confirmed-request fidelity, runtime response validation and several independent asynchronous invalidation boundaries demand isolated browser-driven verification.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -485,7 +488,8 @@
         },
         "costUsd": 0.000030156,
         "decidedAt": "2026-12-23T02:43:08.490Z"
-      }
+      },
+      "storyGitRef": "d9c80019ca51ae1445792505684120dd947343bc5fafc204cb0408812f81a559"
     },
     {
       "id": "US-006",
