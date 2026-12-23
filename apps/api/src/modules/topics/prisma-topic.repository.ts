@@ -17,6 +17,8 @@ import type {
   EditorialState,
   Format,
   FreezeBriefInput,
+  MediaAsset,
+  MediaImport,
   OutputKind,
   Research,
   ResearchSource,
@@ -311,6 +313,42 @@ export class PrismaTopicRepository
       );
       return projectRevisionView({ ...projection, decisions: [...others, decision] });
     });
+  }
+
+  async importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null> {
+    return this.tx.run(async () => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      if (!await db.topic.count({ where: { id: topicId } })) return null;
+      const bytes = Buffer.from(input.base64, "base64");
+      const row = await db.mediaAsset.create({
+        data: {
+          topicId,
+          name: input.name.trim(),
+          mime: input.mime,
+          size: bytes.length,
+          rights: input.rights.trim(),
+          bytes,
+        },
+        select: { id: true, name: true, mime: true, size: true, rights: true },
+      });
+      return { ...row, mime: row.mime as MediaAsset["mime"] };
+    });
+  }
+
+  async listMedia(topicId: string): Promise<MediaAsset[] | null> {
+    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+      relationLoadStrategy: "join",
+      where: { id: topicId },
+      select: {
+        mediaAssets: {
+          orderBy: { seq: "asc" },
+          select: { id: true, name: true, mime: true, size: true, rights: true },
+        },
+      },
+    });
+    if (!topic) return null;
+    return topic.mediaAssets.map((row) => ({ ...row, mime: row.mime as MediaAsset["mime"] }));
   }
 
   /**

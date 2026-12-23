@@ -17,6 +17,7 @@ datasource db {
 model Topic {
   sources        ResearchSource[]
   briefSnapshots BriefSnapshot[]
+  mediaAssets    MediaAsset[]
   id             String           @id @db.Uuid
   title          String
   format         String
@@ -94,4 +95,21 @@ model EditorialDecision {
   note       String?
 
   @@map("editorial_decisions")
+}
+
+model MediaAsset {
+  id      String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId String @db.Uuid
+  topic   Topic  @relation(fields: [topicId], references: [id])
+  name    String
+  mime    String
+  size    Int
+  rights  String
+  // Private decoded bytes; metadata-only reads never select them.
+  bytes   Bytes
+  seq     Int    @unique @default(autoincrement())
+
+  // The composite reference target for per-revision slots.
+  @@unique([topicId, id])
+  @@map("media_assets")
 }

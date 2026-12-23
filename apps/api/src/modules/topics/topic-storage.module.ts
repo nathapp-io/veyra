@@ -6,6 +6,8 @@ import type {
   Claim,
   DecisionInput,
   FreezeBriefInput,
+  MediaAsset,
+  MediaImport,
   OutputKind,
   Research,
   ResearchSource,
@@ -56,6 +58,8 @@ interface MemoryTopic {
    * is Draft. Private to the store until recordDecision writes it (US-003).
    */
   decisions: StoredDecision[];
+  /** Insertion-ordered imports; the bytes never leave the store. */
+  media: Array<{ meta: MediaAsset; bytes: Buffer }>;
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -85,6 +89,7 @@ class MemoryTopicStore implements TopicStore {
       snapshots: [],
       revisions: [],
       decisions: [],
+      media: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -198,6 +203,27 @@ class MemoryTopicStore implements TopicStore {
     const view = projectRevisionView({ ...projection, decisions: [...others, stored] });
     record.decisions = [...others, stored];
     return view;
+  }
+
+  async importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    const bytes = Buffer.from(input.base64, "base64");
+    const meta: MediaAsset = {
+      id: randomUUID(),
+      name: input.name.trim(),
+      mime: input.mime,
+      size: bytes.length,
+      rights: input.rights.trim(),
+    };
+    record.media.push({ meta, bytes });
+    return { ...meta };
+  }
+
+  async listMedia(topicId: string): Promise<MediaAsset[] | null> {
+    const record = this.byId.get(topicId);
+    if (!record) return null;
+    return record.media.map(({ meta }) => ({ ...meta }));
   }
 
   /**

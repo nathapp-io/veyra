@@ -3,6 +3,8 @@ import type {
   Claim,
   DecisionInput,
   FreezeBriefInput,
+  MediaAsset,
+  MediaImport,
   OutputKind,
   Research,
   ResearchSource,
@@ -85,6 +87,13 @@ export interface TopicStore {
     kind: OutputKind,
     input: DecisionInput,
   ): Promise<ReadRevisionsResult>;
+  /**
+   * Stores one immutable private import with its decoded bytes. Every call
+   * creates an independent asset; resolves to null for a missing topic.
+   */
+  importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null>;
+  /** Metadata only, in insertion order; null for an unknown topic. */
+  listMedia(topicId: string): Promise<MediaAsset[] | null>;
 }
 
 /**
