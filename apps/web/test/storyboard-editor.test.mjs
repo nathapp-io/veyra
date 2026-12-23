@@ -348,8 +348,8 @@ test("AC-7: a new storyboard matches the empty five-scene fixture defined in Fil
   }
   assert.equal(
     await field(h, "scene-seconds").isDisabled(),
-    true,
-    "seconds stay read-only until US-003",
+    false,
+    "seconds are editable since US-003",
   );
   assert.equal(await treatment(h).inputValue(), "Color");
 });
@@ -390,8 +390,8 @@ test("AC-9: opening the saved example populates Result with the exact saved scen
   });
   assert.equal(
     await field(h, "scene-seconds").isDisabled(),
-    true,
-    "the saved seconds stay read-only until US-003",
+    false,
+    "the saved seconds are editable since US-003",
   );
 });
 

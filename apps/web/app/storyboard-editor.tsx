@@ -4,7 +4,12 @@ import { useState } from "react";
 import {
   STORYBOARD_SCENE_NAMES,
   STORYBOARD_STYLES,
+  storyboardIssues,
+  storyboardSceneName,
+  storyboardTiming,
+  validSceneSeconds,
   type Storyboard,
+  type StoryboardIssueField,
   type StoryboardScene,
 } from "./storyboard";
 
@@ -15,10 +20,26 @@ export type StoryboardEditorProps = {
 };
 
 /**
- * Edit the five beats of a Video storyboard draft. The treatment and each
- * beat's seconds are read-only until US-004 and US-003 wire their controls;
- * lines, captions and delivery notes stay editable and are held in the draft,
- * so a beat switch never drops an edit. Nothing here writes a revision.
+ * Seconds as typed into a number input. A cleared field is NaN rather than
+ * zero, so an unfinished entry stays visibly empty in the draft while the
+ * checks can still name the beat.
+ */
+function parseSeconds(raw: string): number {
+  const trimmed = raw.trim();
+  return trimmed === "" ? Number.NaN : Number(trimmed);
+}
+
+/** What the seconds input shows: an unfinished entry renders as empty. */
+function secondsField(seconds: number): string {
+  return Number.isFinite(seconds) ? String(seconds) : "";
+}
+
+/**
+ * Edit the five beats of a Video storyboard draft: each beat's seconds,
+ * spoken line, caption and delivery note, the cumulative timing derived from
+ * the durations, the narration in beat order and every correction the draft
+ * still needs before it could be saved. The treatment stays read-only until
+ * US-004. Nothing here writes a revision.
  */
 export function StoryboardEditor({
   storyboard,
@@ -26,8 +47,17 @@ export function StoryboardEditor({
   onChange,
 }: StoryboardEditorProps) {
   const [selected, setSelected] = useState(0);
-  const sceneName = STORYBOARD_SCENE_NAMES[selected];
+  const sceneName = storyboardSceneName(selected);
   const scene = storyboard.scenes[selected];
+  const timing = storyboardTiming(storyboard);
+  const issues = storyboardIssues(storyboard);
+
+  /** Whether the draft still needs a correction on the selected beat. */
+  function flagged(field: StoryboardIssueField): boolean {
+    return issues.some(
+      (issue) => issue.scene === selected && issue.field === field,
+    );
+  }
 
   function editScene(patch: Partial<StoryboardScene>) {
     onChange({
@@ -97,9 +127,12 @@ export function StoryboardEditor({
             type="number"
             min={1}
             max={90}
-            value={scene.seconds}
-            disabled
-            onChange={() => {}}
+            step={1}
+            value={secondsField(scene.seconds)}
+            aria-invalid={flagged("seconds")}
+            onChange={(event) =>
+              editScene({ seconds: parseSeconds(event.target.value) })
+            }
           />
         </div>
         <div className="field">
@@ -109,6 +142,7 @@ export function StoryboardEditor({
             data-role="scene-line"
             rows={3}
             value={scene.line}
+            aria-invalid={flagged("line")}
             onChange={(event) => editScene({ line: event.target.value })}
           />
         </div>
@@ -119,6 +153,7 @@ export function StoryboardEditor({
             data-role="scene-caption"
             type="text"
             value={scene.caption}
+            aria-invalid={flagged("caption")}
             onChange={(event) => editScene({ caption: event.target.value })}
           />
         </div>
@@ -129,10 +164,95 @@ export function StoryboardEditor({
             data-role="scene-note"
             type="text"
             value={scene.note}
+            aria-invalid={flagged("note")}
             onChange={(event) => editScene({ note: event.target.value })}
           />
         </div>
       </fieldset>
+      {issues.length > 0 && (
+        <div
+          className="alert panel"
+          role="alert"
+          data-role="storyboard-issues"
+        >
+          <p>Fix these before saving:</p>
+          <ul>
+            {issues.map((issue) => (
+              <li
+                key={`${issue.field}:${issue.scene ?? "document"}`}
+                data-role="storyboard-issue"
+                data-field={issue.field}
+                data-beat={
+                  issue.scene === null ? "" : storyboardSceneName(issue.scene)
+                }
+              >
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <section
+        className="storyboard-timing"
+        data-role="storyboard-timing"
+        aria-label="Scene timing"
+      >
+        <h4>Timing</h4>
+        <ol>
+          {storyboard.scenes.map((item, index) => {
+            const name = storyboardSceneName(index);
+            const start = timing.starts[index] ?? null;
+            const counted = validSceneSeconds(item.seconds);
+            return (
+              <li
+                key={name}
+                data-role="timing-beat"
+                data-beat={name}
+                data-start={start === null ? "" : start}
+                data-seconds={counted ? item.seconds : ""}
+              >
+                <span data-part="timing-beat">{name}</span>{" "}
+                <span data-part="timing-start">
+                  {start === null
+                    ? "Start after the checked seconds"
+                    : `Starts at ${start}s`}
+                </span>{" "}
+                <span data-part="timing-duration">
+                  {counted ? `${item.seconds}s` : "Needs checking"}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+        {timing.total === null ? (
+          <p className="info" data-role="storyboard-timing-incomplete">
+            Total duration needs valid seconds on every beat.
+          </p>
+        ) : (
+          <p data-role="storyboard-total" data-seconds={timing.total}>
+            Total duration: {timing.total} seconds
+          </p>
+        )}
+      </section>
+      <section
+        className="storyboard-narration"
+        data-role="storyboard-narration"
+        aria-label="Narration"
+      >
+        <h4>Narration</h4>
+        <ol>
+          {storyboard.scenes.map((item, index) => (
+            <li
+              key={storyboardSceneName(index)}
+              data-role="narration-line"
+              data-beat={storyboardSceneName(index)}
+            >
+              {item.line}
+            </li>
+          ))}
+        </ol>
+        <p className="info">The last line is the spoken ending.</p>
+      </section>
     </div>
   );
 }
