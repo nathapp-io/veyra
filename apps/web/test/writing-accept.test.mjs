@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { studio, post, choice, revisionEntry, revisionView, snapshotId, revisionId, ok, httpError } from "./outputs-browser.mjs";
+
+const endpoint = id => `/api/topics/${id}/outputs/Post/revisions`;
+const writing = async ({ route, request, url }) => {
+  if (url.pathname === "/api/ai/options") { await route.fulfill(ok({ prompt: "Reply with OK", pairs: [{ provider: "fake", modelId: "model" }] })); return true; }
+  if (url.pathname.endsWith("/brief")) { await route.fulfill(ok({ history: [{ snapshot: { id: snapshotId(1), topicId: url.pathname.split("/")[3], direction: "A post", evidence: [] }, needsReview: false }] })); return true; }
+  if (url.pathname === "/api/ai/draft-post" && request.method() === "POST") { await route.fulfill(ok({ text: "Suggested copy" })); return true; }
+  return false;
+};
+async function open(t, { empty = false, intercept = writing } = {}) {
+  const topic = post(71, "Writing");
+  const view = revisionView(topic.id, "Post", { choices: [choice(1)], history: empty ? [] : [revisionEntry({ topicId: topic.id, kind: "Post", version: 2, briefVersion: 1, text: "Saved copy", revision: 72, snapshot: 1 })] });
+  const ui = await studio(t, { active: [topic], views: { [`${topic.id}:Post`]: view }, intercept });
+  await ui.waitForCollection([topic.id]); await ui.openOutputs(topic.id);
+  const root = ui.outputs();
+  await root.getByRole("button", { name: "Writing assistance" }).click();
+  await root.getByLabel("Writing provider").selectOption("fake");
+  await root.getByLabel("Writing model").selectOption("fake:model");
+  await root.getByRole("button", { name: "Preview request" }).click();
+  await root.getByRole("button", { name: "Send", exact: true }).click();
+  await root.getByTestId("writing-suggestion").waitFor();
+  return { ...ui, topic, root, area: root.locator('[data-role="outputs-draft"]') };
+}
+const accept = root => root.getByRole("button", { name: "Accept", exact: true });
+const discard = root => root.getByRole("button", { name: "Discard", exact: true });
+
+test("AC-1: Discard preserves editor value", async t => { const ui = await open(t); await ui.area.fill("Human text"); await discard(ui.root).click(); assert.equal(await ui.area.inputValue(), "Human text"); assert.equal(ui.requests.filter(r => r.method === "POST").length, 0); });
+test("AC-2: Discard closes comparison", async t => { const ui = await open(t); await discard(ui.root).click(); assert.equal(await ui.root.getByTestId("writing-suggestion").count(), 0); });
+test("AC-3: clean Accept fills editor", async t => { const ui = await open(t); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Suggested copy"); });
+test("AC-4: dirty Accept asks before replacement", async t => { const ui = await open(t); await ui.area.fill("Human text"); let message; ui.page.once("dialog", async d => { message = d.message(); await d.dismiss(); }); await accept(ui.root).click(); assert.equal(message, "Replace the unsaved text?"); });
+test("AC-5: cancelling replacement keeps latest typed text", async t => { const ui = await open(t); await ui.area.fill("Latest human text"); ui.page.once("dialog", d => void d.dismiss()); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Latest human text"); });
+test("AC-6: cancelling replacement leaves Accept available", async t => { const ui = await open(t); await ui.area.fill("Human text"); ui.page.once("dialog", d => void d.dismiss()); await accept(ui.root).click(); assert.equal(await accept(ui.root).isVisible(), true); });
+test("AC-7: confirmed replacement uses current dirty editor", async t => { const ui = await open(t); await ui.area.fill("Typed while generation pending"); ui.page.once("dialog", d => void d.accept()); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Suggested copy"); });
+test("AC-8: successful Accept closes comparison", async t => { const ui = await open(t); await accept(ui.root).click(); assert.equal(await ui.root.getByTestId("writing-suggestion").count(), 0); });
+test("AC-9: accepted draft retains ordinary navigation guard", async t => { const ui = await open(t); await accept(ui.root).click(); let message; ui.page.once("dialog", async d => { message = d.message(); await d.dismiss(); }); await ui.root.getByRole("button", { name: "Back to topic" }).click(); assert.equal(message, "Discard the unsaved text?"); });
+test("AC-10: acceptance and discard issue no topic mutation POST", async t => { const ui = await open(t); await accept(ui.root).click(); assert.equal(ui.requests.filter(r => r.method === "POST" && !r.path.endsWith("/outputs/Post/revisions")).length, 0); });
+test("AC-11: explicit Save posts accepted text with selection and head", async t => { const ui = await open(t); await accept(ui.root).click(); await ui.root.getByRole("button", { name: "Save revision" }).click(); await ui.page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === endpoint(ui.topic.id)); assert.deepEqual(JSON.parse(ui.requests.find(r => r.method === "POST").body), { snapshotId: snapshotId(1), expectedHeadId: revisionId(72), text: "Suggested copy" }); });
+test("AC-12: first Save after acceptance posts null expectedHeadId", async t => { const ui = await open(t, { empty: true }); await accept(ui.root).click(); await ui.root.getByRole("button", { name: "Save revision" }).click(); await ui.page.waitForResponse(r => r.request().method() === "POST"); assert.equal(JSON.parse(ui.requests.find(r => r.method === "POST").body).expectedHeadId, null); });
+test("AC-13: rejected Save retains accepted editor text", async t => { const ui = await open(t, { intercept: async context => { if (await writing(context)) return true; if (context.request.method() === "POST" && context.url.pathname.endsWith("/outputs/Post/revisions")) { await context.route.fulfill(httpError(409)); return true; } return false; } }); await accept(ui.root).click(); await ui.root.getByRole("button", { name: "Save revision" }).click(); await ui.root.getByRole("alert").waitFor(); assert.equal(await ui.area.inputValue(), "Suggested copy"); });
+test("AC-14: Accept unavailable during Save", async t => { let release; const gate = new Promise(resolve => { release = resolve; }); const ui = await open(t, { intercept: async context => { if (await writing(context)) return true; if (context.request.method() === "POST" && context.url.pathname.endsWith("/outputs/Post/revisions")) { await gate; await context.route.fulfill(httpError(409)); return true; } return false; } }); await accept(ui.root).click(); const save = ui.root.getByRole("button", { name: "Save revision" }).click(); await ui.root.getByText("Saving revision…").waitFor(); assert.equal(await accept(ui.root).count(), 0); release(); await save; });
+test("AC-15: completed Save leaves no suggestion", async t => { const ui = await open(t); await accept(ui.root).click(); await ui.root.getByRole("button", { name: "Save revision" }).click(); await ui.page.waitForResponse(r => r.request().method() === "POST"); assert.equal(await ui.root.getByTestId("writing-suggestion").count(), 0); });

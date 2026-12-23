@@ -320,10 +320,11 @@ export async function studio(
       // A request without a parseable URL is not a topic request.
     }
   });
-  await page.route(isTopicsPath, async (route) => {
+  await page.route((url) => isTopicsPath(url) || url.pathname.startsWith("/api/ai/"), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     if ((await intercept?.({ route, request, url, fixture })) === true) return;
+    if (url.pathname.startsWith("/api/ai/")) { await route.fulfill(httpError(404)); return; }
     if (url.pathname === "/api/topics" && request.method() === "GET") {
       const which =
         url.searchParams.get("archived") === "true" ? "archived" : "active";
