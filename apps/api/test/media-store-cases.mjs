@@ -138,11 +138,16 @@ export const sharedSlotCases = [
     const result = await store.setMedia(subject.id, revisionId, { slot: "Audio", assetId: audio.id });
     assert.equal(result.slots.Audio, audio.id);
   }],
-  ["AC-7", "an absent or foreign asset is a conflict", async (store) => {
-    const { subject, revisionId } = await videoSeed(store);
+  ["AC-7 AC-9", "an absent or foreign asset is a conflict and changes nothing", async (store) => {
+    const { subject, asset, revisionId } = await videoSeed(store);
     const other = await videoSeed(store);
-    assert.deepEqual(await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: randomUUID() }), { conflict: true });
-    assert.deepEqual(await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: other.asset.id }), { conflict: true });
+    const seeded = await store.setMedia(subject.id, revisionId, { slot: "Setup", assetId: asset.id });
+    for (const assetId of [randomUUID(), other.asset.id]) {
+      assert.deepEqual(await store.setMedia(subject.id, revisionId, { slot: "Hook", assetId }), { conflict: true });
+      assert.deepEqual(await store.readMedia(subject.id, revisionId), seeded);
+      assert.deepEqual(await store.setMedia(subject.id, revisionId, { slot: "Setup", assetId }), { conflict: true });
+      assert.deepEqual(await store.readMedia(subject.id, revisionId), seeded);
+    }
   }],
   ["AC-8 AC-9", "MIME-incompatible selections conflict and change nothing", async (store) => {
     const { subject, asset, revisionId } = await videoSeed(store);
@@ -173,16 +178,20 @@ export const sharedSlotCases = [
     assert.equal(slots.Hook, asset.id);
     assert.equal(slots.Setup, asset.id);
   }],
-  ["AC-12", "concurrent Hook replacements leave one committed choice", async (store) => {
+  ["AC-12", "concurrent Hook replacements leave the last committed choice", async (store) => {
     const { subject, asset, revisionId } = await videoSeed(store);
     const b = await store.importMedia(subject.id, example());
-    const results = await Promise.all([
-      store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: asset.id }),
-      store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: b.id }),
-    ]);
-    const hook = (await store.readMedia(subject.id, revisionId)).slots.Hook;
-    assert.ok([asset.id, b.id].includes(hook));
-    assert.ok(results.every((r) => r.revisionId === revisionId));
+    for (let round = 0; round < 8; round++) {
+      const order = [];
+      const run = (assetId) => store.setMedia(subject.id, revisionId, { slot: "Hook", assetId })
+        .then((result) => { order.push(assetId); return result; });
+      const ids = round % 2 ? [asset.id, b.id] : [b.id, asset.id];
+      const results = await Promise.all(ids.map(run));
+      assert.ok(results.every((r) => r.revisionId === revisionId));
+      // A call resolves only after its write committed, so the last to
+      // resolve is the last committed replacement.
+      assert.equal((await store.readMedia(subject.id, revisionId)).slots.Hook, order[1]);
+    }
   }],
   ["AC-14", "a second Video revision's Hook leaves the first unchanged", async (store) => {
     const { subject, brief, asset, revisionId } = await videoSeed(store);
