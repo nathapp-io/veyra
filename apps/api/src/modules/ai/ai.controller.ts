@@ -4,10 +4,17 @@ import type { AiSuggestionInput, AiTestInput } from "@veyra/contracts";
 import { AiService, PROMPT } from "./ai.service";
 import { AiTestFailedFilter } from "./ai-test-failed.filter";
 import { AiSuggestionFailedFilter } from "./ai-suggestions-failed.filter";
+import { WritingFailedFilter } from "./writing-failed.filter";
+import { validateWriting } from "./writing";
+import { TopicStorageUnavailableFilter } from "../topics/topic-storage-unavailable.filter";
+import { TopicsService } from "../topics/topics.service";
 
 @Controller("ai")
 export class AiController {
-  constructor(private readonly ai: AiService) {}
+  constructor(
+    private readonly ai: AiService,
+    private readonly topics: TopicsService,
+  ) {}
 
   @Get("options")
   options() {
@@ -26,6 +33,18 @@ export class AiController {
   @UseFilters(AiSuggestionFailedFilter)
   async suggest(@Body() body: unknown) {
     return JsonResponse.Ok(await this.ai.suggest(suggestionInput(body, this.ai.options().pairs)));
+  }
+
+  @Post("draft-post")
+  @HttpCode(200)
+  @UseFilters(WritingFailedFilter, TopicStorageUnavailableFilter)
+  async draftPost(@Body() body: unknown) {
+    const input = await validateWriting(
+      body,
+      this.ai.options().pairs,
+      (id) => this.topics.readBrief(id),
+    );
+    return JsonResponse.Ok(await this.ai.draftPost(input));
   }
 }
 

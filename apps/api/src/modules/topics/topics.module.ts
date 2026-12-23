@@ -7,6 +7,7 @@ import { TopicStorageModule } from "./topic-storage.module";
 @Module({
   controllers: [TopicsController],
   providers: [TopicsService],
+  exports: [TopicsService],
 })
 export class TopicsModule {
   static register() {
