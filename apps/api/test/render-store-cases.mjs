@@ -13,7 +13,25 @@ import { cleanBrief } from "./save-revision-cases.mjs";
 export const SLOTS = ["Hook", "Setup", "Change", "Result", "Takeaway", "Audio"];
 export const VISUALS = SLOTS.slice(0, 5);
 const JOB_FIELDS = ["id", "progress", "receipt", "revisionId", "slots", "state", "topicId"];
+const CLAIM_FIELDS = ["id", "lease", "revisionId", "slots", "topicId", "version"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** The lease lifetime both stores use: 60 seconds from the claim. */
+export const LEASE_MS = 60_000;
+
+/**
+ * A controllable server clock. Both suites pass `now` into the store and the
+ * same clock into the scenarios, so a transition's time is exactly one the
+ * case chose, never the wall clock.
+ */
+export function createClock(start = Date.UTC(2024, 0, 1)) {
+  let current = start;
+  return {
+    now: () => new Date(current),
+    millis: () => current,
+    set: (ms) => { current = ms; },
+    advance: (ms) => { current += ms; },
+  };
+}
 
 const wav = (name = "tone.wav") => ({ ...example(), name, mime: "audio/wav" });
 
@@ -443,6 +461,359 @@ async function detachedJob(store) {
   assert.deepEqual(await store.readRender(seed.subject.id, seed.revisionId), { job: expected });
 }
 
+/**
+ * One seeded topic with its input admitted and nothing else queued, so the
+ * next claim of a fresh store is exactly this job. The store's clock is the
+ * only time source, so the attempt starts at whatever `clock` reads.
+ */
+async function queuedJob(store, options) {
+  const seed = await renderSeed(store, options);
+  const job = await store.queueRender(seed.subject.id, seed.revisionId, seed.slots);
+  assert.equal(job.state, "queued", "the seeded input must admit a queued job");
+  return { seed, job };
+}
+
+/** One queued job claimed under the lease the store handed out. */
+async function claimedJob(store, options) {
+  const { seed, job } = await queuedJob(store, options);
+  const claim = await store.claimRender();
+  assert.equal(claim?.id, job.id, "the sole queued job must be the one claimed");
+  return { seed, job, claim };
+}
+
+/** A claimed job whose attempt has already reported 50. */
+async function runningJob(store, options) {
+  const seeded = await claimedJob(store, options);
+  const reported = await store.reportRender(seeded.job.id, seeded.claim.lease, 50);
+  assert.equal(reported.progress, 50, "the seeded attempt must reach progress 50");
+  return { ...seeded, reported };
+}
+
+/** The exact version 1 claim shape one stored input must produce. */
+function assertClaim(claim, seed, job) {
+  assert.deepEqual(Object.keys(claim).sort(), CLAIM_FIELDS);
+  assert.deepEqual(claim, {
+    version: 1,
+    id: job.id,
+    topicId: seed.subject.id,
+    revisionId: seed.revisionId,
+    slots: seed.slots,
+    lease: claim.lease,
+  });
+  assert.match(claim.lease, UUID);
+}
+
+/** The exact public job shape at one state and progress, lease excluded. */
+function publicJob(seed, job, state, progress, receipt = null) {
+  return {
+    id: job.id,
+    topicId: seed.subject.id,
+    revisionId: seed.revisionId,
+    slots: seed.slots,
+    state,
+    progress,
+    receipt,
+  };
+}
+
+/** AC-1 */
+async function claimNothing(store) {
+  assert.equal(await store.claimRender(), null);
+  // An approved current Video with complete media is not claimable until one
+  // of its inputs is admitted.
+  const seed = await renderSeed(store, { title: "Nothing to claim" });
+  assert.equal(await store.claimRender(), null);
+  const job = await store.queueRender(seed.subject.id, seed.revisionId, seed.slots);
+  const claim = await store.claimRender();
+  assert.equal(claim.id, job.id);
+  // The one attempt now runs under a live lease, so nothing is left to claim.
+  assert.equal(await store.claimRender(), null);
+}
+
+/** AC-2 */
+async function earliestClaim(store, clock) {
+  clock.set(Date.UTC(2024, 4, 1));
+  const first = await queuedJob(store, { title: "Earliest claim" });
+  clock.advance(1000);
+  const second = await queuedJob(store, { title: "Later claim" });
+  // A later head and a later slot write do not reach the frozen snapshot.
+  const edited = { ...first.seed.slots, Hook: first.seed.other.id };
+  await store.setMedia(first.seed.subject.id, first.seed.revisionId, {
+    slot: "Hook",
+    assetId: first.seed.other.id,
+  });
+  await saveHead(store, first.seed.subject, "Video", first.seed.brief, "Newer video");
+  // Earliest creation time wins, and the claim keeps the slots admitted then.
+  const earliest = await store.claimRender();
+  assertClaim(earliest, first.seed, first.job);
+  assert.notDeepEqual(edited, first.seed.slots);
+  const later = await store.claimRender();
+  assertClaim(later, second.seed, second.job);
+  assert.notEqual(later.lease, earliest.lease);
+  assert.equal(await store.claimRender(), null);
+
+  // Two jobs created at the same instant order by id.
+  clock.advance(5000);
+  const twinA = await queuedJob(store, { title: "Same instant A" });
+  const twinB = await queuedJob(store, { title: "Same instant B" });
+  const [smaller] = [twinA.job.id, twinB.job.id].sort();
+  const tieBreak = await store.claimRender();
+  assert.equal(tieBreak.id, smaller);
+}
+
+/** AC-3 */
+async function simultaneousClaims(store, clock) {
+  const { seed, job } = await queuedJob(store, { title: "One claim wins" });
+  const [one, two] = await Promise.all([store.claimRender(), store.claimRender()]);
+  const served = [one, two].filter((claim) => claim !== null);
+  assert.equal(served.length, 1, "two simultaneous claims must serve exactly one caller");
+  assert.equal([one, two].filter((claim) => claim === null).length, 1);
+  assertClaim(served[0], seed, job);
+  // The one served attempt is the running job at zero under that one lease.
+  const lookup = (await store.readRender(seed.subject.id, seed.revisionId)).job;
+  assert.deepEqual(lookup, publicJob(seed, job, "running", 0));
+  // While the lease is live neither caller can claim again.
+  assert.equal(await store.claimRender(), null);
+
+  // An expired attempt is served to exactly one of two callers as well.
+  clock.advance(LEASE_MS);
+  const [three, four] = await Promise.all([store.claimRender(), store.claimRender()]);
+  const reclaimed = [three, four].filter((claim) => claim !== null);
+  assert.equal(reclaimed.length, 1, "an expired attempt must be reclaimed once");
+  assert.equal(reclaimed[0].id, job.id);
+  assert.notEqual(reclaimed[0].lease, served[0].lease);
+}
+
+/** AC-4 */
+async function claimProjectsRunning(store) {
+  const { seed, job } = await queuedJob(store, { title: "Running at zero" });
+  assert.deepEqual(await store.readRender(seed.subject.id, seed.revisionId), { job });
+  const claim = await store.claimRender();
+  assert.equal(claim.id, job.id);
+  const lookup = await store.readRender(seed.subject.id, seed.revisionId);
+  assert.deepEqual(lookup, { job: publicJob(seed, job, "running", 0) });
+  assert.equal("lease" in lookup.job, false);
+  assert.deepEqual(lookup.job.slots, seed.slots);
+}
+
+/** AC-5 */
+async function reportFifty(store) {
+  const { seed, job, claim } = await claimedJob(store, { title: "Report fifty" });
+  const reported = await store.reportRender(job.id, claim.lease, 50);
+  assert.deepEqual(reported, publicJob(seed, job, "running", 50));
+  assert.equal("lease" in reported, false);
+  assert.deepEqual(await store.readRender(seed.subject.id, seed.revisionId), { job: reported });
+}
+
+/** AC-6 */
+async function invalidReports(store) {
+  const first = await claimedJob(store, { title: "Initial finish" });
+  // 100 without the intermediate 50 conflicts and changes nothing.
+  assert.deepEqual(await store.reportRender(first.job.id, first.claim.lease, 100), conflict);
+  assert.deepEqual(
+    await store.readRender(first.seed.subject.id, first.seed.revisionId),
+    { job: publicJob(first.seed, first.job, "running", 0) },
+  );
+  // The rejected finish left the attempt live: 50 is still the next step.
+  assert.equal((await store.reportRender(first.job.id, first.claim.lease, 50)).progress, 50);
+  // Repeating a reported progress conflicts.
+  assert.deepEqual(await store.reportRender(first.job.id, first.claim.lease, 50), conflict);
+  assert.deepEqual(await store.reportRender(first.job.id, first.claim.lease, 50), conflict);
+
+  // A lease issued for another job never advances this one.
+  const second = await claimedJob(store, { title: "Other lease" });
+  assert.notEqual(second.claim.lease, first.claim.lease);
+  assert.deepEqual(await store.reportRender(first.job.id, second.claim.lease, 100), conflict);
+  assert.deepEqual(await store.reportRender(second.job.id, first.claim.lease, 50), conflict);
+  assert.deepEqual(await store.reportRender(first.job.id, randomUUID(), 100), conflict);
+  // A queued job holds no attempt at all.
+  const queued = await queuedJob(store, { title: "Not claimed yet" });
+  assert.deepEqual(await store.reportRender(queued.job.id, randomUUID(), 50), conflict);
+  // A job nothing ever stored is missing, not conflicting.
+  assert.equal(await store.reportRender(randomUUID(), first.claim.lease, 50), null);
+  assert.equal(await store.reportRender("not-a-uuid", first.claim.lease, 50), null);
+
+  // Prepared is terminal: every later report conflicts, both progress steps.
+  const finished = await store.reportRender(first.job.id, first.claim.lease, 100);
+  assert.equal(finished.state, "prepared");
+  assert.deepEqual(await store.reportRender(first.job.id, first.claim.lease, 100), conflict);
+  assert.deepEqual(await store.reportRender(first.job.id, first.claim.lease, 50), conflict);
+  // None of the conflicts advanced the untouched attempt of the second job.
+  assert.deepEqual(
+    await store.readRender(second.seed.subject.id, second.seed.revisionId),
+    { job: publicJob(second.seed, second.job, "running", 0) },
+  );
+}
+
+/** AC-7 */
+async function expiredDedupeProjectsInterrupted(store, clock) {
+  const fresh = await claimedJob(store, { title: "Interrupted at zero" });
+  // One millisecond later, so creation order and id order cannot disagree.
+  clock.advance(1);
+  const progress = await runningJob(store, { title: "Interrupted at fifty" });
+  clock.advance(LEASE_MS);
+  // Repeating the same eligible input returns the job already admitted for it,
+  // projected with the last progress its expired attempt reported.
+  const atZero = await store.queueRender(
+    fresh.seed.subject.id,
+    fresh.seed.revisionId,
+    fresh.seed.slots,
+  );
+  assert.deepEqual(atZero, publicJob(fresh.seed, fresh.job, "interrupted", 0));
+  const atFifty = await store.queueRender(
+    progress.seed.subject.id,
+    progress.seed.revisionId,
+    progress.seed.slots,
+  );
+  assert.deepEqual(atFifty, publicJob(progress.seed, progress.job, "interrupted", 50));
+  // No second job was admitted for either input: both are the same rows.
+  assert.equal(atZero.id, fresh.job.id);
+  assert.equal(atFifty.id, progress.job.id);
+  // Both expired attempts are the ones a claim can take, in creation order.
+  const reclaimed = await store.claimRender();
+  assert.equal(reclaimed.id, fresh.job.id);
+  assert.notEqual(reclaimed.lease, fresh.claim.lease);
+}
+
+/** AC-8 */
+async function claimSkipsLiveLease(store, clock) {
+  const { seed, job } = await runningJob(store, { title: "Live lease" });
+  clock.advance(LEASE_MS - 1);
+  // One millisecond before the deadline the attempt is still live.
+  assert.equal(await store.claimRender(), null);
+  const lookup = (await store.readRender(seed.subject.id, seed.revisionId)).job;
+  assert.deepEqual(lookup, publicJob(seed, job, "running", 50));
+  // The next millisecond is the deadline, and the attempt stops being live.
+  clock.advance(1);
+  assert.equal((await store.readRender(seed.subject.id, seed.revisionId)).job.state, "interrupted");
+}
+
+/** AC-9 */
+async function readExpiredInterrupted(store, clock) {
+  const { seed, job } = await runningJob(store, { title: "Expired lookup" });
+  clock.advance(LEASE_MS - 1);
+  assert.deepEqual(
+    await store.readRender(seed.subject.id, seed.revisionId),
+    { job: publicJob(seed, job, "running", 50) },
+  );
+  clock.advance(1);
+  const lookup = await store.readRender(seed.subject.id, seed.revisionId);
+  assert.deepEqual(lookup, { job: publicJob(seed, job, "interrupted", 50) });
+  assert.equal(lookup.job.receipt, null);
+  assert.equal("lease" in lookup.job, false);
+}
+
+/** AC-10 */
+async function finishAtExpiry(store, clock) {
+  // One millisecond before the deadline the finish still completes.
+  const inTime = await runningJob(store, { title: "Finish in time" });
+  clock.advance(LEASE_MS - 1);
+  const prepared = await store.reportRender(inTime.job.id, inTime.claim.lease, 100);
+  assert.deepEqual(
+    prepared,
+    publicJob(inTime.seed, inTime.job, "prepared", 100, { version: 1, jobId: inTime.job.id }),
+  );
+  // At the deadline the same finish conflicts and leaves the attempt
+  // interrupted at its last progress, with no receipt.
+  const late = await runningJob(store, { title: "Finish at expiry" });
+  clock.advance(LEASE_MS);
+  assert.deepEqual(await store.reportRender(late.job.id, late.claim.lease, 100), conflict);
+  assert.deepEqual(
+    await store.readRender(late.seed.subject.id, late.seed.revisionId),
+    { job: publicJob(late.seed, late.job, "interrupted", 50) },
+  );
+}
+
+/** AC-11 */
+async function reclaimStartsFreshAttempt(store, clock) {
+  const { seed, job, claim } = await runningJob(store, { title: "Reclaimed attempt" });
+  clock.advance(LEASE_MS);
+  const reclaimed = await store.claimRender();
+  assertClaim(reclaimed, seed, job);
+  assert.notEqual(reclaimed.lease, claim.lease);
+  // The new attempt starts at zero, so the job runs rather than reads as
+  // interrupted, and its fresh lease is live for another full lease.
+  assert.deepEqual(
+    await store.readRender(seed.subject.id, seed.revisionId),
+    { job: publicJob(seed, job, "running", 0) },
+  );
+  clock.advance(LEASE_MS - 1);
+  assert.equal(await store.claimRender(), null);
+  // The same attempt now takes both steps again from zero.
+  assert.equal((await store.reportRender(job.id, reclaimed.lease, 50)).progress, 50);
+  assert.equal((await store.reportRender(job.id, reclaimed.lease, 100)).state, "prepared");
+}
+
+/** AC-12 */
+async function oldLeaseConflictsAfterReclaim(store, clock) {
+  const { seed, job, claim } = await runningJob(store, { title: "Stale lease" });
+  clock.advance(LEASE_MS);
+  const reclaimed = await store.claimRender();
+  assert.equal(reclaimed.id, job.id);
+  // The previous attempt's lease cannot advance the new attempt.
+  assert.deepEqual(await store.reportRender(job.id, claim.lease, 50), conflict);
+  assert.deepEqual(await store.reportRender(job.id, claim.lease, 100), conflict);
+  assert.deepEqual(
+    await store.readRender(seed.subject.id, seed.revisionId),
+    { job: publicJob(seed, job, "running", 0) },
+  );
+  // The fresh lease can.
+  assert.equal((await store.reportRender(job.id, reclaimed.lease, 50)).progress, 50);
+}
+
+/** AC-13 */
+async function simultaneousFinishes(store) {
+  const { seed, job, claim } = await runningJob(store, { title: "One finish wins" });
+  const [one, two] = await Promise.all([
+    store.reportRender(job.id, claim.lease, 100),
+    store.reportRender(job.id, claim.lease, 100),
+  ]);
+  const prepared = [one, two].filter((result) => result.conflict !== true);
+  const conflicts = [one, two].filter((result) => result.conflict === true);
+  assert.equal(prepared.length, 1, "only one concurrent finish may prepare the job");
+  assert.equal(conflicts.length, 1);
+  assert.deepEqual(
+    prepared[0],
+    publicJob(seed, job, "prepared", 100, { version: 1, jobId: job.id }),
+  );
+  assert.deepEqual(
+    await store.readRender(seed.subject.id, seed.revisionId),
+    { job: publicJob(seed, job, "prepared", 100, { version: 1, jobId: job.id }) },
+  );
+}
+
+/** AC-14 */
+async function preparedDedupeKeepsReceipt(store) {
+  const { seed, job, claim } = await runningJob(store, { title: "Completed input" });
+  const receipt = { version: 1, jobId: job.id };
+  const prepared = await store.reportRender(job.id, claim.lease, 100);
+  assert.deepEqual(prepared, publicJob(seed, job, "prepared", 100, receipt));
+  // The same eligible input still dedupes to the completed job and its receipt.
+  const repeated = await store.queueRender(seed.subject.id, seed.revisionId, seed.slots);
+  assert.deepEqual(repeated, publicJob(seed, job, "prepared", 100, receipt));
+  assert.equal(repeated.id, job.id);
+  assert.deepEqual(await store.readRender(seed.subject.id, seed.revisionId), { job: repeated });
+}
+
+/** AC-15 */
+async function claimSkipsPrepared(store, clock) {
+  const { seed, job, claim } = await runningJob(store, { title: "Prepared job" });
+  const receipt = { version: 1, jobId: job.id };
+  assert.equal((await store.reportRender(job.id, claim.lease, 100)).state, "prepared");
+  // A long time after the former deadline a prepared job is still terminal.
+  clock.advance(LEASE_MS * 4);
+  assert.equal(await store.claimRender(), null);
+  assert.deepEqual(
+    await store.readRender(seed.subject.id, seed.revisionId),
+    { job: publicJob(seed, job, "prepared", 100, receipt) },
+  );
+  // A queued job beside it is what the next claim takes instead.
+  const next = await queuedJob(store, { title: "Queued beside prepared" });
+  const claimed = await store.claimRender();
+  assert.equal(claimed.id, next.job.id);
+  assert.notEqual(claimed.id, job.id);
+}
+
 export const sharedRenderCases = [
   ["AC-1", "first admission returns the exact queued job shape", firstAdmission],
   ["AC-2", "queueRender is null for an absent, foreign or Post revision", missingRevision],
@@ -460,4 +831,19 @@ export const sharedRenderCases = [
   ["lifecycle", "a superseded revision still reports the job admitted for it", supersededKeepsJob],
   ["ids", "mixed-case UUIDs address the same job", mixedCaseIds],
   ["detached", "returned jobs are detached from stored state", detachedJob],
+  ["AC-1", "claimRender is null with no eligible job", claimNothing],
+  ["AC-2", "claimRender claims the earliest created eligible job with its frozen slots", earliestClaim],
+  ["AC-3", "two simultaneous claims of one job serve exactly one caller", simultaneousClaims],
+  ["AC-4", "readRender projects a claimed job as running at zero", claimProjectsRunning],
+  ["AC-5", "reporting 50 under the fresh lease returns running at 50", reportFifty],
+  ["AC-6", "reportRender conflicts on every invalid transition", invalidReports],
+  ["AC-7", "an eligible queue repeats the expired attempt as interrupted", expiredDedupeProjectsInterrupted],
+  ["AC-8", "claimRender skips a running job one millisecond before its deadline", claimSkipsLiveLease],
+  ["AC-9", "readRender shows an expired attempt as interrupted with its last progress", readExpiredInterrupted],
+  ["AC-10", "a finish at the lease deadline conflicts", finishAtExpiry],
+  ["AC-11", "claiming an expired attempt issues a fresh lease at progress zero", reclaimStartsFreshAttempt],
+  ["AC-12", "the reclaimed attempt's previous lease can no longer report", oldLeaseConflictsAfterReclaim],
+  ["AC-13", "two simultaneous finishes prepare exactly one receipt", simultaneousFinishes],
+  ["AC-14", "repeating a completed input returns its prepared job and receipt", preparedDedupeKeepsReceipt],
+  ["AC-15", "claimRender skips a prepared job after its former deadline", claimSkipsPrepared],
 ];

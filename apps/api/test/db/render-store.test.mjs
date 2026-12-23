@@ -12,7 +12,7 @@ import { NestFactory } from "@nestjs/core";
 import { TRANSACTION_MANAGER } from "@nathapp/nestjs-data";
 import { TopicStorageModule } from "../../dist/modules/topics/topic-storage.module.js";
 import { TOPIC_STORE } from "../../dist/modules/topics/topic-store.js";
-import { renderSeed, sharedRenderCases } from "../render-store-cases.mjs";
+import { renderSeed, createClock, sharedRenderCases } from "../render-store-cases.mjs";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
 const databaseCase = (name, fn) => test(name, { skip: databaseSkipReason() }, fn);
@@ -20,20 +20,27 @@ const databaseCase = (name, fn) => test(name, { skip: databaseSkipReason() }, fn
 const migrationSql = (name) =>
   readFile(new URL(`../../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");
 
-async function context(t, fixture) {
+async function context(t, fixture, clock = createClock()) {
   fixture ??= await createTopicFixture({ schema: `render "quoted" ${randomUUID().slice(0, 8)}` });
   if (!fixture.registered) {
     fixture.registered = true;
     t.after(() => fixture.close());
   }
   const app = await NestFactory.createApplicationContext(
-    TopicStorageModule.register({ databaseUrl: fixture.url }),
+    TopicStorageModule.register({ databaseUrl: fixture.url }, { now: clock.now }),
     { logger: false, abortOnError: false },
   );
   let closed = false;
   const close = async () => { if (!closed) { closed = true; await app.close(); } };
   t.after(close);
-  return { fixture, app, close, store: app.get(TOPIC_STORE), tx: app.get(TRANSACTION_MANAGER) };
+  return {
+    fixture,
+    app,
+    close,
+    clock,
+    store: app.get(TOPIC_STORE),
+    tx: app.get(TRANSACTION_MANAGER),
+  };
 }
 
 const jobRows = async (fixture, topicId) => {
@@ -46,7 +53,8 @@ const jobRows = async (fixture, topicId) => {
 
 for (const [acceptance, name, scenario] of sharedRenderCases) {
   databaseCase(`${acceptance} ${name} in PostgreSQL`, async (t) => {
-    await scenario((await context(t)).store);
+    const { store, clock } = await context(t);
+    await scenario(store, clock);
   });
 }
 

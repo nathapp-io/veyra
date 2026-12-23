@@ -1,16 +1,21 @@
 import type {
   EditorialState,
   MediaSelection,
+  RenderClaim,
   RenderJob,
   RenderReceipt,
+  RenderReport,
   RenderSlots,
 } from "@veyra/contracts";
 import { MEDIA_SLOTS, type RenderConflict } from "./topic-store";
 
-/** The persisted lifecycle states; `interrupted` is a read projection (US-003). */
+/** The persisted lifecycle states; `interrupted` is a read projection. */
 export type StoredRenderState = "queued" | "running" | "prepared";
 
-/** One stored render job row as both stores hold it; the lease stays private. */
+/** How long one running attempt's lease stays live without renewal. */
+export const RENDER_LEASE_MS = 60_000;
+
+/** One stored render job row as both stores hold it; the lease never leaves storage. */
 export interface StoredRenderJob {
   id: string;
   topicId: string;
@@ -19,6 +24,10 @@ export interface StoredRenderJob {
   state: StoredRenderState;
   progress: 0 | 50 | 100;
   receipt: RenderReceipt | null;
+  /** The private lease of the running attempt; null unless running. */
+  lease: string | null;
+  /** When the running attempt's lease stops being live; null unless running. */
+  leaseExpiresAt: Date | null;
 }
 
 /** The six saved slot values of one Video revision, null for unset slots. */
@@ -99,10 +108,75 @@ function canonicalSlot(value: string | null | undefined): string | null {
 }
 
 /**
- * Projects one stored row into the exact public job shape. Every call returns
- * a detached copy; the lease and its deadline never leave storage.
+ * Whether a stored running attempt's lease has stopped being live at `now`.
+ * The deadline is reached, not passed: `now >= claim time + 60 seconds`.
+ * A running row without a recorded deadline holds no live lease either.
  */
-export function projectRenderJob(job: StoredRenderJob): RenderJob {
+function leaseExpired(leaseExpiresAt: Date | null, now: Date): boolean {
+  return leaseExpiresAt === null || now.getTime() >= leaseExpiresAt.getTime();
+}
+
+/**
+ * Whether one atomic claim may take a stored row at `now`: a queued row, or a
+ * running row whose attempt lease has expired. Prepared is terminal and is
+ * never claimed, however long ago its lease deadline was.
+ */
+export function claimEligible(job: StoredRenderJob, now: Date): boolean {
+  return (
+    job.state === "queued" ||
+    (job.state === "running" && leaseExpired(job.leaseExpiresAt, now))
+  );
+}
+
+/** The transition one report persists, or the conflict that stops it. */
+export type RenderReportPlan =
+  | RenderConflict
+  | { readonly progress: 50 }
+  | { readonly progress: 100; readonly receipt: RenderReceipt };
+
+/**
+ * Plans one report against the stored row the caller located by job id. The
+ * checks run in the documented order: the current live lease of the job, then
+ * strictly ordered progress. A prepared or queued row holds no live attempt,
+ * so every report against it conflicts.
+ */
+export function planRenderReport(
+  job: StoredRenderJob,
+  lease: string,
+  progress: RenderReport["progress"],
+  now: Date,
+): RenderReportPlan {
+  if (job.state !== "running") return { conflict: true };
+  if (job.lease === null || job.lease.toLowerCase() !== lease.toLowerCase()) {
+    return { conflict: true };
+  }
+  if (leaseExpired(job.leaseExpiresAt, now)) return { conflict: true };
+  if (progress === 50) {
+    return job.progress === 0 ? { progress: 50 } : { conflict: true };
+  }
+  if (job.progress !== 50) return { conflict: true };
+  return { progress: 100, receipt: { version: 1, jobId: job.id } };
+}
+
+/** One stored row as the exact versioned claim a worker receives. */
+export function projectRenderClaim(job: StoredRenderJob, lease: string): RenderClaim {
+  return {
+    version: 1,
+    id: job.id,
+    topicId: job.topicId,
+    revisionId: job.revisionId,
+    slots: { ...job.slots },
+    lease,
+  };
+}
+
+/**
+ * Projects one stored row into the exact public job shape at `now`. A running
+ * attempt whose lease deadline has been reached is shown as `interrupted` with
+ * its last progress. Every call returns a detached copy; the lease and its
+ * deadline never leave storage.
+ */
+export function projectRenderJob(job: StoredRenderJob, now: Date): RenderJob {
   const base = {
     id: job.id,
     topicId: job.topicId,
@@ -116,7 +190,8 @@ export function projectRenderJob(job: StoredRenderJob): RenderJob {
     if (job.progress !== 0 && job.progress !== 50) {
       throw new TypeError(`Running render job ${job.id} has progress ${job.progress}`);
     }
-    return { ...base, state: "running", progress: job.progress, receipt: null };
+    const state = leaseExpired(job.leaseExpiresAt, now) ? "interrupted" : "running";
+    return { ...base, state, progress: job.progress, receipt: null };
   }
   if (job.receipt === null) {
     throw new TypeError(`Prepared render job ${job.id} has no receipt`);

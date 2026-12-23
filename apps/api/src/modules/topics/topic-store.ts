@@ -8,7 +8,9 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderClaim,
   RenderJob,
+  RenderReport,
   RenderSlots,
   Research,
   ResearchSource,
@@ -19,6 +21,15 @@ import type {
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
+
+/**
+ * The server clock a store samples at each serialized render transition. The
+ * default is the system clock; tests inject a controllable one.
+ */
+export type TopicClock = () => Date;
+
+/** Injection token of the server clock; defaults to the system clock. */
+export const TOPIC_CLOCK = Symbol("TOPIC_CLOCK");
 
 /**
  * Raised when a topic id is already stored; the accepted record is kept. Both
@@ -98,6 +109,12 @@ export interface RenderLookupResult {
 /** A lookup result, or null for an absent, foreign or non-Video revision. */
 export type ReadRenderResult = RenderLookupResult | null;
 
+/**
+ * One report's outcome: the public job after the transition, a domain conflict
+ * for an invalid live-lease or progress check, or null for a missing job.
+ */
+export type ReportRenderResult = RenderJob | RenderConflict | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -171,9 +188,28 @@ export interface TopicStore {
   /**
    * The job whose frozen slots match the revision's current saved selection,
    * or a null job when none has been prepared. Null for an absent, foreign or
-   * non-Video revision.
+   * non-Video revision. A running attempt whose lease deadline has been
+   * reached projects as interrupted with its last progress.
    */
   readRender(topicId: string, revisionId: string): Promise<ReadRenderResult>;
+  /**
+   * Atomically claims the oldest eligible job, ordered by creation time then
+   * id: a queued job, or a running one whose attempt lease has expired. The
+   * claim replaces the lease with a fresh one, resets progress to zero and
+   * leaves the frozen slots untouched. Null when nothing is eligible.
+   */
+  claimRender(): Promise<RenderClaim | null>;
+  /**
+   * Reports one step of the job's running attempt. Resolves to the public job
+   * after the transition, `{conflict:true}` when the lease is not the job's
+   * current live one or the transition is out of order, and null for a job
+   * that is not stored.
+   */
+  reportRender(
+    jobId: string,
+    lease: string,
+    progress: RenderReport["progress"],
+  ): Promise<ReportRenderResult>;
 }
 
 /**

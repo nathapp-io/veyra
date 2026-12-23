@@ -22,6 +22,8 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderClaim,
+  RenderReport,
   RenderSlots,
   Research,
   ResearchSource,
@@ -49,7 +51,11 @@ import {
   type StoredSnapshot,
 } from "./brief-view";
 import {
+  RENDER_LEASE_MS,
+  claimEligible,
   planRenderAdmission,
+  planRenderReport,
+  projectRenderClaim,
   projectRenderJob,
   renderKey,
   savedSlotsFrom,
@@ -59,6 +65,7 @@ import {
 } from "./render-view";
 import {
   TopicConflictError,
+  TOPIC_CLOCK,
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
@@ -66,7 +73,9 @@ import {
   type QueueRenderResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
+  type ReportRenderResult,
   type SaveRevisionResult,
+  type TopicClock,
   type TopicStore,
 } from "./topic-store";
 
@@ -88,8 +97,14 @@ export class PrismaTopicRepository
     @Inject(TRANSACTION_MANAGER) tx: ITransactionManager,
     private readonly prisma: PrismaService<PrismaClient>,
     @Optional() @Inject(TOPIC_SCHEMA) private readonly schema?: string,
+    @Optional() @Inject(TOPIC_CLOCK) private readonly clock?: TopicClock,
   ) {
     super(tx);
+  }
+
+  /** The server clock, sampled at the serialized transition that reads it. */
+  private now(): Date {
+    return this.clock === undefined ? new Date() : this.clock();
   }
 
   async onModuleInit() {
@@ -451,7 +466,8 @@ export class PrismaTopicRepository
         where: { dedupeKey },
         select: RENDER_JOB_SELECT,
       });
-      if (existing !== null) return projectRenderJob(toStoredRenderJob(existing));
+      const now = this.now();
+      if (existing !== null) return projectRenderJob(toStoredRenderJob(existing), now);
       const row = await db.renderJob.create({
         data: {
           id: randomUUID(),
@@ -464,10 +480,11 @@ export class PrismaTopicRepository
           resultAssetId: plan.Result,
           takeawayAssetId: plan.Takeaway,
           audioAssetId: plan.Audio,
+          createdAt: now,
         },
         select: RENDER_JOB_SELECT,
       });
-      return projectRenderJob(toStoredRenderJob(row));
+      return projectRenderJob(toStoredRenderJob(row), now);
     });
   }
 
@@ -489,7 +506,113 @@ export class PrismaTopicRepository
       where: { dedupeKey: renderKey(revision.topicId, revision.id, savedSlots) },
       select: RENDER_JOB_SELECT,
     });
-    return { job: row === null ? null : projectRenderJob(toStoredRenderJob(row)) };
+    // The projection is sampled after the read: an attempt may expire while
+    // the lookup runs, and the deadline decides what the caller sees.
+    return { job: row === null ? null : projectRenderJob(toStoredRenderJob(row), this.now()) };
+  }
+
+  /**
+   * Claims the oldest eligible job with the row lock held across the check and
+   * the lease replacement, so independent connections claim one job once. The
+   * eligibility decision and the deadline both come from the server clock
+   * sampled here, after any lock wait, never from the request that started it.
+   */
+  async claimRender(): Promise<RenderClaim | null> {
+    return this.tx.run(async (): Promise<RenderClaim | null> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      let cursor: { createdAt: Date; id: string } | null = null;
+      for (;;) {
+        const candidate = await this.lockNextAttempt(db, cursor);
+        if (candidate === null) return null;
+        cursor = { createdAt: candidate.createdAt, id: candidate.id };
+        // Sampled after the lock wait: a lease can expire, and a competing
+        // claim can replace it, while this transaction waits for the row.
+        const now = this.now();
+        const job = toStoredRenderJob(candidate);
+        if (!claimEligible(job, now)) continue;
+        const lease = randomUUID();
+        await db.renderJob.update({
+          where: { id: job.id },
+          data: {
+            state: "running",
+            progress: 0,
+            lease,
+            leaseExpiresAt: new Date(now.getTime() + RENDER_LEASE_MS),
+            receiptVersion: null,
+          },
+        });
+        return projectRenderClaim(job, lease);
+      }
+    });
+  }
+
+  /**
+   * Reports one step of an attempt. The job row is locked before the lease,
+   * deadline and progress checks, so a competing report or claim of the same
+   * job serializes here and the deadline is sampled after any lock wait.
+   */
+  async reportRender(
+    jobId: string,
+    lease: string,
+    progress: RenderReport["progress"],
+  ): Promise<ReportRenderResult> {
+    if (!UUID_PATTERN.test(jobId)) return null;
+    return this.tx.run(async (): Promise<ReportRenderResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const locked = await db.$queryRawUnsafe<{ id: string }[]>(
+        `SELECT "id" FROM ${this.table("render_jobs")} WHERE "id" = $1::uuid FOR UPDATE`,
+        jobId,
+      );
+      if (locked.length === 0) return null;
+      const row = await db.renderJob.findUnique({
+        where: { id: jobId },
+        select: RENDER_JOB_SELECT,
+      });
+      if (row === null) return null;
+      const now = this.now();
+      const plan = planRenderReport(toStoredRenderJob(row), lease, progress, now);
+      if ("conflict" in plan) return plan;
+      const updated = await db.renderJob.update({
+        where: { id: jobId },
+        data: plan.progress === 100
+          ? {
+              state: "prepared",
+              progress: 100,
+              receiptVersion: 1,
+              // Prepared is terminal, so the finished attempt holds no lease.
+              lease: null,
+              leaseExpiresAt: null,
+            }
+          : { progress: 50 },
+        select: RENDER_JOB_SELECT,
+      });
+      return projectRenderJob(toStoredRenderJob(updated), now);
+    });
+  }
+
+  /**
+   * Locks the next job in creation order that could be claimed: a queued row
+   * or any running row, since only the server clock sampled after the lock
+   * says whether a running lease has expired. The cursor walks the same order
+   * across calls, so one claim locks every row at most once.
+   */
+  private async lockNextAttempt(
+    db: PrismaClient,
+    cursor: { createdAt: Date; id: string } | null,
+  ): Promise<(RenderJobRow & { createdAt: Date }) | null> {
+    const table = this.table("render_jobs");
+    const select = `SELECT ${RENDER_JOB_COLUMNS}, "createdAt" FROM ${table}
+      WHERE "state" IN ('queued', 'running')`;
+    const order = ' ORDER BY "createdAt", "id" LIMIT 1 FOR UPDATE';
+    const rows = cursor === null
+      ? await db.$queryRawUnsafe<(RenderJobRow & { createdAt: Date })[]>(`${select}${order}`)
+      : await db.$queryRawUnsafe<(RenderJobRow & { createdAt: Date })[]>(
+          `${select} AND ("createdAt", "id") > ($1::timestamptz, $2::uuid)${order}`,
+          cursor.createdAt,
+          cursor.id,
+        );
+    return rows[0] ?? null;
   }
 
   /**
@@ -746,14 +869,20 @@ export class PrismaTopicRepository
    * transaction to finish. Nothing is locked for a topic that is not stored.
    */
   private async lockTopic(db: PrismaClient, topicId: string): Promise<void> {
-    // Raw SQL is not schema-qualified by Prisma, so name the schema here.
-    const topics = this.schema === undefined
-      ? '"topics"'
-      : `${quoteIdentifier(this.schema)}."topics"`;
     await db.$queryRawUnsafe(
-      `SELECT "id" FROM ${topics} WHERE "id" = $1::uuid FOR UPDATE`,
+      `SELECT "id" FROM ${this.table("topics")} WHERE "id" = $1::uuid FOR UPDATE`,
       topicId,
     );
+  }
+
+  /**
+   * A raw statement's table name. Raw SQL is not schema-qualified by Prisma,
+   * so name the configured schema here.
+   */
+  private table(name: string): string {
+    return this.schema === undefined
+      ? quoteIdentifier(name)
+      : `${quoteIdentifier(this.schema)}.${quoteIdentifier(name)}`;
   }
 }
 
@@ -800,7 +929,7 @@ function storedEditorialStatus(value: string): EditorialState["status"] {
   throw new TypeError(`Stored editorial decision status is unknown: ${value}`);
 }
 
-/** The columns every render job projection reads; the lease stays private. */
+/** The columns every render job projection reads; the lease never leaves storage. */
 const RENDER_JOB_SELECT = {
   id: true,
   topicId: true,
@@ -808,6 +937,8 @@ const RENDER_JOB_SELECT = {
   state: true,
   progress: true,
   receiptVersion: true,
+  lease: true,
+  leaseExpiresAt: true,
   hookAssetId: true,
   setupAssetId: true,
   changeAssetId: true,
@@ -815,6 +946,11 @@ const RENDER_JOB_SELECT = {
   takeawayAssetId: true,
   audioAssetId: true,
 } as const;
+
+/** The same columns as one raw select list, for the claim's locking reads. */
+const RENDER_JOB_COLUMNS = Object.keys(RENDER_JOB_SELECT)
+  .map(column => quoteIdentifier(column))
+  .join(", ");
 
 /** One selected render job row as the projection takes it. */
 interface RenderJobRow {
@@ -824,6 +960,8 @@ interface RenderJobRow {
   state: string;
   progress: number;
   receiptVersion: number | null;
+  lease: string | null;
+  leaseExpiresAt: Date | null;
   hookAssetId: string;
   setupAssetId: string;
   changeAssetId: string;
@@ -837,7 +975,7 @@ function slotRows(rows: readonly { slot: string; assetId: string }[]): Map<strin
   return new Map(rows.map((row) => [row.slot, row.assetId]));
 }
 
-/** The stored row with its six frozen ids and its receipt unfolded. */
+/** The stored row with its six frozen ids, its lease and its receipt unfolded. */
 function toStoredRenderJob(row: RenderJobRow): StoredRenderJob {
   return {
     id: row.id,
@@ -856,6 +994,8 @@ function toStoredRenderJob(row: RenderJobRow): StoredRenderJob {
     receipt: row.receiptVersion === null
       ? null
       : { version: storedReceiptVersion(row.receiptVersion), jobId: row.id },
+    lease: row.lease,
+    leaseExpiresAt: row.leaseExpiresAt,
   };
 }
 
