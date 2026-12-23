@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPostExport } from "./post-export";
+import { WritingPanel } from "./writing-panel";
 import type {
   EditorialState,
   Format,
@@ -632,6 +633,15 @@ export function OutputsPanel({
     }));
   }
 
+  function acceptSuggestion(value: string): boolean {
+    if (kind !== "Post" || savingRef.current || state.slots.Post.saving) return false;
+    // Read the latest editor value from the live state; typing during a send
+    // must participate in the replacement confirmation.
+    if (state.drafts.Post.dirty && !window.confirm("Replace the unsaved text?")) return false;
+    editDraft(value);
+    return true;
+  }
+
   async function saveRevision() {
     // The guard is synchronous: a second activation before React commits the
     // disabled form sends nothing.
@@ -1073,6 +1083,17 @@ export function OutputsPanel({
                 </select>
               </div>
             ))}
+          {kind === "Post" && (
+            <WritingPanel
+              topicId={topicId}
+              snapshotId={slot.selection}
+              headId={headId(slot.view)}
+              revisionView={slot.view}
+              disabled={slot.saving || slot.pending || slot.error !== ""}
+              onAccept={acceptSuggestion}
+              onDiscard={() => {}}
+            />
+          )}
           <div className="field">
             <label htmlFor="outputs-draft">Draft</label>
             {kind === "Post" && (

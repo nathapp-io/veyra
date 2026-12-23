@@ -1,11 +1,22 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { AiOptions, AiPair, AiSuggestionInput, AiSuggestions, AiTestInput, AiTestResult } from "@veyra/contracts";
+import type {
+  AiDraftPost,
+  AiDraftPostInput,
+  AiOptions,
+  AiPair,
+  AiSuggestionInput,
+  AiSuggestions,
+  AiTestInput,
+  AiTestResult,
+} from "@veyra/contracts";
 import { parseSuggestions } from "./suggestions";
 
 export const PROMPT = "Reply with OK" as const;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROBE_DEADLINE_MS = 15000;
 const SUGGESTION_DEADLINE_MS = 30000;
+const WRITING_DEADLINE_MS = 30000;
+const DRAFT_MAX_POINTS = 4000;
 
 type NaxAiModule = typeof import("@nathapp/nax-ai");
 type DeadlineScheduler = (milliseconds: number, onDeadline: () => void) => () => void;
@@ -22,6 +33,14 @@ export class AiSuggestionFailedError extends Error {
   constructor() {
     super("Suggestions unavailable");
     this.name = "AiSuggestionFailedError";
+  }
+}
+
+/** Fixed public failure for every admitted writing failure; carries no details. */
+export class AiDraftPostFailedError extends Error {
+  constructor() {
+    super("Writing unavailable");
+    this.name = "AiDraftPostFailedError";
   }
 }
 
@@ -93,6 +112,60 @@ export class AiService {
     }
   }
 
+  /**
+   * One bounded suggested-post generation. Every setup stage runs inside the
+   * deadline, and no stage advances after expiry. Any failure maps to the
+   * fixed public error so prompts, completions and SDK diagnostics stay out of
+   * responses and logs.
+   */
+  async draftPost(input: AiDraftPostInput): Promise<AiDraftPost> {
+    let expired = false;
+    let cancelDeadline: (() => void) | undefined;
+    const deadline = new Promise<"expired">((resolve) => {
+      cancelDeadline = this.scheduleDeadline(WRITING_DEADLINE_MS, () => {
+        expired = true;
+        resolve("expired");
+      });
+    });
+    try {
+      const outcome = await Promise.race([this.requestDraftPost(input, () => expired), deadline]);
+      if (outcome === "expired" || outcome === null) throw new AiDraftPostFailedError();
+      return outcome;
+    } catch (error) {
+      if (error instanceof AiDraftPostFailedError) throw error;
+      throw new AiDraftPostFailedError();
+    } finally {
+      cancelDeadline?.();
+    }
+  }
+
+  private async requestDraftPost(
+    input: AiDraftPostInput,
+    expired: () => boolean,
+  ): Promise<AiDraftPost | null> {
+    try {
+      const sdk = await this.loadSdk();
+      if (expired()) return null;
+      const providers = await sdk.piProviders([input.provider]);
+      if (expired()) return null;
+      const client = sdk.createClient({
+        providers,
+        protocols: sdk.piProtocols(),
+        transportRetries: 0,
+      });
+      const model = await client.model(input.provider, input.modelId);
+      if (expired()) return null;
+      const result = await client.complete(model, {
+        messages: [{ role: "user", content: input.prompt }],
+      });
+      if (expired() || result.stopReason !== "stop") return null;
+      const text = usableDraftText(result.text);
+      return text === null ? null : { text };
+    } catch {
+      return null;
+    }
+  }
+
   async test(input: AiTestInput): Promise<AiTestResult> {
     const permitted = this.options().pairs.some(
       (pair) => pair.provider === input.provider && pair.modelId === input.modelId,
@@ -146,6 +219,33 @@ export class AiService {
       return "failed";
     }
   }
+}
+
+/**
+ * Raw completion text: 1-4000 Unicode code points including padding, no NUL
+ * and no lone surrogate, nonblank after trimming. The trimmed text is returned.
+ */
+function usableDraftText(value: unknown): string | null {
+  if (typeof value !== "string" || value.includes("\0") || !isWellFormedUnicode(value)) {
+    return null;
+  }
+  const points = Array.from(value).length;
+  if (points < 1 || points > DRAFT_MAX_POINTS || value.trim().length === 0) return null;
+  return value.trim();
+}
+
+function isWellFormedUnicode(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function parsePairs(raw: string | undefined): AiPair[] {

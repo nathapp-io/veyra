@@ -18,6 +18,16 @@ export interface AiPair {
   modelId: string;
 }
 
+export interface AiDraftPostInput extends AiPair {
+  topicId: string;
+  snapshotId: string;
+  prompt: string;
+}
+
+export interface AiDraftPost {
+  text: string;
+}
+
 export interface AiOptions {
   pairs: AiPair[];
   prompt: "Reply with OK";
