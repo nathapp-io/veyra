@@ -38,7 +38,16 @@ test("AC-5 non-object, array, extra-key, and missing-key bodies are bad requests
 });
 test("AC-6 non-string fields, invalid UUIDs, and whitespace prompt are bad requests", async () => {
   const valid = bodyFor();
-  for (const input of [{ ...valid, provider: 1 }, { ...valid, modelId: null }, { ...valid, topicId: "not-uuid" }, { ...valid, snapshotId: "not-uuid" }, { ...valid, prompt: " \n " }]) await expectStatus(BadRequestException, () => validateWriting(input, pairs, readerOf(view())));
+  let readerCalls = 0;
+  const reader = async () => { readerCalls++; return view(); };
+  for (const input of [
+    { ...valid, provider: 1 }, { ...valid, modelId: null },
+    { ...valid, topicId: 7 }, { ...valid, topicId: null },
+    { ...valid, snapshotId: 7 }, { ...valid, snapshotId: null },
+    { ...valid, topicId: "not-uuid" }, { ...valid, snapshotId: "not-uuid" },
+    { ...valid, prompt: " \n " },
+  ]) await expectStatus(BadRequestException, () => validateWriting(input, pairs, reader));
+  assert.equal(readerCalls, 0);
 });
 test("AC-7 unconfigured and mixed provider/model pairs are bad requests", async () => {
   for (const input of [{ ...bodyFor(), provider: "beta" }, { ...bodyFor(), modelId: "two" }, { ...bodyFor(), provider: "unknown" }]) await expectStatus(BadRequestException, () => validateWriting(input, pairs, readerOf(view())));
