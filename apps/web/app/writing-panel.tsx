@@ -74,6 +74,7 @@ export function WritingPanel({ topicId, snapshotId, headId, revisionView, disabl
   function close() { request.current += 1; setOpen(false); setPreview(null); setState("idle"); }
   const eligible = snapshotId !== null && brief?.history.some((entry) => entry.snapshot.id === snapshotId && entry.snapshot.topicId === topicId && !entry.needsReview) === true;
   const pair = pairs.find((item) => item.provider === provider && item.modelId === modelId);
+  const visiblePreview = preview !== null && preview.topicId === topicId && preview.snapshotId === snapshotId && preview.provider === provider && preview.modelId === modelId ? preview : null;
   function makePreview() {
     if (!eligible || !pair || disabled || brief === null || snapshotId === null) return;
     const entry = brief.history.find((item) => item.snapshot.id === snapshotId && item.snapshot.topicId === topicId && !item.needsReview);
@@ -85,7 +86,7 @@ export function WritingPanel({ topicId, snapshotId, headId, revisionView, disabl
       <div className="suggestion-heading"><h3>Writing assistance</h3><button type="button" className="secondary" onClick={close}>Dismiss</button></div>
       {state === "loading" && <p role="status">Loading writing options…</p>}
       {state === "error" && <p role="alert">Writing assistance unavailable. Manual editing is still available.</p>}
-      {state === "ready" && preview === null && <>
+      {state === "ready" && <>
         <label className="field">Provider<select aria-label="Writing provider" value={provider} onChange={(event) => { setProvider(event.target.value); setModelId(""); setPreview(null); }} disabled={disabled}>
           <option value="">Select provider</option>{[...new Set(pairs.map((item) => item.provider))].map((item) => <option key={item} value={item}>{item}</option>)}
         </select></label>
@@ -93,8 +94,8 @@ export function WritingPanel({ topicId, snapshotId, headId, revisionView, disabl
           <option value="">Select model</option>{pairs.filter((item) => item.provider === provider).map((item, index) => <option key={`${item.modelId}-${index}`} value={`${item.provider}:${item.modelId}`}>{item.modelId}</option>)}
         </select></label>
         {!eligible && <p role="status">Select an eligible, unflagged brief snapshot to preview.</p>}
-        <div className="dialog-actions"><button type="button" className="primary" disabled={disabled || !eligible || !pair} onClick={makePreview}>Preview request</button></div>
+        {visiblePreview === null && <div className="dialog-actions"><button type="button" className="primary" disabled={disabled || !eligible || !pair} onClick={makePreview}>Preview request</button></div>}
       </>}
-      {preview !== null && <><div className="writing-preview" data-testid="writing-preview"><p>{preview.provider} / {preview.modelId}</p><p>Topic: {preview.topicId}</p><p>Snapshot: {preview.snapshotId}</p><div><span>Prompt</span><pre data-testid="writing-prompt" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word" }}>{preview.prompt}</pre></div></div><p className="ai-charge-warning">Source details, including URLs and citations, will be sent to the selected provider.</p><button type="button" className="secondary" onClick={() => setPreview(null)}>Cancel preview</button></>}
+      {visiblePreview !== null && <><div className="writing-preview" data-testid="writing-preview"><p>{visiblePreview.provider} / {visiblePreview.modelId}</p><p>Topic: {visiblePreview.topicId}</p><p>Snapshot: {visiblePreview.snapshotId}</p><div><span>Prompt</span><pre data-testid="writing-prompt" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", wordBreak: "break-word" }}>{visiblePreview.prompt}</pre></div></div><p className="ai-charge-warning">Source details, including URLs and citations, will be sent to the selected provider.</p><button type="button" className="secondary" onClick={() => setPreview(null)}>Cancel preview</button></>}
     </div>}</section>;
 }
