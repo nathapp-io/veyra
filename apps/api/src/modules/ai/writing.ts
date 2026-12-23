@@ -36,7 +36,7 @@ export async function validateWriting(
     throw new BadRequestException();
   }
 
-  const brief = await readBrief(topicId);
+  const brief = await readBrief(topicId.toLowerCase());
   const entry = brief.history.find(({ snapshot }) => snapshot.id.toLowerCase() === snapshotId.toLowerCase());
   if (
     entry === undefined || entry.needsReview ||

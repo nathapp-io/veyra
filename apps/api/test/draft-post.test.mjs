@@ -63,7 +63,7 @@ const postDraft = (server, body) =>
   });
 
 async function seedBrief(store, options = {}) {
-  const topic = { id: randomUUID(), title: options.title ?? "Writing topic", format: "Post" };
+  const topic = { id: options.topicId ?? randomUUID(), title: options.title ?? "Writing topic", format: "Post" };
   await store.insert(topic);
   const sources = options.sources ?? [
     { kind: "url", value: "https://example.org/test", text: "The sample took 3 seconds." },
@@ -255,6 +255,24 @@ test("AC-1 a valid saved brief with stopped completion ' Draft ' answers 200 ret
     const response = await postDraft(server, draftBody(brief));
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json(), { ret: 0, data: { text: "Draft" } });
+  });
+});
+
+test("draft-post resolves an uppercase topic UUID in memory just like the brief route", async () => {
+  await withApp(async ({ server, service, store }) => {
+    const brief = await seedBrief(store, { topicId: "abcdefab-cdef-4abc-8def-abcdefabcdef" });
+    const uppercaseId = brief.topicId.toUpperCase();
+    assert.notEqual(uppercaseId, brief.topicId, "fixture UUID must contain letters");
+    const fake = fakeSdk();
+    stubLoader(service, fake.sdk);
+    const briefResponse = await server.inject({ method: "GET", url: `/topics/${uppercaseId}/brief` });
+    assert.equal(briefResponse.statusCode, 200, briefResponse.body);
+    for (const topicId of [brief.topicId, uppercaseId]) {
+      const response = await postDraft(server, draftBody(brief, { topicId }));
+      assert.equal(response.statusCode, 200, response.body);
+      assert.deepEqual(response.json(), { ret: 0, data: { text: "Suggested post" } });
+    }
+    assert.equal(fake.calls.complete.length, 2);
   });
 });
 
