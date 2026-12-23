@@ -59,6 +59,12 @@ async function openOutputs(t, options, topicId, kind) {
     .outputs()
     .locator('[data-role="outputs-draft"]')
     .waitFor();
+  await harness.page.waitForFunction(
+    () =>
+      !document
+        .querySelector('[data-role="outputs"]')
+        ?.textContent?.includes("Loading revisions…"),
+  );
   return harness;
 }
 

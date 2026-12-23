@@ -13,6 +13,12 @@ async function open(t, topic, view, extra = {}) {
   const loaded = wait(h.page, endpoint(topic));
   await h.openOutputs(topic.id);
   await loaded;
+  await h.page.waitForFunction(
+    () =>
+      !document
+        .querySelector('[data-role="outputs"]')
+        ?.textContent?.includes("Loading revisions…"),
+  );
   return h;
 }
 function entry(topic, version, text, snapshot = version) {

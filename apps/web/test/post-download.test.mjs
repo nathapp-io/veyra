@@ -56,6 +56,7 @@ test("AC-4,5: formatter spy receives each fresh checked revision exactly once", 
 
 test("AC-3,6,8,15: fresh no-store read exports saved head, preserves dirty draft and revokes URL", async t => {
  const topic=post(110,"Export"); const view=eligible(topic.id,"# Saved body"); const h=await studio(t,{active:[topic],views:{[`${topic.id}:Post`]:view}}); await h.waitForCollection([topic.id]); const loaded=waitRead(h.page,topic.id); await h.openOutputs(topic.id); await loaded;
+ await h.outputs().locator('[data-role="post-download-actions"]').waitFor();
  const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("unsaved editor text");
  await h.page.evaluate(()=>{ const orig=URL.revokeObjectURL.bind(URL); URL.revokeObjectURL=(u)=>{window.__revoked=(window.__revoked||0)+1; orig(u)}; const fetchOrig=window.fetch.bind(window); window.__fetchOptions=[]; window.fetch=(input,init)=>{window.__fetchOptions.push(init); return fetchOrig(input,init)} });
  const downloads=[]; h.page.on("download", d=>downloads.push(d));
