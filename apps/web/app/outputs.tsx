@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPostExport } from "./post-export";
+import { SavedStoryboard } from "./saved-storyboard";
 import { StoryboardEditor } from "./storyboard-editor";
 import {
   decodeStoryboard,
@@ -364,6 +365,20 @@ function savedStoryboard(view: RevisionView | null): Storyboard | null {
   const head = view?.history[0];
   if (head === undefined) return null;
   const decoded = decodeStoryboard(head.revision.text);
+  return decoded.kind === "storyboard" ? decoded.storyboard : null;
+}
+
+/**
+ * One saved history entry's storyboard: only a Video revision whose stored
+ * text is a valid document decodes, while plain or unreadable text — and
+ * every Post revision — stays literal.
+ */
+function revisionStoryboard(
+  kind: OutputKind,
+  entry: RevisionEntry,
+): Storyboard | null {
+  if (kind !== "Video") return null;
+  const decoded = decodeStoryboard(entry.revision.text);
   return decoded.kind === "storyboard" ? decoded.storyboard : null;
 }
 
@@ -1412,6 +1427,9 @@ export function OutputsPanel({
                   // keeps its own returned status and note.
                   const isHead = entry.revision.id === headEntry?.revision.id;
                   const review = headReview(entry);
+                  // A saved Video storyboard shows its scenes read-only in
+                  // both places; every other revision stays literal text.
+                  const savedBoard = revisionStoryboard(kind, entry);
                   return (
                     <li
                       key={entry.revision.id}
@@ -1466,9 +1484,13 @@ export function OutputsPanel({
                               {review.primary}
                             </span>
                           </div>
-                          <p className="outputs-text" data-part="revision-text">
-                            {entry.revision.text}
-                          </p>
+                          {savedBoard === null ? (
+                            <p className="outputs-text" data-part="revision-text">
+                              {entry.revision.text}
+                            </p>
+                          ) : (
+                            <SavedStoryboard storyboard={savedBoard} />
+                          )}
                           <p className="info" data-part="review-brief">
                             {kind} r{entry.revision.version} · Brief{" "}
                             {entry.briefVersion}
@@ -1549,10 +1571,12 @@ export function OutputsPanel({
                             </div>
                           )}
                         </section>
-                      ) : (
+                      ) : savedBoard === null ? (
                         <p className="outputs-text" data-part="revision-text">
                           {entry.revision.text}
                         </p>
+                      ) : (
+                        <SavedStoryboard storyboard={savedBoard} />
                       )}
                       {entry.editorial?.status === "Changes requested" && (
                         <p className="outputs-note" data-part="review-note">

@@ -1005,6 +1005,61 @@ dialog.outputting { width: min(1040px, 94vw); }
   letter-spacing: 0.02em;
   color: var(--soft);
 }
+.saved-storyboard {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.saved-storyboard-meta { margin: 0; }
+.saved-storyboard-scenes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  list-style: none;
+}
+.saved-storyboard-scene {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: #1b1c37;
+  border: 1px solid #30314c;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.saved-scene-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.saved-scene-heading h6 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 680;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.saved-scene-heading span {
+  font-size: 12px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.saved-storyboard-scene p {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.saved-storyboard-scene [data-part="saved-scene-line"] { font-weight: 600; }
+.saved-storyboard-scene [data-part="saved-scene-note"] { color: var(--soft); }
 .outputs-note {
   margin: 0;
   min-width: 0;
