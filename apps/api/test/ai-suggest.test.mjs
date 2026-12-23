@@ -27,7 +27,30 @@ test("AC-12/13 one 30000 ms deadline fails stalled SDK load and blocks late setu
 
 test("AC-15 failure response omits query, output and provider diagnostics", async () => { await withApp(async (server, service) => { const fake = fakeSdk({ complete: async () => { throw new Error(MARKERS.join(" ")); } }); loader(service, fake.sdk); const res = await post(server, { ...VALID, query: MARKERS[0], prompt: `Suggest topic ideas as a JSON array of strings. Input: ${MARKERS[0]}` }); assert.equal(res.statusCode, 503); for (const marker of MARKERS) assert.equal(res.body.includes(marker), false); }); });
 
-test("AC-14 captured application output omits synthetic query, output, credentials and errors", async () => { await withApp(async (server, service) => { const fake = fakeSdk(); loader(service, fake.sdk); const chunks = []; const stdout = process.stdout.write; const stderr = process.stderr.write; process.stdout.write = chunk => { chunks.push(String(chunk)); return true; }; process.stderr.write = chunk => { chunks.push(String(chunk)); return true; }; try { await post(server, VALID); fake.sdk.createClient = () => ({ model: async () => ({}), complete: async () => { throw new Error(MARKERS.join(" ")); } }); const failure = await post(server, { ...VALID, query: MARKERS[0], prompt: `Suggest topic ideas as a JSON array of strings. Input: ${MARKERS[0]}` }); assert.equal(failure.statusCode, 503); for (const marker of MARKERS) assert.equal(chunks.join("").includes(marker), false); } finally { process.stdout.write = stdout; process.stderr.write = stderr; } }); });
+test("AC-14 captured application output omits synthetic query, output, credentials and errors", async () => {
+  await withApp(async (server, service) => {
+    const fake = fakeSdk({ complete: async () => ({ stopReason: "stop", text: JSON.stringify([MARKERS[1]]) }) });
+    loader(service, fake.sdk);
+    const request = { ...VALID, query: MARKERS[0], prompt: `Suggest topic ideas as a JSON array of strings. Input: ${MARKERS[0]}` };
+    const chunks = [];
+    const stdout = process.stdout.write;
+    const stderr = process.stderr.write;
+    process.stdout.write = chunk => { chunks.push(String(chunk)); return true; };
+    process.stderr.write = chunk => { chunks.push(String(chunk)); return true; };
+    try {
+      const success = await post(server, request);
+      assert.deepEqual(tuple(success), [200, 0, { items: [MARKERS[1]] }]);
+      for (const marker of MARKERS) assert.equal(chunks.join("").includes(marker), false, `success logs omit ${marker}`);
+      fake.sdk.createClient = () => ({ model: async () => ({}), complete: async () => { throw new Error(MARKERS.join(" ")); } });
+      const failure = await post(server, request);
+      assert.equal(failure.statusCode, 503);
+      for (const marker of MARKERS) assert.equal(chunks.join("").includes(marker), false, `failure logs omit ${marker}`);
+    } finally {
+      process.stdout.write = stdout;
+      process.stderr.write = stderr;
+    }
+  });
+});
 
 test("AC-12 controlled 30000 ms stalls at provider, model, and completion each return sanitized 503", async () => {
   const deferred = () => { let resolve; let reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };

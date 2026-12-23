@@ -238,6 +238,29 @@ async function leaveResearch(page, button) {
   await button("Close").click();
 }
 
+test("AC-14: Alpha–Beta–Alpha invalidates a ready claim preview", async (t) => {
+  const { page, open, state, button } = await studio(t);
+  state.sources.push({ id: "s1", kind: "citation", value: "Alpha evidence" });
+  const calls = await routes(page, ["Unexpected claim idea"]);
+  await open();
+  const claim = await previewFor(page, "claim");
+  await claim.getByTestId("suggestion-preview").waitFor();
+  assert.equal(await claim.getByRole("button", { name: "Send", exact: true }).isEnabled(), true);
+  await leaveResearch(page, button);
+  await open("Beta");
+  assert.equal(await panelFor(page, "claim").count(), 0, "Alpha's assistance is absent on Beta without evidence");
+  await leaveResearch(page, button);
+  await open();
+  const fresh = panelFor(page, "claim");
+  await fresh.waitFor();
+  assert.equal(await fresh.getByTestId("suggestion-preview").count(), 0, "no ready preview survives returning to Alpha");
+  assert.equal(await fresh.getByRole("button", { name: NAMES.claim }).count(), 1, "claim assistance starts closed");
+  assert.equal(await fresh.getByRole("button", { name: "Send", exact: true }).count(), 0, "the old request cannot be sent");
+  assert.equal(await fresh.getByRole("list", { name: "Unverified suggestions" }).count(), 0, "no suggestions survive");
+  assert.equal(await fresh.getByLabel("Review suggestion").count(), 0, "no review survives");
+  assert.equal(calls.length, 0, "previewing and switching topics never sends a request");
+});
+
 test("AC-14: Alpha–Beta–Alpha invalidates a settled claim list and its open review", async (t) => {
   const { page, open, state, button } = await studio(t);
   state.sources.push({ id: "s1", kind: "citation", value: "Alpha evidence" });

@@ -4,7 +4,7 @@
  * props Studio and ResearchPanel pass to the shared component without
  * touching the shipped Next build.
  */
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,40 +55,44 @@ let bundle;
 function spyBundle() {
   bundle ??= (async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "veyra-suggestion-spy-"));
-    await writeFile(path.join(dir, "loader.cjs"), LOADER);
-    await writeFile(path.join(dir, "entry.tsx"), ENTRY);
-    const webpack = (await import("next/dist/compiled/webpack/webpack.js")).default.webpack;
-    await new Promise((resolve, reject) => {
-      webpack(
-        {
-          mode: "development",
-          devtool: false,
-          context: dir,
-          entry: path.join(dir, "entry.tsx"),
-          output: { path: path.join(dir, "out"), filename: "bundle.js" },
-          resolve: {
-            extensions: [".tsx", ".ts", ".js", ".jsx", ".mjs", ".json"],
-            modules: [path.join(repoRoot, "node_modules"), "node_modules"],
+    try {
+      await writeFile(path.join(dir, "loader.cjs"), LOADER);
+      await writeFile(path.join(dir, "entry.tsx"), ENTRY);
+      const webpack = (await import("next/dist/compiled/webpack/webpack.js")).default.webpack;
+      await new Promise((resolve, reject) => {
+        webpack(
+          {
+            mode: "development",
+            devtool: false,
+            context: dir,
+            entry: path.join(dir, "entry.tsx"),
+            output: { path: path.join(dir, "out"), filename: "bundle.js" },
+            resolve: {
+              extensions: [".tsx", ".ts", ".js", ".jsx", ".mjs", ".json"],
+              modules: [path.join(repoRoot, "node_modules"), "node_modules"],
+            },
+            resolveLoader: { modules: [path.join(repoRoot, "node_modules"), "node_modules"] },
+            module: {
+              rules: [
+                {
+                  test: /\.[jt]sx?$/,
+                  exclude: /node_modules/,
+                  use: [path.join(dir, "loader.cjs")],
+                },
+              ],
+            },
           },
-          resolveLoader: { modules: [path.join(repoRoot, "node_modules"), "node_modules"] },
-          module: {
-            rules: [
-              {
-                test: /\.[jt]sx?$/,
-                exclude: /node_modules/,
-                use: [path.join(dir, "loader.cjs")],
-              },
-            ],
+          (error, stats) => {
+            if (error) return reject(error);
+            if (stats.hasErrors()) return reject(new Error(stats.toString("errors-only")));
+            resolve();
           },
-        },
-        (error, stats) => {
-          if (error) return reject(error);
-          if (stats.hasErrors()) return reject(new Error(stats.toString("errors-only")));
-          resolve();
-        },
-      );
-    });
-    return readFile(path.join(dir, "out/bundle.js"), "utf8");
+        );
+      });
+      return await readFile(path.join(dir, "out/bundle.js"), "utf8");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   })();
   return bundle;
 }
