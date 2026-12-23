@@ -19,8 +19,22 @@ function parseOptions(value: unknown): AiOptions {
   if (!pairs.every((pair) => record(pair) && Object.keys(pair).length === 2 && typeof pair.provider === "string" && typeof pair.modelId === "string")) throw Error("Invalid options");
   return { prompt: "Reply with OK", pairs: pairs as AiOptions["pairs"] };
 }
+/** Only the fields the panel renders or serializes need to be present and well-typed. */
+function validEvidence(value: unknown): boolean {
+  return record(value) && typeof value.text === "string" &&
+    (value.kind === "url" || value.kind === "citation") && typeof value.value === "string";
+}
+function validHistoryEntry(value: unknown): boolean {
+  if (!record(value) || typeof value.needsReview !== "boolean" || !record(value.snapshot)) return false;
+  const snapshot = value.snapshot;
+  return typeof snapshot.id === "string" && snapshot.id !== "" &&
+    typeof snapshot.topicId === "string" && snapshot.topicId !== "" &&
+    typeof snapshot.direction === "string" &&
+    Array.isArray(snapshot.evidence) && snapshot.evidence.every(validEvidence);
+}
 function parseBrief(value: unknown): BriefView {
   if (!record(value) || value.ret !== 0 || !record(value.data) || !Array.isArray(value.data.history)) throw Error("Invalid brief");
+  if (!value.data.history.every(validHistoryEntry)) throw Error("Invalid brief");
   return value.data as unknown as BriefView;
 }
 function isWellFormedUnicode(value: string): boolean {
@@ -205,8 +219,8 @@ export function WritingPanel({ topicId, snapshotId, headId, revisionView, disabl
         <label className="field">Provider<select aria-label="Writing provider" value={provider} onChange={(event) => { setProvider(event.target.value); setModelId(""); invalidate(); }} disabled={disabled}>
           <option value="">Select provider</option>{[...new Set(pairs.map((item) => item.provider))].map((item) => <option key={item} value={item}>{item}</option>)}
         </select></label>
-        <label className="field">Model<select aria-label="Writing model" value={provider && modelId ? `${provider}:${modelId}` : ""} onChange={(event) => { const [nextProvider, ...rest] = event.target.value.split(":"); setProvider(nextProvider ?? ""); setModelId(rest.join(":")); invalidate(); }} disabled={disabled || provider === ""}>
-          <option value="">Select model</option>{pairs.filter((item) => item.provider === provider).map((item, index) => <option key={`${item.modelId}-${index}`} value={`${item.provider}:${item.modelId}`}>{item.modelId}</option>)}
+        <label className="field">Model<select aria-label="Writing model" value={modelId} onChange={(event) => { setModelId(event.target.value); invalidate(); }} disabled={disabled || provider === ""}>
+          <option value="">Select model</option>{pairs.filter((item) => item.provider === provider).map((item, index) => <option key={`${item.modelId}-${index}`} value={item.modelId}>{item.modelId}</option>)}
         </select></label>
         {!eligible && <p role="status">Select an eligible, unflagged brief snapshot to preview.</p>}
         {visiblePreview === null && <div className="dialog-actions"><button type="button" className="primary" disabled={disabled || !eligible || !pair} onClick={makePreview}>Preview request</button></div>}

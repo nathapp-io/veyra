@@ -206,7 +206,7 @@ async function choosePair(app, provider = PAIR.provider, model = PAIR.modelId) {
     .selectOption(provider);
   await app.page
     .getByRole("combobox", { name: "Writing model" })
-    .selectOption(`${provider}:${model}`);
+    .selectOption(model);
 }
 
 async function previewFor(app, provider, model) {
@@ -277,6 +277,41 @@ test("AC-2: explicit Send posts the frozen preview fields to /api/ai/draft-post"
     "snapshotId",
     "prompt",
   ]);
+});
+
+test("AC-2: colon-bearing identifiers send the exact configured pair", async (t) => {
+  const app = await openPost(t, {
+    topicNo: 81,
+    pairs: [
+      { provider: "team:alpha", modelId: "one" },
+      { provider: "team", modelId: "alpha:one" },
+    ],
+  });
+  await openAssistance(app);
+  assert.equal(
+    await app.page.getByRole("combobox", { name: "Writing provider" }).inputValue(),
+    "",
+  );
+  await choosePair(app, "team:alpha", "one");
+  assert.equal(
+    await app.page.getByRole("combobox", { name: "Writing provider" }).inputValue(),
+    "team:alpha",
+  );
+  assert.equal(
+    await app.page.getByRole("combobox", { name: "Writing model" }).inputValue(),
+    "one",
+  );
+  await app.page.getByRole("button", { name: "Preview request" }).click();
+  await app.page.getByTestId("writing-prompt").waitFor();
+  assert.match(
+    await app.page.getByTestId("writing-preview").innerText(),
+    /team:alpha \/ one/,
+  );
+  await sendButton(app).click();
+  await suggestion(app).waitFor();
+  const parsed = JSON.parse(app.draftsSeen[0].body);
+  assert.equal(parsed.provider, "team:alpha");
+  assert.equal(parsed.modelId, "one");
 });
 
 test("AC-3: repeated Send while pending issues one POST", async (t) => {

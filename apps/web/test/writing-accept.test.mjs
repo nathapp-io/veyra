@@ -17,7 +17,7 @@ async function open(t, { empty = false, intercept = writing, waitSuggestion = tr
   const root = ui.outputs();
   await root.getByRole("button", { name: "Writing assistance" }).click();
   await root.getByLabel("Writing provider").selectOption("fake");
-  await root.getByLabel("Writing model").selectOption("fake:model");
+  await root.getByLabel("Writing model").selectOption("model");
   await root.getByRole("button", { name: "Preview request" }).click();
   await root.getByRole("button", { name: "Send", exact: true }).click();
   if (waitSuggestion) await root.getByTestId("writing-suggestion").waitFor();

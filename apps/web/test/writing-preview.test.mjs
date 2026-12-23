@@ -48,9 +48,9 @@ async function openAssistance(app, selected = null) {
   if (selected) await app.page.locator('[data-role="outputs-brief"]').selectOption(selected);
   await app.page.getByRole("button", { name: "Writing assistance" }).click();
 }
-async function choosePair(app, model = "model-1") {
-  await app.page.getByRole("combobox", { name: "Writing provider" }).selectOption("Design");
-  await app.page.getByRole("combobox", { name: "Writing model" }).selectOption(`Design:${model}`);
+async function choosePair(app, model = "model-1", provider = "Design") {
+  await app.page.getByRole("combobox", { name: "Writing provider" }).selectOption(provider);
+  await app.page.getByRole("combobox", { name: "Writing model" }).selectOption(model);
 }
 
 test("Post assistance previews the exact selected brief without sending", async (t) => {
@@ -151,6 +151,71 @@ test("pair and snapshot changes clear a preview", async (t) => {
   await app.page.locator('[data-role="outputs-brief"]').selectOption(choice(3).snapshotId);
   await app.page.getByTestId("writing-preview").waitFor({ state: "detached" });
   assert.equal(await app.page.getByTestId("writing-preview").count(), 0);
+});
+
+test("colon-bearing identifiers and colliding composite labels select the exact configured pair", async (t) => {
+  const pairs = [
+    { provider: "team:alpha", modelId: "one" },
+    { provider: "team", modelId: "alpha:one" },
+  ];
+  const app = await setup(t, { topicNo: 54, optionsResponse: options(pairs) });
+  await openAssistance(app);
+  const providerSelect = app.page.getByRole("combobox", { name: "Writing provider" });
+  const modelSelect = app.page.getByRole("combobox", { name: "Writing model" });
+  await providerSelect.selectOption("team:alpha");
+  await modelSelect.selectOption("one");
+  assert.equal(await providerSelect.inputValue(), "team:alpha");
+  assert.equal(await modelSelect.inputValue(), "one");
+  await app.page.getByRole("button", { name: "Preview request" }).click();
+  assert.match(await app.page.getByTestId("writing-preview").innerText(), /team:alpha \/ one/);
+  await providerSelect.selectOption("team");
+  await modelSelect.selectOption("alpha:one");
+  assert.equal(await providerSelect.inputValue(), "team");
+  assert.equal(await modelSelect.inputValue(), "alpha:one");
+  await app.page.getByRole("button", { name: "Preview request" }).click();
+  assert.match(await app.page.getByTestId("writing-preview").innerText(), /team \/ alpha:one/);
+});
+
+test("malformed brief response shows unavailable error and keeps a dirty draft editable", async (t) => {
+  const malformedHistory = (topicId) => {
+    const snapshot = {
+      id: choice(2).snapshotId,
+      topicId,
+      version: 2,
+      direction: "Explain the test",
+      evidence: [{ claimId: id(9), text: "Evidence.", kind: "url", value: "https://example.org/test" }],
+    };
+    return [
+      [null],
+      ["entry"],
+      [{}],
+      [{ snapshot: null, needsReview: false }],
+      [{ snapshot, needsReview: "false" }],
+      [{ snapshot: { ...snapshot, id: 2 }, needsReview: false }],
+      [{ snapshot: { ...snapshot, topicId: 7 }, needsReview: false }],
+      [{ snapshot: { ...snapshot, direction: 7 }, needsReview: false }],
+      [{ snapshot: { ...snapshot, evidence: undefined }, needsReview: false }],
+      [{ snapshot: { ...snapshot, evidence: [null] }, needsReview: false }],
+      [{ snapshot: { ...snapshot, evidence: [{ text: "Evidence.", kind: "url" }] }, needsReview: false }],
+      [{ snapshot: { ...snapshot, evidence: [{ text: "Evidence.", kind: "other", value: "x" }] }, needsReview: false }],
+    ];
+  };
+  for (let index = 0; index < malformedHistory(id(55)).length; index += 1) {
+    const topicNo = 55 + index;
+    const app = await setup(t, { topicNo, briefHistory: malformedHistory(id(topicNo))[index] });
+    const draft = app.page.getByRole("textbox", { name: "Draft" });
+    await draft.fill("Dirty human draft");
+    await openAssistance(app);
+    const error = app.page.locator('section[aria-label="Post writing assistance"] [role="alert"]');
+    await error.waitFor();
+    assert.match(await error.textContent(), /Writing assistance unavailable/);
+    assert.equal(await app.page.getByTestId("writing-preview").count(), 0);
+    assert.equal(await app.page.getByRole("combobox", { name: "Writing provider" }).count(), 0);
+    assert.equal(await draft.inputValue(), "Dirty human draft");
+    assert.equal(await draft.isEnabled(), true);
+    await draft.fill("Manual edit still works");
+    assert.equal(await draft.inputValue(), "Manual edit still works");
+  }
 });
 
 test("375px preview with a long URL has no page-level horizontal overflow", async (t) => {
