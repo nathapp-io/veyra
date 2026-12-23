@@ -1,0 +1,36 @@
+{
+  "quality": {
+    "commands": {
+      "test": "uv run --locked pytest",
+      "testScoped": "uv run --locked pytest {{files}}",
+      "typecheck": "uv run --locked mypy src tests",
+      "lint": "uv run --locked ruff check ."
+    },
+    "lintOutput": {
+      "format": "text"
+    }
+  },
+  "review": {
+    "enabled": true,
+    "checks": [
+      "build",
+      "typecheck",
+      "lint",
+      "semantic",
+      "adversarial"
+    ],
+    "commands": {
+      "build": "uv build",
+      "typecheck": "uv run --locked mypy src tests",
+      "lint": "uv run --locked ruff check ."
+    }
+  },
+  "execution": {
+    "smartTestRunner": {
+      "testFilePatterns": [
+        "**/test_*.py",
+        "**/*_test.py"
+      ]
+    }
+  }
+}
