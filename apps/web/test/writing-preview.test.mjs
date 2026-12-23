@@ -31,6 +31,7 @@ async function setup(t, { topicNo = 41, width = 1440, choices = [choice(2)], bri
       return false;
     },
   });
+  app.page.setDefaultTimeout(10000);
   const ai = [];
   await app.page.route("**/api/ai/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
