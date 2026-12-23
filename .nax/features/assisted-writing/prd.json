@@ -3,7 +3,7 @@
   "feature": "assisted-writing",
   "branchName": "feat/assisted-writing",
   "createdAt": "2026-12-23T02:37:37.871Z",
-  "updatedAt": "2026-12-23T02:52:09.378Z",
+  "updatedAt": "2026-12-23T03:01:51.921Z",
   "userStories": [
     {
       "id": "US-001",
@@ -219,14 +219,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Cross-module DI, exact-message SDK integration, controlled asynchronous deadlines and sanitized failure mapping; security-sensitive allowlist/ownership admission and private-data egress require strict TDD isolation."
+        "reasoning": "Cross-module DI, exact-message SDK integration, controlled asynchronous deadlines and sanitized failure mapping; security-sensitive allowlist/ownership admission and private-data egress require strict TDD isolation.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -285,7 +288,8 @@
         },
         "costUsd": 0.000036141000000000005,
         "decidedAt": "2026-12-23T02:43:08.490Z"
-      }
+      },
+      "storyGitRef": "bbbf6493e52b1741b8a40574985d835ddfd250edecf80cc7e390509401d692f0"
     },
     {
       "id": "US-004",
