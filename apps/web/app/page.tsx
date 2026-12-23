@@ -1014,6 +1014,7 @@ export default function Studio() {
                 key={`outputs-${detailSession}`}
                 topicId={detail.id}
                 format={detail.format}
+                style={detail.style}
                 onBack={() => setDetailMode("view")}
                 onDirtyChange={setOutputsDirty}
               />
