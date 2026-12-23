@@ -147,6 +147,7 @@ export function MediaLibrary({
         throw Error("Invalid media response");
       }
       setView(body.data);
+      setProposed({});
       setPhase("ready");
       setMessage("");
       return true;

@@ -243,6 +243,21 @@ test("AC-11: Refresh after a lost PUT restores selections from the R view", asyn
   assert.equal(puts(state).length, 1);
 });
 
+test("AC-11: Refresh after a lost PUT that did not commit restores the prior selection", async (t) => {
+  const topic = video(34, "Lost uncommitted");
+  const state = newState({
+    get: () => ok(view(library, full)),
+    put: () => httpError(500),
+  });
+  const h = await open(t, topic, state);
+  await select(h, "Hook").selectOption("B");
+  await confirm(h, "Hook").click();
+  await h.page.locator('[data-role="media-unknown"]').waitFor();
+  await h.page.locator('[data-role="media-refresh"]').click();
+  await h.page.locator('[data-role="media-ready"]').waitFor();
+  assert.equal(await select(h, "Hook").inputValue(), "A");
+});
+
 test("AC-12: a delayed response for R cannot mark the next saved revision ready", async (t) => {
   const topic = video(30, "Stale");
   let release;
