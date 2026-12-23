@@ -279,6 +279,7 @@ function mediaSelection(body: unknown): MediaSelection {
 
 function mediaText(value: unknown, max: number, name: boolean): string {
   if (typeof value !== "string" || value.includes("\0") || !isWellFormedUnicode(value)) throw new BadRequestException();
+  if (name && /[\p{Cc}/\\]/u.test(value)) throw new BadRequestException();
   const text = value.trim();
   const points = Array.from(text).length;
   if (points < 1 || points > max) throw new BadRequestException();
