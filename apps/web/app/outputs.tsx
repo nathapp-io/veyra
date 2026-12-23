@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPostExport } from "./post-export";
+import { WritingPanel } from "./writing-panel";
 import type {
   EditorialState,
   Format,
@@ -1073,6 +1074,15 @@ export function OutputsPanel({
                 </select>
               </div>
             ))}
+          {kind === "Post" && (
+            <WritingPanel
+              topicId={topicId}
+              snapshotId={slot.selection}
+              headId={headId(slot.view)}
+              revisionView={slot.view}
+              disabled={slot.saving || slot.pending || slot.error !== ""}
+            />
+          )}
           <div className="field">
             <label htmlFor="outputs-draft">Draft</label>
             {kind === "Post" && (
