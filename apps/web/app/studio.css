@@ -1150,6 +1150,10 @@ dialog.outputting { width: min(1040px, 94vw); }
   gap: 14px;
   min-width: 0;
 }
+.storyboard-scene [data-role="scene-caption"],
+.storyboard-scene [data-role="scene-note"] {
+  min-height: 72px;
+}
 .storyboard-preview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

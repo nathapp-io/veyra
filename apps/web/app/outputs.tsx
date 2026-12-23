@@ -347,17 +347,23 @@ function withSlotState(
 
 /**
  * A dirty draft that the creator confirmed discarding returns to the confirmed
- * head text and is clean; a clean draft is left exactly as it is.
+ * head text and is clean; a clean draft is left exactly as it is. A discarded
+ * submission is no longer an unconfirmed edit, so recovery cannot restore it.
  */
 function discardDraft(state: PanelState, target: OutputKind): PanelState {
   if (!state.drafts[target].dirty) return state;
-  return {
-    ...state,
-    drafts: {
-      ...state.drafts,
-      [target]: { draft: headText(state.slots[target].view), dirty: false },
+  return withSlotState(
+    {
+      ...state,
+      drafts: {
+        ...state.drafts,
+        [target]: { draft: headText(state.slots[target].view), dirty: false },
+      },
     },
-  };
+    target,
+    (slot) =>
+      slot.unconfirmed === null ? slot : { ...slot, unconfirmed: null },
+  );
 }
 
 /** The valid storyboard at the confirmed Video head, if the head carries one. */
@@ -421,10 +427,15 @@ function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
     saved === null
       ? { active: false, board: null, dirty: false }
       : { active: true, board: saved, dirty: false };
-  return {
-    ...state,
-    storyboards: { ...state.storyboards, [target]: reset },
-  };
+  return withSlotState(
+    {
+      ...state,
+      storyboards: { ...state.storyboards, [target]: reset },
+    },
+    target,
+    (slot) =>
+      slot.unconfirmed === null ? slot : { ...slot, unconfirmed: null },
+  );
 }
 
 /**
@@ -688,7 +699,11 @@ export function OutputsPanel({
                     target,
                     view,
                     heldBoard,
-                    heldDirty || loaded.blocked,
+                    // A retained unconfirmed draft stays through reloads; a
+                    // confirmed discard is clean again and hydrates from the
+                    // refreshed head even while its retry block remains.
+                    heldDirty ||
+                      (loaded.blocked && loaded.unconfirmed !== null),
                   ),
             },
           };
@@ -957,8 +972,8 @@ export function OutputsPanel({
       }));
     } catch {
       if (!current()) return;
-      setState((prev) =>
-        withSlotState(prev, target, (slot) => ({
+      setState((prev) => {
+        const next = withSlotState(prev, target, (slot) => ({
           ...slot,
           saving: false,
           blocked: true,
@@ -968,8 +983,18 @@ export function OutputsPanel({
             snapshotId: submittedSnapshot,
             edits: storyboardEditsRef.current[target],
           },
-        })),
-      );
+        }));
+        // An unsuccessful storyboard submission is unconfirmed work even when
+        // the board itself was still clean, so navigation must not drop it.
+        if (!isStoryboard) return next;
+        return {
+          ...next,
+          storyboards: {
+            ...next.storyboards,
+            [target]: { ...next.storyboards[target], dirty: true },
+          },
+        };
+      });
     } finally {
       if (current()) savingRef.current = false;
     }

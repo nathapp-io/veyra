@@ -156,10 +156,10 @@ export function StoryboardEditor({
           </div>
           <div className="field">
             <label htmlFor="storyboard-caption">Caption</label>
-            <input
+            <textarea
               id="storyboard-caption"
               data-role="scene-caption"
-              type="text"
+              rows={2}
               value={scene.caption}
               aria-invalid={flagged("caption")}
               onChange={(event) => editScene({ caption: event.target.value })}
@@ -167,10 +167,10 @@ export function StoryboardEditor({
           </div>
           <div className="field">
             <label htmlFor="storyboard-note">Delivery note</label>
-            <input
+            <textarea
               id="storyboard-note"
               data-role="scene-note"
-              type="text"
+              rows={2}
               value={scene.note}
               aria-invalid={flagged("note")}
               onChange={(event) => editScene({ note: event.target.value })}

@@ -718,6 +718,116 @@ test("AC-8: reopening after a successful save restores every saved scene field a
   );
 });
 
+test("AC-8: a saved multiline caption and delivery note keep their line breaks through edit, save and reopen", async (t) => {
+  const topic = video(1, "Multiline storyboard fields", "Color");
+  const scenes = EXAMPLE_SCENES.map((scene) => ({ ...scene }));
+  scenes[3] = {
+    ...scenes[3],
+    caption: "40%\nsaved",
+    note: "Pause\nfor effect",
+  };
+  const multilineText = `${STORYBOARD_PREFIX}${JSON.stringify({
+    style: "Color",
+    scenes,
+  })}`;
+  const views = {
+    [`${topic.id}:Video`]: revisionView(topic.id, "Video", {
+      history: [
+        revisionEntry({
+          topicId: topic.id,
+          kind: "Video",
+          version: 1,
+          briefVersion: 1,
+          text: multilineText,
+          revision: 401,
+        }),
+      ],
+      choices: [choice(1)],
+    }),
+  };
+  const h = await openOutputsOn(
+    t,
+    { active: [topic], views },
+    topic.id,
+    "Video",
+  );
+  await editor(h).waitFor();
+  await selectScene(h, "Result");
+  assert.equal(
+    await field(h, "scene-caption").evaluate((el) => el.tagName),
+    "TEXTAREA",
+    "the caption uses a multiline control",
+  );
+  assert.equal(
+    await field(h, "scene-note").evaluate((el) => el.tagName),
+    "TEXTAREA",
+    "the delivery note uses a multiline control",
+  );
+  assert.equal(
+    await field(h, "scene-caption").inputValue(),
+    "40%\nsaved",
+    "the saved caption line break is displayed",
+  );
+  assert.equal(
+    await field(h, "scene-note").inputValue(),
+    "Pause\nfor effect",
+    "the saved note line break is displayed",
+  );
+
+  await fillField(h, "scene-caption", "42%\nsaved");
+  await fillField(h, "scene-note", "Pause\non the save");
+  await waitForSaveEnabled(h);
+  const saved = waitForResponse(h.page, topic.id, "Video", "POST");
+  await saveButton(h).click();
+  assert.equal((await saved).status(), 201);
+  await waitForSaveSettled(h);
+
+  const posts = postsOf(h);
+  assert.equal(posts.length, 1);
+  const posted = JSON.parse(posts[0].body);
+  const postedDoc = JSON.parse(posted.text.slice(STORYBOARD_PREFIX.length));
+  assert.equal(
+    postedDoc.scenes[3].caption,
+    "42%\nsaved",
+    "the submitted document keeps the edited caption newline",
+  );
+  assert.equal(
+    postedDoc.scenes[3].note,
+    "Pause\non the save",
+    "the submitted document keeps the edited note newline",
+  );
+
+  const dialogs = dialogControl(h.page, { accept: false });
+  await backToTopic(h).click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="outputs"]') === null,
+  );
+  assert.deepEqual(
+    dialogs.messages,
+    [],
+    "a successful save leaves no dirty prompt",
+  );
+
+  const reopened = waitForResponse(h.page, topic.id, "Video", "GET");
+  await h
+    .detail()
+    .getByRole("button", { name: "Outputs", exact: true })
+    .click();
+  await reopened;
+  await editor(h).waitFor();
+  await selectScene(h, "Result");
+  assert.equal(
+    await field(h, "scene-caption").inputValue(),
+    "42%\nsaved",
+    "the reopened caption keeps its line break",
+  );
+  assert.equal(
+    await field(h, "scene-note").inputValue(),
+    "Pause\non the save",
+    "the reopened note keeps its line break",
+  );
+});
+
 // --- AC-9: a clean board clears when a newer plain head arrives -----------
 
 test("AC-9: reloading a clean board after a newer plain head removes the stale board editor", async (t) => {
@@ -769,6 +879,147 @@ test("AC-9: reloading a clean board after a newer plain head removes the stale b
     .outputs()
     .getByText("Newer plain Video head", { exact: true })
     .waitFor();
+});
+
+test("AC-9: a confirmed discard after a failed save hydrates the refreshed head instead of the stale board", async (t) => {
+  const topic = both(1, "Discarded stale board", "Color");
+  const views = {
+    [`${topic.id}:Post`]: revisionView(topic.id, "Post", {
+      history: [
+        revisionEntry({
+          topicId: topic.id,
+          kind: "Post",
+          version: 1,
+          briefVersion: 1,
+          text: "Companion post",
+          revision: 201,
+        }),
+      ],
+      choices: [choice(1)],
+    }),
+    [`${topic.id}:Video`]: exampleVideoView(topic, 401),
+  };
+  let failed = false;
+  const h = await openOutputsOn(
+    t,
+    {
+      active: [topic],
+      views,
+      intercept: async ({ route, request, url }) => {
+        if (
+          !failed &&
+          request.method() === "POST" &&
+          url.pathname === pathOf(topic.id, "Video")
+        ) {
+          failed = true;
+          await route.fulfill(httpError(409));
+          return true;
+        }
+        return false;
+      },
+    },
+    topic.id,
+    "Video",
+  );
+  await editor(h).waitFor();
+  await selectTreatment(h, "Simple");
+  await waitForSaveEnabled(h);
+  await saveButton(h).click();
+  await saveError(h).waitFor();
+  assert.equal(postsOf(h).length, 1);
+
+  // Switching to Post confirms the discard, resetting the Video board to its
+  // confirmed head while the retry block stays pending.
+  const dialogs = dialogControl(h.page, { accept: true });
+  const postLoaded = waitForResponse(h.page, topic.id, "Post", "GET");
+  await kindButton(h, "Post").click();
+  await postLoaded;
+  assert.equal(
+    dialogs.messages.length,
+    1,
+    "the dirty board asked before discarding",
+  );
+  assert.match(dialogs.messages[0], /discard/i);
+  await draftArea(h).waitFor();
+
+  const freshScenes = EXAMPLE_SCENES.map((scene) => ({ ...scene }));
+  freshScenes[3] = { ...freshScenes[3], caption: "Fresh head caption" };
+  const freshText = `${STORYBOARD_PREFIX}${JSON.stringify({
+    style: "Simple",
+    scenes: freshScenes,
+  })}`;
+  h.fixture.setView(
+    topic.id,
+    "Video",
+    revisionView(topic.id, "Video", {
+      history: [
+        revisionEntry({
+          topicId: topic.id,
+          kind: "Video",
+          version: 2,
+          briefVersion: 1,
+          snapshot: 1,
+          text: freshText,
+          revision: 402,
+        }),
+      ],
+      choices: [choice(1)],
+    }),
+  );
+
+  // Returning to Video loads the newer head and hydrates the clean board even
+  // though the failed save's retry block remains until a manual Reload.
+  const videoLoaded = waitForResponse(h.page, topic.id, "Video", "GET");
+  await kindButton(h, "Video").click();
+  await videoLoaded;
+  await editor(h).waitFor();
+  assert.equal(
+    await treatment(h).inputValue(),
+    "Simple",
+    "the refreshed treatment is shown",
+  );
+  await selectScene(h, "Result");
+  assert.equal(
+    await field(h, "scene-caption").inputValue(),
+    "Fresh head caption",
+    "the refreshed saved scene is shown",
+  );
+  assert.equal(
+    await saveButton(h).isDisabled(),
+    true,
+    "the retry block still holds Save",
+  );
+  await h
+    .outputs()
+    .locator('[data-role="outputs-save-blocked"]')
+    .waitFor();
+
+  const reloaded = waitForResponse(h.page, topic.id, "Video", "GET");
+  await reloadOutputs(h).click();
+  await reloaded;
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="outputs-save-blocked"]') === null,
+  );
+  assert.equal(
+    await treatment(h).inputValue(),
+    "Simple",
+    "the refreshed board survives the manual Reload",
+  );
+  await selectScene(h, "Result");
+  assert.equal(
+    await field(h, "scene-caption").inputValue(),
+    "Fresh head caption",
+    "the discarded stale board does not replace the refreshed one",
+  );
+  await waitForSaveEnabled(h);
+
+  await saveButton(h).click();
+  await h.page.waitForTimeout(300);
+  assert.equal(
+    postsOf(h).length,
+    1,
+    "the refreshed clean board is not re-posted as stale work",
+  );
 });
 
 // --- AC-10: rejected, lost, malformed or mismatched responses block ------
@@ -1070,6 +1321,83 @@ test("AC-11: manual reload keeps the draft dirty for identical text on S1 when S
     dialogs.messages.length,
     1,
     "a head on S1 does not confirm the S2 submission",
+  );
+  assert.match(dialogs.messages[0], /discard/i);
+  assert.equal(await h.outputs().isVisible(), true, "Outputs stays open");
+});
+
+test("AC-11: an unsuccessful snapshot-only submission stays dirty after reload", async (t) => {
+  const topic = video(1, "Snapshot-only failure", "Color");
+  const views = {
+    [`${topic.id}:Video`]: revisionView(topic.id, "Video", {
+      history: [
+        revisionEntry({
+          topicId: topic.id,
+          kind: "Video",
+          version: 1,
+          briefVersion: 2,
+          text: encodedExample,
+          revision: 401,
+        }),
+      ],
+      choices: [choice(1, 2), choice(2, 1)],
+    }),
+  };
+  let submitted = null;
+  const h = await openOutputsOn(
+    t,
+    {
+      active: [topic],
+      views,
+      intercept: async ({ route, request, url }) => {
+        if (
+          submitted === null &&
+          request.method() === "POST" &&
+          url.pathname === pathOf(topic.id, "Video")
+        ) {
+          submitted = JSON.parse(request.postData());
+          await route.fulfill(httpError(409));
+          return true;
+        }
+        return false;
+      },
+    },
+    topic.id,
+    "Video",
+  );
+  await editor(h).waitFor();
+  assert.equal(
+    await briefSelect(h).inputValue(),
+    snapshotId(1),
+    "the saved head's brief is selected first",
+  );
+  // Choose another eligible brief without editing any scene.
+  await briefSelect(h).selectOption(snapshotId(2));
+  await waitForSaveEnabled(h);
+  await saveButton(h).click();
+  await saveError(h).waitFor();
+  assert.deepEqual(submitted, {
+    snapshotId: snapshotId(2),
+    expectedHeadId: revisionId(401),
+    text: encodedExample,
+  });
+  assert.equal(postsOf(h).length, 1);
+
+  const reloaded = waitForResponse(h.page, topic.id, "Video", "GET");
+  await reloadOutputs(h).click();
+  await reloaded;
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="outputs-save-error"]') === null,
+  );
+  await editor(h).waitFor();
+
+  const dialogs = dialogControl(h.page, { accept: false });
+  await backToTopic(h).click();
+  await h.page.waitForTimeout(200);
+  assert.equal(
+    dialogs.messages.length,
+    1,
+    "the unconfirmed snapshot-only submission is still dirty",
   );
   assert.match(dialogs.messages[0], /discard/i);
   assert.equal(await h.outputs().isVisible(), true, "Outputs stays open");
