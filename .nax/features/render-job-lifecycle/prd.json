@@ -3,7 +3,7 @@
   "feature": "render-job-lifecycle",
   "branchName": "feat/render-job-lifecycle",
   "createdAt": "2026-12-23T15:12:09.019Z",
-  "updatedAt": "2026-12-23T16:22:54.344Z",
+  "updatedAt": "2026-12-23T16:31:19.433Z",
   "userStories": [
     {
       "id": "US-001",
@@ -434,14 +434,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "A two-file Python entry point and stub-transport suite implement a fixed three-request protocol using standard HTTP/JSON facilities; strict snapshot checks and CLI failures do not require a new framework or security subsystem."
+        "reasoning": "A two-file Python entry point and stub-transport suite implement a fixed three-request protocol using standard HTTP/JSON facilities; strict snapshot checks and CLI failures do not require a new framework or security subsystem.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/worker/pyproject.toml",
@@ -498,7 +501,8 @@
         },
         "costUsd": 0.000031878,
         "decidedAt": "2026-12-23T15:15:57.725Z"
-      }
+      },
+      "storyGitRef": "ce7a4af0b6e04e551d1de617f1a3e38a56ddf1532c43bd722350a437f9871087"
     },
     {
       "id": "US-006",
