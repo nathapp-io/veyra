@@ -8,6 +8,8 @@ import type {
   FreezeBriefInput,
   MediaAsset,
   MediaImport,
+  MediaSelection,
+  MediaView,
   OutputKind,
   Research,
   ResearchSource,
@@ -32,7 +34,10 @@ import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
   TOPIC_STORE,
   TopicConflictError,
+  projectMediaView,
+  slotAcceptsMime,
   type FreezeBriefResult,
+  type MediaConflict,
   type ReadRevisionsResult,
   type SaveRevisionResult,
   type TopicStore,
@@ -60,6 +65,8 @@ interface MemoryTopic {
   decisions: StoredDecision[];
   /** Insertion-ordered imports; the bytes never leave the store. */
   media: Array<{ meta: MediaAsset; bytes: Buffer }>;
+  /** Slot choices keyed by revision id, then slot. */
+  slots: Map<string, Map<string, string>>;
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -90,6 +97,7 @@ class MemoryTopicStore implements TopicStore {
       revisions: [],
       decisions: [],
       media: [],
+      slots: new Map(),
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -224,6 +232,43 @@ class MemoryTopicStore implements TopicStore {
     const record = this.byId.get(topicId);
     if (!record) return null;
     return record.media.map(({ meta }) => ({ ...meta }));
+  }
+
+  private videoRevision(record: MemoryTopic, revisionId: string): StoredRevision | undefined {
+    const id = revisionId.toLowerCase();
+    return record.revisions.find((row) => row.kind === "Video" && row.id.toLowerCase() === id);
+  }
+
+  async readMedia(topicId: string, revisionId: string): Promise<MediaView | null> {
+    const record = this.byId.get(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const assets = await this.listMedia(topicId);
+    if (assets === null) return null;
+    return projectMediaView(revision.id, assets, record.slots.get(revision.id) ?? new Map());
+  }
+
+  async setMedia(
+    topicId: string,
+    revisionId: string,
+    input: MediaSelection,
+  ): Promise<MediaView | MediaConflict | null> {
+    const record = this.byId.get(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Validate and publish without yielding: no race window.
+    const chosen = new Map(record.slots.get(revision.id) ?? []);
+    if (input.assetId === null) {
+      chosen.delete(input.slot);
+    } else {
+      const wanted = input.assetId.toLowerCase();
+      const asset = record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
+      if (!asset || !slotAcceptsMime(input.slot, asset.meta.mime)) return { conflict: true };
+      chosen.set(input.slot, asset.meta.id);
+    }
+    record.slots.set(revision.id, chosen);
+    const assets = await this.listMedia(topicId);
+    return projectMediaView(revision.id, assets ?? [], chosen);
   }
 
   /**

@@ -1,13 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { example, sharedMediaCases } from "./media-store-cases.mjs";
+import { example, sharedMediaCases, sharedSlotCases } from "./media-store-cases.mjs";
 import { openStorage } from "./storage-context.mjs";
 
 const memoryStore = (t) => openStorage(null, { defer: (fn) => t.after(fn) });
 
 for (const [acceptance, name, scenario] of sharedMediaCases) {
   test(`${acceptance} ${name} in the memory store`, async (t) => {
+    await scenario(await memoryStore(t));
+  });
+}
+
+for (const [acceptance, name, scenario] of sharedSlotCases) {
+  test(`US-003 ${acceptance} ${name} in the memory store`, async (t) => {
     await scenario(await memoryStore(t));
   });
 }

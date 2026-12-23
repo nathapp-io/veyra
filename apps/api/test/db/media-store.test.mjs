@@ -6,8 +6,10 @@ import { NestFactory } from "@nestjs/core";
 import { TRANSACTION_MANAGER } from "@nathapp/nestjs-data";
 import { TopicStorageModule } from "../../dist/modules/topics/topic-storage.module.js";
 import { TOPIC_STORE } from "../../dist/modules/topics/topic-store.js";
-import { example, PNG_SIGNATURE, sharedMediaCases } from "../media-store-cases.mjs";
+import { example, PNG_SIGNATURE, sharedMediaCases, sharedSlotCases } from "../media-store-cases.mjs";
 import { openStorage } from "../storage-context.mjs";
+import { saveHead } from "../decision-cases.mjs";
+import { cleanBrief } from "../save-revision-cases.mjs";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
 const databaseCase = (name, fn) => test(name, { skip: databaseSkipReason() }, fn);
@@ -125,4 +127,45 @@ databaseCase("AC-1 0007 preserves the populated 0006 RevisionView", async (t) =>
     id: ids.revision, topicId: ids.topic, snapshotId: ids.brief, kind: "Post", version: 1, text: "Legacy",
   });
   assert.deepEqual(await store.listMedia(ids.topic), []);
+});
+
+for (const [acceptance, name, scenario] of sharedSlotCases) {
+  databaseCase(`US-003 ${acceptance} ${name} in PostgreSQL`, async (t) => {
+    await scenario((await context(t)).store);
+  });
+}
+
+async function seeded(store) {
+  const { subject, brief } = await cleanBrief(store, "Both", "DB slots");
+  const video = await saveHead(store, subject, "Video", brief, "Video");
+  const asset = await store.importMedia(subject.id, example());
+  return { subject, brief, asset, revisionId: video.history[0].revision.id };
+}
+
+databaseCase("US-003 AC-13 reopening PostgreSQL reproduces all six saved selections", async (t) => {
+  const { fixture, store, close } = await context(t);
+  const { subject, asset, revisionId } = await seeded(store);
+  const audio = await store.importMedia(subject.id, { ...example(), name: "t.wav", mime: "audio/wav" });
+  for (const slot of ["Hook", "Setup", "Change", "Result", "Takeaway"]) {
+    await store.setMedia(subject.id, revisionId, { slot, assetId: asset.id });
+  }
+  const saved = await store.setMedia(subject.id, revisionId, { slot: "Audio", assetId: audio.id });
+  await close();
+  const reopened = (await context(t, fixture)).store;
+  const view = await reopened.readMedia(subject.id, revisionId);
+  assert.deepEqual(view, saved);
+  assert.deepEqual(Object.values(view.slots).filter((v) => v !== null).length, 6);
+});
+
+databaseCase("US-003 AC-15 direct slot inserts fail the composite foreign keys", async (t) => {
+  const { fixture, store } = await context(t);
+  const a = await seeded(store);
+  const b = await seeded(store);
+  const insert = (topicId, revisionId, assetId) => fixture.query(
+    'INSERT INTO media_slots ("topicId", "revisionId", slot, "assetId") VALUES ($1,$2,\'Hook\',$3)',
+    [topicId, revisionId, assetId],
+  );
+  await assert.rejects(insert(a.subject.id, a.revisionId, b.asset.id), (e) => e.code === "23503" && /media_slots_asset_fkey/.test(e.message));
+  await assert.rejects(insert(a.subject.id, b.revisionId, a.asset.id), (e) => e.code === "23503" && /media_slots_revision_fkey/.test(e.message));
+  await insert(a.subject.id, a.revisionId, a.asset.id);
 });

@@ -19,6 +19,8 @@ import type {
   FreezeBriefInput,
   MediaAsset,
   MediaImport,
+  MediaSelection,
+  MediaView,
   OutputKind,
   Research,
   ResearchSource,
@@ -46,7 +48,10 @@ import {
 } from "./brief-view";
 import {
   TopicConflictError,
+  projectMediaView,
+  slotAcceptsMime,
   type FreezeBriefResult,
+  type MediaConflict,
   type ReadRevisionsResult,
   type SaveRevisionResult,
   type TopicStore,
@@ -351,6 +356,65 @@ export class PrismaTopicRepository
     return topic.mediaAssets.map((row) => ({ ...row, mime: row.mime as MediaAsset["mime"] }));
   }
 
+  async readMedia(topicId: string, revisionId: string): Promise<MediaView | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    const db = this.tx.getClient<PrismaClient>();
+    const revision = await db.outputRevision.findFirst({
+      where: { topicId, id: revisionId, kind: "Video" },
+      select: { id: true },
+    });
+    if (!revision) return null;
+    const assets = await this.listMedia(topicId);
+    if (assets === null) return null;
+    const rows = await db.mediaSlot.findMany({
+      where: { topicId, revisionId: revision.id },
+      select: { slot: true, assetId: true },
+    });
+    return projectMediaView(revision.id, assets, new Map(rows.map((r) => [r.slot, r.assetId])));
+  }
+
+  async setMedia(
+    topicId: string,
+    revisionId: string,
+    input: MediaSelection,
+  ): Promise<MediaView | MediaConflict | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<MediaView | MediaConflict | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      // The topic row serializes slot writes; the composite keys and the slot
+      // primary key remain the storage backstops.
+      await this.lockTopic(db, topicId);
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId, id: revisionId, kind: "Video" },
+        select: { id: true },
+      });
+      if (!revision) return null;
+      if (input.assetId === null) {
+        await db.mediaSlot.deleteMany({
+          where: { topicId, revisionId: revision.id, slot: input.slot },
+        });
+      } else {
+        if (!UUID_PATTERN.test(input.assetId)) return { conflict: true };
+        const asset = await db.mediaAsset.findFirst({
+          where: { topicId, id: input.assetId },
+          select: { id: true, mime: true },
+        });
+        if (!asset || !slotAcceptsMime(input.slot, asset.mime)) return { conflict: true };
+        await db.mediaSlot.upsert({
+          where: { topicId_revisionId_slot: { topicId, revisionId: revision.id, slot: input.slot } },
+          create: { topicId, revisionId: revision.id, slot: input.slot, assetId: asset.id },
+          update: { assetId: asset.id },
+        });
+      }
+      const assets = await this.listMedia(topicId);
+      const rows = await db.mediaSlot.findMany({
+        where: { topicId, revisionId: revision.id },
+        select: { slot: true, assetId: true },
+      });
+      return projectMediaView(revision.id, assets ?? [], new Map(rows.map((r) => [r.slot, r.assetId])));
+    });
+  }
+
   /**
    * One statement reads the format, the frozen briefs, their live claim
    * counters and the requested history, so flags, choices and history of a
@@ -550,6 +614,8 @@ export class PrismaTopicRepository
     );
   }
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One stored JSONB evidence value as the private shape it was frozen with. */
 function storedEvidence(value: Prisma.JsonValue): StoredEvidence[] {
