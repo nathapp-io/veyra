@@ -77,7 +77,22 @@ function toBase64(buffer: ArrayBuffer): string {
 }
 
 type Phase = "closed" | "ready" | "unknown";
-type Pending = "" | "load" | "import";
+type Pending = "" | "load" | "import" | "assign";
+const VISUAL_MIMES = ["image/png", "image/jpeg", "video/mp4"];
+
+/** Slots whose confirmed reference is absent, unresolved or mistyped. */
+function missingSlots(view: MediaView): string[] {
+  const slots: Record<string, string | null> = { ...view.slots };
+  return SLOT_NAMES.filter((slot) => {
+    const id = slots[slot];
+    if (id === null || id === undefined) return slot !== "Audio";
+    const found = view.assets.find((asset) => asset.id === id);
+    if (found === undefined) return true;
+    return slot === "Audio"
+      ? found.mime !== "audio/wav"
+      : !VISUAL_MIMES.includes(found.mime);
+  });
+}
 
 /**
  * The private media library of one saved Video revision. It is keyed by topic
@@ -100,6 +115,7 @@ export function MediaLibrary({
   const [rights, setRights] = useState("");
   const [approved, setApproved] = useState(false);
   const [inputKey, setInputKey] = useState(0);
+  const [proposed, setProposed] = useState<Record<string, string>>({});
   // One synchronous guard for every mutation control; the generation ties any
   // response to the identity that issued it.
   const busyRef = useRef(false);
@@ -117,9 +133,12 @@ export function MediaLibrary({
   const libraryUrl = `/api/topics/${encodeURIComponent(topicId)}/outputs/Video/revisions/${encodeURIComponent(revisionId)}/media`;
 
   /** Fetch the saved revision's library; true only for a confirmed one. */
-  async function fetchLibrary(generation: number): Promise<boolean> {
+  async function fetchLibrary(
+    generation: number,
+    init: RequestInit = {},
+  ): Promise<boolean> {
     try {
-      const response = await fetch(libraryUrl, { cache: "no-store" });
+      const response = await fetch(libraryUrl, { cache: "no-store", ...init });
       if (generationRef.current !== generation) return false;
       if (!response.ok) throw Error("Media unavailable");
       const body: Result<MediaView> = await response.json();
@@ -147,6 +166,32 @@ export function MediaLibrary({
     setPending("load");
     try {
       await fetchLibrary(generation);
+    } finally {
+      if (generationRef.current === generation) {
+        busyRef.current = false;
+        setPending("");
+      }
+    }
+  }
+
+  async function assign(slot: string, assetId: string | null) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const generation = generationRef.current;
+    setPending("assign");
+    try {
+      const adopted = await fetchLibrary(generation, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot, assetId }),
+      });
+      if (adopted && generationRef.current === generation) {
+        setProposed((current) => {
+          const next = { ...current };
+          delete next[slot];
+          return next;
+        });
+      }
     } finally {
       if (generationRef.current === generation) {
         busyRef.current = false;
@@ -260,7 +305,11 @@ export function MediaLibrary({
       )}
       {pending !== "" && (
         <p className="info" role="status" data-role="media-pending">
-          {pending === "import" ? "Importing media…" : "Loading media…"}
+          {pending === "import"
+            ? "Importing media…"
+            : pending === "assign"
+              ? "Saving media choice…"
+              : "Loading media…"}
         </p>
       )}
       {phase === "unknown" && (
@@ -295,6 +344,15 @@ export function MediaLibrary({
               ))}
             </ul>
           )}
+          <MediaChecklist
+            view={view}
+            pending={pending}
+            proposed={proposed}
+            onPropose={(slot, id) =>
+              setProposed((current) => ({ ...current, [slot]: id }))
+            }
+            onAssign={(slot, id) => void assign(slot, id)}
+          />
           <div className="media-import" data-role="media-form">
             <label>
               Media file
@@ -357,5 +415,98 @@ export function MediaLibrary({
         </>
       )}
     </section>
+  );
+}
+
+function MediaChecklist({
+  view,
+  pending,
+  proposed,
+  onPropose,
+  onAssign,
+}: {
+  view: MediaView;
+  pending: Pending;
+  proposed: Record<string, string>;
+  onPropose: (slot: string, id: string) => void;
+  onAssign: (slot: string, id: string | null) => void;
+}) {
+  const missing = missingSlots(view);
+  const slots: Record<string, string | null> = { ...view.slots };
+  return (
+    <div className="media-slots" data-role="media-slots">
+      {pending === "assign" ? (
+        <p className="info" data-role="media-readiness-pending">
+          Media readiness is withheld while the choice is saved.
+        </p>
+      ) : missing.length === 0 ? (
+        <p className="info" role="status" data-role="media-ready">
+          Media ready
+        </p>
+      ) : (
+        <div className="alert" role="alert" data-role="media-missing">
+          <p>Media is not ready. Missing:</p>
+          <ul>
+            {missing.map((slot) => (
+              <li key={slot} data-role="media-missing-slot" data-slot={slot}>
+                {slot}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {SLOT_NAMES.map((slot) => {
+        const audio = slot === "Audio";
+        const options = view.assets.filter((asset) =>
+          audio ? asset.mime === "audio/wav" : VISUAL_MIMES.includes(asset.mime),
+        );
+        const confirmed = slots[slot] ?? "";
+        const value =
+          proposed[slot] ??
+          (options.some((asset) => asset.id === confirmed) ? confirmed : "");
+        return (
+          <div className="media-slot" data-role="media-slot" data-slot={slot} key={slot}>
+            <label>
+              {slot}
+              {audio ? " (optional)" : ""}
+              <select
+                data-role="media-select"
+                aria-label={`${slot} asset`}
+                value={value}
+                disabled={pending !== ""}
+                onChange={(event) => onPropose(slot, event.target.value)}
+              >
+                <option value="">No choice</option>
+                {options.map((asset) => (
+                  <option key={asset.id} value={asset.id}>
+                    {asset.name} ({asset.mime})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="primary"
+              data-role="media-confirm"
+              aria-label={`Confirm ${slot} selection`}
+              disabled={pending !== "" || value === ""}
+              onClick={() => onAssign(slot, value)}
+            >
+              Confirm
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              data-role="media-clear"
+              aria-label={`Clear ${slot} selection`}
+              disabled={pending !== ""}
+              onClick={() => onAssign(slot, null)}
+            >
+              Clear
+            </button>
+          </div>
+        );
+      })}
+    </div>
   );
 }
