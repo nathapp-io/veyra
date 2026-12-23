@@ -11,6 +11,7 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderSlots,
   Research,
   ResearchSource,
   SaveRevisionInput,
@@ -19,6 +20,7 @@ import type {
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
 import {
+  evidenceNeedsReview,
   planDecision,
   planRevisionAppend,
   projectBriefView,
@@ -32,12 +34,22 @@ import {
 } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
+  planRenderAdmission,
+  projectRenderJob,
+  renderKey,
+  savedSlotsFrom,
+  type RenderAdmission,
+  type StoredRenderJob,
+} from "./render-view";
+import {
   TOPIC_STORE,
   TopicConflictError,
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
   type MediaConflict,
+  type QueueRenderResult,
+  type ReadRenderResult,
   type ReadRevisionsResult,
   type SaveRevisionResult,
   type TopicStore,
@@ -46,6 +58,13 @@ import {
 /** A stored claim with the private counter its snapshot copies share. */
 interface MemoryClaim extends Claim {
   verificationLosses: number;
+}
+
+/** One admitted render job in memory: the stored row plus its dedupe key. */
+interface MemoryRenderJob extends StoredRenderJob {
+  dedupeKey: string;
+  /** Creation ordering, as PostgreSQL's transaction timestamp orders rows. */
+  createdAt: string;
 }
 
 /** One stored topic with everything its public views are projected from. */
@@ -67,6 +86,8 @@ interface MemoryTopic {
   media: Array<{ meta: MediaAsset; bytes: Buffer }>;
   /** Slot choices keyed by revision id, then slot. */
   slots: Map<string, Map<string, string>>;
+  /** Admission-ordered render jobs of this topic, one per canonical key. */
+  renderJobs: MemoryRenderJob[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -98,6 +119,7 @@ class MemoryTopicStore implements TopicStore {
       decisions: [],
       media: [],
       slots: new Map(),
+      renderJobs: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -271,6 +293,80 @@ class MemoryTopicStore implements TopicStore {
     record.slots.set(revision.id, chosen);
     const assets = await this.listMedia(topicId);
     return projectMediaView(revision.id, assets ?? [], chosen);
+  }
+
+  /** The current head of one kind: its highest stored version. */
+  private head(record: MemoryTopic, kind: OutputKind): StoredRevision | undefined {
+    return record.revisions
+      .filter((row) => row.kind === kind)
+      .reduce<StoredRevision | undefined>(
+        (current, row) => (current === undefined || row.version > current.version ? row : current),
+        undefined,
+      );
+  }
+
+  /** Everything one admission reads of the topic and its owned Video revision. */
+  private renderAdmission(record: MemoryTopic, revision: StoredRevision): RenderAdmission {
+    const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
+    const liveLosses = new Map(
+      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    const decision = record.decisions.find(
+      (row) => row.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      status: decision?.status ?? null,
+      // A revision whose brief is missing has no clean evidence to prepare.
+      needsReview:
+        snapshot === undefined || evidenceNeedsReview(snapshot.evidence, liveLosses),
+      savedSlots: savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>()),
+    };
+  }
+
+  async queueRender(
+    topicId: string,
+    revisionId: string,
+    slots: RenderSlots,
+  ): Promise<QueueRenderResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Read, check and publish without yielding: the head, decision, evidence
+    // and slots of one admission are one critical section, so a competing slot
+    // write runs entirely before or entirely after it.
+    const admission = this.renderAdmission(record, revision);
+    const plan = planRenderAdmission(admission, slots);
+    if ("conflict" in plan) return plan;
+    const dedupeKey = renderKey(admission.topicId, admission.revisionId, plan);
+    const existing = record.renderJobs.find((job) => job.dedupeKey === dedupeKey);
+    if (existing !== undefined) return projectRenderJob(existing);
+    const job: MemoryRenderJob = {
+      id: randomUUID(),
+      topicId: admission.topicId,
+      revisionId: admission.revisionId,
+      slots: { ...plan },
+      dedupeKey,
+      state: "queued",
+      progress: 0,
+      receipt: null,
+      createdAt: new Date().toISOString(),
+    };
+    record.renderJobs.push(job);
+    return projectRenderJob(job);
+  }
+
+  async readRender(topicId: string, revisionId: string): Promise<ReadRenderResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // The current saved selection decides which job, if any, this revision has.
+    const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
+    const dedupeKey = renderKey(record.topic.id, revision.id, savedSlots);
+    const job = record.renderJobs.find((row) => row.dedupeKey === dedupeKey);
+    return { job: job === undefined ? null : projectRenderJob(job) };
   }
 
   /**

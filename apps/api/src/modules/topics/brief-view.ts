@@ -96,17 +96,25 @@ function publicSnapshot(snapshot: StoredSnapshot): BriefSnapshot {
 }
 
 /**
- * The one review rule both views share: a frozen snapshot needs review when
- * any captured claim's saved counter differs from its live counter, including
- * a claim that is no longer stored at all.
+ * The review rule both views share: frozen evidence needs review when any
+ * captured claim's saved counter differs from its live counter, including a
+ * claim that is no longer stored at all.
  */
+export function evidenceNeedsReview(
+  evidence: readonly StoredEvidence[],
+  liveLosses: ReadonlyMap<string, number>,
+): boolean {
+  return evidence.some(
+    (entry) => liveLosses.get(entry.claimId) !== entry.verificationLosses,
+  );
+}
+
+/** The same rule over a whole frozen snapshot. */
 function snapshotNeedsReview(
   snapshot: StoredSnapshot,
   liveLosses: ReadonlyMap<string, number>,
 ): boolean {
-  return snapshot.evidence.some(
-    (evidence) => liveLosses.get(evidence.claimId) !== evidence.verificationLosses,
-  );
+  return evidenceNeedsReview(snapshot.evidence, liveLosses);
 }
 
 /**

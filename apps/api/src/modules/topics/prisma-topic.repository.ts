@@ -22,6 +22,7 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderSlots,
   Research,
   ResearchSource,
   SaveRevisionInput,
@@ -35,6 +36,7 @@ import {
 } from "../../generated/prisma/client.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 import {
+  evidenceNeedsReview,
   planDecision,
   planRevisionAppend,
   projectBriefView,
@@ -47,11 +49,22 @@ import {
   type StoredSnapshot,
 } from "./brief-view";
 import {
+  planRenderAdmission,
+  projectRenderJob,
+  renderKey,
+  savedSlotsFrom,
+  type RenderAdmission,
+  type StoredRenderJob,
+  type StoredRenderState,
+} from "./render-view";
+import {
   TopicConflictError,
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
   type MediaConflict,
+  type QueueRenderResult,
+  type ReadRenderResult,
   type ReadRevisionsResult,
   type SaveRevisionResult,
   type TopicStore,
@@ -417,6 +430,133 @@ export class PrismaTopicRepository
     });
   }
 
+  async queueRender(
+    topicId: string,
+    revisionId: string,
+    slots: RenderSlots,
+  ): Promise<QueueRenderResult> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<QueueRenderResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      // The topic row serializes this admission with slot writes, revision
+      // saves, editorial decisions and verification changes.
+      await this.lockTopic(db, topicId);
+      const admission = await this.readRenderAdmission(db, topicId, revisionId);
+      if (admission === null) return null;
+      const plan = planRenderAdmission(admission, slots);
+      if ("conflict" in plan) return plan;
+      const dedupeKey = renderKey(admission.topicId, admission.revisionId, plan);
+      const existing = await db.renderJob.findUnique({
+        where: { dedupeKey },
+        select: RENDER_JOB_SELECT,
+      });
+      if (existing !== null) return projectRenderJob(toStoredRenderJob(existing));
+      const row = await db.renderJob.create({
+        data: {
+          id: randomUUID(),
+          topicId: admission.topicId,
+          revisionId: admission.revisionId,
+          dedupeKey,
+          hookAssetId: plan.Hook,
+          setupAssetId: plan.Setup,
+          changeAssetId: plan.Change,
+          resultAssetId: plan.Result,
+          takeawayAssetId: plan.Takeaway,
+          audioAssetId: plan.Audio,
+        },
+        select: RENDER_JOB_SELECT,
+      });
+      return projectRenderJob(toStoredRenderJob(row));
+    });
+  }
+
+  async readRender(topicId: string, revisionId: string): Promise<ReadRenderResult> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    const db = this.tx.getClient<PrismaClient>();
+    const revision = await db.outputRevision.findFirst({
+      where: { topicId, id: revisionId, kind: "Video" },
+      select: {
+        id: true,
+        topicId: true,
+        mediaSlots: { select: { slot: true, assetId: true } },
+      },
+    });
+    if (revision === null) return null;
+    // The current saved selection decides which job, if any, this revision has.
+    const savedSlots = savedSlotsFrom(slotRows(revision.mediaSlots));
+    const row = await db.renderJob.findUnique({
+      where: { dedupeKey: renderKey(revision.topicId, revision.id, savedSlots) },
+      select: RENDER_JOB_SELECT,
+    });
+    return { job: row === null ? null : projectRenderJob(toStoredRenderJob(row)) };
+  }
+
+  /**
+   * One statement reads the Video head, the revision's decision, the frozen
+   * evidence with its live counters and the saved slots, so every eligibility
+   * check of one admission sees the same state of the database. Null when the
+   * topic holds no Video revision with that id.
+   */
+  private async readRenderAdmission(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+  ): Promise<RenderAdmission | null> {
+    const topic = await db.topic.findUnique({
+      relationLoadStrategy: "join",
+      where: { id: topicId },
+      select: {
+        id: true,
+        sources: { select: { claims: { select: { id: true, verificationLosses: true } } } },
+        briefSnapshots: {
+          select: {
+            id: true,
+            evidence: true,
+            revisions: {
+              where: { kind: "Video" },
+              select: {
+                id: true,
+                snapshotId: true,
+                version: true,
+                decision: { select: { status: true } },
+                mediaSlots: { select: { slot: true, assetId: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (topic === null) return null;
+    const revisions = topic.briefSnapshots.flatMap((snapshot) =>
+      snapshot.revisions.map((revision) => ({ snapshot, revision })),
+    );
+    const wanted = revisionId.toLowerCase();
+    const owned = revisions.find(({ revision }) => revision.id.toLowerCase() === wanted);
+    if (owned === undefined) return null;
+    const liveLosses = new Map(
+      topic.sources
+        .flatMap((source) => source.claims)
+        .map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    const head = revisions.reduce<{ id: string; version: number } | undefined>(
+      (current, { revision }) =>
+        current === undefined || revision.version > current.version ? revision : current,
+      undefined,
+    );
+    return {
+      topicId: topic.id,
+      revisionId: owned.revision.id,
+      headRevisionId: head?.id ?? null,
+      status:
+        owned.revision.decision === null
+          ? null
+          : storedEditorialStatus(owned.revision.decision.status),
+      needsReview: evidenceNeedsReview(storedEvidence(owned.snapshot.evidence), liveLosses),
+      savedSlots: savedSlotsFrom(slotRows(owned.revision.mediaSlots)),
+    };
+  }
+
   /**
    * One statement reads the format, the frozen briefs, their live claim
    * counters and the requested history, so flags, choices and history of a
@@ -658,6 +798,89 @@ function storedEditorialStatus(value: string): EditorialState["status"] {
     return value;
   }
   throw new TypeError(`Stored editorial decision status is unknown: ${value}`);
+}
+
+/** The columns every render job projection reads; the lease stays private. */
+const RENDER_JOB_SELECT = {
+  id: true,
+  topicId: true,
+  revisionId: true,
+  state: true,
+  progress: true,
+  receiptVersion: true,
+  hookAssetId: true,
+  setupAssetId: true,
+  changeAssetId: true,
+  resultAssetId: true,
+  takeawayAssetId: true,
+  audioAssetId: true,
+} as const;
+
+/** One selected render job row as the projection takes it. */
+interface RenderJobRow {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  state: string;
+  progress: number;
+  receiptVersion: number | null;
+  hookAssetId: string;
+  setupAssetId: string;
+  changeAssetId: string;
+  resultAssetId: string;
+  takeawayAssetId: string;
+  audioAssetId: string | null;
+}
+
+/** The (slot, assetId) rows of one revision as the map a projection reads. */
+function slotRows(rows: readonly { slot: string; assetId: string }[]): Map<string, string> {
+  return new Map(rows.map((row) => [row.slot, row.assetId]));
+}
+
+/** The stored row with its six frozen ids and its receipt unfolded. */
+function toStoredRenderJob(row: RenderJobRow): StoredRenderJob {
+  return {
+    id: row.id,
+    topicId: row.topicId,
+    revisionId: row.revisionId,
+    slots: {
+      Hook: row.hookAssetId,
+      Setup: row.setupAssetId,
+      Change: row.changeAssetId,
+      Result: row.resultAssetId,
+      Takeaway: row.takeawayAssetId,
+      Audio: row.audioAssetId,
+    },
+    state: storedRenderState(row.state),
+    progress: storedRenderProgress(row.progress),
+    receipt: row.receiptVersion === null
+      ? null
+      : { version: storedReceiptVersion(row.receiptVersion), jobId: row.id },
+  };
+}
+
+/** One stored lifecycle state as the union the schema allows. */
+function storedRenderState(value: string): StoredRenderState {
+  if (value === "queued" || value === "running" || value === "prepared") {
+    return value;
+  }
+  throw new TypeError(`Stored render state is unknown: ${value}`);
+}
+
+/** One stored progress value as the union the schema allows. */
+function storedRenderProgress(value: number): 0 | 50 | 100 {
+  if (value === 0 || value === 50 || value === 100) {
+    return value;
+  }
+  throw new TypeError(`Stored render progress is unknown: ${value}`);
+}
+
+/** One stored receipt version as the only version the contract defines. */
+function storedReceiptVersion(value: number): 1 {
+  if (value === 1) {
+    return value;
+  }
+  throw new TypeError(`Stored render receipt version is unknown: ${value}`);
 }
 
 /** A PostgreSQL quoted identifier: doubling embedded quotes keeps it exact. */

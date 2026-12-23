@@ -8,6 +8,8 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderJob,
+  RenderSlots,
   Research,
   ResearchSource,
   RevisionView,
@@ -73,6 +75,29 @@ export function projectMediaView(
   return { revisionId, assets: assets.map((asset) => ({ ...asset })), slots };
 }
 
+/** A domain conflict on render admission (HTTP mapping is external). */
+export interface RenderConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The outcome of one admission: the public job, which is the stored job for
+ * an input already queued, a conflict for ineligible input, or null for an
+ * absent, foreign or non-Video revision.
+ */
+export type QueueRenderResult = RenderJob | RenderConflict | null;
+
+/**
+ * One owned Video revision's lookup: the job matching its current saved
+ * selection, or null when no current selection has been prepared.
+ */
+export interface RenderLookupResult {
+  readonly job: RenderJob | null;
+}
+
+/** A lookup result, or null for an absent, foreign or non-Video revision. */
+export type ReadRenderResult = RenderLookupResult | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -134,6 +159,21 @@ export interface TopicStore {
     revisionId: string,
     input: MediaSelection,
   ): Promise<MediaView | MediaConflict | null>;
+  /**
+   * Atomically admits the confirmed media of a saved Video revision as one
+   * preparation job, freezing the submitted slots. Null for an absent, foreign
+   * or non-Video revision; a conflict for a superseded head, an editorial
+   * state other than Approved, a flagged brief, an unassigned visual or slots
+   * that differ from the saved selection. Repeating an eligible input returns
+   * the job already admitted for it.
+   */
+  queueRender(topicId: string, revisionId: string, slots: RenderSlots): Promise<QueueRenderResult>;
+  /**
+   * The job whose frozen slots match the revision's current saved selection,
+   * or a null job when none has been prepared. Null for an absent, foreign or
+   * non-Video revision.
+   */
+  readRender(topicId: string, revisionId: string): Promise<ReadRenderResult>;
 }
 
 /**
