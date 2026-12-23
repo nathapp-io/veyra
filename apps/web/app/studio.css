@@ -1264,3 +1264,11 @@ dialog.outputting { width: min(1040px, 94vw); }
   text-align: center;
   overflow-wrap: anywhere;
 }
+
+.media-library { display: grid; gap: 8px; min-width: 0; }
+.media-library h5 { margin: 0; }
+.media-assets { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.media-import { display: grid; gap: 8px; }
+.media-import label { display: grid; gap: 4px; }
+.media-import label.media-approve { display: flex; align-items: center; gap: 8px; }
+.media-import textarea { min-height: 60px; }
