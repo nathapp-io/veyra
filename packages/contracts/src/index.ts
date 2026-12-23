@@ -144,3 +144,30 @@ export interface RevisionView {
   history: RevisionEntry[];
   choices: Array<{ snapshotId: string; briefVersion: number }>;
 }
+
+export interface MediaImport {
+  name: string;
+  mime: "image/png" | "image/jpeg" | "audio/wav" | "video/mp4";
+  base64: string;
+  approved: true;
+  rights: string;
+}
+
+export interface MediaAsset {
+  id: string;
+  name: string;
+  mime: MediaImport["mime"];
+  size: number;
+  rights: string;
+}
+
+export interface MediaSelection {
+  slot: "Hook" | "Setup" | "Change" | "Result" | "Takeaway" | "Audio";
+  assetId: string | null;
+}
+
+export interface MediaView {
+  revisionId: string;
+  assets: MediaAsset[];
+  slots: Record<MediaSelection["slot"], string | null>;
+}
