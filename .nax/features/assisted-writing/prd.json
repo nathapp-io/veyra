@@ -3,7 +3,7 @@
   "feature": "assisted-writing",
   "branchName": "feat/assisted-writing",
   "createdAt": "2026-12-23T02:37:37.871Z",
-  "updatedAt": "2026-12-23T02:46:22.604Z",
+  "updatedAt": "2026-12-23T02:52:09.378Z",
   "userStories": [
     {
       "id": "US-001",
@@ -118,14 +118,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "three-session-tdd",
-        "reasoning": "Small callback-based validator with clear rules, but configured-pair admission and same-topic ownership checks form a security-sensitive data-egress authorization boundary requiring isolated TDD."
+        "reasoning": "Small callback-based validator with clear rules, but configured-pair admission and same-topic ownership checks form a security-sensitive data-egress authorization boundary requiring isolated TDD.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -183,7 +186,8 @@
         },
         "costUsd": 0.000027447000000000003,
         "decidedAt": "2026-12-23T02:43:08.490Z"
-      }
+      },
+      "storyGitRef": "e03e028d5ebf7deaeba8d4c0d9a808639bc956dcb697d5055b0a6d7dfeca98f4"
     },
     {
       "id": "US-003",
