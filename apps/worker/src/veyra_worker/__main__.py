@@ -11,7 +11,7 @@ from typing import Any
 _BASE_URL = "http://127.0.0.1:8080"
 _TIMEOUT_SECONDS = 10
 _UUID = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
 _SLOT_KEYS = {"Hook", "Setup", "Change", "Result", "Takeaway", "Audio"}
 _CLAIM_KEYS = {"version", "id", "topicId", "revisionId", "slots", "lease"}

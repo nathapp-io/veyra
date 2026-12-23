@@ -99,6 +99,9 @@ def test_valid_claim_reports_fifty_then_hundred_and_prints_receipt() -> None:
 
 @pytest.mark.parametrize("bad_claim", [
     {**CLAIM, "version": 2}, {**CLAIM, "version": 1.0}, {**CLAIM, "id": "not-a-uuid"},
+    {**CLAIM, "id": "00000000-0000-0000-0000-000000000000"},
+    {**CLAIM, "id": "33333333-3333-0333-8333-333333333333"},
+    {**CLAIM, "id": "33333333-3333-4333-0333-333333333333"},
     {**CLAIM, "slots": {**SLOTS, "Hook": None}}, {**CLAIM, "extra": True},
 ])
 def test_invalid_claim_fails_without_reports(bad_claim: object) -> None:
