@@ -3,7 +3,7 @@
   "feature": "private-media-library",
   "branchName": "feat/private-media-library",
   "createdAt": "2026-12-23T12:55:39.059Z",
-  "updatedAt": "2026-12-23T13:19:08.392Z",
+  "updatedAt": "2026-12-23T13:25:08.043Z",
   "userStories": [
     {
       "id": "US-001",
@@ -328,14 +328,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "three-session-tdd-lite",
-        "reasoning": "Route-local Fastify configuration, ordered payload validation and controller/service/store integration make this complex; existing UUID and error-mapping patterns support three-session-tdd-lite, and no authentication or authorization mechanism is added."
+        "reasoning": "Route-local Fastify configuration, ordered payload validation and controller/service/store integration make this complex; existing UUID and error-mapping patterns support three-session-tdd-lite, and no authentication or authorization mechanism is added.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/src/app-wiring.ts",
@@ -393,7 +396,8 @@
         },
         "costUsd": 0.000038052,
         "decidedAt": "2026-12-23T13:05:26.104Z"
-      }
+      },
+      "storyGitRef": "afb1e249587ee77847be6f78e43d40826a033e10f2689d0279e6f696fe7e2bb8"
     },
     {
       "id": "US-005",
