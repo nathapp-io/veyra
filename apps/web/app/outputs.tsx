@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPostExport } from "./post-export";
+import { StoryboardEditor } from "./storyboard-editor";
+import { decodeStoryboard, newStoryboard, type Storyboard } from "./storyboard";
 import { WritingPanel } from "./writing-panel";
 import type {
   EditorialState,
@@ -8,6 +10,7 @@ import type {
   Result,
   RevisionEntry,
   RevisionView,
+  Style,
 } from "@veyra/contracts";
 
 /**
@@ -51,17 +54,40 @@ type Draft = {
 
 const EMPTY_DRAFT: Draft = { draft: "", dirty: false };
 
+/**
+ * The Video storyboard editor's local draft. `active` is the storyboard mode
+ * beside the plain textarea; `board` is the unsaved storyboard while active and
+ * `dirty` marks any change that was never confirmed by a save.
+ */
+type StoryboardDraft = {
+  active: boolean;
+  board: Storyboard | null;
+  dirty: boolean;
+};
+
+const EMPTY_STORYBOARD: StoryboardDraft = {
+  active: false,
+  board: null,
+  dirty: false,
+};
+
 type PanelState = {
   slots: Record<OutputKind, Slot>;
   drafts: Record<OutputKind, Draft>;
+  storyboards: Record<OutputKind, StoryboardDraft>;
 };
 
 const INITIAL_STATE: PanelState = {
   slots: { Post: { ...EMPTY_SLOT }, Video: { ...EMPTY_SLOT } },
   drafts: { Post: { ...EMPTY_DRAFT }, Video: { ...EMPTY_DRAFT } },
+  storyboards: {
+    Post: { ...EMPTY_STORYBOARD },
+    Video: { ...EMPTY_STORYBOARD },
+  },
 };
 
 const DISCARD_QUESTION = "Discard the unsaved text?";
+const REPLACE_QUESTION = "Replace the unsaved text?";
 const SAVE_FAILURE =
   "Could not save the revision. Reload outputs to see what persisted, then save again.";
 const TEXT_LIMIT = 4000;
@@ -321,21 +347,66 @@ function discardDraft(state: PanelState, target: OutputKind): PanelState {
   };
 }
 
+/** The valid storyboard at the confirmed Video head, if the head carries one. */
+function savedStoryboard(view: RevisionView | null): Storyboard | null {
+  const head = view?.history[0];
+  if (head === undefined) return null;
+  const decoded = decodeStoryboard(head.revision.text);
+  return decoded.kind === "storyboard" ? decoded.storyboard : null;
+}
+
+/**
+ * A successful load hydrates a clean storyboard draft from the saved head and
+ * clears a clean storyboard mode when the head is plain or unreadable. Dirty
+ * or blocked edits stay exactly as the creator left them.
+ */
+function hydratedStoryboard(
+  target: OutputKind,
+  view: RevisionView,
+  held: StoryboardDraft,
+  keepEdits: boolean,
+): StoryboardDraft {
+  if (target !== "Video" || keepEdits) return held;
+  const saved = savedStoryboard(view);
+  return saved === null
+    ? { active: false, board: null, dirty: false }
+    : { active: true, board: saved, dirty: false };
+}
+
+/** Drop unsaved storyboard edits back to the board the confirmed head carries. */
+function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
+  const held = state.storyboards[target];
+  if (!held.active || !held.dirty) return state;
+  const saved = savedStoryboard(state.slots[target].view);
+  const reset: StoryboardDraft =
+    saved === null
+      ? { active: false, board: null, dirty: false }
+      : { active: true, board: saved, dirty: false };
+  return {
+    ...state,
+    storyboards: { ...state.storyboards, [target]: reset },
+  };
+}
+
 /**
  * One topic's Outputs panel: the offered format controls, the brief selector
  * and plain-text draft on the left, and that kind's confirmed revision history
  * on the right. Each kind keeps its own confirmed view, selection and draft,
  * a late response from an earlier request, kind or topic session is discarded,
  * and a rejected save waits for a manual Reload before it can be retried.
+ * Video also carries a storyboard draft, opened explicitly or hydrated from a
+ * valid saved Video head.
  */
 export function OutputsPanel({
   topicId,
   format,
+  style,
   onBack,
   onDirtyChange,
 }: {
   topicId: string;
   format: Format;
+  style?: Style;
   onBack: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -518,6 +589,8 @@ export function OutputsPanel({
               ? held.draft
               : headText(view)
             : held.draft;
+          const heldBoard = prev.storyboards[target];
+          const heldDirty = heldBoard.active ? heldBoard.dirty : held.dirty;
           return {
             slots: withSlot(prev.slots, target, () => ({
               view,
@@ -544,6 +617,15 @@ export function OutputsPanel({
                       : held.dirty,
               },
             },
+            storyboards: {
+              ...prev.storyboards,
+              [target]: hydratedStoryboard(
+                target,
+                view,
+                heldBoard,
+                heldDirty || loaded.blocked,
+              ),
+            },
           };
         });
       } catch {
@@ -568,7 +650,8 @@ export function OutputsPanel({
   }, [kind, load]);
 
   const editable = state.drafts[kind];
-  const dirty = editable.dirty;
+  const storyboard = state.storyboards[kind];
+  const dirty = editable.dirty || storyboard.dirty;
 
   const dirtyCallback = useRef(onDirtyChange);
   useEffect(() => {
@@ -581,7 +664,9 @@ export function OutputsPanel({
 
   /** Unsaved text is only dropped after the creator confirms it. */
   function canDiscard(target: OutputKind): boolean {
-    if (!state.drafts[target].dirty) return true;
+    const held = state.storyboards[target];
+    const dirtyDraft = state.drafts[target].dirty || held.dirty;
+    if (!dirtyDraft) return true;
     return window.confirm(DISCARD_QUESTION);
   }
 
@@ -601,17 +686,53 @@ export function OutputsPanel({
       const released = withSlotState(prev, kind, (slot) =>
         slot.saving ? { ...slot, saving: false } : slot,
       );
-      return discardDraft(released, kind);
+      return discardStoryboard(discardDraft(released, kind), kind);
     });
     setKind(option);
   }
 
   function goBack() {
     if (!canDiscard(kind)) return;
-    setState((prev) => discardDraft(prev, kind));
+    setState((prev) => discardStoryboard(discardDraft(prev, kind), kind));
     // Navigating away abandons any export verification still in flight.
     abandonExport();
     onBack();
+  }
+
+  /**
+   * Open the storyboard beside the plain Video draft. Nonempty unsaved plain
+   * text is only replaced once the creator confirms it.
+   */
+  function startStoryboard() {
+    if (kind !== "Video" || savingRef.current) return;
+    if (state.storyboards[kind].active) return;
+    const plain = state.drafts[kind];
+    if (plain.dirty && plain.draft !== "" && !window.confirm(REPLACE_QUESTION)) {
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      drafts: { ...prev.drafts, [kind]: { draft: "", dirty: false } },
+      storyboards: {
+        ...prev.storyboards,
+        [kind]: {
+          active: true,
+          board: newStoryboard(style ?? "Color"),
+          dirty: true,
+        },
+      },
+    }));
+  }
+
+  /** Hold a storyboard edit in the local draft; no revision is written. */
+  function editStoryboard(next: Storyboard) {
+    setState((prev) => ({
+      ...prev,
+      storyboards: {
+        ...prev.storyboards,
+        [kind]: { active: true, board: next, dirty: true },
+      },
+    }));
   }
 
   function selectBrief(snapshotId: string) {
@@ -652,6 +773,7 @@ export function OutputsPanel({
     const text = state.drafts[target].draft;
     const snapshotId = slot.selection;
     if (
+      state.storyboards[target].active ||
       slot.view === null ||
       snapshotId === null ||
       slot.pending ||
@@ -726,6 +848,10 @@ export function OutputsPanel({
         drafts: {
           ...prev.drafts,
           [target]: { draft: confirmed, dirty: false },
+        },
+        storyboards: {
+          ...prev.storyboards,
+          [target]: { active: false, board: null, dirty: false },
         },
       }));
     } catch {
@@ -945,7 +1071,10 @@ export function OutputsPanel({
     }
   }
 
+  // Storyboard saves stay disabled until US-005 wires the validated
+  // serialization into the guarded save path.
   const canSave =
+    !storyboard.active &&
     slot.view !== null &&
     slot.selection !== null &&
     !slot.pending &&
@@ -1094,24 +1223,32 @@ export function OutputsPanel({
               onDiscard={() => {}}
             />
           )}
-          <div className="field">
-            <label htmlFor="outputs-draft">Draft</label>
-            {kind === "Post" && (
-              <p className="info" data-role="outputs-markdown-note">
-                Markdown in plain text
-              </p>
-            )}
-            <textarea
-              id="outputs-draft"
-              data-role="outputs-draft"
-              className="editor"
-              rows={8}
-              placeholder="Write the revision text"
-              value={editable.draft}
-              onChange={(event) => editDraft(event.target.value)}
+          {storyboard.active && storyboard.board !== null ? (
+            <StoryboardEditor
+              storyboard={storyboard.board}
               disabled={slot.saving}
+              onChange={editStoryboard}
             />
-          </div>
+          ) : (
+            <div className="field">
+              <label htmlFor="outputs-draft">Draft</label>
+              {kind === "Post" && (
+                <p className="info" data-role="outputs-markdown-note">
+                  Markdown in plain text
+                </p>
+              )}
+              <textarea
+                id="outputs-draft"
+                data-role="outputs-draft"
+                className="editor"
+                rows={8}
+                placeholder="Write the revision text"
+                value={editable.draft}
+                onChange={(event) => editDraft(event.target.value)}
+                disabled={slot.saving}
+              />
+            </div>
+          )}
           {slot.saveError !== "" && (
             <div
               className="alert panel"
@@ -1139,6 +1276,17 @@ export function OutputsPanel({
             >
               Save revision
             </button>
+            {kind === "Video" && !storyboard.active && (
+              <button
+                type="button"
+                className="secondary"
+                data-role="outputs-start-storyboard"
+                onClick={startStoryboard}
+                disabled={slot.saving || locked}
+              >
+                Start storyboard
+              </button>
+            )}
             {slot.saving && (
               <p className="info" role="status">
                 Saving revision…
