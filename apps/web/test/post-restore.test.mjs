@@ -88,6 +88,7 @@ test("AC-9 through AC-15: save restored text against current head, guard duplica
   await ui.root.locator('[data-role="outputs-save-error"]').waitFor(); assert.equal(await draft(ui.root).inputValue(), "Earlier copy"); assert.equal(await save(ui.root).isDisabled(), true);
   const reload = ui.page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname === endpoint(ui.topic.id)); await ui.root.locator('[data-role="outputs-save-error"] button').click(); await reload;
   await draft(ui.root).fill("Edited"); const final = ui.page.waitForResponse(r => r.request().method() === "POST"); await save(ui.root).click(); await final;
+  await ui.root.locator('[data-role="outputs-history"] h4', { hasText: "r5 · Brief 2" }).waitFor();
   assert.equal(attempt, 2); assert.deepEqual(await ui.root.locator('[data-role="outputs-history"] h4').allTextContents(), ["r5 · Brief 2", "r4 · Brief 2", "r3 · Brief 2", "r2 · Brief 2", "r1 · Brief 1"]);
 });
 
