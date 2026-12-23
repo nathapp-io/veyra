@@ -169,3 +169,22 @@ databaseCase("US-003 AC-15 direct slot inserts fail the composite foreign keys",
   await assert.rejects(insert(a.subject.id, b.revisionId, a.asset.id), (e) => e.code === "23503" && /media_slots_revision_fkey/.test(e.message));
   await insert(a.subject.id, a.revisionId, a.asset.id);
 });
+
+databaseCase("US-003 AC-12 a replacement waiting on the topic lock lands after the earlier commit", async (t) => {
+  const { fixture, store } = await context(t);
+  const { subject, asset, revisionId } = await seeded(store);
+  const b = await store.importMedia(subject.id, example());
+  await fixture.query("BEGIN");
+  await fixture.query('SELECT "id" FROM topics WHERE "id" = $1::uuid FOR UPDATE', [subject.id]);
+  const waiting = store.setMedia(subject.id, revisionId, { slot: "Hook", assetId: b.id });
+  try {
+    await fixture.query(
+      'INSERT INTO media_slots ("topicId", "revisionId", slot, "assetId") VALUES ($1,$2,\'Hook\',$3)',
+      [subject.id, revisionId, asset.id],
+    );
+    await fixture.query("COMMIT");
+  } finally {
+    await waiting;
+  }
+  assert.equal((await store.readMedia(subject.id, revisionId)).slots.Hook, b.id);
+});

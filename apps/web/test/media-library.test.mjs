@@ -425,6 +425,70 @@ test("AC-12: failed or ambiguous POST offers Refresh and never retries", async (
   }
 });
 
+test("AC-11: after an ambiguous import Refresh leaves no file, rights or approval", async (t) => {
+  const topic = video(14, "Lost response");
+  const state = newState({ post: () => httpError(500) });
+  const h = await openVideo(t, topic, state);
+  await openLibrary(h);
+  await fillForm(h);
+  await importBtn(h).click();
+  await h.page.locator('[data-role="media-unknown"]').waitFor();
+  await refresh(h).click();
+  await importBtn(h).waitFor();
+  assert.equal(await importBtn(h).isDisabled(), true);
+  assert.equal(await approve(h).isChecked(), false);
+  assert.equal(await rights(h).inputValue(), "");
+  assert.equal(mediaLog(state, "POST").length, 1);
+});
+
+test("AC-11: replacing an approved file requires fresh approval", async (t) => {
+  const topic = video(15, "Replace");
+  const h = await openVideo(t, topic, newState());
+  await openLibrary(h);
+  await fillForm(h);
+  assert.equal(await importBtn(h).isDisabled(), false);
+  await fileInput(h).setInputFiles({ name: "b.png", mimeType: "image/png", buffer: PNG });
+  assert.equal(await approve(h).isChecked(), false);
+  assert.equal(await importBtn(h).isDisabled(), true);
+});
+
+test("AC-10: malformed envelopes and unexpected success statuses are unknown", async (t) => {
+  const gets = [
+    () => ok(mediaView([asset(1)]), 202),
+    () => ({ status: 200, contentType: "application/json", body: JSON.stringify({ ret: 0, data: mediaView([asset(1)]), extra: 1 }) }),
+  ];
+  for (const get of gets) {
+    const topic = video(16, "Envelope");
+    const h = await openVideo(t, topic, newState({ get }));
+    await openBtn(h).click();
+    await h.page.locator('[data-role="media-unknown"]').waitFor();
+  }
+  const topic = video(17, "Post envelope");
+  const state = newState({
+    post: () => ({ status: 201, contentType: "application/json", body: JSON.stringify({ ret: 0, data: asset(2), extra: 1 }) }),
+  });
+  const h = await openVideo(t, topic, state);
+  await openLibrary(h);
+  await fillForm(h);
+  await importBtn(h).click();
+  await h.page.locator('[data-role="media-unknown"]').waitFor();
+});
+
+test("AC-12: an unreadable selected file sends nothing and asks for reselection", async (t) => {
+  const topic = video(18, "Unreadable");
+  const state = newState();
+  const h = await openVideo(t, topic, state);
+  await openLibrary(h);
+  await fillForm(h);
+  await h.page.evaluate(() => {
+    File.prototype.arrayBuffer = () => Promise.reject(new Error("gone"));
+  });
+  await importBtn(h).click();
+  await h.page.locator('[data-role="media-error"]').waitFor();
+  assert.equal(mediaLog(state, "POST").length, 0);
+  assert.equal(await importBtn(h).isDisabled(), true);
+});
+
 // --- AC-14 ----------------------------------------------------------------
 
 test("AC-14: a delayed library response for T cannot populate the next topic", async (t) => {

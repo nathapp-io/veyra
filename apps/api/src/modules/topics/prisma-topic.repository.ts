@@ -364,12 +364,14 @@ export class PrismaTopicRepository
       select: { id: true },
     });
     if (!revision) return null;
-    const assets = await this.listMedia(topicId);
-    if (assets === null) return null;
+    // Slots first: imports are append-only, so every selected asset is
+    // present in the later asset listing.
     const rows = await db.mediaSlot.findMany({
       where: { topicId, revisionId: revision.id },
       select: { slot: true, assetId: true },
     });
+    const assets = await this.listMedia(topicId);
+    if (assets === null) return null;
     return projectMediaView(revision.id, assets, new Map(rows.map((r) => [r.slot, r.assetId])));
   }
 

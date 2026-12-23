@@ -243,9 +243,11 @@ class MemoryTopicStore implements TopicStore {
     const record = this.byId.get(topicId);
     const revision = record && this.videoRevision(record, revisionId);
     if (!record || !revision) return null;
+    // Snapshot the slots before yielding; imports are append-only.
+    const slots = new Map(record.slots.get(revision.id) ?? []);
     const assets = await this.listMedia(topicId);
     if (assets === null) return null;
-    return projectMediaView(revision.id, assets, record.slots.get(revision.id) ?? new Map());
+    return projectMediaView(revision.id, assets, slots);
   }
 
   async setMedia(

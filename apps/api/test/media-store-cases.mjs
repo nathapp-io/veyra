@@ -84,7 +84,7 @@ const empty = () => Object.fromEntries(SLOTS.map((slot) => [slot, null]));
 const wav = () => ({ ...example(), name: "tone.wav", mime: "audio/wav" });
 
 /** A Both topic with one saved Video head R, one Post revision and asset A. */
-async function videoSeed(store) {
+export async function videoSeed(store) {
   const { subject, brief } = await cleanBrief(store, "Both", "Slots");
   const video = await saveHead(store, subject, "Video", brief, "Video text");
   const post = await saveHead(store, subject, "Post", brief, "Post text");
@@ -177,21 +177,6 @@ export const sharedSlotCases = [
     const { slots } = await store.readMedia(subject.id, revisionId);
     assert.equal(slots.Hook, asset.id);
     assert.equal(slots.Setup, asset.id);
-  }],
-  ["AC-12", "concurrent Hook replacements leave the last committed choice", async (store) => {
-    const { subject, asset, revisionId } = await videoSeed(store);
-    const b = await store.importMedia(subject.id, example());
-    for (let round = 0; round < 8; round++) {
-      const order = [];
-      const run = (assetId) => store.setMedia(subject.id, revisionId, { slot: "Hook", assetId })
-        .then((result) => { order.push(assetId); return result; });
-      const ids = round % 2 ? [asset.id, b.id] : [b.id, asset.id];
-      const results = await Promise.all(ids.map(run));
-      assert.ok(results.every((r) => r.revisionId === revisionId));
-      // A call resolves only after its write committed, so the last to
-      // resolve is the last committed replacement.
-      assert.equal((await store.readMedia(subject.id, revisionId)).slots.Hook, order[1]);
-    }
   }],
   ["AC-14", "a second Video revision's Hook leaves the first unchanged", async (store) => {
     const { subject, brief, asset, revisionId } = await videoSeed(store);

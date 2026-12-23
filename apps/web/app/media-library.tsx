@@ -3,7 +3,6 @@ import type {
   MediaAsset,
   MediaImport,
   MediaView,
-  Result,
 } from "@veyra/contracts";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -64,6 +63,19 @@ function validMediaView(value: unknown, revisionId: string): value is MediaView 
     sameKeys(slots, SLOT_NAMES) &&
     SLOT_NAMES.every((name) => slots[name] === null || typeof slots[name] === "string")
   );
+}
+
+/** Parse a response as exactly `{ret: 0, data}` at the expected status. */
+async function readEnvelope(
+  response: Response,
+  status: number,
+): Promise<unknown> {
+  if (response.status !== status) throw Error("Unexpected status");
+  const body: unknown = await response.json();
+  if (!isRecord(body) || !sameKeys(body, ["ret", "data"]) || body.ret !== 0) {
+    throw Error("Invalid envelope");
+  }
+  return body.data;
 }
 
 /** Canonical standard padded base64 of the file's bytes, with no prefix. */
@@ -132,6 +144,15 @@ export function MediaLibrary({
 
   const libraryUrl = `/api/topics/${encodeURIComponent(topicId)}/outputs/Video/revisions/${encodeURIComponent(revisionId)}/media`;
 
+  /** Discard the file input together with its file, rights and approval. */
+  function resetForm() {
+    setFile(null);
+    setFileError("");
+    setRights("");
+    setApproved(false);
+    setInputKey((key) => key + 1);
+  }
+
   /** Fetch the saved revision's library; true only for a confirmed one. */
   async function fetchLibrary(
     generation: number,
@@ -140,13 +161,12 @@ export function MediaLibrary({
     try {
       const response = await fetch(libraryUrl, { cache: "no-store", ...init });
       if (generationRef.current !== generation) return false;
-      if (!response.ok) throw Error("Media unavailable");
-      const body: Result<MediaView> = await response.json();
+      const data = await readEnvelope(response, 200);
       if (generationRef.current !== generation) return false;
-      if (body.ret !== 0 || !validMediaView(body.data, revisionId)) {
+      if (!validMediaView(data, revisionId)) {
         throw Error("Invalid media response");
       }
-      setView(body.data);
+      setView(data);
       setProposed({});
       setPhase("ready");
       setMessage("");
@@ -154,6 +174,7 @@ export function MediaLibrary({
     } catch {
       if (generationRef.current !== generation) return false;
       setView(null);
+      resetForm();
       setPhase("unknown");
       setMessage(UNKNOWN_MESSAGE);
       return false;
@@ -203,6 +224,7 @@ export function MediaLibrary({
 
   function chooseFile(next: File | null) {
     setFileError("");
+    setApproved(false);
     if (next === null) {
       setFile(null);
       return;
@@ -236,7 +258,15 @@ export function MediaLibrary({
     setPending("import");
     setMessage("");
     try {
-      const base64 = toBase64(await file.arrayBuffer());
+      let base64: string;
+      try {
+        base64 = toBase64(await file.arrayBuffer());
+      } catch {
+        if (generationRef.current !== generation) return;
+        resetForm();
+        setFileError("That file could not be read. Choose it again.");
+        return;
+      }
       if (generationRef.current !== generation) return;
       const body: MediaImport = {
         name: file.name,
@@ -257,24 +287,20 @@ export function MediaLibrary({
           },
         );
         if (generationRef.current !== generation) return;
-        if (response.status === 201) {
-          const result: Result<MediaAsset> = await response.json();
-          if (generationRef.current !== generation) return;
-          confirmed = result.ret === 0 && validAsset(result.data);
-        }
+        const data = await readEnvelope(response, 201);
+        if (generationRef.current !== generation) return;
+        confirmed = validAsset(data);
       } catch {
         if (generationRef.current !== generation) return;
       }
       if (!confirmed) {
         setView(null);
+        resetForm();
         setPhase("unknown");
         setMessage(UNKNOWN_MESSAGE);
         return;
       }
-      setApproved(false);
-      setFile(null);
-      setRights("");
-      setInputKey((key) => key + 1);
+      resetForm();
       await fetchLibrary(generation);
     } finally {
       if (generationRef.current === generation) {
