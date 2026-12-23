@@ -9,7 +9,7 @@ const writing = async ({ route, request, url }) => {
   if (url.pathname === "/api/ai/draft-post" && request.method() === "POST") { await route.fulfill(ok({ text: "Suggested copy" })); return true; }
   return false;
 };
-async function open(t, { empty = false, intercept = writing } = {}) {
+async function open(t, { empty = false, intercept = writing, waitSuggestion = true } = {}) {
   const topic = post(71, "Writing");
   const view = revisionView(topic.id, "Post", { choices: [choice(1)], history: empty ? [] : [revisionEntry({ topicId: topic.id, kind: "Post", version: 2, briefVersion: 1, text: "Saved copy", revision: 72, snapshot: 1 })] });
   const ui = await studio(t, { active: [topic], views: { [`${topic.id}:Post`]: view }, intercept });
@@ -20,7 +20,7 @@ async function open(t, { empty = false, intercept = writing } = {}) {
   await root.getByLabel("Writing model").selectOption("fake:model");
   await root.getByRole("button", { name: "Preview request" }).click();
   await root.getByRole("button", { name: "Send", exact: true }).click();
-  await root.getByTestId("writing-suggestion").waitFor();
+  if (waitSuggestion) await root.getByTestId("writing-suggestion").waitFor();
   return { ...ui, topic, root, area: root.locator('[data-role="outputs-draft"]') };
 }
 const accept = root => root.getByRole("button", { name: "Accept", exact: true });
@@ -32,7 +32,7 @@ test("AC-3: clean Accept fills editor", async t => { const ui = await open(t); a
 test("AC-4: dirty Accept asks before replacement", async t => { const ui = await open(t); await ui.area.fill("Human text"); let message; ui.page.once("dialog", async d => { message = d.message(); await d.dismiss(); }); await accept(ui.root).click(); assert.equal(message, "Replace the unsaved text?"); });
 test("AC-5: cancelling replacement keeps latest typed text", async t => { const ui = await open(t); await ui.area.fill("Latest human text"); ui.page.once("dialog", d => void d.dismiss()); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Latest human text"); });
 test("AC-6: cancelling replacement leaves Accept available", async t => { const ui = await open(t); await ui.area.fill("Human text"); ui.page.once("dialog", d => void d.dismiss()); await accept(ui.root).click(); assert.equal(await accept(ui.root).isVisible(), true); });
-test("AC-7: confirmed replacement uses current dirty editor", async t => { const ui = await open(t); await ui.area.fill("Typed while generation pending"); ui.page.once("dialog", d => void d.accept()); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Suggested copy"); });
+test("AC-7: confirmed replacement uses current dirty editor", async t => { let release; const gate = new Promise(resolve => { release = resolve; }); const intercept = async context => { if (context.url.pathname === "/api/ai/draft-post" && context.request.method() === "POST") { await gate; await context.route.fulfill(ok({ text: "Suggested copy" })); return true; } return writing(context); }; const ui = await open(t, { intercept, waitSuggestion: false }); await ui.root.locator('[data-role="writing-sending"]').waitFor(); await ui.area.fill("Typed while generation pending"); release(); await ui.root.getByTestId("writing-suggestion").waitFor(); let prompt; ui.page.once("dialog", async d => { prompt = d.message(); await d.dismiss(); }); await accept(ui.root).click(); assert.equal(prompt, "Replace the unsaved text?"); assert.equal(await ui.area.inputValue(), "Typed while generation pending"); assert.equal(await accept(ui.root).isVisible(), true); ui.page.once("dialog", d => void d.accept()); await accept(ui.root).click(); assert.equal(await ui.area.inputValue(), "Suggested copy"); });
 test("AC-8: successful Accept closes comparison", async t => { const ui = await open(t); await accept(ui.root).click(); assert.equal(await ui.root.getByTestId("writing-suggestion").count(), 0); });
 test("AC-9: accepted draft retains ordinary navigation guard", async t => { const ui = await open(t); await accept(ui.root).click(); let message; ui.page.once("dialog", async d => { message = d.message(); await d.dismiss(); }); await ui.root.getByRole("button", { name: "Back to topic" }).click(); assert.equal(message, "Discard the unsaved text?"); });
 test("AC-10: acceptance and discard issue no topic mutation POST", async t => { const ui = await open(t); await accept(ui.root).click(); assert.equal(ui.requests.filter(r => r.method === "POST" && !r.path.endsWith("/outputs/Post/revisions")).length, 0); });
