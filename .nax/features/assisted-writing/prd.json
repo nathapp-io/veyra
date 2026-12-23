@@ -3,7 +3,7 @@
   "feature": "assisted-writing",
   "branchName": "feat/assisted-writing",
   "createdAt": "2026-12-23T02:37:37.871Z",
-  "updatedAt": "2026-12-23T02:37:37.871Z",
+  "updatedAt": "2026-12-23T02:46:22.604Z",
   "userStories": [
     {
       "id": "US-001",
@@ -23,14 +23,17 @@
         "typescript"
       ],
       "dependencies": [],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "simple",
         "testStrategy": "tdd-simple",
-        "reasoning": "Purely additive type-only barrel changes and compile-time fixtures using established patterns."
+        "reasoning": "Purely additive type-only barrel changes and compile-time fixtures using established patterns.",
+        "initialComplexity": "simple",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -40,7 +43,53 @@
         "packages/contracts/src/writing-contracts.test.ts"
       ],
       "workdir": "packages/contracts",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.85,
+        "answers": {
+          "difficulty": 0.99,
+          "config_or_rename": 0.17,
+          "new_subsystem": 0.1,
+          "security_critical": 0.02,
+          "novel_algorithm": 0.02,
+          "convention_heavy": 0.45
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 888,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000018648000000000002,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      },
+      "storyGitRef": "4c661bac4ff17e1f7d95a8e624f3c10fb4382d79083f46e2c264b18244f697ae"
     },
     {
       "id": "US-002",
@@ -89,7 +138,52 @@
         "apps/api/test/writing.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.65,
+        "answers": {
+          "difficulty": 1.81,
+          "config_or_rename": 0,
+          "new_subsystem": 0.89,
+          "security_critical": 0.86,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.03
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1307,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000027447000000000003,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      }
     },
     {
       "id": "US-003",
@@ -142,7 +236,52 @@
         "apps/api/test/draft-post.test.mjs"
       ],
       "workdir": "apps/api",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.53,
+        "answers": {
+          "difficulty": 2.47,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.91,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.11
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1721,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000036141000000000005,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      }
     },
     {
       "id": "US-004",
@@ -193,7 +332,52 @@
         "apps/web/test/writing-preview.test.mjs"
       ],
       "workdir": "apps/web",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.75,
+        "answers": {
+          "difficulty": 2.25,
+          "config_or_rename": 0,
+          "new_subsystem": 0.99,
+          "security_critical": 0.38,
+          "novel_algorithm": 0.05,
+          "convention_heavy": 0.33
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1501,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000031521,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      }
     },
     {
       "id": "US-005",
@@ -244,7 +428,52 @@
         "apps/web/test/writing-send.test.mjs"
       ],
       "workdir": "apps/web",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.55,
+        "answers": {
+          "difficulty": 2.54,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.29,
+          "novel_algorithm": 0.06,
+          "convention_heavy": 0.15
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1436,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000030156,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      }
     },
     {
       "id": "US-006",
@@ -296,7 +525,52 @@
         "apps/web/test/writing-accept.test.mjs"
       ],
       "workdir": "apps/web",
-      "workdirSource": "stated"
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.73,
+        "answers": {
+          "difficulty": 2.25,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.07,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.22
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1409,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000029589000000000004,
+        "decidedAt": "2026-12-23T02:43:08.490Z"
+      }
     }
   ],
   "analysis": "Existing enhancement, not greenfield. Goal and completion boundary: a creator explicitly selects a configured provider/model, previews the complete deterministic message for the selected eligible frozen brief, sends once, compares an unverified plain-text suggestion with the latest loaded saved Post, and explicitly accepts or discards. Generation and acceptance must never write a revision; only the existing Save path may do that. All six stories and their dependency chain are binding.\n\nContracts and consumers: packages/contracts/src/index.ts:15 defines AiPair; :37 defines AiSuggestions; :65 defines BriefEvidence including private-to-prompt claimId/sourceId; :74 defines BriefSnapshot; :83 defines BriefHistoryEntry with needsReview; :88 defines BriefView; :113 defines SaveRevisionInput; :131 defines RevisionView. The barrel contains types/interfaces only and the package exposes src/index.ts through its types entry (packages/contracts/package.json:5). Add AiDraftPostInput extending AiPair and AiDraftPost without runtime helpers or emitted constants. Existing API and web imports depend on this barrel (apps/api/src/modules/ai/ai.controller.ts:3, apps/api/src/modules/ai/ai.service.ts:2, apps/web/app/outputs.tsx:3, apps/web/app/suggestion-panel.tsx:4); additive types avoid breaking those consumers. Mirror compile-time positive/negative fixtures in packages/contracts/src/suggestion-contracts.test.ts:1, including @ts-expect-error for every omitted or numeric input field and invalid output text. Contracts have no runtime test script; bun run type-check verifies fixtures (packages/contracts/package.json:7).\n\nAPI architecture and modifications: this is NestJS on Fastify, not raw Fastify handlers. apps/api/src/app-wiring.ts:6 creates AppModule.register(), installs shared prefix/pipes/filters and logging, and supports Fastify injection. AiController currently injects only AiService and exposes options/test/suggest (apps/api/src/modules/ai/ai.controller.ts:8-29). AppModule owns AiController/AiService and imports TopicsModule.register() (apps/api/src/app.module.ts:28-35). TopicsModule currently provides TopicsService privately (apps/api/src/modules/topics/topics.module.ts:7-16); export that exact existing provider so the importing AppModule can inject it into AiController, rather than re-providing TopicsService or creating another store. TopicsService.readBrief(id): Promise<BriefView> already exists (apps/api/src/modules/topics/topics.service.ts:41-43); its existing() maps missing records to NotFoundException (:32-35), and callStore() discards driver details in favor of TopicStorageUnavailableError (:119-126). No new repository, schema or mutable writing storage is needed. Introduce writing.ts for validateWriting and deterministic server prompt reconstruction. Validate object shape, exactly five required string fields, UUID syntax, nonblank prompt and an exact configured pair before invoking the reader. Keep returned input unchanged; preserve prompt bytes and snapshot evidence order, duplicates, and strings. Reconstruct only direction and evidence text/kind/value in specified key order with compact JSON.stringify and the exact instruction plus two LF characters. Never include internal IDs, live research, saved revisions or editor text. Search all history, not only the newest entry, require topic ownership and !needsReview, and compare reconstructed and submitted prompts exactly. Invalid input/pair is 400 without reading; missing topic is 404; missing/foreign/flagged snapshot or preview mismatch is 409; storage errors propagate unchanged.\n\nSDK and error boundary: AiService.options().pairs returns copies of configured VEYRA_AI_PAIRS parsed as exact provider/model tuples, not separately combinable lists (apps/api/src/modules/ai/ai.service.ts:50-52, :150-187). The replaceable loadSdk and scheduleDeadline seams are already available (:35, :41-44). The suggestion implementation provides a reusable pattern for a single deadline around lazy SDK import, provider loading, client construction, model resolution and completion, with expired checks between stages (:55-102). Add an independent writing operation using a 30000 ms deadline, transportRetries: 0, and exactly one user message equal to input.prompt. Completion must stop with stopReason 'stop'. Validate raw text before trimming: string, well-formed Unicode, no NUL, nonblank and 1-4000 Unicode code points including padding. Existing suggestions count trimmed text and forbid newlines (apps/api/src/modules/ai/suggestions.ts:24-38); those rules must NOT be reused unchanged for writing. apps/web/app/outputs.tsx:142-163 already demonstrates the desired raw revision-text Unicode validation. The standalone apps/api/src/modules/ai/nax-ai.ts:2-24 prepends different instructions, lacks explicit zero retries and returns only text; leave it unused. Add writing-failed.filter.ts following the narrowly caught suggestion error/filter pattern (apps/api/src/modules/ai/ai-suggestions-failed.filter.ts:6-16), returning HTTP 503, ret -503 and public error data 'Writing unavailable' for admitted SDK/deadline/output failures. Existing suggestion tests inspect the standard error helper's message property (apps/api/test/ai-suggest.test.mjs:15), whereas the writing acceptance criterion explicitly requires ret -503 and data 'Writing unavailable'. Honor that writing criterion in the new dedicated filter while retaining permitted standard metadata and never exposing SDK objects; do not change existing AI endpoint assertions or storage-error envelopes. Storage failures must keep the existing storage mapping: TopicStorageUnavailableFilter is currently installed on TopicsController only (apps/api/src/modules/topics/topics.controller.ts:10; apps/api/src/modules/topics/topic-storage-unavailable.filter.ts:16-26), so apply it appropriately to the new AI route as well. Do not broadly catch readBrief exceptions as writing failures. Never log prompts, completions or SDK diagnostics. Timeout need not introduce unsupported SDK cancellation, but expired setup must never start completion, and a late operation must not produce another response.\n\nWeb architecture and modifications: OutputsPanel owns separate Post/Video Slot and Draft records (apps/web/app/outputs.tsx:18-58), selected snapshot eligibility via RevisionView.choices (:83-104), and confirmed head via view.history[0] (:107-114). It owns revision loading, save recovery and session/duplicate guards (:347-365, :485-592, :648-787). editDraft(value) marks dirty (:648-657). saveRevision() captures the current selected snapshot and latest head and sends only {snapshotId,expectedHeadId,text}; its synchronous guards and blocked recovery preserve rejected text (:659-787). Integrate a Post-only WritingPanel into the real editor at apps/web/app/outputs.tsx:1035-1131, passing active topicId, slot.selection, the latest Post head or null, dirty state, save/refresh lifecycle state and accepted text through editDraft. Do not substitute the older manual-comparison revision for the head; older comparison is tracked separately (:835-842, :1310-1350). page.tsx imports and mounts OutputsPanel and receives onDirtyChange (apps/web/app/page.tsx:5, :1013-1018), so accepted text must use that existing dirty/unsaved-navigation path rather than parallel local editor state. Preserve Post/Video isolation, selection semantics, saveRevision(), expectedHeadId, all existing decision/export locks and duplicate guards.\n\nWritingPanel lifecycle: use on-demand GET /api/ai/options and GET /api/topics/:id/brief only when assistance opens; no new fetch on ordinary editor entry and no source URL retrieval. Resolve the active selected snapshot against fresh unflagged same-topic history, even if it is an older snapshot. Require explicit provider and model choices; preview a frozen AiDraftPostInput, a single provider/model label, and the exact outgoing instruction/JSON including URLs and manual citations, with an explicit warning that source details leave the studio. Preview never sends. The existing SuggestionPanel is an optional-assistance precedent for option validation, explicit selection, frozen preview, synchronous send guard, session invalidation and failure recovery (apps/web/app/suggestion-panel.tsx:73-145), but writing has a different request contract, raw output rules and read-only comparison. Guard stale preview and results with a generation/session token bound to topic, format, selection, pair, dismissal and revision-refresh lifecycle. Invalidate at refresh initiation even if the head ID ultimately remains unchanged; head-ID comparison alone cannot satisfy refresh invalidation. Block assistance and invalidate pending/suggested state when Save starts, not only after success. A synchronous handler guard must complement disabled controls. Human typing while waiting stays enabled and does not invalidate or overwrite the editor; dirty replacement confirmation consults the latest draft at acceptance. A failed send clears preview and requires another explicit preview. Render suggestion/current Post literally using escaped React text, never Markdown/HTML rendering or dangerouslySetInnerHTML. Accept/Discard must be keyboard-accessible; Discard changes no editor value, Accept confirms replacement when dirty, calls editDraft and closes comparison. Cancelling confirmation keeps both latest human text and Accept available. Only subsequent Save writes; failed Save retains accepted or subsequently manually edited text.\n\nRouting and UI: apps/web/next.config.mjs:5-8 forwards existing options/suggest/test to the local API and :15-24 already forwards brief/revisions; add /api/ai/draft-post -> http://127.0.0.1:8080/ai/draft-post without disturbing current mappings. Follow docs/ui/README.md:25-27 for optional assistance and explicit acceptance and :31-44 for studio visuals, focus, Escape dismissal, responsive layout, touch targets and unsaved-draft confirmation; docs/ui/post.png and docs/ui/studio.css are the studio Post reference. Existing app styles already provide responsive output columns, literal multiline text and long-token-safe preview classes (apps/web/app/studio.css:867, :953, :1031, :1071-1082); reuse them where appropriate or make additive changes in that existing file if necessary, ensuring a long URL fits at 375px without page-level horizontal scroll. No extra style file is required.\n\nVerification approach and affected tests: use synthetic briefs and fake SDKs exclusively. apps/api/test/ai-suggest.test.mjs:11-15 demonstrates application construction, Fastify inject, fake provider/model/completion call capture, environment restoration and standard envelopes; :25-70 demonstrates controlled scheduleDeadline callbacks and log capture. New writing.test.mjs tests validateWriting independently with an injected brief-reader callback; new draft-post.test.mjs exercises the real route, validator spy, real saved brief eligibility, module DI, storage mapping, exact SDK message, every setup/completion failure and 4000-point Unicode bounds. API scripts build to dist and run node --test test/*.test.mjs (apps/api/package.json:11-15); use build before running new tests. Preserve existing ai-options/ai-test/ai-suggest, brief-http, revision-http and save-revision behavior. Web tests use built Next and Playwright with intercepted routes. apps/web/test/outputs-browser.mjs:20-79 starts Next on a free loopback port and Chromium (with Chrome fallback); :300-365 captures/intercepts only /api/topics routes, so new writing tests must additionally intercept/capture /api/ai/* themselves rather than assuming the shared harness sees them. The intercept callback can serve fresh synthetic brief reads. The call-through mounting assertion needs a test-only import-intercepted Studio bundle following apps/web/test/suggestion-spy-bundle.mjs:1-117; keep the writing-specific spy/bundle machinery inside the new preview test using temporary files so no unlisted permanent helper is necessary. Existing spy helper rewrites only ./suggestion-panel and should not be changed to alter existing assertions. Test rewrites() directly in writing-send.test.mjs, without starting an API on port 8080, to avoid topic-actions suite contention. Existing post-restore tests exercise dirty replacement, zero POST staging, duplicate-save protection and 409 recovery (apps/web/test/post-restore.test.mjs:32-112); preserve those assertions as regression anchors, along with outputs, post-editor/compare, editorial and export suites. Web scripts use next build --webpack and node --test test/*.test.mjs (apps/web/package.json:7-11). Contract fixtures are verified with bun run type-check; root workspace orchestration uses Bun/Turbo (package.json:5-17).\n\nRisks and migration: highest risks are prompt drift/accidental data egress, mixed allowlist halves, exposing a duplicate TopicsService/store, swallowed storage errors, setup excluded from timeout, incorrect UTF-16 counting or pre-validation trimming, SDK diagnostic leakage, stale async suggestions after refresh or topic switches, and acceptance overwriting newly typed text or bypassing ordinary saving. Avoid unrelated refactors, provider/credential changes and persistent state. This is an additive route/types/UI rollout in the six-story chain: contracts -> pure validation -> API wiring/bounded generation -> preview/mount/rewrite -> send/compare -> editor acceptance/save integration. No database or data migration and no changes to save/review/export semantics are required. The spec's 'Modifies None' is understood as no modifications to existing test assertions, not a prohibition on the source edits explicitly required by Integration. Existing source files necessarily change; new tests carry the new assertions. Implement and validate each package after its upstream types/routes exist. Adversarial refine audit: all 75 enumerated spec acceptance criteria were checked individually against the same-story PRD entries: US-001 ordinals 1-6, US-002 1-12, US-003 1-15, US-004 1-13, US-005 1-14 and US-006 1-15. Each ordinal maps one-to-one without removal, transfer or loss of its qualifying clauses (including older eligible snapshots alongside newer ones, unchanged inputs/views/drafts, original evidence order, mixed pair halves, newly flagged briefs, raw padding/emoji, latest saved heads despite older manual comparison, typing during generation, delayed responses and ordinary save/navigation behavior). Every assertion is observable via TypeScript assignments/diagnostics, promise rejection/status, SDK/HTTP calls, logs, DOM, editor state or dialogs. Every story already has a negative path; existing AiPair compatibility, manual editing, Video isolation, unchanged revision views, replacement cancellation, ordinary unsaved guards and save-conflict preservation provide regression anchors. No additional acceptance criteria, suggested criteria, dependencies or permanent files were needed. All seven feature exclusions remain verbatim; contextFiles match the spec lists within five per story, and upstream-created context files remain valid under the unchanged binding dependency chain. Clarified asynchronous validator rejection semantics rather than numeric throws. Reduced US-004 and US-006 to medium/tdd-simple because existing SuggestionPanel and Post restore patterns cover their standard UI wiring; retained complex routing for cross-module SDK/deadline integration (US-003) and multi-identity asynchronous request invalidation (US-005), with strict security override retained for server allowlist/ownership admission. Keep US-005 responsible for send/refresh/save request invalidation and US-006 responsible for editor review actions, preserving that established lifecycle rather than reimplementing it. All findings are static repository inspection; no implementation or test commands have been executed for this PRD.",
