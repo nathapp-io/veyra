@@ -3,7 +3,7 @@
   "feature": "assisted-writing",
   "branchName": "feat/assisted-writing",
   "createdAt": "2026-12-23T02:37:37.871Z",
-  "updatedAt": "2026-12-23T03:01:51.921Z",
+  "updatedAt": "2026-12-23T03:17:36.715Z",
   "userStories": [
     {
       "id": "US-001",
@@ -319,14 +319,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "tdd-simple",
-        "reasoning": "The existing SuggestionPanel supplies explicit-pair selection, optional loading and frozen-preview patterns; this story adds paired reads, deterministic brief projection and a Post-only mount without generation concurrency or editor replacement."
+        "reasoning": "The existing SuggestionPanel supplies explicit-pair selection, optional loading and frozen-preview patterns; this story adds paired reads, deterministic brief projection and a Post-only mount without generation concurrency or editor replacement.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "packages/contracts/src/index.ts",
@@ -385,7 +388,8 @@
         },
         "costUsd": 0.000031521,
         "decidedAt": "2026-12-23T02:43:08.490Z"
-      }
+      },
+      "storyGitRef": "6df39c7abc14378aeac71474818cde4630484fcfa57eecf01255964987d3249d"
     },
     {
       "id": "US-005",
