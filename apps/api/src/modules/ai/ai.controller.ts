@@ -1,8 +1,9 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Post, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
-import type { AiTestInput } from "@veyra/contracts";
+import type { AiSuggestionInput, AiTestInput } from "@veyra/contracts";
 import { AiService, PROMPT } from "./ai.service";
 import { AiTestFailedFilter } from "./ai-test-failed.filter";
+import { AiSuggestionFailedFilter } from "./ai-suggestions-failed.filter";
 
 @Controller("ai")
 export class AiController {
@@ -19,6 +20,26 @@ export class AiController {
   async test(@Body() body: unknown) {
     return JsonResponse.Ok(await this.ai.test(testInput(body)));
   }
+
+  @Post("suggest")
+  @HttpCode(200)
+  @UseFilters(AiSuggestionFailedFilter)
+  async suggest(@Body() body: unknown) {
+    return JsonResponse.Ok(await this.ai.suggest(suggestionInput(body, this.ai.options().pairs)));
+  }
+}
+
+function suggestionInput(body: unknown, pairs: Array<{ provider: string; modelId: string }>): AiSuggestionInput {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw new BadRequestException();
+  const record = body as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 5 || !["provider", "modelId", "kind", "query", "prompt"].every((key) => keys.includes(key))) throw new BadRequestException();
+  const { provider, modelId, kind, query, prompt } = record;
+  if (typeof provider !== "string" || typeof modelId !== "string" || typeof query !== "string" || typeof prompt !== "string" || (kind !== "topic" && kind !== "source" && kind !== "claim")) throw new BadRequestException();
+  const expected = `Suggest ${kind} ideas as a JSON array of strings. Input: ${query}`;
+  if ([...query].length < 1 || [...query].length > 1000 || query.trim().length === 0 || prompt !== expected) throw new BadRequestException();
+  if (!pairs.some((pair) => pair.provider === provider && pair.modelId === modelId)) throw new BadRequestException();
+  return { provider, modelId, kind, query, prompt };
 }
 
 function testInput(body: unknown): AiTestInput {

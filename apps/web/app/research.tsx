@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from "react";
+import { SuggestionPanel } from "./suggestion-panel";
 import type {
   Research,
   Claim,
@@ -69,6 +70,16 @@ export function ResearchPanel({
 
   const sourceId = selected || research?.sources[0]?.id || "";
   const max = kind === "url" ? 2048 : 1000;
+
+  function applyCitation(suggestion: string) {
+    if (pending.current || kind !== "citation" || value.trim() !== "") return;
+    setValue(suggestion);
+  }
+
+  function applyClaim(suggestion: string) {
+    if (pending.current || !sourceId || text.trim() !== "") return;
+    setText(suggestion);
+  }
 
   async function perform(action: () => Promise<void>, failure: string) {
     if (pending.current) return;
@@ -240,6 +251,24 @@ export function ResearchPanel({
               </button>
             </form>
           </div>
+          {kind === "citation" && (
+            <SuggestionPanel
+              key={`${topicId}:source:citation`}
+              kind="source"
+              disabled={busy}
+              applyDisabled={value.trim() !== ""}
+              onApply={applyCitation}
+            />
+          )}
+          {sourceId && (
+            <SuggestionPanel
+              key={`${topicId}:claim:${sourceId}`}
+              kind="claim"
+              disabled={busy}
+              applyDisabled={text.trim() !== ""}
+              onApply={applyClaim}
+            />
+          )}
           {research.sources.length > 0 && (
             <ol aria-label="Saved sources">
               {research.sources.map((s) => (

@@ -4,6 +4,7 @@ export default {
     return [
       { source: "/api/topics", destination: "http://127.0.0.1:8080/topics" },
       { source: "/api/ai/options", destination: "http://127.0.0.1:8080/ai/options" },
+      { source: "/api/ai/suggest", destination: "http://127.0.0.1:8080/ai/suggest" },
       { source: "/api/ai/test", destination: "http://127.0.0.1:8080/ai/test" },
       {
         source: "/api/topics/:id",

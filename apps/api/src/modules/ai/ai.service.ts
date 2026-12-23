@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
-import type { AiOptions, AiPair, AiTestInput, AiTestResult } from "@veyra/contracts";
+import type { AiOptions, AiPair, AiSuggestionInput, AiSuggestions, AiTestInput, AiTestResult } from "@veyra/contracts";
+import { parseSuggestions } from "./suggestions";
 
 export const PROMPT = "Reply with OK" as const;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROBE_DEADLINE_MS = 15000;
+const SUGGESTION_DEADLINE_MS = 30000;
 
 type NaxAiModule = typeof import("@nathapp/nax-ai");
 type DeadlineScheduler = (milliseconds: number, onDeadline: () => void) => () => void;
@@ -13,6 +15,13 @@ export class AiTestFailedError extends Error {
   constructor() {
     super("Connection test failed");
     this.name = "AiTestFailedError";
+  }
+}
+
+export class AiSuggestionFailedError extends Error {
+  constructor() {
+    super("Suggestions unavailable");
+    this.name = "AiSuggestionFailedError";
   }
 }
 
@@ -26,7 +35,10 @@ export class AiService {
    */
   loadSdk: () => Promise<NaxAiModule> = () => import("@nathapp/nax-ai");
 
-  /** Replaceable timer boundary so tests can drive the one probe deadline. */
+  /** Replaceable parser boundary so endpoint tests can observe exact input. */
+  parseSuggestion = parseSuggestions;
+
+  /** Replaceable timer boundary so tests can drive request deadlines. */
   scheduleDeadline: DeadlineScheduler = (milliseconds, onDeadline) => {
     const timer = setTimeout(onDeadline, milliseconds);
     return () => clearTimeout(timer);
@@ -38,6 +50,47 @@ export class AiService {
 
   options(): AiOptions {
     return { pairs: this.configuredPairs.map(({ provider, modelId }) => ({ provider, modelId })), prompt: PROMPT };
+  }
+
+  async suggest(input: AiSuggestionInput): Promise<AiSuggestions> {
+    let expired = false;
+    let cancelDeadline: (() => void) | undefined;
+    const deadline = new Promise<"expired">((resolve) => {
+      cancelDeadline = this.scheduleDeadline(SUGGESTION_DEADLINE_MS, () => {
+        expired = true;
+        resolve("expired");
+      });
+    });
+    try {
+      const outcome = await Promise.race([this.requestSuggestions(input, () => expired), deadline]);
+      if (outcome === "expired" || outcome === null) throw new AiSuggestionFailedError();
+      return outcome;
+    } catch (error) {
+      if (error instanceof AiSuggestionFailedError) throw error;
+      throw new AiSuggestionFailedError();
+    } finally {
+      cancelDeadline?.();
+    }
+  }
+
+  private async requestSuggestions(
+    input: AiSuggestionInput,
+    expired: () => boolean,
+  ): Promise<AiSuggestions | null> {
+    try {
+      const sdk = await this.loadSdk();
+      if (expired()) return null;
+      const providers = await sdk.piProviders([input.provider]);
+      if (expired()) return null;
+      const client = sdk.createClient({ providers, protocols: sdk.piProtocols(), transportRetries: 0 });
+      const model = await client.model(input.provider, input.modelId);
+      if (expired()) return null;
+      const result = await client.complete(model, { messages: [{ role: "user", content: input.prompt }] });
+      if (expired() || result.stopReason !== "stop") return null;
+      return this.parseSuggestion(input.kind, result.text);
+    } catch {
+      return null;
+    }
   }
 
   async test(input: AiTestInput): Promise<AiTestResult> {
