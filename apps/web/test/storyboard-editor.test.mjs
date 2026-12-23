@@ -304,8 +304,8 @@ test("AC-5: starting on Both with a Simple topic initializes Simple as the treat
   assert.equal(await treatment(h).inputValue(), "Simple");
   assert.equal(
     await treatment(h).isDisabled(),
-    true,
-    "the treatment stays read-only until US-004",
+    false,
+    "the treatment is selectable since US-004",
   );
 });
 
@@ -368,8 +368,8 @@ test("AC-8: opening the saved example on a Documentary topic selects the saved C
   );
   assert.equal(
     await treatment(h).isDisabled(),
-    true,
-    "the treatment stays read-only until US-004",
+    false,
+    "the treatment is selectable since US-004",
   );
 });
 

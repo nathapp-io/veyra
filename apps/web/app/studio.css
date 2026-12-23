@@ -1081,3 +1081,127 @@ dialog.outputting { width: min(1040px, 94vw); }
   .suggestion-panel .dialog-actions { flex-wrap: wrap; }
   .suggestion-panel .dialog-actions button { flex: 1 1 auto; }
 }
+
+/* Video storyboard workspace and 9:16 preview */
+.storyboard-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+}
+.storyboard-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.storyboard-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.storyboard-frame {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  justify-self: center;
+  width: 100%;
+  max-width: 270px;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 9 / 16;
+  padding: 18px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: center;
+  color: var(--ink);
+  background: #121023;
+  border: 1px solid #45435d;
+  border-radius: 16px;
+}
+.storyboard-beat {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 660;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--mist);
+}
+.storyboard-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.storyboard-caption {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.36;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.storyboard-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  text-align: left;
+  background: #8866ff33;
+  border: 1px solid #a38aff;
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.storyboard-comparison-label {
+  font-size: 10px;
+  font-weight: 680;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--mist);
+}
+.storyboard-footage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-content: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 18px 12px;
+  text-align: center;
+  background: #1b1c37;
+  border: 1px dashed #8790b8;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.storyboard-footage-label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 640;
+  color: var(--ink);
+}
+.storyboard-duration {
+  margin: 0;
+  font-size: 12px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.storyboard-preview figcaption {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
