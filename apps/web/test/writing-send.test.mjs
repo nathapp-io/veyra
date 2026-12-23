@@ -188,7 +188,22 @@ async function openPost(
     await fulfill(route, await entry);
   });
   await app.waitForCollection([topicId]);
+  // Wait for the initial Post revisions read to settle before handing the app
+  // to a scenario: until it commits, the draft is still empty and a later
+  // hydration can land in the middle of a fill and concatenate the saved head
+  // with the typed text.
+  const initialLoad = app.page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        `/api/topics/${topicId}/outputs/Post/revisions` &&
+      response.request().method() === "GET",
+  );
   await app.openOutputs(topicId);
+  await initialLoad;
+  await app.page.waitForFunction(() => {
+    const region = document.querySelector('[data-role="outputs"]');
+    return region !== null && !region.textContent.includes("Loading revisions…");
+  });
   return { ...app, topicId, topic, draftsSeen, reads };
 }
 

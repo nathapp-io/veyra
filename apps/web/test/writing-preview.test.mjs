@@ -41,7 +41,20 @@ async function setup(t, { topicNo = 41, width = 1440, choices = [choice(2)], bri
     } else await route.fulfill(ok({}));
   });
   await app.waitForCollection([topicId]);
+  const loaded = app.page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname ===
+        `/api/topics/${topicId}/outputs/Post/revisions` &&
+      response.request().method() === "GET",
+  );
   await app.openOutputs(topicId);
+  await loaded;
+  await app.page.waitForFunction(
+    () =>
+      !document
+        .querySelector('[data-role="outputs"]')
+        ?.textContent?.includes("Loading revisions…"),
+  );
   return { ...app, topicId, ai };
 }
 async function openAssistance(app, selected = null) {
