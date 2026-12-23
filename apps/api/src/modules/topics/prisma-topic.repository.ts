@@ -524,44 +524,73 @@ export class PrismaTopicRepository
    * eligibility decision and the deadline both come from the server clock
    * sampled after any lock wait, never before it: a candidate that is locked
    * is reconsidered at a fresh sample, so an older lease that expired during
-   * the wait is claimed instead of a later row.
+   * the wait is claimed instead of a later row. A claim that finds nothing
+   * eligible yet still waits for the next candidate row's lock, so a lease
+   * that reaches its deadline while this claim is already selecting is taken
+   * at the fresh sample that follows the wait.
    */
   async claimRender(): Promise<RenderClaim | null> {
     return this.tx.run(async (): Promise<RenderClaim | null> => {
       // Join the active Nathapp transaction (including an outer rollback).
       const db = this.tx.getClient<PrismaClient>();
-      // The rows this attempt holds a lock on: only a locked row is claimed,
-      // and no row is locked twice. A claim that is already too late for its
-      // first candidate takes the oldest eligible row of a later sample.
+      // One claim selects its candidates at a time. A claim keeps the rows it
+      // has locked while it waits for the next one, so two claims walking the
+      // same rows in opposite orders would wait on each other; the selection
+      // lock is transaction scoped and released with this transaction,
+      // including on a rollback.
+      await this.lockClaimSelection(db);
+      // The rows this attempt holds a lock on: no row is locked twice, and
+      // only a row that is eligible at the fresh sample is claimed.
       const held = new Set<string>();
       for (;;) {
-        // Sampled after every earlier lock wait: the row chosen below is the
-        // oldest eligible one at the instant this claim serializes.
+        // Sampled after every earlier lock wait: the rows below are decided
+        // on at the instant this claim serializes.
         const now = this.now();
-        const candidate = await this.readOldestEligible(db, now);
-        if (candidate === null) return null;
-        const job = toStoredRenderJob(candidate);
-        if (!held.has(job.id)) {
-          await this.lockJobRow(db, job.id);
-          held.add(job.id);
-          // The lock may have waited for a report or a competing claim, so the
-          // clock is sampled again before this attempt decides anything.
-          continue;
+        const rows = await this.readClaimCandidates(db);
+        const eligible = rows.find((row) => claimEligible(toStoredRenderJob(row), now));
+        if (eligible !== undefined) {
+          const job = toStoredRenderJob(eligible);
+          if (!held.has(job.id)) {
+            await this.lockJobRow(db, job.id);
+            held.add(job.id);
+            // The lock may have waited for a report on this row, so the clock
+            // is sampled again before this attempt decides anything.
+            continue;
+          }
+          const lease = randomUUID();
+          await db.renderJob.update({
+            where: { id: job.id },
+            data: {
+              state: "running",
+              progress: 0,
+              lease,
+              leaseExpiresAt: new Date(now.getTime() + RENDER_LEASE_MS),
+              receiptVersion: null,
+            },
+          });
+          return projectRenderClaim(job, lease);
         }
-        const lease = randomUUID();
-        await db.renderJob.update({
-          where: { id: job.id },
-          data: {
-            state: "running",
-            progress: 0,
-            lease,
-            leaseExpiresAt: new Date(now.getTime() + RENDER_LEASE_MS),
-            receiptVersion: null,
-          },
-        });
-        return projectRenderClaim(job, lease);
+        // Nothing is claimable yet: waiting for the next candidate row is what
+        // serializes this attempt with the reports and admissions of that row.
+        const next = rows.find((row) => !held.has(row.id));
+        if (next === undefined) return null;
+        await this.lockJobRow(db, next.id);
+        held.add(next.id);
       }
     });
+  }
+
+  /**
+   * Serializes claim selection across connections for the life of this
+   * transaction: one claim chooses and locks its candidate rows at a time, so
+   * no two claims can hold each other's rows. An advisory lock is independent
+   * of the row locks, and taking it first orders every claim the same way.
+   */
+  private async lockClaimSelection(db: PrismaClient): Promise<void> {
+    await db.$queryRawUnsafe(
+      "SELECT true AS locked FROM (SELECT pg_advisory_xact_lock($1::bigint)) AS selection",
+      RENDER_CLAIM_SELECTION_KEY,
+    );
   }
 
   /**
@@ -609,21 +638,17 @@ export class PrismaTopicRepository
   }
 
   /**
-   * The oldest job one claim may take at `now`: a queued row, or a running row
-   * whose attempt lease has already reached its deadline. Rows are read without
-   * locks, so no row this claim does not take is held against a report, and
-   * eligibility comes from the same projection the memory store uses.
+   * Every job a claim may take now or once its lease deadline is reached: the
+   * queued rows and the running ones, in claim order. Rows are read without
+   * locks, so the scan itself holds no row against a report; eligibility comes
+   * from the same projection the memory store uses.
    */
-  private async readOldestEligible(
-    db: PrismaClient,
-    now: Date,
-  ): Promise<RenderJobRow | null> {
-    const rows = await db.$queryRawUnsafe<RenderJobRow[]>(
+  private async readClaimCandidates(db: PrismaClient): Promise<RenderJobRow[]> {
+    return db.$queryRawUnsafe<RenderJobRow[]>(
       `SELECT ${RENDER_JOB_COLUMNS} FROM ${this.table("render_jobs")}
         WHERE "state" IN ('queued', 'running')
         ORDER BY "createdAt", "id"`,
     );
-    return rows.find((row) => claimEligible(toStoredRenderJob(row), now)) ?? null;
   }
 
   /**
@@ -950,6 +975,13 @@ function storedEditorialStatus(value: string): EditorialState["status"] {
   }
   throw new TypeError(`Stored editorial decision status is unknown: ${value}`);
 }
+
+/**
+ * The advisory lock key every PostgreSQL claim takes for its selection. Any
+ * fixed value works as long as nothing else in the database uses it; the key
+ * is exported so a multi-connection case can hold it.
+ */
+export const RENDER_CLAIM_SELECTION_KEY = 0x76657972;
 
 /** The columns every render job projection reads; the lease never leaves storage. */
 const RENDER_JOB_SELECT = {

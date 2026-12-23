@@ -11,6 +11,7 @@ import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { TopicStorageModule } from "../../dist/modules/topics/topic-storage.module.js";
 import { TOPIC_STORE } from "../../dist/modules/topics/topic-store.js";
+import { RENDER_CLAIM_SELECTION_KEY } from "../../dist/modules/topics/prisma-topic.repository.js";
 import { LEASE_MS, createClock, renderSeed } from "../render-store-cases.mjs";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
@@ -318,6 +319,51 @@ databaseCase("AC-2 a claim waiting on a newer row takes an older lease that expi
   assert.equal(queuedRow.lease, null);
   // The attempt's previous lease cannot advance the attempt just started.
   assert.deepEqual(await first.reportRender(older.job.id, original.lease, 50), { conflict: true });
+});
+
+/**
+ * A claim selects its candidates one claim at a time: while this transaction's
+ * claim-selection lock is held by another session, a second claim neither
+ * reads nor locks a candidate row. Because claims are serialized this way, two
+ * claims can never hold each other's candidate rows — a claim that keeps a row
+ * locked while it waits for another can never meet a claim waiting for the row
+ * it holds — so the opposite lock acquisition orders that PostgreSQL would
+ * abort as a deadlock cannot arise.
+ */
+databaseCase("B7 a claim waits for the serialized claim selection before locking candidates", async (t) => {
+  const { fixture, first, second } = await twoConnections(t);
+  const { job } = await queuedJob(first, { title: "Serialized selection" });
+  let settled = false;
+  let waiting;
+  try {
+    await fixture.query("BEGIN");
+    await fixture.query("SELECT pg_advisory_xact_lock($1::bigint)", [
+      RENDER_CLAIM_SELECTION_KEY,
+    ]);
+    waiting = second.claimRender().then((claim) => {
+      settled = true;
+      return claim;
+    });
+    await sleep(100);
+    assert.equal(
+      settled,
+      false,
+      "a claim must not select candidates while another claim selects",
+    );
+    await fixture.query("COMMIT");
+  } catch (error) {
+    await fixture.query("ROLLBACK").catch(() => {});
+    if (waiting) await waiting.catch(() => {});
+    throw error;
+  }
+  const claim = await waiting;
+  assert.ok(claim, "the claim selects once the claim-selection lock is free");
+  assert.equal(claim.id, job.id);
+  assert.equal(claim.version, 1);
+  const row = await jobRow(fixture, job.id);
+  assert.equal(row.state, "running");
+  assert.equal(row.progress, 0);
+  assert.equal(row.lease, claim.lease);
 });
 
 /**
