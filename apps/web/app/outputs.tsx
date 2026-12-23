@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MediaLibrary } from "./media-library";
 import { formatPostExport } from "./post-export";
 import { SavedStoryboard } from "./saved-storyboard";
 import { StoryboardEditor } from "./storyboard-editor";
@@ -1515,6 +1516,13 @@ export function OutputsPanel({
                             </p>
                           ) : (
                             <SavedStoryboard storyboard={savedBoard} />
+                          )}
+                          {savedBoard !== null && (
+                            <MediaLibrary
+                              key={`${topicId}:${entry.revision.id}`}
+                              topicId={topicId}
+                              revisionId={entry.revision.id}
+                            />
                           )}
                           <p className="info" data-part="review-brief">
                             {kind} r{entry.revision.version} · Brief{" "}

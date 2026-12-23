@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
+  type MediaConflict,
   TopicStorageUnavailableError,
 } from "./topic-store";
 
@@ -66,6 +67,21 @@ export class TopicsService {
     if (result === null) throw new NotFoundException();
     if (isRevisionConflict(result)) throw new ConflictException();
     return result;
+  }
+
+  importMedia(id: string, input: MediaImport): Promise<MediaAsset> {
+    return this.existing(() => this.store.importMedia(id, input));
+  }
+
+  readMedia(id: string, revisionId: string): Promise<MediaView> {
+    return this.existing(() => this.store.readMedia(id, revisionId));
+  }
+
+  async setMedia(id: string, revisionId: string, input: MediaSelection): Promise<MediaView> {
+    const result = await this.callStore(() => this.store.setMedia(id, revisionId, input));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result && (result as MediaConflict).conflict === true) throw new ConflictException();
+    return result as MediaView;
   }
 
   async freezeBrief(id: string, input: FreezeBriefInput): Promise<BriefView> {

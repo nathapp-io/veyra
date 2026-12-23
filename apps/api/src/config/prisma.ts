@@ -1,3 +1,4 @@
+import "./prisma-diagnostics";
 import type { PrismaModuleOptions } from "@nathapp/nestjs-prisma";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";

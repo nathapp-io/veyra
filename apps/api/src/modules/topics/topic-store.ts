@@ -3,6 +3,10 @@ import type {
   Claim,
   DecisionInput,
   FreezeBriefInput,
+  MediaAsset,
+  MediaImport,
+  MediaSelection,
+  MediaView,
   OutputKind,
   Research,
   ResearchSource,
@@ -42,6 +46,32 @@ export type ReadRevisionsResult = RevisionView | RevisionConflict | null;
 
 /** The result of appending one revision: the full view, a conflict or null. */
 export type SaveRevisionResult = RevisionView | RevisionConflict | null;
+
+/** A domain conflict on a media selection (HTTP mapping is external). */
+export interface MediaConflict {
+  readonly conflict: true;
+}
+
+export const MEDIA_SLOTS = ["Hook", "Setup", "Change", "Result", "Takeaway", "Audio"] as const;
+
+/** Whether a slot accepts an asset of this MIME type. */
+export function slotAcceptsMime(slot: MediaSelection["slot"], mime: string): boolean {
+  return slot === "Audio"
+    ? mime === "audio/wav"
+    : mime === "image/png" || mime === "image/jpeg" || mime === "video/mp4";
+}
+
+/** A full view: all six keys, null for unset slots. */
+export function projectMediaView(
+  revisionId: string,
+  assets: MediaView["assets"],
+  chosen: ReadonlyMap<string, string>,
+): MediaView {
+  const slots = Object.fromEntries(
+    MEDIA_SLOTS.map((slot) => [slot, chosen.get(slot) ?? null]),
+  ) as MediaView["slots"];
+  return { revisionId, assets: assets.map((asset) => ({ ...asset })), slots };
+}
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
@@ -85,6 +115,25 @@ export interface TopicStore {
     kind: OutputKind,
     input: DecisionInput,
   ): Promise<ReadRevisionsResult>;
+  /**
+   * Stores one immutable private import with its decoded bytes. Every call
+   * creates an independent asset; resolves to null for a missing topic.
+   */
+  importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null>;
+  /** Metadata only, in insertion order; null for an unknown topic. */
+  listMedia(topicId: string): Promise<MediaAsset[] | null>;
+  /** The topic library and six slots of a saved Video revision, else null. */
+  readMedia(topicId: string, revisionId: string): Promise<MediaView | null>;
+  /**
+   * Atomically replaces or (null assetId) clears one slot. Null for an absent,
+   * foreign or non-Video revision; a conflict for a missing/foreign asset or
+   * an incompatible MIME type, leaving selections unchanged.
+   */
+  setMedia(
+    topicId: string,
+    revisionId: string,
+    input: MediaSelection,
+  ): Promise<MediaView | MediaConflict | null>;
 }
 
 /**
