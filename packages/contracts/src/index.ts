@@ -171,3 +171,49 @@ export interface MediaView {
   assets: MediaAsset[];
   slots: Record<MediaSelection["slot"], string | null>;
 }
+
+/** Frozen confirmed media assignments used to prepare a saved Video revision. */
+export interface RenderSlots {
+  Hook: string;
+  Setup: string;
+  Change: string;
+  Result: string;
+  Takeaway: string;
+  Audio: string | null;
+}
+
+export interface QueueRender {
+  slots: RenderSlots;
+}
+
+export interface RenderReceipt {
+  version: 1;
+  jobId: string;
+}
+
+interface RenderJobBase {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  slots: RenderSlots;
+}
+
+/** Public lifecycle state; worker lease credentials are intentionally excluded. */
+export type RenderJob =
+  | (RenderJobBase & { state: "queued"; progress: 0; receipt: null })
+  | (RenderJobBase & { state: "running" | "interrupted"; progress: 0 | 50; receipt: null })
+  | (RenderJobBase & { state: "prepared"; progress: 100; receipt: RenderReceipt });
+
+export interface RenderClaim {
+  version: 1;
+  id: string;
+  topicId: string;
+  revisionId: string;
+  slots: RenderSlots;
+  lease: string;
+}
+
+export interface RenderReport {
+  lease: string;
+  progress: 50 | 100;
+}
