@@ -14,7 +14,9 @@ import type {
   MediaView,
   MotionClaim,
   MotionClaimImage,
+  MotionChoice,
   MotionFinish,
+  MotionProvenance,
   MotionView,
   NarrationTake,
   NarrationView,
@@ -143,6 +145,12 @@ import {
   projectMotionClaim,
 } from "./motion-lease";
 import {
+  generatedMotionName,
+  motionProvenance,
+  planMotionChoice,
+  projectMediaAsset,
+} from "./motion-choice";
+import {
   TOPIC_CLOCK,
   TOPIC_STORE,
   TopicConflictError,
@@ -160,6 +168,7 @@ import {
   type PreviewArtifactSeed,
   type FinishMotionResult,
   type MotionBytesKind,
+  type MotionChoiceResult,
   type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
@@ -446,7 +455,30 @@ class MemoryTopicStore implements TopicStore {
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {
     const record = this.find(topicId);
     if (!record) return null;
-    return record.media.map(({ meta }) => ({ ...meta }));
+    // The provenance of a derived clip is rebuilt from the job that promoted
+    // it, so no import ever reports one and nothing is stored on the asset.
+    const promoted = this.promotedProvenance(record);
+    return record.media.map(({ meta }) =>
+      projectMediaAsset(meta, promoted.get(meta.id.toLowerCase()) ?? null),
+    );
+  }
+
+  /** The derived provenance of every promoted clip of one topic, by asset id. */
+  private promotedProvenance(record: MemoryTopic): Map<string, MotionProvenance> {
+    const promoted = new Map<string, MotionProvenance>();
+    for (const job of record.motionJobs) {
+      if (job.assetId === null) continue;
+      promoted.set(job.assetId.toLowerCase(), motionProvenance(job));
+    }
+    return promoted;
+  }
+
+  /** Whether one stored asset of this topic is the clip a motion job promoted. */
+  private promotedMotionClip(record: MemoryTopic, assetId: string): boolean {
+    const wanted = assetId.toLowerCase();
+    return record.motionJobs.some(
+      (job) => job.assetId !== null && job.assetId.toLowerCase() === wanted,
+    );
   }
 
   private videoRevision(record: MemoryTopic, revisionId: string): StoredRevision | undefined {
@@ -481,6 +513,9 @@ class MemoryTopicStore implements TopicStore {
       const wanted = input.assetId.toLowerCase();
       const asset = record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
       if (!asset || !slotAcceptsMime(input.slot, asset.meta.mime)) return { conflict: true };
+      // A derived clip belongs to the one revision and beat that chose it, so
+      // no generic assignment may select it, whatever the slot or the style.
+      if (this.promotedMotionClip(record, wanted)) return { conflict: true };
       chosen.set(input.slot, asset.meta.id);
     }
     record.slots.set(revision.id, chosen);
@@ -1069,6 +1104,63 @@ class MemoryTopicStore implements TopicStore {
       ({ meta }) => meta.id.toLowerCase() === promotedId.toLowerCase(),
     );
     return promoted === undefined ? null : Buffer.from(promoted.bytes);
+  }
+
+  /**
+   * Moves one saved slot to a ready clip or back to the still it animated. The
+   * check and the write happen without yielding, so a competing choice, a
+   * reassignment or a queue admission runs entirely before or entirely after
+   * this: one original slot yields exactly one promotion, and every other slot,
+   * asset and revision is left as it was.
+   */
+  async chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MotionChoiceResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const wanted = jobId.toLowerCase();
+    const job = record.motionJobs.find(
+      (row) =>
+        row.id.toLowerCase() === wanted && row.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+    // A job of another topic, another revision or no job at all is not here.
+    if (job === undefined) return null;
+    const plan = planMotionChoice(this.motionAdmission(record, revision), job, choice);
+    if ("conflict" in plan) return plan;
+    const chosen = new Map(record.slots.get(revision.id) ?? []);
+    if (plan.outcome === "promote") {
+      // Everything the promotion needs is resolved before anything changes, so
+      // a damaged row leaves the slot, the library and the job untouched.
+      const source = record.media.find(
+        ({ meta }) => meta.id.toLowerCase() === job.sourceAssetId.toLowerCase(),
+      );
+      const clip = this.motionCandidates.get(job.id.toLowerCase());
+      if (source === undefined || clip === undefined) return { conflict: true };
+      const promoted: MediaAsset = {
+        id: randomUUID(),
+        name: generatedMotionName(source.meta.name),
+        mime: "video/mp4",
+        size: clip.length,
+        rights: source.meta.rights,
+      };
+      // The one copy of the clip moves from the private candidate to the
+      // promoted asset; the job then refers to it for every later use.
+      record.media.push({ meta: promoted, bytes: clip });
+      this.motionCandidates.delete(job.id.toLowerCase());
+      job.assetId = promoted.id;
+      chosen.set(job.beat, promoted.id);
+    } else if (plan.outcome === "adopt") {
+      chosen.set(job.beat, plan.assetId);
+    } else {
+      chosen.set(job.beat, plan.sourceAssetId);
+    }
+    record.slots.set(revision.id, chosen);
+    const assets = await this.listMedia(topicId);
+    return projectMediaView(revision.id, assets ?? [], chosen);
   }
 
   /** Everything one motion admission reads of the topic and its Video revision. */

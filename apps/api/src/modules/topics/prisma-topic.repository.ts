@@ -24,9 +24,11 @@ import type {
   MediaSelection,
   MediaView,
   MotionBeat,
+  MotionChoice,
   MotionClaim,
   MotionClaimImage,
   MotionFinish,
+  MotionProvenance,
   MotionState,
   MotionView,
   NarrationBeat,
@@ -151,6 +153,12 @@ import {
   projectMotionClaim,
 } from "./motion-lease";
 import {
+  generatedMotionName,
+  motionProvenance,
+  planMotionChoice,
+  projectMediaAsset,
+} from "./motion-choice";
+import {
   RENDER_LEASE_MS,
   claimEligible,
   planRenderAdmission,
@@ -180,6 +188,7 @@ import {
   type PreviewArtifactSeed,
   type FinishMotionResult,
   type MotionBytesKind,
+  type MotionChoiceResult,
   type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
@@ -496,7 +505,8 @@ export class PrismaTopicRepository
   }
 
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {
-    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+    const db = this.tx.getClient<PrismaClient>();
+    const topic = await db.topic.findUnique({
       relationLoadStrategy: "join",
       where: { id: topicId },
       select: {
@@ -507,7 +517,49 @@ export class PrismaTopicRepository
       },
     });
     if (!topic) return null;
-    return topic.mediaAssets.map((row) => ({ ...row, mime: row.mime as MediaAsset["mime"] }));
+    // Only a video/mp4 can be a derived clip, so the motion relation is read
+    // for the assets that could be one and for nothing else: reading an
+    // imported still, WAV or footage never touches the motion tables.
+    const clips = topic.mediaAssets.filter((row) => row.mime === "video/mp4");
+    const promoted =
+      clips.length === 0
+        ? new Map<string, MotionProvenance>()
+        : await this.promotedProvenance(db, topicId, clips.map((row) => row.id));
+    return topic.mediaAssets.map((row) =>
+      projectMediaAsset(
+        { ...row, mime: row.mime as MediaAsset["mime"] },
+        promoted.get(row.id.toLowerCase()) ?? null,
+      ),
+    );
+  }
+
+  /**
+   * The derived provenance of the promoted clips among these asset ids. It is
+   * rebuilt from the motion job that owns each one, so no column on an asset
+   * ever stores a provenance of its own.
+   */
+  private async promotedProvenance(
+    db: PrismaClient,
+    topicId: string,
+    assetIds: readonly string[],
+  ): Promise<Map<string, MotionProvenance>> {
+    const jobs = await db.motionJob.findMany({
+      where: { topicId, assetId: { in: [...assetIds] } },
+      select: {
+        id: true,
+        assetId: true,
+        sourceAssetId: true,
+        revisionId: true,
+        beat: true,
+        workflow: true,
+      },
+    });
+    const promoted = new Map<string, MotionProvenance>();
+    for (const job of jobs) {
+      if (job.assetId === null) continue;
+      promoted.set(job.assetId.toLowerCase(), storedMotionProvenance(job));
+    }
+    return promoted;
   }
 
   async readMedia(topicId: string, revisionId: string): Promise<MediaView | null> {
@@ -556,11 +608,16 @@ export class PrismaTopicRepository
           select: { id: true, mime: true },
         });
         if (!asset || !slotAcceptsMime(input.slot, asset.mime)) return { conflict: true };
-        await db.mediaSlot.upsert({
-          where: { topicId_revisionId_slot: { topicId, revisionId: revision.id, slot: input.slot } },
-          create: { topicId, revisionId: revision.id, slot: input.slot, assetId: asset.id },
-          update: { assetId: asset.id },
-        });
+        // A derived clip belongs to the one revision and beat that chose it,
+        // so no generic assignment may select it, whatever the revision, slot
+        // or style is asking for. Only an MP4 is ever derived.
+        if (
+          asset.mime === "video/mp4" &&
+          (await this.promotedMotionClip(db, topicId, asset.id))
+        ) {
+          return { conflict: true };
+        }
+        await this.writeMediaSlot(db, topicId, revision.id, input.slot, asset.id);
       }
       const assets = await this.listMedia(topicId);
       const rows = await db.mediaSlot.findMany({
@@ -1628,6 +1685,125 @@ export class PrismaTopicRepository
         select: { bytes: true },
       });
       return promoted === null ? null : Buffer.from(promoted.bytes);
+    });
+  }
+
+  /**
+   * Moves one saved slot to a ready clip or back to the still it animated. The
+   * topic row is locked across the reloaded head, job and slot, the eligibility
+   * recheck and the write, so two racing choices serialize: one promotes and
+   * the other conflicts on the slot its expected value no longer matches. No
+   * other slot, asset, preview, cut or revision is written.
+   */
+  async chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MotionChoiceResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<MotionChoiceResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const topic = await db.topic.findUnique({
+        where: { id: topicId },
+        select: { id: true, archived: true },
+      });
+      if (topic === null) return null;
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId: topic.id, id: revisionId, kind: "Video" },
+        select: { id: true, topicId: true, text: true, snapshotId: true },
+      });
+      if (revision === null) return null;
+      const row = await db.motionJob.findFirst({
+        where: { topicId: topic.id, revisionId: revision.id, id: jobId.toLowerCase() },
+        select: MOTION_JOB_SELECT,
+      });
+      // A job of another topic, another revision or no job at all is not here.
+      if (row === null) return null;
+      const job = toStoredMotionJob(row);
+      const plan = planMotionChoice(
+        await this.readMotionAdmission(db, topic, revision),
+        job,
+        choice,
+      );
+      if ("conflict" in plan) return plan;
+      if (plan.outcome === "promote") {
+        // Everything the promotion reads is resolved before anything is
+        // written, so a damaged row leaves the slot and the library untouched.
+        const source = await db.mediaAsset.findFirst({
+          where: { topicId: topic.id, id: job.sourceAssetId },
+          select: { name: true, rights: true },
+        });
+        const candidate = await db.motionCandidate.findUnique({
+          where: { jobId: job.id },
+          select: { bytes: true },
+        });
+        if (source === null || candidate === null) return { conflict: true };
+        const bytes = Buffer.from(candidate.bytes);
+        const promoted = await db.mediaAsset.create({
+          data: {
+            topicId: topic.id,
+            name: generatedMotionName(source.name),
+            mime: "video/mp4",
+            size: bytes.length,
+            // The still's own rights record is carried over, never inferred.
+            rights: source.rights,
+            bytes,
+          },
+          select: { id: true },
+        });
+        await db.motionJob.update({
+          where: { id: job.id },
+          data: { assetId: promoted.id },
+          select: { id: true },
+        });
+        // The clip moves: one copy of the bytes remains, on the promoted asset.
+        await db.motionCandidate.delete({ where: { jobId: job.id } });
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, promoted.id);
+      } else if (plan.outcome === "adopt") {
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, plan.assetId);
+      } else {
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, plan.sourceAssetId);
+      }
+      // The saved view is read back under the same lock, so the creator sees
+      // exactly the slot and library this choice committed.
+      return this.readMedia(topic.id, revision.id);
+    });
+  }
+
+  /** Whether one stored asset of this topic is the clip a motion job promoted. */
+  private async promotedMotionClip(
+    db: PrismaClient,
+    topicId: string,
+    assetId: string,
+  ): Promise<boolean> {
+    const job = await db.motionJob.findUnique({
+      where: { topicId_assetId: { topicId, assetId } },
+      select: { id: true },
+    });
+    return job !== null;
+  }
+
+  /** Writes or replaces the one slot row of a revision. */
+  private async writeMediaSlot(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+    slot: string,
+    assetId: string,
+  ): Promise<void> {
+    await db.mediaSlot.upsert({
+      where: { topicId_revisionId_slot: { topicId, revisionId, slot } },
+      create: { topicId, revisionId, slot, assetId },
+      update: { assetId },
     });
   }
 
@@ -2896,6 +3072,26 @@ function storedMotionState(value: string): MotionState {
     return value;
   }
   throw new TypeError(`Stored motion state is unknown: ${value}`);
+}
+
+/**
+ * One promoted clip's provenance as the motion job owning it reports it. The
+ * stored row is the only authority; no column of the asset itself is read.
+ */
+function storedMotionProvenance(row: {
+  id: string;
+  sourceAssetId: string;
+  revisionId: string;
+  beat: string;
+  workflow: string;
+}): MotionProvenance {
+  return motionProvenance({
+    id: row.id,
+    sourceAssetId: row.sourceAssetId,
+    revisionId: row.revisionId,
+    beat: storedMotionBeat(row.beat),
+    workflow: storedMotionWorkflow(row.workflow),
+  });
 }
 
 /** One selected preview job row as the projection takes it. */
