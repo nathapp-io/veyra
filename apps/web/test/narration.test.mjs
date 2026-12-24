@@ -249,6 +249,26 @@ async function previewSeed(h) {
   return seed;
 }
 
+/**
+ * Make the seed generator deterministic: each 32-bit draw yields the next
+ * value in `values`, repeating the final value forever. UUID randomness stays
+ * real so ids remain distinct.
+ */
+async function deterministicSeeds(h, values) {
+  await h.page.evaluate((sequence) => {
+    const original = Crypto.prototype.getRandomValues;
+    let index = 0;
+    Crypto.prototype.getRandomValues = function getRandomValues(array) {
+      if (array instanceof Uint32Array) {
+        array[0] = sequence[Math.min(index, sequence.length - 1)];
+        index += 1;
+        return array;
+      }
+      return original.call(this, array);
+    };
+  }, values);
+}
+
 /** Every beat's confirmed choice as the panel displays it. */
 async function selections(h) {
   const shown = {};
@@ -317,6 +337,10 @@ test("AC-2: the preview shows the saved beat request despite dirty editor text",
   const notice = await shown.locator('[data-part="retention-notice"]').textContent();
   assert.match(notice ?? "", /locally/i);
   assert.match(notice ?? "", /private/i);
+  assert.match(notice ?? "", /ComfyUI/i);
+  assert.match(notice ?? "", /local\s+generation history/i);
+  assert.match(notice ?? "", /generated output files/i);
+  assert.match(notice ?? "", /does not automatically delete/i);
   // The preview never swallowed the unsaved draft text.
   assert.equal(
     await h.outputs().locator('[data-role="scene-line"]').inputValue(),
@@ -327,6 +351,58 @@ test("AC-2: the preview shows the saved beat request despite dirty editor text",
   await h.outputs().locator('[data-role="narration-voice"]').selectOption("Cedar");
   assert.equal(await preview(h).locator('[data-part="preview-voice"]').textContent(), "Cedar");
   assert.equal(await preview(h).locator('[data-part="preview-direction"]').textContent(), CEDAR_DIRECTION);
+});
+
+test("AC-2: the preview renders repeated spaces and line breaks in the saved line", async (t) => {
+  const narration = narrationWorker();
+  const savedLine = "  First   line with spaces.\nSecond    line.\n";
+  const scenes = SCENES.map((scene, index) =>
+    index === 0 ? { ...scene, line: savedLine } : scene,
+  );
+  const views = {
+    [`${TOPIC.id}:Video`]: videoView(TOPIC, {
+      text: boardDocument(scenes),
+    }),
+  };
+  const h = await openBoard(t, narration, { views });
+  await openNarration(h);
+  const rendered = preview(h).locator('[data-part="preview-line"]');
+  assert.equal(await rendered.textContent(), savedLine);
+  const styles = await rendered.evaluate((element) => {
+    const computed = getComputedStyle(element);
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const node = element.firstChild;
+    const text = node?.textContent ?? "";
+    const widthOf = (start, end) => {
+      if (node === null || start < 0) return 0;
+      const measure = document.createRange();
+      measure.setStart(node, start);
+      measure.setEnd(node, end);
+      return measure.getBoundingClientRect().width;
+    };
+    const tripleStart = text.indexOf("   ");
+    const singleStart = text.indexOf("with") - 1;
+    return {
+      whiteSpace: computed.whiteSpace,
+      rects: Array.from(range.getClientRects()).map((rect) => ({
+        width: rect.width,
+        height: rect.height,
+      })),
+      tripleSpaceWidth: widthOf(tripleStart, tripleStart + 3),
+      singleSpaceWidth: widthOf(singleStart, singleStart + 1),
+    };
+  });
+  assert.match(styles.whiteSpace, /^(pre-wrap|break-spaces)$/);
+  assert.ok(
+    styles.rects.length >= 2,
+    "the saved line breaks must render as separate lines",
+  );
+  assert.ok(styles.singleSpaceWidth > 0);
+  assert.ok(
+    styles.tripleSpaceWidth > styles.singleSpaceWidth * 2,
+    "repeated spaces must keep their rendered width",
+  );
 });
 
 // --- AC-3 -----------------------------------------------------------------
@@ -385,6 +461,43 @@ test("AC-4: Confirm posts the exact saved queue body and New take uses a fresh I
   assert.equal(posted[1].line, SAVED_HOOK);
 });
 
+test("AC-4: New take excludes the seed already issued even when randomness repeats it", async (t) => {
+  const narration = narrationWorker();
+  const posted = [];
+  narration.reply(({ method, raw }) => {
+    if (method !== "POST") return ok(narrationView());
+    const queue = JSON.parse(raw);
+    posted.push(queue);
+    return ok(
+      narrationView({
+        takes: [take(1, { id: queue.id, seed: queue.seed, state: "queued" })],
+      }),
+    );
+  });
+  const h = await openBoard(t, narration);
+  // The first issued seed is drawn again when New take asks, so only a seed
+  // that remembers the last issued value excludes it and draws another.
+  await deterministicSeeds(h, [424242, 424242, 424243]);
+  await openNarration(h);
+  assert.equal(await previewSeed(h), 424242);
+  const firstAnswer = waitingForResponse(h, P, "POST");
+  await confirmButton(h).click();
+  await firstAnswer;
+  await h.outputs().locator('[data-role="narration-take"]').waitFor();
+  assert.equal(posted[0].seed, 424242);
+
+  await h.outputs().locator('[data-role="narration-new"]').click();
+  await preview(h).waitFor();
+  const secondSeed = await previewSeed(h);
+  assert.equal(secondSeed, 424243, "the previous seed is excluded");
+  assert.notEqual(secondSeed, posted[0].seed);
+  const secondAnswer = waitingForResponse(h, P, "POST");
+  await confirmButton(h).click();
+  await secondAnswer;
+  assert.equal(posted[1].seed, 424243);
+  assert.notEqual(posted[1].id, posted[0].id);
+});
+
 test("AC-4: a timeout with the take absent offers an explicit Retry of the identical body", async (t) => {
   const narration = narrationWorker();
   const bodies = [];
@@ -426,6 +539,114 @@ test("AC-4: a timeout with the take absent offers an explicit Retry of the ident
     await h.outputs().locator('[data-role="narration-take"]').getAttribute("data-take-id"),
     queue.id,
   );
+});
+
+test("AC-4: a definitive 409 on Retry clears the waiting request and restores a fresh draft", async (t) => {
+  const narration = narrationWorker();
+  const bodies = [];
+  narration.reply(({ method, raw }) => {
+    if (method !== "POST") return ok(narrationView());
+    bodies.push(raw);
+    // The first admission times out, the explicit Retry is refused for good,
+    // and the recovery draft's own confirmation is accepted.
+    if (bodies.length === 1) return null;
+    if (bodies.length === 2) return httpError(409);
+    const queue = JSON.parse(raw);
+    return ok(
+      narrationView({
+        takes: [take(1, { id: queue.id, seed: queue.seed, state: "queued" })],
+      }),
+    );
+  });
+  const h = await openBoard(t, narration);
+  await h.page.evaluate(() => {
+    window.__veyraNarrationTimeoutMs = 150;
+  });
+  await deterministicSeeds(h, [515151, 515151, 515152]);
+  await openNarration(h);
+  assert.equal(await previewSeed(h), 515151);
+  await confirmButton(h).click();
+
+  const retry = h.outputs().locator('[data-role="narration-retry"]');
+  await retry.waitFor();
+  assert.equal(bodies.length, 1);
+  assert.equal(await h.outputs().locator('[data-role="narration-abandon"]').count(), 1);
+
+  const refused = waitingForResponse(h, P, "POST");
+  await retry.click();
+  await refused;
+  await h.outputs().locator('[data-role="narration-problem"]').waitFor();
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1], bodies[0], "Retry repeats the identical body");
+  assert.equal(await retry.count(), 0, "a refused request is not offered again");
+  assert.equal(await h.outputs().locator('[data-role="narration-abandon"]').count(), 0);
+  assert.match(
+    (await h.outputs().locator('[data-role="narration-problem"]').textContent()) ?? "",
+    /refused/i,
+  );
+  assert.equal(narration.gets().length, 3, "the 409 refreshes the view");
+
+  const freshButton = h.outputs().locator('[data-role="narration-new"]');
+  await freshButton.waitFor();
+  await freshButton.click();
+  await preview(h).waitFor();
+  const freshSeed = await previewSeed(h);
+  assert.equal(freshSeed, 515152, "the fresh draft excludes the previous seed");
+  assert.notEqual(freshSeed, JSON.parse(bodies[0]).seed);
+  const recovered = waitingForResponse(h, P, "POST");
+  await confirmButton(h).click();
+  await recovered;
+  assert.equal(bodies.length, 3);
+  const fresh = JSON.parse(bodies[2]);
+  assert.notEqual(fresh.id, JSON.parse(bodies[0]).id);
+  assert.equal(fresh.seed, freshSeed);
+  assert.equal(fresh.line, SAVED_HOOK);
+});
+
+test("AC-4: an absent uncertain request can be abandoned without leaving the panel", async (t) => {
+  const narration = narrationWorker();
+  const bodies = [];
+  narration.reply(({ method, raw }) => {
+    if (method !== "POST") return ok(narrationView());
+    bodies.push(raw);
+    if (bodies.length === 1) return null;
+    const queue = JSON.parse(raw);
+    return ok(
+      narrationView({
+        takes: [take(1, { id: queue.id, seed: queue.seed, state: "queued" })],
+      }),
+    );
+  });
+  const h = await openBoard(t, narration);
+  await h.page.evaluate(() => {
+    window.__veyraNarrationTimeoutMs = 150;
+  });
+  await deterministicSeeds(h, [616161, 616161, 616162]);
+  await openNarration(h);
+  assert.equal(await previewSeed(h), 616161);
+  await confirmButton(h).click();
+
+  const retry = h.outputs().locator('[data-role="narration-retry"]');
+  await retry.waitFor();
+  const abandon = h.outputs().locator('[data-role="narration-abandon"]');
+  await abandon.waitFor();
+  assert.equal(bodies.length, 1);
+
+  await abandon.click();
+  await preview(h).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await abandon.count(), 0);
+  assert.equal(await previewSeed(h), 616162);
+  assert.equal(bodies.length, 1, "abandoning sends nothing");
+
+  const first = JSON.parse(bodies[0]);
+  const recovered = waitingForResponse(h, P, "POST");
+  await confirmButton(h).click();
+  await recovered;
+  assert.equal(bodies.length, 2);
+  const fresh = JSON.parse(bodies[1]);
+  assert.notEqual(fresh.id, first.id);
+  assert.equal(fresh.seed, 616162);
 });
 
 // --- AC-5 -----------------------------------------------------------------

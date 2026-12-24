@@ -53,10 +53,15 @@ function crc16(bytes) {
 }
 
 /** The 34-byte STREAMINFO block of the tiny file. */
-function streamInfo(totalSamples = BLOCK_SAMPLES, bitsPerSample = BITS_PER_SAMPLE) {
+function streamInfo(
+  totalSamples = BLOCK_SAMPLES,
+  bitsPerSample = BITS_PER_SAMPLE,
+  minBlockSize = BLOCK_SAMPLES,
+  maxBlockSize = BLOCK_SAMPLES,
+) {
   const info = Buffer.alloc(34);
-  info.writeUInt16BE(BLOCK_SAMPLES, 0);
-  info.writeUInt16BE(BLOCK_SAMPLES, 2);
+  info.writeUInt16BE(minBlockSize, 0);
+  info.writeUInt16BE(maxBlockSize, 2);
   // Minimum and maximum frame size stay zero: the encoder did not measure them.
   // Bytes 10..17: 20 bits sample rate, 3 bits channels-1, 5 bits bits-1, then
   // 36 bits of total samples.
@@ -72,9 +77,12 @@ function streamInfo(totalSamples = BLOCK_SAMPLES, bitsPerSample = BITS_PER_SAMPL
   return info;
 }
 
-/** The header of one mono, 16-bit, 8000 Hz frame of sixteen samples. */
-function frameHeader(frameNumber = 0) {
-  return Buffer.from([0xff, 0xf8, 0x60, 0x00, frameNumber, BLOCK_SAMPLES - 1]);
+/** The header of one mono, 16-bit, 8000 Hz frame of `blockSize` samples. */
+function frameHeader(frameNumber = 0, blockSize = BLOCK_SAMPLES) {
+  if (blockSize < 1 || blockSize > 256) {
+    throw new RangeError(`The synthetic frame header cannot code ${blockSize} samples`);
+  }
+  return Buffer.from([0xff, 0xf8, 0x60, 0x00, frameNumber, blockSize - 1]);
 }
 
 /** One CONSTANT subframe: zero padding, type 000000, no wasted bits, silence. */
@@ -88,8 +96,8 @@ function checkedFrame(header, subframe = SUBFRAME) {
 }
 
 /** The one audio frame of the tiny file: a constant subframe of silence. */
-function audioFrame(frameNumber = 0) {
-  return checkedFrame(frameHeader(frameNumber));
+function audioFrame(frameNumber = 0, blockSize = BLOCK_SAMPLES) {
+  return checkedFrame(frameHeader(frameNumber, blockSize));
 }
 
 /** A complete decodable FLAC file, 54 bytes long. */
@@ -114,6 +122,68 @@ export function multiFrameFlac() {
     audioFrame(0),
     audioFrame(1),
   ]);
+}
+
+/**
+ * The multi-frame recording cut off exactly between its two complete frames:
+ * every byte present is a valid frame, but the STREAMINFO header declares
+ * thirty-two samples while only the first frame's sixteen remain.
+ */
+export function betweenFramesFlac() {
+  const full = multiFrameFlac();
+  return full.subarray(0, full.length - audioFrame(1).length);
+}
+
+/**
+ * Malformed STREAMINFO headers whose audio frames keep valid checksums: the
+ * frame bytes are the tiny file's own, so only the header rules refuse them.
+ */
+export function malformedStreamInfoFixtures() {
+  const base = streamInfo();
+  const frame = audioFrame();
+  const recording = (info, ...frames) =>
+    encoded(Buffer.concat([FLAC_SIGNATURE, metadataBlock(0, info, true), ...frames]));
+  const zeroMin = Buffer.from(base);
+  zeroMin.writeUInt16BE(0, 0);
+  const belowSixteen = Buffer.from(base);
+  belowSixteen.writeUInt16BE(15, 0);
+  const reversed = Buffer.from(base);
+  reversed.writeUInt16BE(BLOCK_SAMPLES * 2, 0);
+  reversed.writeUInt16BE(BLOCK_SAMPLES, 2);
+  const fixedThirtyTwo = streamInfo(
+    BLOCK_SAMPLES * 2,
+    BITS_PER_SAMPLE,
+    BLOCK_SAMPLES * 2,
+    BLOCK_SAMPLES * 2,
+  );
+  const maxSixteen = streamInfo(
+    BLOCK_SAMPLES + 1,
+    BITS_PER_SAMPLE,
+    BLOCK_SAMPLES,
+    BLOCK_SAMPLES,
+  );
+  return [
+    [
+      "a STREAMINFO block whose minimum block size is zero",
+      recording(zeroMin, frame),
+    ],
+    [
+      "a STREAMINFO block whose minimum block size is below sixteen",
+      recording(belowSixteen, frame),
+    ],
+    [
+      "a STREAMINFO block whose minimum block size exceeds its maximum",
+      recording(reversed, frame),
+    ],
+    [
+      "a non-final frame shorter than the STREAMINFO minimum block size",
+      recording(fixedThirtyTwo, audioFrame(0), audioFrame(1)),
+    ],
+    [
+      "a frame longer than the STREAMINFO maximum block size",
+      recording(maxSixteen, audioFrame(0, BLOCK_SAMPLES + 1)),
+    ],
+  ];
 }
 
 /** The tiny file as canonical padded base64, the wire shape of a recording. */
@@ -279,6 +349,35 @@ export function badAudioFixtures() {
           FLAC_SIGNATURE,
           metadataOf(false),
           Buffer.from([0x81, 0x00, 0x01, 0x00, 0x00]),
+        ]),
+      ),
+    ],
+    // STREAMINFO headers whose frame bytes and checksums are still valid.
+    ...malformedStreamInfoFixtures(),
+    // The declared count constrains the frames: a file cut cleanly between
+    // two complete frames still stops short of the samples it declares.
+    [
+      "a recording cut off exactly between complete frames",
+      encoded(betweenFramesFlac()),
+    ],
+    [
+      "a recording declaring fewer samples than its frames decode",
+      encoded(
+        Buffer.concat([
+          FLAC_SIGNATURE,
+          metadataBlock(0, streamInfo(BLOCK_SAMPLES * 2 - 1), true),
+          audioFrame(0),
+          audioFrame(1),
+        ]),
+      ),
+    ],
+    [
+      "a recording declaring more samples than its frames decode",
+      encoded(
+        Buffer.concat([
+          FLAC_SIGNATURE,
+          metadataBlock(0, streamInfo(BLOCK_SAMPLES + 1), true),
+          audioFrame(0),
         ]),
       ),
     ],

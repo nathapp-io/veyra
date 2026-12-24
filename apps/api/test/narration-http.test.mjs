@@ -13,6 +13,8 @@ import { saveHead } from "./decision-cases.mjs";
 import {
   MAX_AUDIO_BYTES,
   badAudioFixtures,
+  betweenFramesFlac,
+  malformedStreamInfoFixtures,
   nonzeroAlignmentPaddingFlac,
   paddedFlac,
   tinyFlac,
@@ -406,6 +408,57 @@ test("US-004 AC-10/D-1: the paired alignment fixtures separate valid padding fro
     const audio = await h.inject("GET", `${h.path}/takes/${id}/audio`);
     assert.equal(audio.statusCode, 200);
     assert.equal(audio.rawPayload.equals(aligned), true);
+    view = (await h.inject("GET", h.path)).json().data;
+    assert.equal(view.takes[0].state, "ready");
+  } finally {
+    await h.app.close();
+  }
+});
+
+test("US-004 AC-10: recordings cut between frames or with malformed STREAMINFO headers are 400 and leave the take running", async () => {
+  const h = await savedBoard("Between frames");
+  try {
+    const id = randomUUID();
+    let r = await h.inject("POST", h.path, {
+      id,
+      beat: "Hook",
+      line: EXAMPLE_LINES.Hook,
+      voice: "River",
+      seed: 42,
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    const claimed = await h.inject("POST", "/narration-jobs/claim", {});
+    assert.equal(claimed.statusCode, 200, claimed.body);
+    assert.equal(claimed.json().data.id, id);
+    const lease = claimed.json().data.lease;
+
+    const refused = [
+      ["a recording cut off exactly between complete frames", betweenFramesFlac()],
+      ...malformedStreamInfoFixtures().map(([name, audio]) => [
+        name,
+        Buffer.from(audio, "base64"),
+      ]),
+    ];
+    for (const [name, bytes] of refused) {
+      r = await h.inject("POST", `/narration-jobs/${id}/finish`, {
+        lease,
+        audio: bytes.toString("base64"),
+      });
+      assert.equal(r.statusCode, 400, `${name}: ${r.body.slice(0, 200)}`);
+    }
+    // No refused recording transitioned the live attempt: it is still running
+    // with no recording to play.
+    let view = (await h.inject("GET", h.path)).json().data;
+    assert.equal(view.takes[0].state, "running");
+    assert.equal((await h.inject("GET", `${h.path}/takes/${id}/audio`)).statusCode, 404);
+
+    // The same live lease still finishes with a complete recording.
+    r = await h.inject("POST", `/narration-jobs/${id}/finish`, {
+      lease,
+      audio: tinyFlacBase64(),
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(r.json().data.state, "ready");
     view = (await h.inject("GET", h.path)).json().data;
     assert.equal(view.takes[0].state, "ready");
   } finally {

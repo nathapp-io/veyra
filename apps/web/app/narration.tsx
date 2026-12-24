@@ -39,8 +39,10 @@ const VOICE_DIRECTIONS: Record<NarrationVoice, string> = {
 };
 
 const RETENTION_NOTICE =
-  "Auditions are generated locally and kept on this machine for private " +
-  "review. Nothing is published or sent to a remote service.";
+  "Auditions are generated locally by ComfyUI, which retains its own local " +
+  "generation history and the generated output files on this machine for " +
+  "private review. Nothing is published or sent to a remote service, and " +
+  "Veyra does not automatically delete ComfyUI's history or output files.";
 
 const STATE_LABELS: Record<NarrationState, string> = {
   queued: "Queued",
@@ -291,6 +293,7 @@ export function Narration({
   const queueRef = useRef(0);
   const playRef = useRef(0);
   const draftSeededRef = useRef(false);
+  const lastSeedRef = useRef<number | null>(null);
   const audioRef = useRef<{ element: HTMLAudioElement; url: string } | null>(
     null,
   );
@@ -317,6 +320,7 @@ export function Narration({
     queueRef.current += 1;
     playRef.current += 1;
     draftSeededRef.current = false;
+    lastSeedRef.current = null;
     waitingRef.current = null;
     const held = audioRef.current;
     audioRef.current = null;
@@ -352,6 +356,20 @@ export function Narration({
     if (held === null) return;
     held.element.pause();
     URL.revokeObjectURL(held.url);
+  }
+
+  /**
+   * Draft one queue request and remember the seed it issued, so even after
+   * the draft is confirmed or cancelled a deliberate new take excludes it.
+   */
+  function freshDraft(
+    nextBeat: NarrationBeat,
+    nextVoice: NarrationVoice,
+    avoid: number | null,
+  ): Draft {
+    const next = makeDraft(nextBeat, nextVoice, avoid);
+    lastSeedRef.current = next.seed;
+    return next;
   }
 
   function stopAudio() {
@@ -402,7 +420,9 @@ export function Narration({
     }
     if (!draftSeededRef.current) {
       draftSeededRef.current = true;
-      setDraft(makeDraft(beatRef.current, voiceRef.current, null));
+      setDraft(
+        freshDraft(beatRef.current, voiceRef.current, lastSeedRef.current),
+      );
     }
   }
 
@@ -508,6 +528,9 @@ export function Narration({
       }
       setDraft(null);
       if (outcome === "rejected") {
+        // A definitive refusal ends any uncertain queue request: the retry is
+        // not offered again and a fresh draft is available immediately.
+        updateWaiting(null);
         const result = await loadView();
         if (!current()) return;
         if (result.kind === "view") applyView(result.view);
@@ -665,15 +688,27 @@ export function Narration({
   function newTake() {
     if (busyRef.current !== "") return;
     setProblem("");
-    const previous = draftRef.current;
-    setDraft(makeDraft(beat, voice, previous?.seed ?? null));
+    setDraft(freshDraft(beat, voice, lastSeedRef.current));
+  }
+
+  /**
+   * Stop waiting on an uncertain queue request whose refreshed view proved it
+   * absent, and draft a fresh take with a new ID and a new seed.
+   */
+  function abandonWaiting() {
+    if (busyRef.current !== "" || waitingRef.current === null) return;
+    setProblem("");
+    updateWaiting(null);
+    setDraft(freshDraft(beat, voice, lastSeedRef.current));
   }
 
   function changeBeat(next: NarrationBeat) {
     if (busyRef.current !== "" || !isNarrationBeat(next)) return;
     setBeat(next);
     const held = draftRef.current;
-    if (held !== null) setDraft(makeDraft(next, held.voice, held.seed));
+    if (held !== null) {
+      setDraft(freshDraft(next, held.voice, lastSeedRef.current));
+    }
   }
 
   function changeVoice(next: NarrationVoice) {
@@ -871,6 +906,15 @@ export function Narration({
                   onClick={() => void submit(waiting.body)}
                 >
                   Retry
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  data-role="narration-abandon"
+                  disabled={busy}
+                  onClick={abandonWaiting}
+                >
+                  Abandon request
                 </button>
               </div>
             )}

@@ -54,7 +54,7 @@ function isCompleteFlac(bytes: Buffer): boolean {
   // always the first and is exactly 34 bytes long, and the last block is the
   // one whose last-block flag is set.
   let offset = 4;
-  let bitsPerSample = 0;
+  let streamInfo: StreamInfo | null = null;
   let first = true;
   for (;;) {
     if (offset + 4 > bytes.length) return false;
@@ -67,46 +67,95 @@ function isCompleteFlac(bytes: Buffer): boolean {
     if (first && (type !== 0 || length !== STREAMINFO_LENGTH)) return false;
     if (offset + 4 + length > bytes.length) return false;
     if (first) {
-      const info = streamInfoFields(bytes.subarray(offset + 4, offset + 4 + length));
-      if (info === null) return false;
-      bitsPerSample = info;
+      streamInfo = streamInfoFields(
+        bytes.subarray(offset + 4, offset + 4 + length),
+      );
+      if (streamInfo === null) return false;
     }
     first = false;
     offset += 4 + length;
     if (last) break;
   }
+  if (streamInfo === null) return false;
   // The recording is the frames that follow, and nothing else: they are walked
   // in order, so a truncated frame, damaged checksum or trailing junk refuses
-  // the whole recording instead of being mistaken for playable audio.
+  // the whole recording instead of being mistaken for playable audio. The
+  // STREAMINFO block sizes and declared sample count constrain the frames:
+  // every frame stays inside the declared block-size bounds (except that a
+  // final frame may end early) and the decoded samples must add up to the
+  // declared total when the header says it is known.
   let frames = 0;
+  let decodedSamples = 0;
+  let previousBlockSize: number | null = null;
   while (offset < bytes.length) {
-    const next = frameEnd(bytes, offset, bitsPerSample);
+    const next = frameEnd(bytes, offset, streamInfo.bitsPerSample);
     if (next === null) return false;
-    offset = next;
+    if (next.blockSize > streamInfo.maxBlockSize) return false;
+    if (
+      previousBlockSize !== null &&
+      previousBlockSize < streamInfo.minBlockSize
+    ) {
+      return false;
+    }
+    previousBlockSize = next.blockSize;
+    decodedSamples += next.blockSize;
+    offset = next.end;
     frames += 1;
   }
-  return frames > 0;
+  if (frames === 0) return false;
+  if (
+    streamInfo.totalSamples !== 0 &&
+    decodedSamples !== streamInfo.totalSamples
+  ) {
+    return false;
+  }
+  return true;
 }
 
+/** The recording properties one complete STREAMINFO block declares. */
+type StreamInfo = {
+  bitsPerSample: number;
+  minBlockSize: number;
+  maxBlockSize: number;
+  totalSamples: number;
+};
+
 /**
- * The bit depth a complete STREAMINFO block describes, or null when the header
- * names no real audio: a sample rate and a bit depth inside the range FLAC
- * defines. A header of zeros is not a recording.
+ * The properties a complete STREAMINFO block describes, or null when the
+ * header names no real audio: block sizes inside the range FLAC defines and
+ * in order, a sample rate and a bit depth in range. A header of zeros is not
+ * a recording.
  */
-function streamInfoFields(info: Buffer): number | null {
+function streamInfoFields(info: Buffer): StreamInfo | null {
+  // The minimum block size is at least sixteen samples, and the minimum
+  // cannot exceed the maximum; the maximum is a 16-bit value so it is already
+  // inside FLAC's 65,535 sample ceiling.
+  const minBlockSize = info.readUInt16BE(0);
+  const maxBlockSize = info.readUInt16BE(2);
+  if (minBlockSize < 16 || maxBlockSize < minBlockSize) return null;
   const sampleRate = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4);
-  const depth = (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1;
-  if (sampleRate <= 0 || depth < 4 || depth > 32) return null;
-  return depth;
+  const bitsPerSample =
+    (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1;
+  if (sampleRate <= 0 || bitsPerSample < 4 || bitsPerSample > 32) return null;
+  // A zero total sample count means the encoder did not record it (a
+  // streaming encoder); otherwise the frames must decode to exactly this many.
+  const totalSamples =
+    (info[13] & 0x0f) * 0x1_0000_0000 + info.readUInt32BE(14);
+  return { bitsPerSample, minBlockSize, maxBlockSize, totalSamples };
 }
 
 /**
- * Where the frame that starts at `offset` ends, or null when the bytes there
- * are not one complete frame: the header and its CRC-8, then one subframe per
- * channel, then the frame's CRC-16, all parsed to the exact bit the frame says
- * it ends on rather than guessed from the byte length.
+ * Where the frame that starts at `offset` ends and how many samples it
+ * decodes, or null when the bytes there are not one complete frame: the
+ * header and its CRC-8, then one subframe per channel, then the frame's
+ * CRC-16, all parsed to the exact bit the frame says it ends on rather than
+ * guessed from the byte length.
  */
-function frameEnd(bytes: Buffer, offset: number, streamInfoBits: number): number | null {
+function frameEnd(
+  bytes: Buffer,
+  offset: number,
+  streamInfoBits: number,
+): { end: number; blockSize: number } | null {
   if (offset + 6 > bytes.length) return null;
   // Sync code 11111111 111110, reserved bit 0 and the blocking strategy bit.
   if (bytes[offset] !== 0xff || (bytes[offset + 1] & 0xfe) !== 0xf8) return null;
@@ -148,7 +197,7 @@ function frameEnd(bytes: Buffer, offset: number, streamInfoBits: number): number
   if (footer + 2 > bytes.length) return null;
   const checksum = (bytes[footer] << 8) | bytes[footer + 1];
   if (checksum !== crc16(bytes.subarray(offset, footer))) return null;
-  return footer + 2;
+  return { end: footer + 2, blockSize };
 }
 
 /** The length in bytes of the UTF-8-like coded frame or sample number. */

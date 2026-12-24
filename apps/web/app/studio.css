@@ -1316,3 +1316,8 @@ dialog.outputting { width: min(1040px, 94vw); }
 .narration-draft { display: grid; gap: 8px; min-width: 0; }
 .narration-draft label { display: grid; gap: 4px; }
 .narration-preview { display: grid; gap: 6px; min-width: 0; }
+/* The saved line keeps its exact repeated spaces and line breaks in view. */
+.narration-preview [data-part="preview-line"] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

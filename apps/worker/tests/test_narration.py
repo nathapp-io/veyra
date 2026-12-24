@@ -52,6 +52,72 @@ VOICE_DESIGN = {
 TINY_FLAC = base64.b64decode("ZkxhQ4AAACIAEAAQAAAAAAAAAfQA8AAAABAAAAAAAAAAAAAAAAAAAAAA//hgAAAPxwAAAHIe")
 TINY_AUDIO = base64.b64encode(TINY_FLAC).decode("ascii")
 
+BLOCK_SAMPLES = 16
+SAMPLE_RATE = 8000
+
+
+def _crc8(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def _crc16(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x8005) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def _stream_info(total_samples: int = BLOCK_SAMPLES, bits_per_sample: int = 16) -> bytes:
+    info = bytearray(34)
+    info[0:2] = BLOCK_SAMPLES.to_bytes(2, "big")
+    info[2:4] = BLOCK_SAMPLES.to_bytes(2, "big")
+    packed = (
+        (SAMPLE_RATE << 44) | ((bits_per_sample - 1) << 36) | total_samples
+    )
+    for index in range(8):
+        info[10 + index] = (packed >> (56 - 8 * index)) & 0xFF
+    return bytes(info)
+
+
+def _metadata_block(block_type: int, payload: bytes, last: bool) -> bytes:
+    header = bytearray(4)
+    header[0] = (0x80 if last else 0x00) | block_type
+    header[1:4] = len(payload).to_bytes(3, "big")
+    return bytes(header) + payload
+
+
+def _frame_header(frame_number: int = 0) -> bytes:
+    return bytes([0xFF, 0xF8, 0x60, 0x00, frame_number, BLOCK_SAMPLES - 1])
+
+
+def _checked_frame(header: bytes, subframe: bytes) -> bytes:
+    body = header + bytes([_crc8(header)]) + subframe
+    checksum = _crc16(body)
+    return body + bytes([(checksum >> 8) & 0xFF, checksum & 0xFF])
+
+
+def _audio_frame(frame_number: int = 0) -> bytes:
+    return _checked_frame(_frame_header(frame_number), bytes([0x00, 0x00, 0x00]))
+
+
+def _twelve_bit_alignment_flac(padding: int) -> bytes:
+    metadata = _metadata_block(0, _stream_info(bits_per_sample=12), True)
+    frame = _checked_frame(_frame_header(), bytes([0x00, 0x12, 0x30 | padding]))
+    return b"fLaC" + metadata + frame
+
+
+def _zero_min_block_flac() -> bytes:
+    data = bytearray(TINY_FLAC)
+    data[8:10] = (0).to_bytes(2, "big")
+    return bytes(data)
+
 Reply = tuple[int, dict[str, str], bytes]
 Responder = Callable[[str, str, bytes], Reply]
 
@@ -553,6 +619,10 @@ def history_for(item: dict[str, object]) -> dict[str, object]:
         "malformed-audio",
         "empty-audio",
         "truncated-flac",
+        "truncated-frame",
+        "bad-frame-checksum",
+        "nonzero-alignment",
+        "zero-min-block",
         "oversized-view",
         "oversized-history",
         "malformed-history",
@@ -579,6 +649,17 @@ def test_generation_errors_report_null_finish(failure: str) -> None:
         comfy_kwargs["view_reply"] = raw_reply(200, b"", "audio/flac")
     elif failure == "truncated-flac":
         comfy_kwargs["view_reply"] = raw_reply(200, TINY_FLAC[:20], "audio/flac")
+    elif failure == "truncated-frame":
+        comfy_kwargs["view_reply"] = raw_reply(200, TINY_FLAC[:-1], "audio/flac")
+    elif failure == "bad-frame-checksum":
+        bad = TINY_FLAC[:-1] + bytes([TINY_FLAC[-1] ^ 0x01])
+        comfy_kwargs["view_reply"] = raw_reply(200, bad, "audio/flac")
+    elif failure == "nonzero-alignment":
+        comfy_kwargs["view_reply"] = raw_reply(
+            200, _twelve_bit_alignment_flac(0x0F), "audio/flac"
+        )
+    elif failure == "zero-min-block":
+        comfy_kwargs["view_reply"] = raw_reply(200, _zero_min_block_flac(), "audio/flac")
     elif failure == "oversized-view":
         comfy_kwargs["view_reply"] = raw_reply(
             200, b"fLaC" + b"\0" * (4 * 1024 * 1024 - 3), "audio/flac"
@@ -641,6 +722,52 @@ def test_exhausted_generation_budget_reports_null_finish() -> None:
     ]
     assert len(history_polls) == 450
     assert sum(1 for request in comfy.requests if request.path == "/prompt") == 1
+
+
+def test_view_crossing_generation_deadline_reports_null_finish() -> None:
+    """AC-13: a /view whose answer arrives after the budget reports a null finish."""
+    clock = FakeClock()
+    base = comfy_responder()
+
+    def responder(method: str, path: str, body: bytes) -> Reply:
+        reply = base(method, path, body)
+        if method == "GET" and path.startswith("/view?"):
+            # The recording arrives, but only once the monotonic generation
+            # budget has been spent.
+            clock.now = clock.start + 900.0
+        return reply
+
+    with services(api_responder(api_envelope(CLAIM)), responder) as (api, comfy):
+        code, out, err = run_narration(api, comfy, clock)
+    assert (code, out, err) == (1, "", "narration failed\n")
+    finishes = [
+        request
+        for request in api.requests
+        if request.path == f"/narration-jobs/{TAKE}/finish"
+    ]
+    assert len(finishes) == 1
+    assert body_json(finishes[0]) == {"lease": LEASE, "audio": None}
+    assert len([request for request in comfy.requests if request.path.startswith("/view")]) == 1
+
+
+def test_complete_zero_alignment_recording_is_accepted() -> None:
+    """AC-12: the valid alignment twin is a complete recording the worker submits."""
+    aligned = _twelve_bit_alignment_flac(0x00)
+    with services(
+        api_responder(api_envelope(CLAIM)),
+        comfy_responder(view_reply=raw_reply(200, aligned, "audio/flac")),
+    ) as (api, comfy):
+        code, out, err = run_narration(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    finishes = [
+        request
+        for request in api.requests
+        if request.path == f"/narration-jobs/{TAKE}/finish"
+    ]
+    assert body_json(finishes[0]) == {
+        "lease": LEASE,
+        "audio": base64.b64encode(aligned).decode("ascii"),
+    }
 
 
 @pytest.mark.parametrize("mode", ["lost-response", "invalid-envelope"])

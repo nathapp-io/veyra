@@ -88,7 +88,7 @@ class _Deadline:
     """
 
     def __init__(self, budget: float) -> None:
-        self._end = time.monotonic() + budget
+        self._end = _monotonic() + budget
         self._lock = threading.Lock()
         self._socket: socket.socket | None = None
         self.expired = False
@@ -97,7 +97,7 @@ class _Deadline:
         self._timer.start()
 
     def remaining(self) -> float:
-        return self._end - time.monotonic()
+        return self._end - _monotonic()
 
     def watch(self, sock: socket.socket) -> None:
         """Track one connected socket: cap its next call and abort at the end."""
@@ -174,27 +174,48 @@ def _is_prompt_uuid(value: object) -> bool:
     return isinstance(value, str) and _PROMPT_UUID.fullmatch(value) is not None
 
 
-def _exchange_json(method: str, url: str, payload: object | None, limit: int) -> object:
-    return json.loads(_exchange(method, url, payload, limit))
+def _exchange_json(
+    method: str,
+    url: str,
+    payload: object | None,
+    limit: int,
+    deadline: float | None = None,
+) -> object:
+    return json.loads(_exchange(method, url, payload, limit, deadline))
 
 
-def _exchange(method: str, url: str, payload: object | None, limit: int) -> bytes:
+def _exchange(
+    method: str,
+    url: str,
+    payload: object | None,
+    limit: int,
+    deadline: float | None = None,
+) -> bytes:
     data = None if payload is None else json.dumps(payload, separators=(",", ":")).encode("utf-8")
     headers = {"Accept": "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    deadline = _Deadline(_EXCHANGE_TIMEOUT_SECONDS)
+    budget = _EXCHANGE_TIMEOUT_SECONDS
+    if deadline is not None:
+        remaining = deadline - _monotonic()
+        if remaining <= 0:
+            raise ValueError("operation timed out")
+        budget = min(budget, remaining)
+    exchange_deadline = _Deadline(budget)
     try:
-        with _opener(deadline).open(request, timeout=_EXCHANGE_TIMEOUT_SECONDS) as response:
+        with _opener(exchange_deadline).open(request, timeout=budget) as response:
             if response.getcode() != 200:
                 raise ValueError("unexpected status")
             body = cast(bytes, response.read(limit + 1))
     finally:
-        deadline.close()
-    # A response that arrived after the exchange budget is spent is a timed
-    # out operation too, even when no single socket call ever reached timeout.
-    if deadline.spent():
+        exchange_deadline.close()
+    # A response that arrived after the exchange budget is spent, or after the
+    # generation budget it was bounded by, is a timed out operation too, even
+    # when no single socket call ever reached timeout.
+    if exchange_deadline.spent():
+        raise ValueError("operation timed out")
+    if deadline is not None and _monotonic() >= deadline:
         raise ValueError("operation timed out")
     if len(body) > limit:
         raise ValueError("response too large")
@@ -269,9 +290,13 @@ def _prompt_graph(claim: _Claim) -> dict[str, object]:
     }
 
 
-def _submit_prompt(claim: _Claim) -> str:
+def _submit_prompt(claim: _Claim, deadline: float) -> str:
     reply = _exchange_json(
-        "POST", f"{_COMFY_URL}/prompt", {"prompt": _prompt_graph(claim)}, _MAX_JSON_BYTES
+        "POST",
+        f"{_COMFY_URL}/prompt",
+        {"prompt": _prompt_graph(claim)},
+        _MAX_JSON_BYTES,
+        deadline,
     )
     if not isinstance(reply, dict):
         raise TypeError("invalid prompt reply")
@@ -286,7 +311,11 @@ def _wait_for_success(prompt_id: str, budget_deadline: float) -> dict[str, objec
         if _monotonic() >= budget_deadline:
             raise ValueError("generation budget exhausted")
         history = _exchange_json(
-            "GET", f"{_COMFY_URL}/history/{prompt_id}", None, _MAX_JSON_BYTES
+            "GET",
+            f"{_COMFY_URL}/history/{prompt_id}",
+            None,
+            _MAX_JSON_BYTES,
+            budget_deadline,
         )
         if not isinstance(history, dict):
             raise TypeError("invalid history")
@@ -350,37 +379,367 @@ def _extract_output(entry: dict[str, object]) -> tuple[str, str]:
     return filename, subfolder
 
 
-def _validate_flac(data: bytes) -> None:
-    if len(data) <= 42 or data[:4] != b"fLaC":
-        raise ValueError("invalid recording")
-    if data[4] & 0x7F != 0:
-        raise ValueError("invalid recording header")
-    if int.from_bytes(data[5:8], "big") != 34:
-        raise ValueError("invalid recording header")
-    info = data[8:42]
+_SAMPLE_SIZES = {1: 8, 2: 12, 4: 16, 5: 20, 6: 24}
+_STREAMINFO_LENGTH = 34
+
+
+def _crc8(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def _crc16(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x8005) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+class _BitReader:
+    """Reads a frame's bits, most significant first, bounded by the buffer."""
+
+    def __init__(self, data: bytes, start_byte: int, end_byte: int) -> None:
+        self._bytes = data
+        self._bit = start_byte * 8
+        self._limit = end_byte * 8
+
+    @property
+    def byte_offset(self) -> int:
+        return self._bit >> 3
+
+    def read_bits(self, count: int) -> int:
+        if self._bit + count > self._limit:
+            return -1
+        value = 0
+        for index in range(count):
+            position = self._bit + index
+            value = value * 2 + ((self._bytes[position >> 3] >> (7 - (position & 7))) & 1)
+        self._bit += count
+        return value
+
+    def skip_bits(self, count: int) -> bool:
+        if count < 0 or self._bit + count > self._limit:
+            return False
+        self._bit += count
+        return True
+
+    def read_unary(self) -> int:
+        count = 0
+        while self._bit < self._limit:
+            if (
+                (self._bit & 7) == 0
+                and self._bit + 8 <= self._limit
+                and self._bytes[self._bit >> 3] == 0
+            ):
+                self._bit += 8
+                count += 8
+                continue
+            position = self._bit
+            value = (self._bytes[position >> 3] >> (7 - (position & 7))) & 1
+            self._bit += 1
+            if value == 1:
+                return count
+            count += 1
+        return -1
+
+    def align_to_byte(self) -> bool:
+        aligned = (self._bit + 7) & ~7
+        if aligned > self._limit:
+            return False
+        return self.read_bits(aligned - self._bit) == 0
+
+
+def _coded_number_length(data: bytes, offset: int) -> int | None:
+    if offset >= len(data):
+        return None
+    lead = data[offset]
+    if lead < 0x80:
+        return 1
+    ones = 0
+    while ones < 8 and ((lead >> (7 - ones)) & 1) == 1:
+        ones += 1
+    if ones < 2 or ones > 7:
+        return None
+    if offset + ones > len(data):
+        return None
+    for index in range(1, ones):
+        if (data[offset + index] & 0xC0) != 0x80:
+            return None
+    return ones
+
+
+def _read_block_size(data: bytes, code: int, cursor: int) -> int | None:
+    if code == 0:
+        return None
+    if code == 1:
+        return 192
+    if 2 <= code <= 5:
+        return 576 << (code - 2)
+    if code >= 8:
+        return 256 << (code - 8)
+    if code == 6:
+        return data[cursor] + 1 if cursor < len(data) else None
+    if cursor + 2 > len(data):
+        return None
+    return int.from_bytes(data[cursor : cursor + 2], "big") + 1
+
+
+def _is_side_channel(assignment: int, channel: int) -> bool:
+    if assignment == 8:
+        return channel == 1
+    if assignment == 9:
+        return channel == 0
+    if assignment == 10:
+        return channel == 1
+    return False
+
+
+def _read_residual(reader: _BitReader, block_size: int, predictor_order: int) -> bool:
+    method = reader.read_bits(2)
+    if method < 0 or method > 1:
+        return False
+    parameter_bits = 4 if method == 0 else 5
+    escape = 15 if method == 0 else 31
+    partition_order = reader.read_bits(4)
+    if partition_order < 0:
+        return False
+    partitions = 1 << partition_order
+    partition_samples = block_size >> partition_order
+    if partition_samples << partition_order != block_size:
+        return False
+    for partition in range(partitions):
+        samples = partition_samples - (predictor_order if partition == 0 else 0)
+        if samples < 0:
+            return False
+        parameter = reader.read_bits(parameter_bits)
+        if parameter < 0:
+            return False
+        if parameter == escape:
+            raw_bits = reader.read_bits(5)
+            if raw_bits < 0:
+                return False
+            if raw_bits > 0 and not reader.skip_bits(raw_bits * samples):
+                return False
+            continue
+        for _ in range(samples):
+            if reader.read_unary() < 0:
+                return False
+            if not reader.skip_bits(parameter):
+                return False
+    return True
+
+
+def _read_subframe(reader: _BitReader, channel_bits: int, block_size: int) -> bool:
+    if reader.read_bits(1) != 0:
+        return False
+    subframe_type = reader.read_bits(6)
+    if subframe_type < 0:
+        return False
+    wasted_flag = reader.read_bits(1)
+    if wasted_flag != 0 and wasted_flag != 1:
+        return False
+    wasted = 0
+    if wasted_flag == 1:
+        unary = reader.read_unary()
+        if unary < 0:
+            return False
+        wasted = unary + 1
+    bits_per_sample = channel_bits - wasted
+    if bits_per_sample <= 0:
+        return False
+    if subframe_type == 0:
+        return reader.skip_bits(bits_per_sample)
+    if subframe_type == 1:
+        return reader.skip_bits(bits_per_sample * block_size)
+    if 8 <= subframe_type <= 12:
+        order = subframe_type - 8
+        return reader.skip_bits(bits_per_sample * order) and _read_residual(
+            reader, block_size, order
+        )
+    if subframe_type >= 32:
+        order = (subframe_type & 0x1F) + 1
+        if not reader.skip_bits(bits_per_sample * order):
+            return False
+        precision = reader.read_bits(4)
+        if precision < 0 or precision == 0x0F:
+            return False
+        if reader.read_bits(5) < 0:
+            return False
+        return reader.skip_bits((precision + 1) * order) and _read_residual(
+            reader, block_size, order
+        )
+    return False
+
+
+def _frame_end(
+    data: bytes, offset: int, stream_info_bits: int
+) -> tuple[int, int] | None:
+    if offset + 6 > len(data):
+        return None
+    if data[offset] != 0xFF or (data[offset + 1] & 0xFE) != 0xF8:
+        return None
+    block_size_code = (data[offset + 2] >> 4) & 0x0F
+    sample_rate_code = data[offset + 2] & 0x0F
+    channel_assignment = (data[offset + 3] >> 4) & 0x0F
+    sample_size_code = (data[offset + 3] >> 1) & 0x07
+    if (data[offset + 3] & 0x01) != 0:
+        return None
+    if channel_assignment > 10:
+        return None
+    if sample_rate_code == 15:
+        return None
+    if sample_size_code == 0:
+        bits_per_sample = stream_info_bits
+    else:
+        bits_per_sample = _SAMPLE_SIZES.get(sample_size_code, -1)
+    if bits_per_sample < 0:
+        return None
+
+    cursor = offset + 4
+    coded = _coded_number_length(data, cursor)
+    if coded is None:
+        return None
+    cursor += coded
+
+    block_size = _read_block_size(data, block_size_code, cursor)
+    if block_size is None:
+        return None
+    if block_size_code == 6:
+        cursor += 1
+    if block_size_code == 7:
+        cursor += 2
+    if sample_rate_code == 12:
+        cursor += 1
+    elif sample_rate_code == 13 or sample_rate_code == 14:
+        cursor += 2
+    if cursor >= len(data):
+        return None
+    if data[cursor] != _crc8(data[offset:cursor]):
+        return None
+
+    channels = channel_assignment + 1 if channel_assignment < 8 else 2
+    reader = _BitReader(data, cursor + 1, len(data))
+    for channel in range(channels):
+        channel_bits = bits_per_sample + (
+            1 if _is_side_channel(channel_assignment, channel) else 0
+        )
+        if not _read_subframe(reader, channel_bits, block_size):
+            return None
+    if not reader.align_to_byte():
+        return None
+    footer = reader.byte_offset
+    if footer + 2 > len(data):
+        return None
+    checksum = (data[footer] << 8) | data[footer + 1]
+    if checksum != _crc16(data[offset:footer]):
+        return None
+    return footer + 2, block_size
+
+
+def _stream_info_fields(info: bytes) -> tuple[int, int, int, int] | None:
+    min_block_size = int.from_bytes(info[0:2], "big")
+    max_block_size = int.from_bytes(info[2:4], "big")
+    if min_block_size < 16 or max_block_size < min_block_size:
+        return None
     sample_rate = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4)
     bits_per_sample = (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1
     if sample_rate <= 0 or not 4 <= bits_per_sample <= 32:
-        raise ValueError("invalid recording header")
+        return None
+    total_samples = ((info[13] & 0x0F) << 32) | int.from_bytes(info[14:18], "big")
+    return bits_per_sample, min_block_size, max_block_size, total_samples
 
 
-def _fetch_audio(filename: str, subfolder: str) -> bytes:
+def _is_complete_flac(data: bytes) -> bool:
+    if len(data) < 4 + 4 + _STREAMINFO_LENGTH:
+        return False
+    if data[:4] != b"fLaC":
+        return False
+    offset = 4
+    fields: tuple[int, int, int, int] | None = None
+    first = True
+    while True:
+        if offset + 4 > len(data):
+            return False
+        header = data[offset]
+        last = (header & 0x80) != 0
+        block_type = header & 0x7F
+        length = int.from_bytes(data[offset + 1 : offset + 4], "big")
+        if block_type == 127:
+            return False
+        if first and (block_type != 0 or length != _STREAMINFO_LENGTH):
+            return False
+        if offset + 4 + length > len(data):
+            return False
+        if first:
+            fields = _stream_info_fields(data[offset + 4 : offset + 4 + length])
+            if fields is None:
+                return False
+        first = False
+        offset += 4 + length
+        if last:
+            break
+    if fields is None:
+        return False
+    bits_per_sample, min_block_size, max_block_size, total_samples = fields
+    frames = 0
+    decoded_samples = 0
+    previous_block_size: int | None = None
+    while offset < len(data):
+        next_frame = _frame_end(data, offset, bits_per_sample)
+        if next_frame is None:
+            return False
+        end, block_size = next_frame
+        if block_size > max_block_size:
+            return False
+        if previous_block_size is not None and previous_block_size < min_block_size:
+            return False
+        previous_block_size = block_size
+        decoded_samples += block_size
+        offset = end
+        frames += 1
+    if frames == 0:
+        return False
+    return total_samples == 0 or decoded_samples == total_samples
+
+
+def _validate_flac(data: bytes) -> None:
+    if not _is_complete_flac(data):
+        raise ValueError("invalid recording")
+
+
+def _fetch_audio(filename: str, subfolder: str, deadline: float) -> bytes:
     query = urllib.parse.urlencode(
         {"filename": filename, "subfolder": subfolder, "type": "output"}
     )
-    audio = _exchange("GET", f"{_COMFY_URL}/view?{query}", None, _MAX_VIEW_BYTES)
+    audio = _exchange(
+        "GET",
+        f"{_COMFY_URL}/view?{query}",
+        None,
+        _MAX_VIEW_BYTES,
+        deadline,
+    )
     _validate_flac(audio)
     return audio
 
 
 def _generate(claim: _Claim) -> str:
     budget_deadline = _monotonic() + _GENERATION_BUDGET_SECONDS
-    prompt_id = _submit_prompt(claim)
+    prompt_id = _submit_prompt(claim, budget_deadline)
     entry = _wait_for_success(prompt_id, budget_deadline)
     filename, subfolder = _extract_output(entry)
     if _monotonic() >= budget_deadline:
         raise ValueError("generation budget exhausted")
-    audio = _fetch_audio(filename, subfolder)
+    audio = _fetch_audio(filename, subfolder, budget_deadline)
+    # Fetching the audio may itself have crossed the deadline; the recording is
+    # accepted only while the same generation budget still has time left.
+    if _monotonic() >= budget_deadline:
+        raise ValueError("generation budget exhausted")
     return base64.b64encode(audio).decode("ascii")
 
 
