@@ -14,6 +14,14 @@ import type {
   NarrationTake,
   NarrationView,
   OutputKind,
+  PreviewClaim,
+  PreviewErrorCode,
+  PreviewFinish,
+  PreviewInputDescriptor,
+  PreviewJob,
+  PreviewView,
+  PreviewVisualIds,
+  QueuePreview,
   QueueTake,
   RenderClaim,
   RenderReport,
@@ -44,6 +52,7 @@ import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
   NARRATION_LEASE_MS,
   claimableNarrationTake,
+  decodeNarrationBoard,
   narrationLinesFrom,
   planNarrationFinish,
   planNarrationQueue,
@@ -59,6 +68,29 @@ import {
   type StoredNarrationSelection,
   type StoredNarrationTake,
 } from "./narration-view";
+import {
+  PREVIEW_RENDERER_VERSION,
+  planPreviewQueue,
+  previewKey,
+  previewSelectionsFrom,
+  previewVisualMimes,
+  projectPreviewJob,
+  projectPreviewView,
+  type PreviewAdmission,
+  type StoredPreviewJob,
+} from "./preview-view";
+import {
+  PREVIEW_LEASE_MS,
+  planPreviewFinish,
+  previewClaimEligible,
+  previewFinishPayload,
+  previewInputManifest,
+  previewInputRefs,
+  previewLeaseLive,
+  projectPreviewClaim,
+  type PreviewInputRef,
+  type PreviewInputSource,
+} from "./preview-lease";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
@@ -79,11 +111,15 @@ import {
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
+  type FinishPreviewResult,
   type FinishTakeResult,
   type MediaConflict,
   type NarrationConflict,
   type NarrationResult,
+  type PreviewArtifactKind,
+  type QueuePreviewResult,
   type QueueRenderResult,
+  type ReadPreviewInputResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
   type ReadyTakeSeed,
@@ -102,6 +138,30 @@ interface MemoryClaim extends Claim {
 interface MemoryNarrationTake extends StoredNarrationTake {
   /** The recording bytes of a ready take; null in every other state. */
   audio: Buffer | null;
+}
+
+/** One admitted preview job in memory: the stored row plus its input key. */
+interface MemoryPreviewJob extends StoredPreviewJob {
+  /** The canonical effective-inputs key the admission froze. */
+  key: string;
+  /** Insertion sequence, as PostgreSQL's serial column orders claims. */
+  seq: number;
+}
+
+/** The private artifacts of one ready preview job, apart from its status. */
+interface MemoryPreviewArtifacts {
+  video: Buffer;
+  captions: Buffer;
+}
+
+/** One accepted preview request: the body it answered and the job it maps to. */
+interface MemoryPreviewRequest {
+  topicId: string;
+  revisionId: string;
+  requestId: string;
+  /** The canonical key of the accepted body, so a changed body conflicts. */
+  payloadKey: string;
+  jobId: string;
 }
 
 /** One admitted render job in memory: the stored row plus its dedupe key. */
@@ -145,6 +205,10 @@ interface MemoryTopic {
   slots: Map<string, Map<string, string>>;
   /** Admission-ordered render jobs of this topic, one per canonical key. */
   renderJobs: MemoryRenderJob[];
+  /** Insertion-ordered preview jobs, one per admitted effective input. */
+  previewJobs: MemoryPreviewJob[];
+  /** One row per accepted preview request body, keyed by revision and id. */
+  previewRequests: MemoryPreviewRequest[];
   /** Queue-ordered narration takes of this topic, frozen at admission. */
   narrationTakes: MemoryNarrationTake[];
   /** One chosen take per revision and beat; a missing row means unselected. */
@@ -164,6 +228,10 @@ class MemoryTopicStore implements TopicStore {
   private readonly topics: MemoryTopic[] = [];
   private readonly byId = new Map<string, MemoryTopic>();
   private readonly clock: TopicClock;
+  /** The next preview insertion sequence, as the serial column counts rows. */
+  private previewSeq = 0;
+  /** The private artifact pairs of ready preview jobs, keyed canonically. */
+  private readonly previewArtifacts = new Map<string, MemoryPreviewArtifacts>();
 
   constructor(@Optional() @Inject(TOPIC_CLOCK) clock?: TopicClock) {
     this.clock = clock ?? (() => new Date());
@@ -186,6 +254,8 @@ class MemoryTopicStore implements TopicStore {
       media: [],
       slots: new Map(),
       renderJobs: [],
+      previewJobs: [],
+      previewRequests: [],
       narrationTakes: [],
       narrationSelections: [],
     };
@@ -703,6 +773,310 @@ class MemoryTopicStore implements TopicStore {
     };
     record.narrationTakes.push(take);
     return projectNarrationTake(take, now);
+  }
+
+  /**
+   * Admits one private preview job for a saved Video revision. Read, check and
+   * publish without yielding: the replay mapping, the saved inputs, the active
+   * equivalent job and the insert are one critical section, so a competing
+   * queue or an assignment write runs entirely before or entirely after this.
+   */
+  async queuePreview(
+    topicId: string,
+    revisionId: string,
+    request: QueuePreview,
+  ): Promise<QueuePreviewResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const now = this.clock();
+    const requestId = request.requestId.toLowerCase();
+    const submittedKey = previewKey(
+      record.topic.id,
+      revision.id,
+      PREVIEW_RENDERER_VERSION,
+      request.visuals,
+      request.soundtrack,
+    );
+    // Replay is checked before any current selection: the identical body is
+    // answered with its original job even after the assignment changed.
+    const wanted = revision.id.toLowerCase();
+    const mapping = record.previewRequests.find(
+      (row) => row.requestId === requestId && row.revisionId.toLowerCase() === wanted,
+    );
+    if (mapping !== undefined) {
+      if (mapping.payloadKey !== submittedKey) return { conflict: true };
+      const mapped = record.previewJobs.find(
+        (job) => job.id.toLowerCase() === mapping.jobId.toLowerCase(),
+      );
+      if (mapped === undefined) return { conflict: true };
+      return projectPreviewJob(mapped, now);
+    }
+    const plan = planPreviewQueue(this.previewAdmission(record, revision), request);
+    if (plan.conflict) return { conflict: true };
+    const active = record.previewJobs.find(
+      (job) =>
+        job.key === plan.frozen.key && (job.state === "queued" || job.state === "running"),
+    );
+    const job: MemoryPreviewJob =
+      active ?? {
+        id: randomUUID(),
+        topicId: record.topic.id,
+        revisionId: revision.id,
+        rendererVersion: plan.frozen.rendererVersion,
+        board: plan.frozen.board,
+        visuals: [...plan.frozen.visuals] as PreviewVisualIds,
+        soundtrack: plan.frozen.soundtrack,
+        state: "queued",
+        error: null,
+        lease: null,
+        leaseExpiresAt: null,
+        key: plan.frozen.key,
+        seq: (this.previewSeq += 1),
+      };
+    if (active === undefined) record.previewJobs.push(job);
+    // Every accepted request keeps its own mapping to the job it answered.
+    record.previewRequests.push({
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      requestId,
+      payloadKey: plan.frozen.key,
+      jobId: job.id,
+    });
+    return projectPreviewJob(job, now);
+  }
+
+  async readPreview(topicId: string, revisionId: string): Promise<PreviewView | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Nothing here yields, so the saved assignment, choices and jobs are one
+    // state of the store.
+    const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
+    return projectPreviewView({
+      savedSlots,
+      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      selections: this.revisionSelections(record, revision),
+      jobs: record.previewJobs.filter(
+        (job) => job.revisionId.toLowerCase() === revision.id.toLowerCase(),
+      ),
+      now: this.clock(),
+    });
+  }
+
+  async seedFinishedPreview(
+    jobId: string,
+    error: PreviewErrorCode | null,
+  ): Promise<PreviewJob | null> {
+    const job = this.findPreviewJob(jobId);
+    // Only an active attempt may end, so a second call changes nothing.
+    if (job === undefined || (job.state !== "queued" && job.state !== "running")) return null;
+    job.state = error === null ? "ready" : "failed";
+    job.error = error;
+    job.lease = null;
+    job.leaseExpiresAt = null;
+    return projectPreviewJob(job, this.clock());
+  }
+
+  /** One stored preview job of any topic by its id, matching canonically. */
+  private findPreviewJob(jobId: string): MemoryPreviewJob | undefined {
+    return this.previewJobOwner(jobId)?.job;
+  }
+
+  /** One stored preview job and the topic record that holds it. */
+  private previewJobOwner(
+    jobId: string,
+  ): { record: MemoryTopic; job: MemoryPreviewJob } | undefined {
+    const wanted = jobId.toLowerCase();
+    for (const record of this.topics) {
+      const job = record.previewJobs.find((row) => row.id.toLowerCase() === wanted);
+      if (job !== undefined) return { record, job };
+    }
+    return undefined;
+  }
+
+  /**
+   * Claims the oldest claimable job. Nothing here yields, so the candidate,
+   * its check and the new lease are one critical section: no two claims can
+   * receive one job, and a reclaim replaces the expired lease it found.
+   */
+  async claimPreview(): Promise<PreviewClaim | null> {
+    // Sample the server clock here, at the serialized transition.
+    const now = this.clock();
+    let oldest: MemoryPreviewJob | undefined;
+    let owner: MemoryTopic | undefined;
+    for (const record of this.topics) {
+      for (const job of record.previewJobs) {
+        if (!previewClaimEligible(job, now)) continue;
+        // Insertion order decides: the oldest claimable job is awarded first.
+        if (oldest !== undefined && job.seq >= oldest.seq) continue;
+        oldest = job;
+        owner = record;
+      }
+    }
+    if (oldest === undefined || owner === undefined) return null;
+    // The manifest is resolved before anything changes: a damaged row throws
+    // here and leaves the job exactly as it was.
+    const inputs = this.previewInputs(owner, oldest);
+    const lease = randomUUID();
+    oldest.state = "running";
+    oldest.error = null;
+    oldest.lease = lease;
+    oldest.leaseExpiresAt = new Date(now.getTime() + PREVIEW_LEASE_MS);
+    return projectPreviewClaim(oldest, lease, inputs);
+  }
+
+  /** The ordered input manifest of one frozen job, resolved from stored rows. */
+  private previewInputs(record: MemoryTopic, job: MemoryPreviewJob): PreviewInputDescriptor[] {
+    return previewInputManifest(previewInputRefs(job), (ref) =>
+      this.previewInputSource(record, ref),
+    );
+  }
+
+  /** The stored MIME type and exact byte length of one frozen reference. */
+  private previewInputSource(record: MemoryTopic, ref: PreviewInputRef): PreviewInputSource | null {
+    const wanted = ref.id.toLowerCase();
+    if (ref.source === "media") {
+      const asset = record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
+      return asset === undefined ? null : { mime: asset.meta.mime, bytes: asset.bytes.length };
+    }
+    // Only a finished recording holds bytes, so a take that is not ready
+    // resolves to nothing.
+    const take = record.narrationTakes.find(
+      (row) => row.id.toLowerCase() === wanted && row.state === "ready",
+    );
+    if (take === undefined || take.audio === null) return null;
+    return { mime: "audio/flac", bytes: take.audio.length };
+  }
+
+  /** The stored bytes behind one frozen reference, or null for none. */
+  private previewInputBytes(record: MemoryTopic, ref: PreviewInputRef): Buffer | null {
+    const wanted = ref.id.toLowerCase();
+    if (ref.source === "media") {
+      return record.media.find(({ meta }) => meta.id.toLowerCase() === wanted)?.bytes ?? null;
+    }
+    // Only a finished recording holds bytes, so a take that is not ready
+    // resolves to nothing.
+    const take = record.narrationTakes.find(
+      (row) => row.id.toLowerCase() === wanted && row.state === "ready",
+    );
+    return take?.audio ?? null;
+  }
+
+  async readPreviewInput(
+    jobId: string,
+    lease: string,
+    index: number,
+  ): Promise<ReadPreviewInputResult> {
+    const owner = this.previewJobOwner(jobId);
+    if (owner === undefined) return null;
+    // Nothing here yields, so the lease check and the bytes it unlocks are one
+    // state of the store.
+    if (!previewLeaseLive(owner.job, lease, this.clock())) return { conflict: true };
+    if (!Number.isInteger(index) || index < 0) return null;
+    const ref = previewInputRefs(owner.job)[index];
+    if (ref === undefined) return null;
+    const bytes = this.previewInputBytes(owner.record, ref);
+    // A detached copy: the caller's bytes and the stored row share no memory.
+    return bytes === null ? null : Buffer.from(bytes);
+  }
+
+  async renewPreview(jobId: string, lease: string): Promise<boolean> {
+    const owner = this.previewJobOwner(jobId);
+    if (owner === undefined) return false;
+    const now = this.clock();
+    // Only the attempt's own live lease extends, and the lease value the
+    // worker holds stays the same.
+    if (!previewLeaseLive(owner.job, lease, now)) return false;
+    owner.job.leaseExpiresAt = new Date(now.getTime() + PREVIEW_LEASE_MS);
+    return true;
+  }
+
+  async finishPreview(jobId: string, finish: PreviewFinish): Promise<FinishPreviewResult> {
+    // The payload is checked before anything is located: a pair no preview may
+    // store is refused whatever the job is doing, and no attempt is touched.
+    const payload = previewFinishPayload(finish);
+    if (payload.kind === "invalid") return { invalid: true };
+    if (payload.kind === "tooLarge") return { tooLarge: true };
+    const owner = this.previewJobOwner(jobId);
+    if (owner === undefined) return null;
+    // Check and publish without yielding: the state, the artifacts and the
+    // released lease change together, so only one terminal transition is ever
+    // stored and both artifacts become visible at once.
+    const now = this.clock();
+    const plan = planPreviewFinish(owner.job, finish.lease, payload, now);
+    if ("conflict" in plan) return plan;
+    owner.job.state = plan.state;
+    owner.job.error = plan.state === "failed" ? plan.error : null;
+    owner.job.lease = null;
+    owner.job.leaseExpiresAt = null;
+    if (plan.state === "ready") {
+      // The artifacts are kept apart from the status row, as the table is.
+      this.previewArtifacts.set(owner.job.id.toLowerCase(), {
+        video: plan.mp4,
+        captions: plan.vtt,
+      });
+    }
+    return projectPreviewJob(owner.job, now);
+  }
+
+  async readPreviewMedia(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<Buffer | null> {
+    const owner = this.previewJobOwner(jobId);
+    if (owner === undefined) return null;
+    // Only the job of this topic and revision, and only once it is ready: a
+    // queued, running or failed attempt holds no artifact at all.
+    if (owner.record.topic.id.toLowerCase() !== topicId.toLowerCase()) return null;
+    if (owner.job.revisionId.toLowerCase() !== revisionId.toLowerCase()) return null;
+    if (owner.job.state !== "ready") return null;
+    const stored = this.previewArtifacts.get(owner.job.id.toLowerCase());
+    const bytes = stored?.[kind];
+    // A detached copy: the caller's bytes and the stored row share no memory.
+    return bytes === undefined ? null : Buffer.from(bytes);
+  }
+
+  /** Everything one preview admission reads of the topic and its Video revision. */
+  private previewAdmission(record: MemoryTopic, revision: StoredRevision): PreviewAdmission {
+    const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      archived: record.archived,
+      board: decodeNarrationBoard(revision.text),
+      savedSlots,
+      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      selections: previewSelectionsFrom(
+        this.revisionSelections(record, revision).map((row) => ({
+          beat: row.beat,
+          takeId: row.takeId,
+          ready:
+            record.narrationTakes.find(
+              (take) => take.id.toLowerCase() === row.takeId.toLowerCase(),
+            )?.state === "ready",
+        })),
+      ),
+    };
+  }
+
+  /** The MIME type of each imported asset, keyed by its canonical id. */
+  private previewAssetMimes(record: MemoryTopic): Map<string, string> {
+    return new Map(record.media.map(({ meta }) => [meta.id.toLowerCase(), meta.mime]));
+  }
+
+  /** One revision's saved narration choices, at most one per beat. */
+  private revisionSelections(
+    record: MemoryTopic,
+    revision: StoredRevision,
+  ): StoredNarrationSelection[] {
+    const wanted = revision.id.toLowerCase();
+    return record.narrationSelections.filter(
+      (row) => row.revisionId.toLowerCase() === wanted,
+    );
   }
 
   /**

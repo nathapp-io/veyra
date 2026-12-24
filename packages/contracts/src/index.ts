@@ -266,3 +266,106 @@ export interface FinishTake {
   lease: string;
   audio: string | null;
 }
+
+/** Five ordered slots, Hook through Takeaway. */
+export type PreviewSlots<T> = [T, T, T, T, T];
+
+/** Ordered visual assignments; null where a style leaves a slot empty. */
+export type PreviewVisualIds = PreviewSlots<string | null>;
+
+/** One narration take per beat; every beat of a narration preview must speak. */
+export type PreviewNarrationTakeIds = PreviewSlots<string>;
+
+/** The selected narration take per beat; null where a beat has no choice yet. */
+export type PreviewSelectedTakeIds = PreviewSlots<string | null>;
+
+/** The MIME types a confirmed visual slot can carry. */
+export type PreviewVisualMime = "image/png" | "image/jpeg" | "video/mp4";
+
+/** Parallel MIME slots for PreviewVisualIds; null where the visual slot is empty. */
+export type PreviewVisualMimes = PreviewSlots<PreviewVisualMime | null>;
+
+/** The MIME types an uploaded media asset can carry into a preview. */
+export type PreviewMediaMime = "image/png" | "image/jpeg" | "audio/wav" | "video/mp4";
+
+/** The MIME types one frozen preview input descriptor can carry. */
+export type PreviewInputMime = PreviewMediaMime | "audio/flac";
+
+/** Why a preview failed, kept sanitized in every public status. */
+export type PreviewErrorCode = "media" | "duration" | "limit" | "tooling" | "worker";
+
+/** The soundtrack a preview request names; silent mode is never implicit. */
+export type PreviewSoundtrack =
+  | { kind: "silent" }
+  | { kind: "wav"; assetId: string }
+  | { kind: "narration"; takeIds: PreviewNarrationTakeIds };
+
+/** The exact body of one preview queue request for a saved Video revision. */
+export interface QueuePreview {
+  requestId: string;
+  visuals: PreviewVisualIds;
+  soundtrack: PreviewSoundtrack;
+}
+
+interface PreviewJobBase {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  visuals: PreviewVisualIds;
+  soundtrack: PreviewSoundtrack;
+}
+
+/** Public preview lifecycle state; the worker lease is intentionally excluded. */
+export type PreviewJob =
+  | (PreviewJobBase & { state: "queued" | "running" | "interrupted" | "ready"; error: null })
+  | (PreviewJobBase & { state: "failed"; error: PreviewErrorCode });
+
+/** Confirmed preview inputs beside the latest job of one saved Video revision. */
+export interface PreviewView {
+  visuals: PreviewVisualIds;
+  visualMimes: PreviewVisualMimes;
+  audioId: string | null;
+  selected: PreviewSelectedTakeIds;
+  latest: PreviewJob | null;
+  lastReady: PreviewJob | null;
+}
+
+/** One scene of the frozen VeyraStoryboard/1 board a preview worker renders. */
+export interface PreviewBoardScene {
+  seconds: number;
+  line: string;
+  caption: string;
+  note: string;
+}
+
+/** The decoded VeyraStoryboard/1 board: its style and five ordered scenes. */
+export interface PreviewBoard {
+  style: Style;
+  scenes: PreviewSlots<PreviewBoardScene>;
+}
+
+/**
+ * One frozen input a claimed worker downloads before rendering. Media sources
+ * carry uploaded asset bytes; take sources carry a ready narration recording.
+ */
+export type PreviewInputDescriptor =
+  | { source: "media"; id: string; mime: PreviewMediaMime; bytes: number }
+  | { source: "take"; id: string; mime: "audio/flac"; bytes: number };
+
+/** The version 1 lease manifest a claimed preview worker renders from. */
+export interface PreviewClaim {
+  version: 1;
+  id: string;
+  topicId: string;
+  revisionId: string;
+  lease: string;
+  board: PreviewBoard;
+  visuals: PreviewVisualIds;
+  soundtrack: PreviewSoundtrack;
+  inputs: PreviewInputDescriptor[];
+}
+
+/** The exact finish body: a leased failure code or the validated artifact pair. */
+export type PreviewFinish =
+  | { lease: string; error: PreviewErrorCode; mp4?: never; vtt?: never }
+  | { lease: string; mp4: string; vtt: string; error?: never };

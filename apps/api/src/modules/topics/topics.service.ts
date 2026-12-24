@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
+  type PreviewArtifactKind,
   type TopicStore,
   type MediaConflict,
   TopicStorageUnavailableError,
@@ -99,6 +100,76 @@ export class TopicsService {
     if (result === null) throw new NotFoundException();
     if ("conflict" in result) throw new ConflictException();
     return result;
+  }
+
+  /**
+   * One saved Video revision's confirmed preview inputs and latest job. A
+   * missing or foreign revision is a 404; a historical revision still reads.
+   */
+  readPreview(topicId: string, revisionId: string): Promise<PreviewView> {
+    return this.existing(() => this.store.readPreview(topicId, revisionId));
+  }
+
+  /** Admits one private preview snapshot of the current saved board. */
+  async queuePreview(
+    topicId: string,
+    revisionId: string,
+    request: QueuePreview,
+  ): Promise<PreviewJob> {
+    const result = await this.callStore(() => this.store.queuePreview(topicId, revisionId, request));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The oldest claimable preview job with its fresh lease, or null. */
+  claimPreview(): Promise<PreviewClaim | null> {
+    return this.callStore(() => this.store.claimPreview());
+  }
+
+  /**
+   * The bytes of one indexed input of the claimed manifest. A missing job or
+   * an index outside the manifest is a 404; a lease that is not the running
+   * attempt's live one is a 409.
+   */
+  async readPreviewInput(jobId: string, lease: string, index: number): Promise<Buffer> {
+    const result = await this.callStore(() => this.store.readPreviewInput(jobId, lease, index));
+    if (result === null) throw new NotFoundException();
+    if (Buffer.isBuffer(result)) return result;
+    throw new ConflictException();
+  }
+
+  /** Extends a live lease to sixty seconds from now; a stale lease conflicts. */
+  async renewPreview(jobId: string, lease: string): Promise<true> {
+    const renewed = await this.callStore(() => this.store.renewPreview(jobId, lease));
+    if (!renewed) throw new ConflictException();
+    return true;
+  }
+
+  /**
+   * Records one attempt's terminal outcome. A missing job is a 404, a pair no
+   * preview may store a 400, a pair past a decoded limit a 413 and a lease
+   * that is not the attempt's live one a 409.
+   */
+  async finishPreview(jobId: string, finish: PreviewFinish): Promise<PreviewJob> {
+    const result = await this.callStore(() => this.store.finishPreview(jobId, finish));
+    if (result === null) throw new NotFoundException();
+    if ("invalid" in result) throw new BadRequestException();
+    if ("tooLarge" in result) throw new PayloadTooLargeException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The stored bytes of one artifact of a ready preview this revision owns. */
+  readPreviewMedia(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<Buffer> {
+    return this.existing(() =>
+      this.store.readPreviewMedia(topicId, revisionId, jobId, kind),
+    );
   }
 
   /**

@@ -38,6 +38,12 @@ export default {
         "outputs/Video/revisions/:revisionId/narration",
         "outputs/Video/revisions/:revisionId/narration/selection",
         "outputs/Video/revisions/:revisionId/narration/takes/:takeId/audio",
+        // Private previews of one saved revision. The worker's
+        // /api/preview-jobs routes are deliberately absent: only the browser's
+        // creator routes are proxied.
+        "outputs/Video/revisions/:revisionId/previews",
+        "outputs/Video/revisions/:revisionId/previews/:jobId/video",
+        "outputs/Video/revisions/:revisionId/previews/:jobId/captions",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `${API}/topics/:id/${path}`,
