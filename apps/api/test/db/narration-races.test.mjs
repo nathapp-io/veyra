@@ -107,7 +107,7 @@ async function lockTakeRow(fixture, takeId) {
 }
 
 /** One queued take of a freshly seeded topic, with its request. */
-async function queuedTake(store, clock, { title, beat = "Hook" }) {
+async function queuedTake(store, { title, beat = "Hook" }) {
   const seed = await narrationSeed(store, { title });
   const request = queueRequest(seed, beat);
   const view = await store.queueTake(seed.subject.id, seed.revisionId, request);
@@ -122,7 +122,7 @@ async function queuedTake(store, clock, { title, beat = "Hook" }) {
  */
 databaseCase("AC-3 two connections claiming one queued take grant one lease", async (t) => {
   const { fixture, clock, first, second } = await twoConnections(t);
-  const { seed, request } = await queuedTake(first, clock, { title: "Claimed once" });
+  const { seed, request } = await queuedTake(first, { title: "Claimed once" });
   const [one, two] = await Promise.all([first.claimTake(), second.claimTake()]);
   const granted = [one, two].filter((claim) => claim !== null);
   assert.equal(granted.length, 1, "one connection must receive the only lease");
@@ -168,7 +168,7 @@ databaseCase("AC-3 two connections claiming one queued take grant one lease", as
 databaseCase("a claim issues its 20 minute lease from the time sampled after the row wait", async (t) => {
   const { fixture, clock, first, second } = await twoConnections(t);
   clock.set(Date.UTC(2024, 6, 1, 8));
-  const { request } = await queuedTake(first, clock, { title: "Late claim" });
+  const { request } = await queuedTake(first, { title: "Late claim" });
   let waiting;
   let held;
   try {
@@ -245,7 +245,7 @@ databaseCase("AC-7 a lease minted for one take never finishes another", async (t
  */
 databaseCase("AC-8 a finish waiting on the take row rechecks the deadline after the wait", async (t) => {
   const { fixture, clock, first, second } = await twoConnections(t);
-  const { seed, request } = await queuedTake(first, clock, { title: "Late finish" });
+  const { seed, request } = await queuedTake(first, { title: "Late finish" });
   const claim = await first.claimTake();
   let waiting;
   let held;
@@ -280,7 +280,7 @@ databaseCase("AC-8 a finish waiting on the take row rechecks the deadline after 
  */
 databaseCase("AC-9 two connections finishing one lease store one terminal outcome", async (t) => {
   const { fixture, clock, first, second } = await twoConnections(t);
-  const { request } = await queuedTake(first, clock, { title: "Finished once" });
+  const { request } = await queuedTake(first, { title: "Finished once" });
   const claim = await first.claimTake();
   const recording = tinyFlacBase64();
   const [one, two] = await Promise.all([
@@ -350,7 +350,7 @@ databaseCase("AC-10 a failed finish stores no bytes and keeps the previous choic
  */
 databaseCase("AC-11 a ready finish stores the exact recording and clears the lease", async (t) => {
   const { fixture, clock, first, second } = await twoConnections(t);
-  const { seed, request } = await queuedTake(first, clock, { title: "Stored recording" });
+  const { seed, request } = await queuedTake(first, { title: "Stored recording" });
   const claim = await first.claimTake();
   const flac = tinyFlac();
   const finished = await second.finishTake(request.id, {
@@ -393,7 +393,7 @@ databaseCase("AC-11 a ready finish accepts a 4 MiB FLAC and refuses one byte mor
   const { fixture, clock, first, second } = await twoConnections(t);
   const boundary = paddedFlac(MAX_AUDIO_BYTES);
   assert.equal(boundary.length, MAX_AUDIO_BYTES);
-  const { seed, request } = await queuedTake(first, clock, { title: "Boundary recording", beat: "Takeaway" });
+  const { seed, request } = await queuedTake(first, { title: "Boundary recording", beat: "Takeaway" });
   const claim = await first.claimTake();
 
   // One byte over the decoded limit is refused and leaves the attempt running.
