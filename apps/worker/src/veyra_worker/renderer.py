@@ -648,20 +648,20 @@ def _invalid_media() -> RenderError:
     return RenderError("media", "invalid or unsupported input media")
 
 
-def _adpcm_block_samples(codec: int, block_align: int, channels: int, bits: int) -> int:
-    """Samples one ADPCM block decodes to when the header omits the count."""
+def _adpcm_block_samples(codec: int, block_bytes: int, channels: int, bits: int) -> int:
+    """Decoded frames in a full or short final ADPCM block."""
     if codec == _WAVE_FORMAT_IMA_ADPCM:
-        header = 4 * channels
-        if block_align <= header:
+        # One predictor per channel, then interleaved groups of eight nibbles.
+        group = 4 * channels
+        if block_bytes < group or block_bytes % group:
             raise _invalid_media()
-        return ((block_align - header) * 8) // (4 * channels) + 1
-    header = 7 * channels
-    if bits <= 0 or block_align <= header:
+        return 1 + 8 * (block_bytes // group - 1)
+    # MS ADPCM stores two initial samples in each seven-byte channel header.
+    payload_bits = (block_bytes - 7 * channels) * 8
+    frame_bits = bits * channels
+    if payload_bits < 0 or frame_bits <= 0 or payload_bits % frame_bits:
         raise _invalid_media()
-    samples = ((block_align - header) * 8) // (bits * channels) + 2
-    if samples <= 2:
-        raise _invalid_media()
-    return samples
+    return 2 + payload_bits // frame_bits
 
 
 def _inspect_wav(source: str) -> _AudioContainer:
@@ -776,14 +776,18 @@ def _inspect_wav(source: str) -> _AudioContainer:
                     raise _invalid_media()
                 frames: int | None = data_bytes // block_align
             elif codec in _BLOCK_WAV_CODECS:
-                # Every ADPCM block decodes to a fixed sample count, which the
-                # fmt extension may state explicitly.
-                if data_bytes % block_align != 0:
-                    raise _invalid_media()
+                # The fmt sample count describes full blocks only. A short
+                # final block has its own predictors and fewer coded samples.
+                blocks, tail = divmod(data_bytes, block_align)
                 per_block = block_samples
                 if per_block is None:
                     per_block = _adpcm_block_samples(codec, block_align, channels, bits)
-                frames = (data_bytes // block_align) * per_block
+                frames = blocks * per_block
+                if tail:
+                    if fact_frames is not None and fact_frames <= frames:
+                        raise _invalid_media()
+                    frames += _adpcm_block_samples(codec, tail, channels, bits)
+                # fact can exclude encoder padding but cannot claim missing audio.
                 if fact_frames is not None and fact_frames > frames:
                     raise _invalid_media()
             else:

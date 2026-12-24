@@ -946,6 +946,63 @@ def test_ac8_valid_compressed_adpcm_wav_passes_declared_length_validation(
     assert _tone_energy(samples, 0.1, 440.0) > 0.01
 
 
+def _shorten_adpcm(source: Path, target: Path, tail_bytes: int, frames: int) -> None:
+    # The mono FFmpeg fixtures end in 24 blocks of 1024 bytes each.
+    wav = bytearray(source.read_bytes())
+    data = wav.index(b"data") + 8
+    assert len(wav) - data == 24 * 1024
+    del wav[data + 23 * 1024 + tail_bytes :]
+    struct.pack_into("<I", wav, data - 4, len(wav) - data)
+    struct.pack_into("<I", wav, wav.index(b"fact") + 8, frames)
+    if len(wav) % 2:
+        wav.append(0)  # RIFF padding is not part of the data chunk.
+    struct.pack_into("<I", wav, 4, len(wav) - 8)
+    target.write_bytes(wav)
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "frames"), [("ima_adpcm_wav", 47_960), ("ms_adpcm_wav", 47_840)]
+)
+def test_ac8_partial_adpcm_block_keeps_final_tone(
+    media: Media, tmp_path: Path, fixture_name: str, frames: int
+) -> None:
+    wav = tmp_path / "partial.wav"
+    _shorten_adpcm(getattr(media, fixture_name), wav, 512, frames)
+    board = _board("Simple", [1, 1, 1, 1, 1])
+    assets = _assets((None, None, None, None, None), (str(wav),))
+    work = tmp_path / "work"
+    work.mkdir()
+    mp4, _vtt = renderer.render(board, _wav_soundtrack(), assets, work, None)
+
+    samples = _decode_audio(Path(mp4))
+    # The final 10 ms are entirely within the short block.
+    assert _tone_energy(samples, frames / SAMPLE_RATE - 0.01, 440.0, 0.01) > 0.01
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "tail_bytes", "frames"),
+    [
+        ("ima_adpcm_wav", 512, 47_961),  # fact exceeds decoded capacity by one
+        ("ms_adpcm_wav", 512, 47_841),
+        ("ima_adpcm_wav", 511, 47_958),  # incomplete four-byte group
+        ("ms_adpcm_wav", 6, 46_829),  # incomplete seven-byte header
+    ],
+)
+def test_ac15_malformed_partial_adpcm_block_fails_without_artifacts(
+    media: Media, tmp_path: Path, fixture_name: str, tail_bytes: int, frames: int
+) -> None:
+    wav = tmp_path / "malformed.wav"
+    _shorten_adpcm(getattr(media, fixture_name), wav, tail_bytes, frames)
+    board = _board("Simple", [1, 1, 1, 1, 1])
+    assets = _assets((None, None, None, None, None), (str(wav),))
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(renderer.RenderError) as caught:
+        renderer.render(board, _wav_soundtrack(), assets, work, None)
+    assert caught.value.code == "media"
+    assert _remaining_files(work) == []
+
+
 def test_ac10_an_overlong_middle_flac_shifts_subsequent_beat_starts_without_overlap(
     media: Media, tmp_path: Path
 ) -> None:
