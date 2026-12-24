@@ -3,7 +3,7 @@
   "feature": "motion-clips",
   "branchName": "feat/motion-clips",
   "createdAt": "2026-12-24T14:10:13.689Z",
-  "updatedAt": "2026-12-24T15:34:24.178Z",
+  "updatedAt": "2026-12-24T15:45:35.692Z",
   "userStories": [
     {
       "id": "US-001",
@@ -413,14 +413,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.service.ts",
@@ -479,7 +482,8 @@
         },
         "costUsd": 0.000075852,
         "decidedAt": "2026-12-24T14:17:24.818Z"
-      }
+      },
+      "storyGitRef": "f47ca83d57a929a75e0829562a7c5533cfc545f04ec6be9fa7deac195dc01176"
     },
     {
       "id": "US-006",
