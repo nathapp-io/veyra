@@ -28,7 +28,10 @@ import type {
   NarrationVoice,
   OutputKind,
   PreviewBoard,
+  PreviewClaim,
   PreviewErrorCode,
+  PreviewFinish,
+  PreviewInputDescriptor,
   PreviewJob,
   PreviewNarrationTakeIds,
   PreviewSoundtrack,
@@ -98,6 +101,18 @@ import {
   type StoredPreviewJob,
   type StoredPreviewState,
 } from "./preview-view";
+import {
+  PREVIEW_LEASE_MS,
+  planPreviewFinish,
+  previewClaimEligible,
+  previewFinishPayload,
+  previewInputManifest,
+  previewInputRefs,
+  previewLeaseLive,
+  projectPreviewClaim,
+  samePreviewId,
+  type PreviewInputRef,
+} from "./preview-lease";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
@@ -118,12 +133,15 @@ import {
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
+  type FinishPreviewResult,
   type FinishTakeResult,
   type MediaConflict,
   type NarrationConflict,
   type NarrationResult,
+  type PreviewArtifactKind,
   type QueuePreviewResult,
   type QueueRenderResult,
+  type ReadPreviewInputResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
   type ReadyTakeSeed,
@@ -1265,6 +1283,279 @@ export class PrismaTopicRepository
     });
   }
 
+  /**
+   * Claims the oldest claimable preview job with the row lock held across the
+   * check and the lease replacement, so independent connections claim one job
+   * once. One claim selects its candidates at a time under its own advisory
+   * lock, which is taken before any row, so two claims never hold each other's
+   * rows. The clock is sampled after every lock wait, so a claim that waited
+   * still issues a full lease term and a row whose lease expired while this
+   * claim was waiting is taken at the fresh sample.
+   */
+  async claimPreview(): Promise<PreviewClaim | null> {
+    return this.tx.run(async (): Promise<PreviewClaim | null> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.advisoryLock(db, PREVIEW_CLAIM_SELECTION_KEY);
+      // The rows this attempt holds a lock on: no row is locked twice.
+      const held = new Set<string>();
+      for (;;) {
+        // Sampled after every earlier lock wait: the rows below are decided
+        // on at the instant this claim serializes.
+        const now = this.now();
+        const rows = await db.previewJob.findMany({
+          where: { state: { in: ["queued", "running"] } },
+          orderBy: { seq: "asc" },
+          select: PREVIEW_JOB_SELECT,
+        });
+        const eligible = rows.find((row) => previewClaimEligible(toStoredPreviewJob(row), now));
+        if (eligible !== undefined) {
+          if (!held.has(eligible.id)) {
+            await this.lockPreviewJobRow(db, eligible.id);
+            held.add(eligible.id);
+            // The lock may have waited for a finish or a competing claim, so
+            // the clock is sampled again before this attempt decides anything.
+            continue;
+          }
+          const job = toStoredPreviewJob(eligible);
+          // The manifest is resolved before the claim is published, so a
+          // damaged reference fails the whole claim instead of half of it.
+          const inputs = await this.readPreviewInputManifest(db, job);
+          const lease = randomUUID();
+          await db.previewJob.update({
+            where: { id: job.id },
+            data: {
+              state: "running",
+              error: null,
+              lease,
+              leaseExpiresAt: new Date(now.getTime() + PREVIEW_LEASE_MS),
+            },
+            select: { id: true },
+          });
+          return projectPreviewClaim(job, lease, inputs);
+        }
+        // Nothing is claimable yet: waiting for the next candidate row is what
+        // serializes this attempt with the finishes and admissions of that row.
+        const next = rows.find((row) => !held.has(row.id));
+        if (next === undefined) return null;
+        await this.lockPreviewJobRow(db, next.id);
+        held.add(next.id);
+      }
+    });
+  }
+
+  /**
+   * The ordered input manifest of one frozen job, resolved from the stored
+   * rows. The length of each input is the octet length of its stored bytes and
+   * the bytes themselves never leave the database for a manifest.
+   */
+  private async readPreviewInputManifest(
+    db: PrismaClient,
+    job: StoredPreviewJob,
+  ): Promise<PreviewInputDescriptor[]> {
+    const media = new Map(
+      (await db.$queryRawUnsafe<{ id: string; mime: string; bytes: number }[]>(
+        `SELECT "id"::text AS "id", "mime" AS "mime", octet_length("bytes")::int AS "bytes"
+           FROM ${this.table("media_assets")} WHERE "topicId" = $1::uuid`,
+        job.topicId,
+      )).map((row) => [row.id.toLowerCase(), { mime: row.mime, bytes: row.bytes }]),
+    );
+    // Only a finished recording holds bytes, so a take that is not ready
+    // resolves to nothing.
+    const takes = new Map(
+      (await db.$queryRawUnsafe<{ id: string; bytes: number | null }[]>(
+        `SELECT "id"::text AS "id", octet_length("audio")::int AS "bytes"
+           FROM ${this.table("narration_takes")}
+          WHERE "topicId" = $1::uuid AND "state" = 'ready'`,
+        job.topicId,
+      )).map((row) => [row.id.toLowerCase(), row.bytes]),
+    );
+    return previewInputManifest(previewInputRefs(job), (ref) => {
+      const wanted = ref.id.toLowerCase();
+      if (ref.source === "media") return media.get(wanted) ?? null;
+      const bytes = takes.get(wanted);
+      return typeof bytes === "number" ? { mime: "audio/flac", bytes } : null;
+    });
+  }
+
+  /**
+   * The bytes of one input of the claimed job's frozen manifest. The row is
+   * locked first, so the lease that unlocks bytes and the state that decides
+   * it are one state of the attempt, and the clock is sampled after the wait.
+   */
+  async readPreviewInput(
+    jobId: string,
+    lease: string,
+    index: number,
+  ): Promise<ReadPreviewInputResult> {
+    if (!UUID_PATTERN.test(jobId)) return null;
+    return this.tx.run(async (): Promise<ReadPreviewInputResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedPreviewJob(db, jobId.toLowerCase());
+      if (job === null) return null;
+      // Sampled after the lock wait: a lease that reached its deadline while
+      // this read waited serves nothing.
+      if (!previewLeaseLive(job, lease, this.now())) return { conflict: true };
+      if (!Number.isInteger(index) || index < 0) return null;
+      const ref = previewInputRefs(job)[index];
+      if (ref === undefined) return null;
+      return this.readPreviewInputBytes(db, job, ref);
+    });
+  }
+
+  /** The stored bytes behind one frozen reference, detached from storage. */
+  private async readPreviewInputBytes(
+    db: PrismaClient,
+    job: StoredPreviewJob,
+    ref: PreviewInputRef,
+  ): Promise<Buffer | null> {
+    // A frozen reference is a stored id; anything else names no row at all.
+    if (!UUID_PATTERN.test(ref.id)) return null;
+    if (ref.source === "media") {
+      const asset = await db.mediaAsset.findFirst({
+        where: { topicId: job.topicId, id: ref.id.toLowerCase() },
+        select: { bytes: true },
+      });
+      return asset === null ? null : Buffer.from(asset.bytes);
+    }
+    const take = await db.narrationTake.findFirst({
+      where: { topicId: job.topicId, id: ref.id.toLowerCase(), state: "ready" },
+      select: { audio: true },
+    });
+    if (take === null || take.audio === null) return null;
+    return Buffer.from(take.audio);
+  }
+
+  /**
+   * Extends the running attempt's live lease to sixty seconds from this
+   * renewal. The row is locked and the clock sampled after the wait, so a
+   * renewal that waited on a finish or a reclaim sees the state that holder
+   * left and changes nothing when the lease is no longer the attempt's own.
+   */
+  async renewPreview(jobId: string, lease: string): Promise<boolean> {
+    if (!UUID_PATTERN.test(jobId)) return false;
+    const id = jobId.toLowerCase();
+    return this.tx.run(async (): Promise<boolean> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedPreviewJob(db, id);
+      if (job === null) return false;
+      const now = this.now();
+      if (!previewLeaseLive(job, lease, now)) return false;
+      await db.previewJob.update({
+        where: { id },
+        data: { leaseExpiresAt: new Date(now.getTime() + PREVIEW_LEASE_MS) },
+        select: { id: true },
+      });
+      return true;
+    });
+  }
+
+  /**
+   * Records the terminal outcome of one running preview attempt. The payload
+   * is checked before the row is located, so a pair no preview may store is
+   * refused without touching an attempt. The row is then locked and read
+   * again: only the running attempt of this exact live lease may finish, and
+   * the ready state and both artifacts are written inside the caller's
+   * transaction, so they commit together or not at all.
+   */
+  async finishPreview(jobId: string, finish: PreviewFinish): Promise<FinishPreviewResult> {
+    if (!UUID_PATTERN.test(jobId)) return null;
+    const id = jobId.toLowerCase();
+    const payload = previewFinishPayload(finish);
+    if (payload.kind === "invalid") return { invalid: true };
+    if (payload.kind === "tooLarge") return { tooLarge: true };
+    return this.tx.run(async (): Promise<FinishPreviewResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedPreviewJob(db, id);
+      if (job === null) return null;
+      // Sampled after the lock wait: a lease that reached its deadline while
+      // this finish waited is no longer live and stores nothing.
+      const now = this.now();
+      const plan = planPreviewFinish(job, finish.lease, payload, now);
+      if ("conflict" in plan) return plan;
+      const updated = await db.previewJob.update({
+        where: { id },
+        data: plan.state === "ready"
+          ? { state: "ready", error: null, lease: null, leaseExpiresAt: null }
+          : { state: "failed", error: plan.error, lease: null, leaseExpiresAt: null },
+        select: PREVIEW_JOB_SELECT,
+      });
+      if (plan.state === "ready") {
+        // Both artifacts are stored apart from the status row, in this
+        // attempt's own transaction: a commit makes them visible together and
+        // a rollback stores neither.
+        await db.previewArtifact.createMany({
+          data: [
+            { topicId: job.topicId, jobId: id, kind: "video", bytes: plan.mp4, createdAt: now },
+            { topicId: job.topicId, jobId: id, kind: "captions", bytes: plan.vtt, createdAt: now },
+          ],
+        });
+      }
+      return projectPreviewJob(toStoredPreviewJob(updated), now);
+    });
+  }
+
+  /**
+   * The stored bytes of one artifact of a ready job of this topic and
+   * revision. The job row is locked for the read, so the status and the
+   * artifacts are read from one state of the attempt: a finish that is still
+   * in flight is either wholly visible or not at all.
+   */
+  async readPreviewMedia(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<Buffer | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId) || !UUID_PATTERN.test(jobId)) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<Buffer | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedPreviewJob(db, jobId.toLowerCase());
+      if (job === null) return null;
+      // Only the job of this topic and revision serves its artifacts.
+      if (!samePreviewId(job.topicId, topicId) || !samePreviewId(job.revisionId, revisionId)) {
+        return null;
+      }
+      // A queued, running or failed attempt holds no artifact at all.
+      if (job.state !== "ready") return null;
+      const artifact = await db.previewArtifact.findUnique({
+        where: { jobId_kind: { jobId: job.id, kind } },
+        select: { bytes: true },
+      });
+      // A detached copy: the caller's bytes and the stored row never share
+      // memory.
+      return artifact === null ? null : Buffer.from(artifact.bytes);
+    });
+  }
+
+  /** Locks one preview job row until this transaction ends. */
+  private async lockPreviewJobRow(db: PrismaClient, jobId: string): Promise<void> {
+    await db.$queryRawUnsafe(
+      `SELECT "id" FROM ${this.table("preview_jobs")} WHERE "id" = $1::uuid FOR UPDATE`,
+      jobId,
+    );
+  }
+
+  /**
+   * Locks one preview job row until this transaction ends and reads it again
+   * under the lock, so an operation that waited sees the state its holder
+   * left. Null when the id is not stored.
+   */
+  private async lockedPreviewJob(
+    db: PrismaClient,
+    jobId: string,
+  ): Promise<StoredPreviewJob | null> {
+    await this.lockPreviewJobRow(db, jobId);
+    const row = await db.previewJob.findUnique({
+      where: { id: jobId },
+      select: PREVIEW_JOB_SELECT,
+    });
+    return row === null ? null : toStoredPreviewJob(row);
+  }
+
   /** The owned Video revision a narration request names, or null. */
   private async narrationRevision(
     db: PrismaClient,
@@ -1707,6 +1998,13 @@ export const RENDER_CLAIM_SELECTION_KEY = 0x76657972;
  * render claim's selection, and it is exported so tests can hold it.
  */
 export const NARRATION_CLAIM_SELECTION_KEY = 0x76657973;
+
+/**
+ * The advisory lock key every preview claim takes for its selection. It is a
+ * different key from the render and narration ones, so a preview claim never
+ * waits for their selections, and it is exported so tests can hold it.
+ */
+export const PREVIEW_CLAIM_SELECTION_KEY = 0x76657974;
 
 /** The columns every render job projection reads; the lease never leaves storage. */
 const RENDER_JOB_SELECT = {

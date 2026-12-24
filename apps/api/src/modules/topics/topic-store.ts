@@ -13,7 +13,9 @@ import type {
   NarrationView,
   NarrationVoice,
   OutputKind,
+  PreviewClaim,
   PreviewErrorCode,
+  PreviewFinish,
   PreviewJob,
   PreviewView,
   QueuePreview,
@@ -139,6 +141,39 @@ export interface PreviewConflict {
  * revision.
  */
 export type QueuePreviewResult = PreviewJob | PreviewConflict | null;
+
+/** The artifact kinds one ready preview stores and serves. */
+export type PreviewArtifactKind = "video" | "captions";
+
+/** A finish whose artifact pair is not something any preview may store. */
+export interface PreviewArtifactsInvalid {
+  readonly invalid: true;
+}
+
+/** A finish whose artifact pair passes a documented decoded limit. */
+export interface PreviewArtifactsTooLarge {
+  readonly tooLarge: true;
+}
+
+/**
+ * One finish's outcome: the terminal public job, a domain conflict for a lease
+ * that is not the attempt's live one, `{invalid:true}` for an empty, malformed
+ * or structurally incomplete pair, `{tooLarge:true}` for a pair over a decoded
+ * limit, or null for a job that is not stored.
+ */
+export type FinishPreviewResult =
+  | PreviewJob
+  | PreviewConflict
+  | PreviewArtifactsInvalid
+  | PreviewArtifactsTooLarge
+  | null;
+
+/**
+ * One leased input read's outcome: the indexed input's bytes, a domain
+ * conflict for a lease that is not the attempt's live one, or null for a job
+ * that is not stored or an index outside the frozen manifest.
+ */
+export type ReadPreviewInputResult = Buffer | PreviewConflict | null;
 
 /** A domain conflict on narration queueing or selection (HTTP mapping is external). */
 export interface NarrationConflict {
@@ -316,6 +351,54 @@ export interface TopicStore {
    * not stored or is already terminal. No request path calls it.
    */
   seedFinishedPreview(jobId: string, error: PreviewErrorCode | null): Promise<PreviewJob | null>;
+  /**
+   * Atomically claims the oldest claimable preview job, ordered by insertion
+   * sequence: a queued job, or a running one whose attempt lease has expired,
+   * which is reclaimed with a fresh lease. Nothing new is frozen: the manifest
+   * describes the inputs the job already holds, each distinct (source, id)
+   * pair once in first-use order across visuals then audio with its MIME type
+   * and exact byte length, resolving a shared UUID in its own namespace. Null
+   * when nothing is claimable.
+   */
+  claimPreview(): Promise<PreviewClaim | null>;
+  /**
+   * The bytes of the indexed input of the claimed job's frozen manifest. Only
+   * the running attempt's own live lease may read them: a replaced or expired
+   * lease conflicts and a queued job serves nothing. Null for a job that is
+   * not stored, or for an index outside that manifest.
+   */
+  readPreviewInput(jobId: string, lease: string, index: number): Promise<ReadPreviewInputResult>;
+  /**
+   * Extends the running attempt's live lease to sixty seconds from this
+   * renewal, keeping the lease value the worker holds. True when the lease was
+   * extended; false for a lease that is not the job's own live one, including
+   * one whose deadline has been reached.
+   */
+  renewPreview(jobId: string, lease: string): Promise<boolean>;
+  /**
+   * Records the terminal outcome of one running attempt under its live lease.
+   * A validated artifact pair is stored atomically with the ready state, so
+   * both artifacts become visible together and a rolled back write leaves
+   * neither; a failure report stores no bytes at all. Nothing partial is ever
+   * playable and no earlier ready preview changes. Null for a job that is not
+   * stored; a conflict for a job that is not running under this exact live
+   * lease; `{invalid:true}` for an empty, malformed or structurally incomplete
+   * pair and `{tooLarge:true}` for a pair past a decoded limit, neither of
+   * which touches the attempt.
+   */
+  finishPreview(jobId: string, finish: PreviewFinish): Promise<FinishPreviewResult>;
+  /**
+   * The stored bytes of one artifact of a ready job of this topic and
+   * revision. Null for an absent, foreign or Post revision, for a job that
+   * belongs to another topic or revision, for a job that has not finished and
+   * for a ready job that stores no artifact of this kind.
+   */
+  readPreviewMedia(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<Buffer | null>;
   /**
    * Admits one private audition of a beat of the current saved board. Null for
    * an absent, foreign or Post revision; a conflict for a superseded head, an

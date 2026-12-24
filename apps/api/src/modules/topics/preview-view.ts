@@ -327,7 +327,7 @@ function admittedSoundtrack(
 }
 
 /** Whether a running attempt's lease has stopped being live at `now`. */
-function previewLeaseExpired(leaseExpiresAt: Date | null, now: Date): boolean {
+export function previewLeaseExpired(leaseExpiresAt: Date | null, now: Date): boolean {
   return leaseExpiresAt === null || now.getTime() >= leaseExpiresAt.getTime();
 }
 
