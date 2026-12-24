@@ -3,7 +3,7 @@
   "feature": "video-approval-export",
   "branchName": "feat/video-approval-export",
   "createdAt": "2026-12-24T10:49:01.097Z",
-  "updatedAt": "2026-12-24T11:35:36.699Z",
+  "updatedAt": "2026-12-24T11:45:17.755Z",
   "userStories": [
     {
       "id": "US-001",
@@ -315,14 +315,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.service.ts",
@@ -380,7 +383,8 @@
         },
         "costUsd": 0.000049371,
         "decidedAt": "2026-12-24T10:51:36.103Z"
-      }
+      },
+      "storyGitRef": "7b0591c915cbe912ca066d5e0cb7adf698038b9e10d6d9c3f0a54b8e58ba7307"
     },
     {
       "id": "US-005",
