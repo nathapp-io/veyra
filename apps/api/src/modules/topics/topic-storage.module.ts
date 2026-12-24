@@ -127,6 +127,7 @@ import {
   type NarrationConflict,
   type NarrationResult,
   type DecideCutResult,
+  type ExportCutResult,
   type PreviewArtifactKind,
   type PreviewArtifactSeed,
   type QueuePreviewResult,
@@ -1167,6 +1168,36 @@ class MemoryTopicStore implements TopicStore {
     if (!plan.ok) return { invalidPosition: true };
     record.previewDecisions.set(job.id.toLowerCase(), plan.decision);
     return planCutReview({ ...scope, decision: plan.decision });
+  }
+
+  /**
+   * Exports one artifact of an approved ready cut. The whole operation is
+   * synchronous, so the eligibility this export is admitted on and the bytes
+   * it copies describe one state of the store: nothing can publish a newer
+   * ready cut, archive the topic or change an input in between.
+   */
+  async exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<ExportCutResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const job = this.cutJob(record, revision, jobId);
+    if (job === undefined) return null;
+    if (job.state !== "ready") return { conflict: true };
+    // The same blockers and decision a review projects: an undecided cut, a
+    // feedback cut or any blocker exports nothing at all.
+    if (!planCutReview(this.cutReviewScope(record, revision, job)).canExport) {
+      return { conflict: true };
+    }
+    const bytes = this.previewArtifacts.get(job.id.toLowerCase())?.[kind];
+    // A cut whose stored pair is damaged serves no file, whatever it decided.
+    if (bytes === undefined || bytes.length === 0) return { conflict: true };
+    // A detached copy: the caller's bytes and the stored row share no memory.
+    return Buffer.from(bytes);
   }
 
   /** Everything one preview admission reads of the topic and its Video revision. */

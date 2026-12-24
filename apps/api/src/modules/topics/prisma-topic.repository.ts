@@ -144,6 +144,7 @@ import {
   projectMediaView,
   slotAcceptsMime,
   type DecideCutResult,
+  type ExportCutResult,
   type FreezeBriefResult,
   type FinishPreviewResult,
   type FinishTakeResult,
@@ -1640,6 +1641,50 @@ export class PrismaTopicRepository
         select: { status: true, note: true, positionMs: true },
       });
       return planCutReview({ ...scope, decision: storedCutDecision(row) });
+    });
+  }
+
+  /**
+   * Exports one artifact of an approved ready cut under the caller's topic
+   * lock. The eligibility read is the same scope a review projects and the
+   * same ordered preview-job query decides the instant: a finish committed
+   * before it supersedes this cut, while one committing later cannot cancel
+   * this export. The bytes are copied from this job's own artifact row and
+   * nothing here writes.
+   */
+  async exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<ExportCutResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<ExportCutResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const scope = await this.readCutScope(db, topicId, revisionId, jobId);
+      if (scope === null) return null;
+      if ("conflict" in scope) return scope;
+      // An undecided cut, a feedback cut and every blocker export nothing.
+      if (!planCutReview(scope).canExport) return { conflict: true };
+      const artifact = await db.previewArtifact.findUnique({
+        where: { jobId_kind: { jobId: scope.job.id, kind } },
+        select: { topicId: true, bytes: true },
+      });
+      // A damaged or foreign row serves no file, whatever the cut decided.
+      if (artifact === null || !samePreviewId(artifact.topicId, topicId)) {
+        return { conflict: true };
+      }
+      if (artifact.bytes.length === 0) return { conflict: true };
+      // A detached copy: the caller's bytes and the stored row never share
+      // memory.
+      return Buffer.from(artifact.bytes);
     });
   }
 

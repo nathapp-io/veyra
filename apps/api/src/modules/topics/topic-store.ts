@@ -242,6 +242,14 @@ export type ReadCutReviewResult = CutReview | CutConflict | null;
 /** One cut decision write: the updated projection, conflict, invalidPosition or null. */
 export type DecideCutResult = CutReview | CutConflict | CutInvalidPosition | null;
 
+/**
+ * One cut export: the exact stored bytes of the requested artifact of this
+ * approved ready cut, a domain conflict for a cut that may not be exported or
+ * that stores no such artifact, or null for an absent or mismatched topic,
+ * revision or job.
+ */
+export type ExportCutResult = Buffer | CutConflict | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -456,6 +464,20 @@ export interface TopicStore {
     jobId: string,
     decision: CutDecision,
   ): Promise<DecideCutResult>;
+  /**
+   * The exact stored bytes of one artifact of an approved ready cut which is
+   * still eligible: the same policy and the same recheck on every read that a
+   * decision applies. Null for an absent or mismatched topic, revision or job;
+   * a conflict for a nonready job, any blocker, a cut that is not approved or
+   * a job that stores no artifact of this kind. Nothing about the cut, its
+   * artifacts or its review changes.
+   */
+  exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<ExportCutResult>;
   /**
    * Admits one private audition of a beat of the current saved board. Null for
    * an absent, foreign or Post revision; a conflict for a superseded head, an
