@@ -3,7 +3,7 @@
   "feature": "video-composition",
   "branchName": "feat/video-composition",
   "createdAt": "2026-12-24T06:10:23.885Z",
-  "updatedAt": "2026-12-24T06:26:11.572Z",
+  "updatedAt": "2026-12-24T07:03:11.609Z",
   "userStories": [
     {
       "id": "US-001",
@@ -118,14 +118,17 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topic-store.ts",
@@ -186,7 +189,8 @@
         },
         "costUsd": 0.000035154,
         "decidedAt": "2026-12-24T06:17:54.540Z"
-      }
+      },
+      "storyGitRef": "0f606eab356bbe043a7916d471788d72a5f22893a0f98e7187524e80e7331d39"
     },
     {
       "id": "US-003",
