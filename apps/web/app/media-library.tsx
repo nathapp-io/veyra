@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  MediaAsset,
   MediaImport,
   MediaView,
   RenderJob,
   RenderSlots,
+  Style,
 } from "@veyra/contracts";
+import {
+  generatedOf,
+  isRecord,
+  sameKeys,
+  validAsset,
+  validMediaView,
+} from "./media-view";
+import { Motion } from "./motion";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MIMES: ReadonlyArray<MediaImport["mime"]> = [
@@ -61,51 +69,8 @@ function noteError(note: string): string {
     : "";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function sameKeys(value: Record<string, unknown>, keys: string[]): boolean {
-  const actual = Object.keys(value).sort().join(",");
-  return actual === [...keys].sort().join(",");
-}
-
 function isMime(value: unknown): value is MediaImport["mime"] {
   return MIMES.some((mime) => mime === value);
-}
-
-function validAsset(value: unknown): value is MediaAsset {
-  return (
-    isRecord(value) &&
-    sameKeys(value, ["id", "name", "mime", "size", "rights"]) &&
-    typeof value.id === "string" &&
-    value.id !== "" &&
-    typeof value.name === "string" &&
-    isMime(value.mime) &&
-    typeof value.size === "number" &&
-    Number.isInteger(value.size) &&
-    value.size >= 0 &&
-    typeof value.rights === "string"
-  );
-}
-
-/** A complete MediaView for exactly the requested saved revision. */
-function validMediaView(value: unknown, revisionId: string): value is MediaView {
-  if (!isRecord(value) || !sameKeys(value, ["revisionId", "assets", "slots"])) {
-    return false;
-  }
-  if (value.revisionId !== revisionId) return false;
-  if (!Array.isArray(value.assets) || !value.assets.every(validAsset)) {
-    return false;
-  }
-  const ids = value.assets.map((asset) => (asset as MediaAsset).id);
-  if (new Set(ids).size !== ids.length) return false;
-  const slots = value.slots;
-  return (
-    isRecord(slots) &&
-    sameKeys(slots, SLOT_NAMES) &&
-    SLOT_NAMES.every((name) => slots[name] === null || typeof slots[name] === "string")
-  );
 }
 
 /** Parse a response as exactly `{ret: 0, data}` at the expected status. */
@@ -240,10 +205,19 @@ function missingSlots(view: MediaView): string[] {
 export function MediaLibrary({
   topicId,
   revisionId,
+  style,
+  needsReview = false,
+  archived = false,
   onInputsChanged,
 }: {
   topicId: string;
   revisionId: string;
+  /** The saved board's treatment; motion is offered on Color and Simple. */
+  style: Style;
+  /** Whether the saved brief behind this revision is flagged for review. */
+  needsReview?: boolean;
+  /** Whether the topic is archived; an archived topic admits no motion. */
+  archived?: boolean;
   /** Notify a sibling preview after a confirmed assignment change. */
   onInputsChanged?: () => void;
 }) {
@@ -260,6 +234,9 @@ export function MediaLibrary({
   const [renderView, setRenderView] = useState<RenderView>(RENDER_IDLE);
   const [renderBlocked, setRenderBlocked] = useState(false);
   const [renderPending, setRenderPending] = useState<RenderPending>("");
+  // Bumped by a manual Refresh so the motion panel beside the assignments
+  // re-reads its own saved attempts without mounting a second time.
+  const [motionRefresh, setMotionRefresh] = useState(0);
   // One synchronous guard for every mutation control; the generation ties any
   // response to the identity that issued it. Preparation requests use their own
   // guard so a lookup cannot freeze the library while it is in flight.
@@ -352,10 +329,14 @@ export function MediaLibrary({
     if (busyRef.current) return;
     busyRef.current = true;
     const generation = generationRef.current;
+    // A refresh of an already open library is also a refresh of the saved
+    // motion attempts beside it; the first read mounts the panel instead.
+    const opened = phase === "ready";
     setPending("load");
     try {
       if (await fetchLibrary(generation) && generationRef.current === generation) {
         setProposed({});
+        if (opened) setMotionRefresh((key) => key + 1);
       }
     } finally {
       if (generationRef.current === generation) {
@@ -618,6 +599,13 @@ export function MediaLibrary({
                   <span data-part="mime">{asset.mime}</span> ·{" "}
                   <span data-part="size">{asset.size}</span> bytes ·{" "}
                   <span data-part="rights">{asset.rights}</span>
+                  {generatedOf(asset) !== null && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span data-part="generated-label">Generated motion</span>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -630,6 +618,20 @@ export function MediaLibrary({
               setProposed((current) => ({ ...current, [slot]: id }))
             }
             onAssign={(slot, id) => void assign(slot, id)}
+          />
+          <Motion
+            topicId={topicId}
+            revisionId={revisionId}
+            view={view}
+            style={style}
+            needsReview={needsReview}
+            active={!archived}
+            refreshKey={motionRefresh}
+            onAdoptView={(next) => {
+              adoptSelection(next);
+              setView(next);
+            }}
+            onReloadView={() => fetchLibrary(generationRef.current)}
           />
           <div className="render-job" data-role="render-job">
             <h6>Preparation</h6>
@@ -826,13 +828,18 @@ function MediaChecklist({
       )}
       {SLOT_NAMES.map((slot) => {
         const audio = slot === "Audio";
-        const options = view.assets.filter((asset) =>
+        const candidates = view.assets.filter((asset) =>
           audio ? asset.mime === "audio/wav" : VISUAL_MIMES.includes(asset.mime),
         );
         const confirmed = slots[slot] ?? "";
         const value =
           proposed[slot] ??
-          (options.some((asset) => asset.id === confirmed) ? confirmed : "");
+          (candidates.some((asset) => asset.id === confirmed) ? confirmed : "");
+        // A generated clip is never a generic choice for another beat; the
+        // slot that already displays one keeps it as its own option.
+        const options = candidates.filter(
+          (asset) => generatedOf(asset) === null || asset.id === value,
+        );
         return (
           <div className="media-slot" data-role="media-slot" data-slot={slot} key={slot}>
             <label>

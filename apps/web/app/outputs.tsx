@@ -454,12 +454,15 @@ export function OutputsPanel({
   topicId,
   format,
   style,
+  archived = false,
   onBack,
   onDirtyChange,
 }: {
   topicId: string;
   format: Format;
   style?: Style;
+  /** Whether the topic sits in the archive collection. */
+  archived?: boolean;
   onBack: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -1551,6 +1554,9 @@ export function OutputsPanel({
                               key={`${topicId}:${entry.revision.id}`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
+                              style={savedBoard.style}
+                              needsReview={entry.needsReview}
+                              archived={archived}
                               onInputsChanged={previewInputsChanged}
                             />
                           )}
