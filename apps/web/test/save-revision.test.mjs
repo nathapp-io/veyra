@@ -830,6 +830,8 @@ test("AC-8: switching kinds after a failed brief-only save keeps the block until
     JSON.parse(saves(requests)[1].body),
     "the explicit retry repeats the blocked save payload",
   );
+  // Wait for the returned view to render before counting the history rows.
+  await savedText(outputs, "Saved head").nth(1).waitFor();
   assert.equal(
     await savedText(outputs, "Saved head").count(),
     2,
