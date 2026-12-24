@@ -685,10 +685,21 @@ test("US-004 AC-14: the existing media and narration routes retain their smaller
       return { id: W, name: "demo.png", mime: "image/png", size: 8, rights: "Original work" };
     };
 
+    // The 90 MiB finish limit is scoped to the preview route: a body larger
+    // than both smaller limits is read and dispatched there and nowhere else.
+    const pair = artifactPair();
+    const previewFinish = { lease: L, mp4: pair.mp4, vtt: pair.vtt };
+    const previewJson = JSON.stringify(previewFinish);
+    const previewBig = previewJson + " ".repeat(17 * 1024 * 1024 - previewJson.length);
+    let r = await h.inject("POST", `/preview-jobs/${J}/finish`, previewBig);
+    assert.equal(r.statusCode, 200, r.body.slice(0, 200));
+    assert.deepEqual(h.calls, [["finishPreview", J, previewFinish]]);
+    h.calls.length = 0;
+
     // Narration finish keeps its 6 MiB wire limit.
     const narration = JSON.stringify({ lease: L, audio: null });
     const narrationAtLimit = narration + " ".repeat(6 * 1024 * 1024 - narration.length);
-    let r = await h.inject("POST", `/narration-jobs/${J}/finish`, narrationAtLimit);
+    r = await h.inject("POST", `/narration-jobs/${J}/finish`, narrationAtLimit);
     assert.equal(r.statusCode, 200, r.body.slice(0, 200));
     assert.equal(h.calls.length, 1);
     h.calls.length = 0;
