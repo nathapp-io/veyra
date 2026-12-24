@@ -31,6 +31,7 @@ export default {
         "outputs/:kind/revisions",
         "outputs/:kind/decisions",
         "outputs/Video/revisions/:revisionId/media",
+        "outputs/Video/revisions/:revisionId/render-job",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `${API}/topics/:id/${path}`,

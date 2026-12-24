@@ -1267,6 +1267,9 @@ dialog.outputting { width: min(1040px, 94vw); }
 
 .media-library { display: grid; gap: 8px; min-width: 0; }
 .media-library h5 { margin: 0; }
+.render-job { display: grid; gap: 8px; min-width: 0; }
+.render-job h6 { margin: 0; }
+.render-job p { margin: 0; overflow-wrap: anywhere; }
 .media-assets { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
 .media-import { display: grid; gap: 8px; }
 .media-import label { display: grid; gap: 4px; }

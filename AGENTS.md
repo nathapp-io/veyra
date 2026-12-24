@@ -51,7 +51,7 @@ on regeneration.
 | `packages/contracts` | Type-only request and response definitions shared by both apps |
 | `packages/typescript-config` | Strict TypeScript base and framework configurations |
 | `packages/oxlint-config` | Shared Oxlint rules used by workspace lint scripts |
-| `apps/worker` | Reserved for the media worker |
+| `apps/worker` | Optional Python 3.11+ worker package managed by uv |
 
 The browser calls relative `/api/...` paths. Explicit rewrites in
 `apps/web/next.config.mjs` forward them to the API without the `/api` prefix.
@@ -89,6 +89,10 @@ unless a workspace is specified. Bun runs the Turborepo tasks.
 - Contracts use typed fixtures checked by `bun run type-check`. Check shared
   configuration changes through their consumers. The API uses its local
   TypeScript compiler for Nest builds and the root compiler for type checks.
+
+From `apps/worker`, run `uv sync --locked`, `uv run --locked pytest`,
+`uv run --locked ruff check .`, `uv run --locked mypy src tests` and `uv build`.
+The Python package has separate Nax checks outside the Bun tasks.
 
 ## Storage and isolation
 

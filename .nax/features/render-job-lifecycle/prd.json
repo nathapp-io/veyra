@@ -1,0 +1,622 @@
+{
+  "project": "veyra",
+  "feature": "render-job-lifecycle",
+  "branchName": "feat/render-job-lifecycle",
+  "createdAt": "2026-12-23T15:12:09.019Z",
+  "updatedAt": "2026-12-23T16:52:16.163Z",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Define preparation contracts",
+      "description": "**Goal** — Add erased shared types for preparation inputs, public lifecycle jobs, worker claims and reports.\n\n**Motivation** — A crash or a repeated click must not produce duplicate results.\n\n**Approach** — Baseline — packages/contracts/src/index.ts exposes Result<T>, RevisionEntry and MediaView. Target — add type-only RenderSlots, QueueRender, RenderJob, RenderClaim and RenderReport matching the examples. RenderSlots narrows the five visual values to strings and retains nullable Audio.\n\nOne private, version 1 preparation receipt per input. After locating an owned Video revision and before deduplication, check the Video head, approval, evidence and confirmed media in a single snapshot. Freeze that snapshot for preparation even after later edits. A receipt only acknowledges preparation of those IDs. It never certifies current eligibility or a playable file.\n\n**Interface** — Use symbolic canonical lowercase UUIDs T, R, J, A and L for topic, revision, job, asset and lease. S denotes this complete slots object. Examples show data inside HTTP 200 JSON {\"ret\":0,\"data\":...}.\n\n```json\n{\n  \"queueBody\":{\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null}},\n  \"job\":{\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"state\":\"queued\",\"progress\":0,\"receipt\":null},\n  \"claim\":{\"version\":1,\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"lease\":\"L\"},\n  \"progressBody\":{\"lease\":\"L\",\"progress\":50},\n  \"finishBody\":{\"lease\":\"L\",\"progress\":100},\n  \"receipt\":{\"version\":1,\"jobId\":\"J\"}\n}\n```\n\nQueued (0) → running (0 then 50) → prepared (100, embedded receipt). A running lease expires at server time >= claim time + 60 seconds without renewal. Display expired as interrupted with last progress. One atomic claim picks the oldest eligible queued or expired job by creation time then id, replaces the lease and resets progress. A report first checks job identity, then current live lease, then strictly ordered progress. Prepared is terminal. Use a server clock at the serialized transition, including after lock waits.\n\nEncode the state/progress/receipt relationships as a discriminated union; public RenderJob literals must not accept lease. RenderClaim is version 1, and RenderReport admits only numeric 50 or 100. Use positive and negative typed fixtures modeled on media-contracts.test.ts, including nullable Result<RenderClaim|null>. This story defines types only; runtime canonical UUID and exact-key validation belongs to consumers.\n\n**Scope** — In: additive type exports and render-contracts.test.ts fixtures. Out: store admission and schema (US-002), serialized transitions (US-003), HTTP validation (US-004), Python execution (US-005) and studio actions (US-006). Preserve Post behavior and existing media and editorial wire formats.",
+      "acceptanceCriteria": [
+        "RenderSlots accepts five visual UUID strings with Audio either null or a UUID string in a typed fixture.",
+        "RenderSlots rejects a null Hook at compile time.",
+        "QueueRender accepts the exact queueBody literal with slots S.",
+        "Result<RenderJob> accepts the example queued job under ret 0.",
+        "RenderJob typed fixtures accept running or interrupted at progress 0 or 50 with null receipt.",
+        "RenderJob accepts prepared at 100 with receipt {version:1,jobId:J}.",
+        "RenderJob rejects prepared with null receipt at compile time.",
+        "RenderJob rejects a public object literal carrying lease L.",
+        "A Result wrapping a nullable RenderClaim accepts the example claim or null in typed fixtures.",
+        "RenderClaim rejects version 2 at compile time.",
+        "RenderReport accepts {lease:L,progress:p} for p in 50,100.",
+        "RenderReport rejects progress 75 at compile time."
+      ],
+      "tags": [
+        "feature",
+        "contracts",
+        "typescript"
+      ],
+      "dependencies": [],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Additive type-only discriminated unions in the existing contracts module, verified by positive and negative typed fixtures; no runtime or authentication changes.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "packages/contracts/src/index.ts",
+        "packages/contracts/src/media-contracts.test.ts"
+      ],
+      "expectedFiles": [
+        "packages/contracts/src/render-contracts.test.ts"
+      ],
+      "workdir": "packages/contracts",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.68,
+        "answers": {
+          "difficulty": 1.31,
+          "config_or_rename": 0.02,
+          "new_subsystem": 0.36,
+          "security_critical": 0.24,
+          "novel_algorithm": 0.04,
+          "convention_heavy": 0.07
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1340,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.00002814,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "0a134ea7bc34228d8250ee7c81a8d87c1045f917c0a90449cc2fa673404e3f6e"
+    },
+    {
+      "id": "US-002",
+      "title": "Queue and look up saved inputs",
+      "description": "**Goal** — Add the complete persistent lifecycle schema and both stores' atomic admission, canonical deduplication and current-selection lookup.\n\n**Motivation** — Saved media assignments can change while a worker is offline.\n\n**Approach** — One private, version 1 preparation receipt per input. After locating an owned Video revision and before deduplication, check the Video head, approval, evidence and confirmed media in a single snapshot. Freeze that snapshot for preparation even after later edits. A receipt only acknowledges preparation of those IDs. It never certifies current eligibility or a playable file.\n\nBaseline — TopicStore in apps/api/src/modules/topics/topic-store.ts supports readMedia(topicId, revisionId) returning a promise of MediaView or null. Target — extend MemoryTopicStore and PrismaTopicRepository through this interface with queueRender(T,R,S), readRender(T,R), claimRender() and reportRender(J,L,p). Follow the topic lock and active transaction pattern in setMedia. Keep Prisma schema and 0009_render_jobs together. Use a unique canonical key including explicit null Audio. In memory a synchronous critical section suffices.\n\nImplement admission and lookup now, reserving claim/report implementation for US-003 but creating all lifecycle columns/constraints in 0009_render_jobs now. Eligibility reads and insertion must share the topic serialization used by evidence changes, revision saves, editorial decisions and media writes. First find a Video revision on T; absent, foreign or Post revisions return null. Only then check current Video head, Approved editorial status, needsReview false and every confirmed visual, and compare all six saved slots to submitted S before looking for an existing job. Missing decision is Draft and is not eligible. Persist frozen canonical IDs, creation ordering and a key based on a fixed ordered tuple, never submitted object key order. Distinct saved inputs produce distinct jobs while repeated eligible inputs return the same row. Additive schema changes must preserve historical data and pinned migration fixtures.\n\n**Interface** — `queueRender(T,R,S)` and `readRender(T,R)`. S is `{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null}`, with canonical lowercase UUID strings replacing symbolic IDs and nullable Audio also permitting a UUID. New admissions return `{\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":S,\"state\":\"queued\",\"progress\":0,\"receipt\":null}`. Queue results distinguish public job, `{conflict:true}` and null. Lookup results distinguish absent/foreign/Post revision null from owned Video `{job:matching public job}` or `{job:null}`; US-004 unwraps the latter to null HTTP data.\n\nIllustrative transaction sketch\n\n```text\nenqueue(T,R,S)\n  lock topic and check saved head, editorial status, evidence and slots\n  key = canonical tuple(T,R,Hook,Setup,Change,Result,Takeaway,Audio)\n  return existing by key or insert queued row with unique key\n```\n\nCreate shared render-store-cases.mjs exercised by render-store.test.mjs and db/render-store.test.mjs. Include reconnect persistence, object-key permutation deduplication and setMedia/queue serialization using the existing isolated database and active-transaction patterns. Build the API before ordinary and bun run test:db suites; use only synthetic assets/UUIDs and the disposable test database.\n\n**Scope** — In: TopicStore admission/lookup results, memory storage, Prisma schema/repository, 0009 migration and shared store scenarios. Out: claiming, report transitions and expiry projection (US-003), route/controller wiring (US-004), CLI (US-005), studio (US-006). Exclude eviction, retention windows, quotas and rate limits because this pilot retains jobs for the lifetime of the store. Preserve Post behavior and existing media and editorial wire formats. Exclude server parsing of storyboard text and reapproval after media changes because approval covers revision text only. Exclude invalidating admitted jobs after edits because preparation references frozen IDs and grants no export permission.",
+      "acceptanceCriteria": [
+        "First admission via queueRender(T,R,S) returns the exact queued job shape for the approved unflagged current Video with matching complete media.",
+        "queueRender(T,R,S) returns null for an absent, foreign or Post revision.",
+        "queueRender(T,R,S) returns conflict for a superseded Video head.",
+        "queueRender(T,R,S) returns conflict for each editorial state other than Approved including no decision.",
+        "queueRender(T,R,S) returns conflict for needsReview true even on a previously queued input.",
+        "queueRender(T,R,S) returns conflict when any visual is unassigned.",
+        "queueRender(T,R,S) returns conflict when any submitted slot differs from the saved selection including Audio.",
+        "A concurrent setMedia(T,R,input) racing queueRender(T,R,S) permits only a snapshot consistent with one serialized order.",
+        "Simultaneous queueRender(T,R,S) calls with shuffled object keys persist exactly one job.",
+        "Repeating queueRender(T,R,S) while still eligible returns the same job ID.",
+        "Changing any one saved slot and queueing the corresponding new S yields a distinct job ID.",
+        "readRender(T,R) returns null for an absent, foreign or Post revision.",
+        "readRender(T,R) returns {job:matching public job} after a PostgreSQL reconnect.",
+        "readRender(T,R) returns {job:null} (mapped to null data) for an existing Video without a matching current selection job."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "storage",
+        "prisma",
+        "concurrency"
+      ],
+      "dependencies": [
+        "US-001"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Admission spans two stores, an additive Prisma migration and serialization with media/evidence writes; existing topic-lock and transaction patterns support complex rather than expert routing with three-session-lite race tests.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "apps/api/prisma/schema.prisma",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/test/db/media-store.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/prisma/migrations/0009_render_jobs/migration.sql",
+        "apps/api/test/render-store-cases.mjs",
+        "apps/api/test/render-store.test.mjs",
+        "apps/api/test/db/render-store.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 3,
+        "complexity": "complex",
+        "rung": {
+          "tier": "powerful",
+          "agent": "native"
+        },
+        "confidence": 0.92,
+        "answers": {
+          "difficulty": 2.91,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.54,
+          "novel_algorithm": 0.29,
+          "convention_heavy": 0.08
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1516,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000031836000000000005,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "9fcf9110474414d48c9c23461f72d48f111893a90a044159f5f12d498c9a656b"
+    },
+    {
+      "id": "US-003",
+      "title": "Claim work and finalize receipts",
+      "description": "**Goal** — Implement serialized one-job claims, expiring attempt leases, strictly ordered progress and terminal receipts in both stores.\n\n**Motivation** — A crash or a repeated click must not produce duplicate results.\n\n**Approach** — Queued (0) → running (0 then 50) → prepared (100, embedded receipt). A running lease expires at server time >= claim time + 60 seconds without renewal. Display expired as interrupted with last progress. One atomic claim picks the oldest eligible queued or expired job by creation time then id, replaces the lease and resets progress. A report first checks job identity, then current live lease, then strictly ordered progress. Prepared is terminal. Use a server clock at the serialized transition, including after lock waits.\n\nBaseline — TopicStore in apps/api/src/modules/topics/topic-store.ts supports readMedia(topicId, revisionId) returning a promise of MediaView or null. Target — extend MemoryTopicStore and PrismaTopicRepository through this interface with queueRender(T,R,S), readRender(T,R), claimRender() and reportRender(J,L,p). Follow the topic lock and active transaction pattern in setMedia. Keep Prisma schema and 0009_render_jobs together. Use a unique canonical key including explicit null Audio. In memory a synchronous critical section suffices.\n\nUS-002 supplies the complete schema, input identity, admission and lookup. Extend those implementations with public expiry projection on lookup and eligible deduplicated queue responses; do not create another migration for already-required lifecycle fields. Claim and report frozen inputs without re-admitting against later head, editorial or media changes. Prepared rows retain their original receipt for the lifetime of the store. PostgreSQL claim selection and lease replacement must be atomic across independent connections, selecting only queued/expired rows in creation-time/ID order. A lock waiter rechecks eligibility and samples time at the serialized transition, not at request start or transaction start. Memory code must not yield between selection, checks and writes. Reporting 50 is not renewal. Reclaim uses the same J with a fresh lease and progress zero, and old leases cannot advance that attempt.\n\n**Interface** — `claimRender()` returns the exact versioned claim or null; `reportRender(J,L,p)` returns J's public job, `{conflict:true}` for an invalid live-lease/transition check, or null for missing J. Public read/queue/report jobs never contain a lease.\n\n```json\n{\n  \"claim\":{\"version\":1,\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"lease\":\"L\"},\n  \"progressBody\":{\"lease\":\"L\",\"progress\":50},\n  \"finishBody\":{\"lease\":\"L\",\"progress\":100},\n  \"receipt\":{\"version\":1,\"jobId\":\"J\"}\n}\n```\n\nIllustrative transaction sketch\n\n```text\nreport(J,L,p)\n  lock J and recheck lease, deadline and next progress\n  persist progress and, for 100, the receipt in the same row\n```\n\nExtend render-store-cases.mjs with controlled time for both stores and db/render-races.test.mjs with independent PostgreSQL connections. Verify deadline equality, retained 50 progress on interruption, lock-wait expiry, duplicate claims and duplicate finishes. Use the active transaction client and schema-qualified raw locking conventions; build API before bun run test:db against the isolated disposable database.\n\n**Scope** — In: claim/report store methods, attempt metadata, atomic receipt transition, expiry-aware public projection and shared/concurrent scenarios. Out: admission policy/schema ownership (US-002), HTTP parsing and status mapping (US-004), worker transport (US-005), UI recovery (US-006). Exclude heartbeat renewal, cancellation, background polling, automatic worker retries and attempt limits because each invocation processes one short snapshot. Exclude invalidating admitted jobs after edits because preparation references frozen IDs and grants no export permission.",
+      "acceptanceCriteria": [
+        "claimRender() returns null with no eligible jobs.",
+        "claimRender() returns the version 1 claim for the earliest eligible (creation time,id) with original frozen S even after media changes.",
+        "Two simultaneous claimRender() calls on one queued or expired job yield exactly one non-null claim.",
+        "readRender(T,R) projects running at 0 immediately after claim with S unchanged.",
+        "reportRender(J,L,50) under a fresh lease returns running at 50.",
+        "reportRender(J,L,p) returns conflict for each invalid transition fixture (initial 100, repeated 50, lease from another job).",
+        "At 60000 ms repeated eligible queueRender(T,R,S) projects interrupted with last progress.",
+        "At 59999 ms claimRender() skips the sole running job even after progress 50.",
+        "At 60000 ms readRender(T,R) shows interrupted with last progress even after progress 50.",
+        "reportRender(J,L,100) reaching the serialized check at or after expiry returns conflict even if requested before expiry.",
+        "claimRender() at expiry issues a fresh lease for the same J starting a new attempt at zero.",
+        "After reclaim reportRender(J,oldLease,50) returns conflict.",
+        "Concurrent reportRender(J,L,100) calls after 50 produce exactly one prepared transition with embedded {version:1,jobId:J}.",
+        "Repeating queueRender(T,R,S) with the same eligible input after completion returns the existing prepared job at 100 with its original receipt.",
+        "claimRender() skips a prepared job even after the former deadline."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "storage",
+        "concurrency",
+        "lifecycle"
+      ],
+      "dependencies": [
+        "US-002"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Two-store lease transitions and independent PostgreSQL lock races need separate test and verification sessions, but reuse established transactional locking instead of introducing a cross-cutting architecture or authentication mechanism.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "apps/api/prisma/schema.prisma",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/src/modules/topics/topic-storage.module.ts",
+        "apps/api/src/modules/topics/prisma-topic.repository.ts",
+        "apps/api/test/render-store-cases.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/test/db/render-races.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.74,
+        "answers": {
+          "difficulty": 2.74,
+          "config_or_rename": 0,
+          "new_subsystem": 0.92,
+          "security_critical": 0.28,
+          "novel_algorithm": 0.2,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1499,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000031479,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "1645e120d994d071b612b1f3a6b235be823689d4ef500b8a132bc7a0f7cde789"
+    },
+    {
+      "id": "US-004",
+      "title": "Expose local HTTP routes",
+      "description": "**Goal** — Expose strict creator and root worker preparation routes through TopicsService with the existing response and storage-error conventions.\n\n**Motivation** — Keep the Post workflow independent of Python and GPU availability.\n\n**Approach** — Baseline — TopicsController and TopicsService expose revision media under topics. Target — add creator paths there and register worker routes at API root in TopicsModule. Follow the existing storage filter. Use synthetic Fastify injection and shared memory and isolated database cases.\n\n**Interface** — Use symbolic canonical lowercase UUIDs T, R, J, A and L for topic, revision, job, asset and lease. S denotes this complete slots object. Examples show data inside HTTP 200 JSON {\"ret\":0,\"data\":...}.\n\n```json\n{\n  \"queueBody\":{\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null}},\n  \"job\":{\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"state\":\"queued\",\"progress\":0,\"receipt\":null},\n  \"claim\":{\"version\":1,\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"lease\":\"L\"},\n  \"progressBody\":{\"lease\":\"L\",\"progress\":50},\n  \"finishBody\":{\"lease\":\"L\",\"progress\":100},\n  \"receipt\":{\"version\":1,\"jobId\":\"J\"}\n}\n```\n\nCreator path P = /topics/T/outputs/Video/revisions/R/render-job. POST P with queueBody returns a job. GET P returns the job matching current saved slots or null. Browser adds /api. POST /render-jobs/claim with {} returns claim or null. POST /render-jobs/J/report with either report body returns J's public job. Exact input keys throughout. No worker proxy.\n\n**Failure Handling** — Reject malformed requests with 400, missing resources with 404, conflicts with 409 and storage outages with sanitized 503. Worker errors stop the invocation with exit 1, empty stdout and one stderr line `Preparation failed`. Use a 10 second timeout per HTTP operation and reject redirects. No automatic retries. Studio ambiguity requires explicit Refresh.\n\nImplement the API portion of that failure contract here; CLI and studio consumers enforce their portions in US-005 and US-006. Add literal Video creator GET/POST handlers to TopicsController and root handlers in render-worker.controller.ts, registered in TopicsModule. Every handler must reach exactly its named store method through TopicsService. All new successful requests use HTTP 200, including POST and idle/empty lookup. Unwrap readRender's {job:null} to data:null but map a null resource result to 404; claimRender's null is successful idle. Validate unknown JSON and exact key sets before delegation, including nested slots, numeric progress 50/100 and canonical lowercase UUIDs. Do not reuse older case-normalizing validators in a way that accepts noncanonical V14 inputs or tightens legacy APIs. Preserve public job shapes with no lease. Translate storage failures through callStore and the existing TopicStorageUnavailableFilter on both controllers.\n\nCreate render-http.test.mjs with real createApp/Fastify.inject, synthetic UUIDs and store spies, following media-http-cases.mjs. Include real lifecycle finish/replay, malformed-shape non-delegation, null/404 distinctions, conflict mapping and sanitized outages for every route. Exercise both memory and isolated PostgreSQL contexts without changing pinned historical fixtures or default requests.\n\n**Scope** — In: creator/worker controllers, service delegation, module registration, exact runtime validation and HTTP scenarios. Out: store algorithms (US-002/US-003), Python CLI transport/timeouts (US-005), Next rewrites and UI (US-006). Exclude remote access, authentication, tenant separation and hostile local clients because V14 assumes trusted loopback. Preserve Post behavior and existing media and editorial wire formats.",
+      "acceptanceCriteria": [
+        "When Fastify inject sends POST P with {slots:S}, then a store spy observes queueRender(T,R,S) once.",
+        "When Fastify inject sends GET P, then a store spy observes readRender(T,R) once.",
+        "When Fastify inject sends POST /render-jobs/claim with {}, then a store spy observes claimRender() once.",
+        "When Fastify inject sends POST /render-jobs/J/report with {lease:L,progress:p} for each valid p, then a store spy observes reportRender(J,L,p) once.",
+        "With Fastify inject on the V14 routes, each successful creator or worker request returns HTTP 200 with exactly {ret:0,data:payload} for its specified payload including null for idle and empty lookup.",
+        "With Fastify inject on the V14 routes, each route rejects malformed path UUIDs with 400 where parameters exist.",
+        "With Fastify inject on the V14 routes, each POST rejects non-object JSON or missing or extra body keys with 400.",
+        "POST P rejects any invalid slots key set or noncanonical UUID value with 400 except null Audio.",
+        "POST /render-jobs/J/report rejects an invalid lease UUID or progress outside numeric 50 and 100 with 400.",
+        "With Fastify inject on the V14 routes, malformed JSON shapes never reach a spied store method on any POST.",
+        "With Fastify inject on the V14 routes, for valid requests each missing topic, revision or report job yields 404.",
+        "Store conflicts yield 409 on both POST P and POST /render-jobs/J/report.",
+        "With Fastify inject on the V14 routes, a TopicStorageUnavailableError on any route yields the existing sanitized 503 envelope.",
+        "With Fastify inject on the V14 routes, replaying the same valid finish request through HTTP returns 409."
+      ],
+      "tags": [
+        "feature",
+        "api",
+        "http",
+        "validation"
+      ],
+      "dependencies": [
+        "US-003"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "Four additive routes in one existing topics module follow established exact-body validation, service delegation, conflict mapping and Fastify injection patterns; no authentication or new storage algorithm is introduced.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/api/src/modules/topics/topics.controller.ts",
+        "apps/api/src/modules/topics/topics.service.ts",
+        "apps/api/src/modules/topics/topics.module.ts",
+        "apps/api/src/modules/topics/topic-store.ts",
+        "apps/api/test/media-http-cases.mjs"
+      ],
+      "expectedFiles": [
+        "apps/api/src/modules/topics/render-worker.controller.ts",
+        "apps/api/test/render-http.test.mjs"
+      ],
+      "workdir": "apps/api",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.8,
+        "answers": {
+          "difficulty": 2.2,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.15,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.28
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1558,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000032718,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "b9f9f465311e3410979d9464ce902500aac8ef2caadd83a9ecd3f192e6519753"
+    },
+    {
+      "id": "US-005",
+      "title": "Process one claim",
+      "description": "**Goal** — Turn the optional Python scaffold into a one-invocation preparation client that validates one claim and acknowledges progress exactly once.\n\n**Motivation** — Keep the Post workflow independent of Python and GPU availability.\n\n**Approach** — The scaffold in apps/worker uses src/veyra_worker. Verify with uv build, uv run --locked pytest, uv run --locked mypy src tests and uv run --locked ruff check . Python is independent of Bun.\n\n**CLI Behavior** — One invocation of `python -m veyra_worker` uses the fixed http://127.0.0.1:8080 API. Claim once, validate the versioned snapshot, report 50 and then 100 after confirming the first response. Emit exactly one stdout line `idle` or `prepared J` with exit 0.\n\n**Failure Handling** — Reject malformed requests with 400, missing resources with 404, conflicts with 409 and storage outages with sanitized 503. Worker errors stop the invocation with exit 1, empty stdout and one stderr line `Preparation failed`. Use a 10 second timeout per HTTP operation and reject redirects. No automatic retries. Studio ambiguity requires explicit Refresh.\n\nHTTP status mapping is already implemented by US-004; this client treats every non-200 response, malformed exact envelope and protocol mismatch as failure. Never print a traceback or server response body. No stdout may be emitted until the invocation has a confirmed idle or prepared outcome. If the 50 report fails or its response is invalid, send no 100; loss of the 100 acknowledgement sends no retry. Reject redirects at the transport, not after following them.\n\n**Interface** — Creator path P = /topics/T/outputs/Video/revisions/R/render-job. POST P with queueBody returns a job. GET P returns the job matching current saved slots or null. Browser adds /api. POST /render-jobs/claim with {} returns claim or null. POST /render-jobs/J/report with either report body returns J's public job. Exact input keys throughout. No worker proxy.\n\nThe worker uses only the two direct root worker routes.\n\n```json\n{\n  \"claim\":{\"version\":1,\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"lease\":\"L\"},\n  \"progressBody\":{\"lease\":\"L\",\"progress\":50},\n  \"finishBody\":{\"lease\":\"L\",\"progress\":100},\n  \"receipt\":{\"version\":1,\"jobId\":\"J\"}\n}\n```\n\nEach response is HTTP 200 JSON exactly {\"ret\":0,\"data\":...}. Validate claim version 1, canonical lowercase J/T/R/L and asset UUIDs, five required visual strings, nullable Audio and exact keys before reporting. Public report jobs must have the same J,T,R,S as the claim; the first confirms running/50/null receipt, the second prepared/100/{version:1,jobId:J}. No public report lease is permitted. The claim's frozen snapshot is authoritative even if later edits occur. Implement the module entry point in __main__.py while retaining the importable package. The current scaffold has no runtime dependencies; prefer standard-library transport unless a justified dependency is locked.\n\nExercise the actual module entry point using a stub loopback transport that captures method, path, JSON, timeout and redirect handling, with idle, successful preparation, invalid snapshots, mismatched progress receipts, timeouts, redirects and lost acknowledgements. Do not add production URL configuration just to support tests.\n\n**Scope** — In: Python module execution, protocol validation, ten-second direct transport and CLI output/error contract. Out: server routes/transitions (US-003/US-004), creator proxy/UI (US-006). Defer FFmpeg composition, playback and playable output to V17. A receipt is the sole result. Exclude worker output files. Exclude narration, motion generation, provider calls, media byte transfer and publishing. Exclude Nax configuration edits from implementation. Worker checks are wired separately.",
+      "acceptanceCriteria": [
+        "At the veyra_worker module entry point, starting the module sends one POST /render-jobs/claim with JSON {} to the fixed loopback API.",
+        "At the veyra_worker module entry point, a null claim produces (exit 0, stdout \"idle\" plus newline, empty stderr).",
+        "At the veyra_worker module entry point, a null claim produces zero report requests.",
+        "At the veyra_worker module entry point, a valid claim triggers POST /render-jobs/J/report with JSON {lease:L,progress:50}.",
+        "At the veyra_worker module entry point, a confirmed running response at 50 triggers POST /render-jobs/J/report with JSON {lease:L,progress:100}.",
+        "At the veyra_worker module entry point, a matching prepared response at 100 with the J receipt produces (exit 0, stdout \"prepared J\" plus newline, empty stderr).",
+        "At the veyra_worker module entry point, invalid claims including unsupported version, invalid UUIDs or malformed slots produce zero reports.",
+        "At the veyra_worker module entry point, an invalid claim or report response produces (exit 1, empty stdout, stderr \"Preparation failed\" plus newline).",
+        "At the veyra_worker module entry point, the module rejects any response outside HTTP 200 and exact ret 0 data envelope including non-JSON as a preparation failure.",
+        "At the veyra_worker module entry point, a mismatched J, T, R, S, progress, state or receipt in either report response produces a preparation failure.",
+        "At the veyra_worker module entry point, a transport failure including expiry of the 10 second operation timeout produces a preparation failure.",
+        "At the veyra_worker module entry point, after a failed 50 report the captured report sequence is exactly [50].",
+        "At the veyra_worker module entry point, a lost completion acknowledgement leaves the captured report sequence exactly [50,100].",
+        "At the veyra_worker module entry point, a redirect on any request produces zero requests to the redirect target."
+      ],
+      "tags": [
+        "feature",
+        "worker",
+        "python",
+        "cli",
+        "protocol"
+      ],
+      "dependencies": [
+        "US-004"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "medium",
+        "testStrategy": "tdd-simple",
+        "reasoning": "A two-file Python entry point and stub-transport suite implement a fixed three-request protocol using standard HTTP/JSON facilities; strict snapshot checks and CLI failures do not require a new framework or security subsystem.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
+      },
+      "contextFiles": [
+        "apps/worker/pyproject.toml",
+        "apps/worker/src/veyra_worker/__init__.py",
+        "packages/contracts/src/index.ts"
+      ],
+      "expectedFiles": [
+        "apps/worker/src/veyra_worker/__main__.py",
+        "apps/worker/tests/test_worker.py"
+      ],
+      "workdir": "apps/worker",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 1,
+        "complexity": "simple",
+        "rung": {
+          "tier": "fast",
+          "agent": "native"
+        },
+        "confidence": 0.83,
+        "answers": {
+          "difficulty": 2.14,
+          "config_or_rename": 0,
+          "new_subsystem": 0.97,
+          "security_critical": 0.36,
+          "novel_algorithm": 0.03,
+          "convention_heavy": 0.04
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1518,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000031878,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "ce7a4af0b6e04e551d1de617f1a3e38a56ddf1532c43bd722350a437f9871087"
+    },
+    {
+      "id": "US-006",
+      "title": "Queue and refresh in the studio",
+      "description": "**Goal** — Let creators Queue and explicitly Refresh preparation for the saved storyboard's confirmed media, while exposing only creator traffic through Next.\n\n**Motivation** — Saved media assignments can change while a worker is offline.\n\n**Approach** — Baseline — MediaLibrary({topicId, revisionId}) shows confirmed slots. Target — extend the same pending guard and generation tracking to Queue and Refresh for the saved storyboard. Extend next.config.mjs with P. Follow docs/ui/README.md and the built browser harness.\n\nOne private, version 1 preparation receipt per input. After locating an owned Video revision and before deduplication, check the Video head, approval, evidence and confirmed media in a single snapshot. Freeze that snapshot for preparation even after later edits. A receipt only acknowledges preparation of those IDs. It never certifies current eligibility or a playable file.\n\n**Interface** — Creator path P = /topics/T/outputs/Video/revisions/R/render-job. POST P with queueBody returns a job. GET P returns the job matching current saved slots or null. Browser adds /api. POST /render-jobs/claim with {} returns claim or null. POST /render-jobs/J/report with either report body returns J's public job. Exact input keys throughout. No worker proxy.\n\n```json\n{\n  \"queueBody\":{\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null}},\n  \"job\":{\"id\":\"J\",\"topicId\":\"T\",\"revisionId\":\"R\",\"slots\":{\"Hook\":\"A\",\"Setup\":\"A\",\"Change\":\"A\",\"Result\":\"A\",\"Takeaway\":\"A\",\"Audio\":null},\"state\":\"queued\",\"progress\":0,\"receipt\":null},\n  \"receipt\":{\"version\":1,\"jobId\":\"J\"}\n}\n```\n\nQueued (0) → running (0 then 50) → prepared (100, embedded receipt). A running lease expires at server time >= claim time + 60 seconds without renewal. Display expired as interrupted with last progress. One atomic claim picks the oldest eligible queued or expired job by creation time then id, replaces the lease and resets progress. A report first checks job identity, then current live lease, then strictly ordered progress. Prepared is terminal. Use a server clock at the serialized transition, including after lock waits.\n\nThe API owns those transitions; the studio displays validated public projections and does not compute lease expiry or initiate worker requests. Add the creator rewrite only to the explicit Next allowlist; worker claim/report paths must remain 404 through /api. In MediaLibrary, Queue sends complete confirmed view.slots even when proposed dropdown choices differ. Disable/unavailable Queue without confirmed complete saved media, during any pending media mutation or render request, and after ambiguous admission until successful explicit render Refresh. Reuse the synchronous busyRef so two immediate Queue clicks cannot both dispatch. Track request generation by topic/revision and canonical confirmed-slot identity; reset the prior display when confirmed slots change and ignore late responses from older selections. Preserve the existing import/assignment unknown-state recovery and unsaved storyboard text.\n\nValidate HTTP 200 and exact ret=0/data envelopes, public job shape, valid state/progress/receipt combination and matching T,R,S before adoption. Display the saved revision ID, queued/running/interrupted/prepared label and percentage. A prepared receipt displays “Preparation complete”; a successful null lookup displays “No job for this selection”. Malformed/mismatched responses show unknown status with Refresh. An ambiguous network failure or malformed/mismatched success leaves Queue unavailable until successful Refresh; never automatically replay Queue. HTTP 409 gives guidance to check approval and reload media.\n\n**Failure Handling** — Reject malformed requests with 400, missing resources with 404, conflicts with 409 and storage outages with sanitized 503. Worker errors stop the invocation with exit 1, empty stdout and one stderr line `Preparation failed`. Use a 10 second timeout per HTTP operation and reject redirects. No automatic retries. Studio ambiguity requires explicit Refresh.\n\nImplement the studio ambiguity portion here; API and CLI portions belong to earlier stories. Create render-job.test.mjs and extend existing web harness/proxy tests as needed. Build before browser scenarios. Use canonical synthetic UUIDs and assets; exercise browser Queue/Refresh through the actual /api rewrite to a loopback API, not solely mocked fetches. Use synthetic intercepted responses for malformed states, delays and pending-guard cases, and verify the built Next proxy rejects both worker routes. Follow the UI reference for accessible labels, visible states and responsive controls.\n\n**Scope** — In: MediaLibrary job controls/status/recovery, creator rewrite and built-studio scenarios. Out: API store/HTTP implementation (US-002 through US-004) and Python worker execution (US-005). Exclude narration, motion generation, provider calls, media byte transfer and publishing. Defer FFmpeg composition, playback and playable output to V17. A receipt is the sole result. Exclude worker output files. Exclude heartbeat renewal, cancellation, background polling, automatic worker retries and attempt limits because each invocation processes one short snapshot. Preserve Post behavior and existing media and editorial wire formats.",
+      "acceptanceCriteria": [
+        "The Next proxy returns 404 on POST to each of /api/render-jobs/claim and /api/render-jobs/J/report.",
+        "In MediaLibrary, Queue stays disabled or unavailable without confirmed complete saved media.",
+        "When Queue is clicked in MediaLibrary with confirmed S in the built studio through /api plus P, then the loopback API receives one POST P with JSON {slots:S} even with unsaved proposed choices.",
+        "In MediaLibrary, a second Queue click during the pending request produces no additional POST.",
+        "In MediaLibrary, during a pending media mutation Queue cannot dispatch a POST.",
+        "When Refresh is clicked in MediaLibrary in the built studio through /api plus P, then the loopback API receives GET P for the selected revision.",
+        "In MediaLibrary, a valid job response renders the saved revision ID with the matching queued, running, interrupted or prepared state and percentage.",
+        "In MediaLibrary, a prepared receipt displays “Preparation complete”.",
+        "In MediaLibrary, a successful null lookup displays “No job for this selection”.",
+        "In MediaLibrary, a malformed or mismatched response including wrong T, R or S displays unknown status with Refresh.",
+        "In MediaLibrary, an ambiguous network failure or malformed or mismatched success leaves Queue unavailable until successful Refresh.",
+        "In MediaLibrary, a rejected admission with HTTP 409 displays guidance to check approval and reload media.",
+        "In MediaLibrary, a late response after topic, revision or saved slots change leaves the new selection's job display untouched.",
+        "In MediaLibrary, changing confirmed slots clears the prior job display."
+      ],
+      "tags": [
+        "feature",
+        "web",
+        "studio",
+        "nextjs",
+        "browser"
+      ],
+      "dependencies": [
+        "US-005"
+      ],
+      "status": "passed",
+      "passes": true,
+      "attempts": 0,
+      "escalations": [],
+      "routing": {
+        "complexity": "complex",
+        "testStrategy": "three-session-tdd-lite",
+        "reasoning": "Selection-generation races, ambiguity recovery and actual browser-to-loopback rewrite tests span the component and built-studio harness; three-session-lite is warranted without treating an omitted rewrite as authentication.",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
+      },
+      "contextFiles": [
+        "apps/web/app/media-library.tsx",
+        "apps/web/next.config.mjs",
+        "apps/web/test/media-selection.test.mjs",
+        "apps/web/test/outputs-browser.mjs",
+        "apps/web/test/media-proxy.test.mjs"
+      ],
+      "expectedFiles": [
+        "apps/web/test/render-job.test.mjs"
+      ],
+      "workdir": "apps/web",
+      "workdirSource": "stated",
+      "priorErrors": [],
+      "priorFailures": [],
+      "storyPoints": 1,
+      "classifierDecision": {
+        "mode": "shadow",
+        "model": "openrouter/~typesafe/jev-latest",
+        "level": 2,
+        "complexity": "medium",
+        "rung": {
+          "tier": "balanced",
+          "agent": "native"
+        },
+        "confidence": 0.58,
+        "answers": {
+          "difficulty": 2.42,
+          "config_or_rename": 0,
+          "new_subsystem": 0.98,
+          "security_critical": 0.84,
+          "novel_algorithm": 0.09,
+          "convention_heavy": 0.3
+        },
+        "settings": {
+          "thresholds": {
+            "level2At": 2.2,
+            "level3At": 2.9
+          },
+          "floorFlags": [
+            "novel_algorithm"
+          ],
+          "minConfidence": 0.5,
+          "fallbackLevel": 2,
+          "models": [
+            "openrouter/~typesafe/jev-latest",
+            "openai/gpt-6-luna"
+          ]
+        },
+        "usage": {
+          "inputTokens": 1742,
+          "outputTokens": 113,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "costUsd": 0.000036582,
+        "decidedAt": "2026-12-23T15:15:57.725Z"
+      },
+      "storyGitRef": "6c232a0b1cc017069585edfb335fccb2de553d39a527c9253ca3e516c7408c30"
+    }
+  ],
+  "analysis": "Existing enhancement, not greenfield. Product boundary: V14 prepares frozen IDs and produces only a private receipt; V17 owns composition and V18 owns Video export. The master plan assigns job state to the API and durable storage to PostgreSQL (docs/MASTER-PLAN.md:65), while the UI guide explicitly distinguishes simulations from implemented services (docs/ui/README.md:16). The supplied spec matches docs/specs/SPEC-014-render-job-lifecycle.md:1. Exactly six stories execute in the specified workspace/dependency order. The spec's 'Modifies None' is not a prohibition on source edits: its Integration targets explicitly require extending existing sources; preserve historical fixtures and default wire shapes rather than pretending these targets already exist. No implementation or validation commands were executed during PRD drafting.\n\nContracts and consumers: packages/contracts/src/index.ts:11 defines Result<T> as ret/data, :130 defines RevisionEntry with optional editorial state and needsReview, and :169 defines MediaView with all six nullable slots. Add type-only exports without altering these shapes. RenderSlots makes only the five visuals non-null; strings remain TypeScript strings, with canonical UUID checks at runtime. RenderJob needs a discriminated union: queued/0/null receipt, running or interrupted/0 or 50/null receipt, prepared/100/version-1 job receipt. Public jobs exclude leases; claims carry the lease and top-level version 1, while prepared jobs carry version 1 inside the embedded receipt. packages/contracts/src/media-contracts.test.ts:1 demonstrates positive fixtures and @ts-expect-error negatives; packages/contracts/package.json:5 points types directly to src/index.ts and checks fixtures using tsc, not a runtime test script. API stores/services and the web app consume @veyra/contracts; Python must validate the same JSON independently, not import erased TypeScript definitions.\n\nStore architecture and admission: apps/api/src/modules/topics/topic-store.ts:76 is the shared TopicStore interface; :45 uses {conflict:true} for domain conflicts and :143 defines the sanitized storage exception. Existing implementations are MemoryTopicStore in apps/api/src/modules/topics/topic-storage.module.ts:81 and PrismaTopicRepository in apps/api/src/modules/topics/prisma-topic.repository.ts:69. MemoryTopicStore owns per-application state, revision/decision arrays and per-revision slot maps (:52-69); recordDecision and saveRevision deliberately check/publish without yielding (:176-220). Memory admission/claim/report must likewise be synchronous critical sections, with detached snapshots returned to callers. readMedia currently awaits an asset listing after capturing slots (apps/api/src/modules/topics/topic-storage.module.ts:242-250); do not build admission by composing public asynchronous calls that introduce a check/write race. In PostgreSQL setMedia uses tx.run and the transaction manager's active getClient, then locks the topic (apps/api/src/modules/topics/prisma-topic.repository.ts:378-418). saveRevision (:243), recordDecision (:289), setClaimStatus (:202) and freezeBrief (:507) share that topic serialization. queueRender must participate in that same lock and active transaction, locate the owned Video first, then inspect current Video head, Approved decision, historical evidence flag and complete confirmed selections before any deduplication lookup. Reuse the existing revision projection/eligibility semantics: apps/api/src/modules/topics/brief-view.ts:158 supplies RevisionProjection and :238 plans decisions against head/evidence, with missing decision meaning Draft. Previously queued input is still inadmissible when superseded, unapproved or flagged. Approval covers text only, so media changes do not reopen approval.\n\nStorage result semantics: queueRender(T,R,S) returns a public job, a domain conflict or null for a missing/foreign/non-Video revision. readRender(T,R) must distinguish resource absence (null -> HTTP 404) from an owned Video with no matching current selection ({job:null} -> HTTP 200 data:null), and return {job:publicJob} when found. This wrapper is required by the explicit store acceptance criteria even though the wire exposes the job directly. claimRender returns RenderClaim|null; reportRender returns a public job, conflict or null for missing J. Preserve job-identity-before-lease-before-progress ordering. Lookup matches the saved slots, not proposed UI choices and not necessarily a currently admissible revision. Admitted jobs retain their original topic/revision/slot IDs after any later edit; they are not export authorization.\n\nMigration: apps/api/prisma/schema.prisma:16, :76, :104 and :122 model topics, revisions, assets and selections; no job model exists. Existing migrations stop at 0008_media_slots. US-002 must add the complete lifecycle storage in apps/api/prisma/migrations/0009_render_jobs/migration.sql together with schema.prisma: immutable identity and frozen slots, deterministic canonical input identity, creation ordering, mutable lifecycle/progress, private lease and claim deadline/time, and embedded receipt storage for US-003. Keep all later lifecycle implementation on this schema instead of deferring needed columns to another migration. A database-enforced canonical key must include T,R and slots in Hook,Setup,Change,Result,Takeaway,Audio order with explicit null Audio; object property insertion order and ordinary nullable-column uniqueness cannot be relied on for deduplication. Persist one row and its terminal receipt atomically. This is an additive, data-preserving migration; do not edit old migrations or pinned legacy fixtures. The default disposable fixture discovers migrations dynamically (apps/api/test/db/fixtures.mjs:228), whereas historical cases deliberately apply bounded versions and assert exact lists (apps/api/test/db/editorial-read.test.mjs:172; apps/api/test/db/media-store.test.mjs:91). Preserve those tests without requiring a render table when exercising legacy behavior. API builds generate the Prisma client (apps/api/package.json:6-11); do not hand-edit generated client files. Apply migrations explicitly for configured installations; unconfigured memory mode remains database-free.\n\nConcurrency and clock risks: claim must atomically choose the oldest eligible queued or expired row ordered by creation time then ID, return at most one claim per invocation, replace the lease and reset progress to zero. Lock acquisition and selection rechecking must prevent two simultaneous claimers both claiming the same queued/expired row. Expired is a public interrupted projection, not a new playable output or automatic retry. Reads and eligible deduplicated queues must project interruption using current server time and retain last progress. Deadline equality is expired at 60000 ms, while 59999 ms is live even after reporting 50; 50 does not renew the lease. Reports must lock J, sample server time at the serialized check after waits, reject stale/foreign leases and enforce 0 -> 50 -> 100 exactly. Transaction-start time or request-arrival time is insufficient after a wait. Prepared is terminal and finishing plus receipt writing occur in the same row transition; concurrent duplicate finishes yield exactly one success. Use controlled clocks in shared cases and independent PostgreSQL connections for real races and post-wait expiry, rather than tests based only on sequential calls or wall-clock sleeps. Raw locking statements must remain schema-qualified via the existing TOPIC_SCHEMA/quoting convention (apps/api/src/modules/topics/prisma-topic.repository.ts:60 and :607).\n\nHTTP seams and compatibility: apps/api/src/modules/topics/topics.controller.ts:79-90 owns the existing saved-Video media routes, :252 validates exact object keys, and :218/:246 accepts case-insensitive UUIDs and normalizes them for old routes. New V14 inputs require canonical lowercase UUIDs; introduce V14-specific validation rather than tightening the existing media/editorial contract. Add literal Video creator GET/POST render-job routes and explicit HTTP 200 on POST, since existing revision/media POSTs use 201 (:41, :72). Add render-worker.controller.ts at the API root, registered alongside TopicsController in topics.module.ts:7. Both controllers must delegate through TopicsService to all four store methods. TopicsService.existing (:32) maps null to 404, setMedia (:80) maps domain conflicts to 409, and callStore (:136) discards driver failures. Adapt these conventions to nullable lookup/idle results without incorrectly making successful null payloads 404. Both controllers use TopicStorageUnavailableFilter, which already generates the sanitized -503 envelope (apps/api/src/modules/topics/topic-storage-unavailable.filter.ts:16). Runtime validation rejects extra/missing keys and non-object JSON before any store call, and enforces exact ret/data success envelopes through JsonResponse.Ok. apps/api/src/app-wiring.ts:8 creates the real Fastify application with shared filters/pipes/security; tests must inject it, not directly call controller methods alone. Keep unrelated routes, body limits and default requests untouched. No authentication, remote routes or worker Next proxy is introduced.\n\nAPI test harness: apps/api/test/media-http-cases.mjs:16 constructs createApp, wraps real store methods with spies and uses Fastify.inject; :45 seeds synthetic topic/evidence/revision data. apps/api/test/storage-context.mjs:5 opens either storage mode via TopicStorageModule. apps/api/test/db/media-store.test.mjs:20 shows independent application contexts over an isolated schema, :64 demonstrates outer rollback with the active transaction manager, and :176 observes a blocked topic lock through a separate admin connection. Use these patterns for new shared render-store cases, memory and DB runners, render-races and HTTP routes. API test scripts import dist and discover test/*.test.mjs or test/db/*.test.mjs (apps/api/package.json:14-15), so build API first. bun run test:db requires the separate disposable VEYRA_TEST_DATABASE_URL; default suites must remain database-free. New DB fixtures may use arbitrary quoted schemas and reconnect the same store.\n\nWorker baseline: apps/worker/pyproject.toml:1 declares Python >=3.11, uv_build, no runtime dependencies, pytest/ruff/mypy dev dependencies and strict mypy. apps/worker/src/veyra_worker/__init__.py:1 is only a package docstring; apps/worker/tests/test_package.py:5 checks installation. Create __main__.py and test_worker.py. A standard-library HTTP transport can keep the dependency-free scaffold; if dependencies change, keep uv.lock consistent. Fixed http://127.0.0.1:8080 is not a user-configurable remote URL; tests should stub the transport at the module seam without adding production override flags. One invocation claims once, validates exact HTTP 200 ret=0/data envelopes, version-1 snapshot, canonical UUIDs and exact slot keys, then sends 50, validates the matching running/50/null-receipt job, sends 100 and validates the matching prepared/100 receipt. Compare all J,T,R,S fields. Reject redirects without contacting the target, enforce a ten-second timeout on every operation, and never retry even after a lost finish acknowledgement. Delay stdout until success or idle is confirmed; every failure yields exit 1, empty stdout and exactly one sanitized stderr line, with no traceback or sensitive response data. Python remains optional and has no Bun/GPU/FFmpeg/media-file dependency. Validate from apps/worker with uv build, uv run --locked pytest, uv run --locked mypy src tests and uv run --locked ruff check . No Nax configuration changes.\n\nStudio baseline and impact: apps/web/app/media-library.tsx:135 owns a saved revision's media; :153 keeps confirmed view separate from proposed selections, :164 uses busyRef/generationRef, :190 validates fetched envelopes, and :241 performs assignment under the shared guard. missingSlots (:118) checks referenced metadata/MIME, including optional Audio. Extend this component rather than introducing a parallel queue screen. outputs.tsx imports it (:2) and mounts it only for parsed saved storyboards with a topic:revision key (:1520), so unsaved editor content must not become preparation input. Add Queue and explicit job Refresh to the existing synchronous pending guard, with generation/selection tracking that changes with confirmed slot identity as well as topic/revision identity. Initial lack of confirmed complete media blocks Queue; proposed choices are never sent. Job-response validation must check exact shape/state/progress/receipt and T,R,S before adoption. Clear the old display when confirmed slots change; ignore late results for old identities. An ambiguous write/invalid success locks Queue until a successful explicit render lookup; do not auto-requeue or poll. A 409 instead gives approval/reload-media guidance. Null lookup displays the exact specified message; prepared displays Preparation complete, never a file/player/download or eligibility claim.\n\nProxy and browser tests: apps/web/next.config.mjs:14 uses an explicit loopback rewrite allowlist, stripping /api; :32 currently includes only saved-Video media, not render-job. Add only the creator P pattern, leaving /api/render-jobs/claim and /api/render-jobs/J/report as 404. apps/web/test/outputs-browser.mjs:42 starts a built Next app and Chromium, :91 offers canonical UUID factories, and :314 intercepts topic requests before its generic revision matching. New render routes must be intercepted explicitly or continued to a loopback API, not accidentally answered as revision history by the generic fixture. apps/web/test/media-selection.test.mjs:72 demonstrates synthetic media interception and :206 delayed writes; existing fixtures often use asset IDs A/B, so new strict render validation must not retroactively break existing media validation. apps/web/test/media-proxy.test.mjs:19 demonstrates a private temporary Next build configured to a real loopback API and captures an end-to-end rewrite path. US-006 must verify Queue/Refresh from browser actions through /api plus P to the loopback API, not just assert an intercepted browser URL, and verify no worker proxy. Keep media/editorial formats, unsaved text and approved Post downloads unchanged. The UI guide requires explicit state labels, focus/touch behavior and responsive layouts (docs/ui/README.md:34); its render roadmap (:29) is guidance, not authorization to implement narration, motion or playable output.\n\nValidation and delivery: all new expectedFiles are specified by the feature; contextFiles are existing sources except US-003's shared cases produced upstream by US-002. Type-only contracts land first, then full schema/admission/lookup, then serialized worker lifecycle, HTTP, Python CLI, and finally creator UI. Retain tests alongside each code unit rather than creating test-only stories. Build API before Node integration/DB tests and build web before browser tests; run package lint/type checks and root Bun tasks as appropriate. Worker checks remain independent. Key compatibility hazards are changing old UUID acceptance, conflating null lookup with missing resources, deduplicating before rechecking eligibility, stale browser updates, unprotected duplicate clicks, lease renewal by progress, transaction-start clocks, unqualified raw SQL in custom schemas, and exposing private lease/storage details in public jobs or errors. Routing treats topic/revision association and leases as data-integrity and attempt-concurrency concerns, not authentication, credentials or tenant access control; those security mechanisms are explicitly excluded. US-002/US-003/US-006 retain complex three-session-tdd-lite for real concurrency or browser integration. US-004 and US-005 use medium tdd-simple because their implementation follows existing routing/validation patterns or a small fixed Python protocol. US-001 remains medium tdd-simple for type-only fixtures.\n\nRefine-pass audit: all 83 explicit spec acceptance criteria remain in their original stories and ordinal positions: US-001 has 12, US-002 has 14, US-003 has 15, US-004 has 14, US-005 has 14 and US-006 has 14. No orphan criteria, deprecated verification tags or shell-based assertions were introduced. The six IDs, workdirs and binding dependency chain are unchanged. Each contextFiles array exactly matches the spec's recommended list within five entries; US-003's render-store-cases.mjs is intentionally unavailable today and will be created by upstream US-002, not by US-003. All expectedFiles remain this story's own outputs. All nine feature-level exclusions remain verbatim and in order; no story-local exclusion was hoisted or turned into an acceptance criterion.\n\nEnumerated preservation ledger (each number is both the spec ordinal within that story and the retained acceptanceCriteria ordinal):\nUS-001: 1 visual UUID strings and nullable/UUID Audio; 2 compile-time null Hook rejection; 3 exact QueueRender slots body; 4 queued Result<RenderJob> under ret 0; 5 running/interrupted at 0/50 with null receipt; 6 prepared at 100 with matching version-1 J receipt; 7 prepared/null receipt rejection; 8 public lease literal rejection; 9 nullable RenderClaim Result; 10 version 2 rejection; 11 lease/progress reports at 50/100; 12 progress 75 rejection.\nUS-002: 1 exact first queued shape for approved unflagged current Video with matching complete media; 2 absent/foreign/Post admission null; 3 superseded-head conflict; 4 every non-Approved editorial state including no decision conflicts; 5 needsReview conflicts even on previously queued input; 6 any unassigned visual conflicts; 7 mismatched saved/submitted slot including Audio conflicts; 8 concurrent setMedia/admission consistent with one serialized order; 9 shuffled-key concurrent admission persists one job; 10 repeated eligible admission returns same ID; 11 any changed saved slot yields distinct ID; 12 absent/foreign/Post lookup null; 13 matching public job wrapper after PostgreSQL reconnect; 14 existing Video with no matching current-selection job returns {job:null}, mapped to null data.\nUS-003: 1 no eligible work returns null; 2 earliest creation-time/ID claim keeps original frozen S even after media changes; 3 simultaneous claims on one queued/expired job yield one claim; 4 immediate read projects running/0 with S unchanged; 5 fresh-lease 50 returns running/50; 6 initial 100, repeated 50 and another job's lease conflict; 7 eligible repeated queue at 60000 ms projects interruption with last progress; 8 claim at 59999 ms skips running work even after 50; 9 read at 60000 ms shows interruption with last progress even after 50; 10 serialized report check at/after expiry conflicts even if requested before expiry; 11 reclaim at expiry keeps J with fresh lease and zero progress; 12 old lease conflicts after reclaim; 13 concurrent finishes after 50 yield one prepared transition with embedded J receipt; 14 same eligible completed input returns existing prepared/100 with original receipt; 15 prepared jobs skipped even after former deadline.\nUS-004: 1 POST P delegates queueRender(T,R,S) once; 2 GET P delegates readRender(T,R) once; 3 empty-body claim delegates claimRender once; 4 each valid report delegates reportRender(J,L,p) once; 5 every successful route returns exact HTTP 200 ret/data including idle and empty lookup nulls; 6 malformed path UUIDs yield 400 where parameters exist; 7 non-object/missing/extra POST keys yield 400; 8 invalid slot key set or noncanonical UUID yields 400 except null Audio; 9 invalid lease or nonnumeric/non-50/non-100 progress yields 400; 10 malformed POST shapes never reach store; 11 missing topic/revision/report job yields 404 for valid requests; 12 admission/report store conflicts yield 409; 13 every storage outage preserves existing sanitized 503 envelope; 14 replayed valid finish yields 409.\nUS-005: 1 actual module claims once at fixed loopback with {}; 2 null claim exits 0 with idle newline and empty stderr; 3 null claim sends no reports; 4 valid claim sends 50 with L to J; 5 confirmed running/50 sends 100; 6 matching prepared/100 and J receipt exits 0 with prepared J newline and empty stderr; 7 unsupported-version/invalid-UUID/malformed-slot claim sends no reports; 8 invalid claim/report response exits 1 with empty stdout and only Preparation failed newline; 9 non-200/nonexact-envelope/non-JSON fails; 10 mismatched J/T/R/S/progress/state/receipt in either report response fails; 11 transport/ten-second timeout fails; 12 failed 50 leaves exactly [50]; 13 lost finish acknowledgement leaves exactly [50,100]; 14 redirects cause zero target requests.\nUS-006: 1 worker proxy POSTs return 404; 2 incomplete/unconfirmed saved media blocks Queue; 3 browser Queue traverses /api plus P to loopback with confirmed S even with unsaved proposals; 4 pending second Queue adds no POST; 5 pending media mutation blocks Queue; 6 browser Refresh traverses /api plus P to loopback GET for selected revision; 7 matching job displays saved revision ID, correct state and percentage; 8 prepared receipt displays Preparation complete; 9 null lookup displays No job for this selection; 10 malformed/mismatched response including wrong T/R/S displays unknown with Refresh; 11 ambiguous failure or malformed/mismatched success blocks Queue until successful Refresh; 12 admission 409 guides approval check and media reload; 13 late topic/revision/saved-slot response leaves new display untouched; 14 confirmed-slot changes clear prior display. Full qualifying wording is retained in the criteria themselves, not replaced by these ledger summaries.\n\nTestability and negative paths: typed fixtures directly observe assignability/errors in US-001; store return values, persisted rows and controlled serialized operations cover US-002/US-003; injected status/envelopes and spy arguments cover US-004; captured HTTP operations and module exit/stdout/stderr cover US-005; built browser DOM and loopback request captures cover US-006. Every story already has explicit negative criteria, so no extra out-of-spec failure criterion was needed. Existing regression anchors include matching confirmed media and same eligible ID in US-002, frozen S/last progress/original receipt in US-003, the existing sanitized outage envelope in US-004, replacement of the inert worker package by actual module HTTP activity in US-005, and confirmed versus proposed media plus pending media mutation and stale-selection protection in US-006. US-001/US-002 are additive to legacy contracts/methods, not replacements of their existing signatures; existing media typed fixtures and historical store suites remain unchanged regression checks rather than invented acceptance scope.\n\nAudit corrections: the draft's broad sentence about any failure after reporting 50 could contradict the required lost-completion sequence [50,100]; it now forbids 100 only when the 50 report fails or its response is invalid. Receipt retention now explicitly lasts for the store lifetime rather than promising perpetual storage. Rechecked source line references for memory readMedia and Prisma setMedia/save/status/freeze were corrected. No AC wording, binding dependencies, or suggested criteria were deleted or relaxed. The audit did not execute a JSON parser, test suite or implementation build.",
+  "outOfScope": [
+    "Defer FFmpeg composition, playback and playable output to V17. A receipt is the sole result. Exclude worker output files.",
+    "Exclude narration, motion generation, provider calls, media byte transfer and publishing.",
+    "Exclude remote access, authentication, tenant separation and hostile local clients because V14 assumes trusted loopback.",
+    "Exclude eviction, retention windows, quotas and rate limits because this pilot retains jobs for the lifetime of the store.",
+    "Exclude heartbeat renewal, cancellation, background polling, automatic worker retries and attempt limits because each invocation processes one short snapshot.",
+    "Exclude server parsing of storyboard text and reapproval after media changes because approval covers revision text only.",
+    "Exclude invalidating admitted jobs after edits because preparation references frozen IDs and grants no export permission.",
+    "Exclude Nax configuration edits from implementation. Worker checks are wired separately.",
+    "Preserve Post behavior and existing media and editorial wire formats."
+  ],
+  "routingProfile": "native-codex-ds"
+}
