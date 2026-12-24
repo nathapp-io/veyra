@@ -29,6 +29,7 @@ import type {
   OutputKind,
   PreviewBoard,
   PreviewErrorCode,
+  PreviewJob,
   PreviewNarrationTakeIds,
   PreviewSoundtrack,
   PreviewView,
@@ -1223,6 +1224,44 @@ export class PrismaTopicRepository
         jobs: jobs.map(toStoredPreviewJob),
         now: this.now(),
       });
+    });
+  }
+
+  /**
+   * Test-fixture seam: ends one active preview job the way a finish report
+   * will, storing no artifact bytes. The topic row serializes it with the
+   * admission that may be racing it, so a retry never sees a half-ended job.
+   */
+  async seedFinishedPreview(
+    jobId: string,
+    error: PreviewErrorCode | null,
+  ): Promise<PreviewJob | null> {
+    if (!UUID_PATTERN.test(jobId)) return null;
+    return this.tx.run(async (): Promise<PreviewJob | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const owner = await db.previewJob.findUnique({
+        where: { id: jobId },
+        select: { topicId: true },
+      });
+      if (owner === null) return null;
+      await this.lockTopic(db, owner.topicId);
+      const active = await db.previewJob.findFirst({
+        where: { id: jobId, state: { in: ["queued", "running"] } },
+        select: { id: true },
+      });
+      if (active === null) return null;
+      const now = this.now();
+      const row = await db.previewJob.update({
+        where: { id: jobId },
+        data: {
+          state: error === null ? "ready" : "failed",
+          error,
+          lease: null,
+          leaseExpiresAt: null,
+        },
+        select: PREVIEW_JOB_SELECT,
+      });
+      return projectPreviewJob(toStoredPreviewJob(row), now);
     });
   }
 

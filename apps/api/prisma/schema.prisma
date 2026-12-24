@@ -3,7 +3,7 @@
 // the running API connects through the PostgreSQL driver adapter instead.
 
 generator client {
-  previewFeatures = ["relationJoins"]
+  previewFeatures = ["relationJoins", "partialIndexes"]
   provider     = "prisma-client"
   output       = "../src/generated/prisma"
   runtime      = "nodejs"
@@ -224,7 +224,10 @@ model PreviewJob {
   revisionId       String               @db.Uuid
   revision         OutputRevision       @relation(fields: [topicId, revisionId], references: [topicId, id])
   // Topic, revision, renderer version and every effective input, positional.
-  dedupeKey        String               @unique
+  // Unique only among active jobs (see the partial index below): look it up
+  // with findFirst filtered to queued/running, never with findUnique, because
+  // Prisma applies no predicate to a unique lookup.
+  dedupeKey        String
   rendererVersion  Int                  @default(1)
   // The decoded VeyraStoryboard/1 board the worker renders, frozen as JSON.
   board            Json                 @db.JsonB
@@ -252,6 +255,9 @@ model PreviewJob {
 
   @@unique([topicId, id])
   @@unique([topicId, revisionId, id])
+  // One active job per effective input: a terminal job releases its key, so an
+  // explicit retry with a new request id may freeze the same inputs again.
+  @@unique([dedupeKey], where: raw("state IN ('queued', 'running')"))
   @@index([topicId, revisionId, seq])
   @@index([state, seq])
   @@map("preview_jobs")

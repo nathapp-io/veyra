@@ -650,6 +650,42 @@ async function changedSoundtrackQueuesADistinctJob(store) {
   assert.equal((await store.readPreview(seed.subject.id, seed.revisionId)).latest.id, narration.id);
 }
 
+/** AC-12 */
+async function retryAfterATerminalJobQueuesAgain(store) {
+  const seed = await previewSeed(store, { title: "Retry preview" });
+  const first = queueBody(seed, { kind: "silent" });
+  const original = await store.queuePreview(seed.subject.id, seed.revisionId, first);
+  // The attempt finishes ready, so the same inputs may be previewed again.
+  const ready = await store.seedFinishedPreview(original.id, null);
+  assert.deepEqual(ready, { ...original, state: "ready" });
+
+  // The same effective input under a fresh request id is a new job.
+  const second = await store.queuePreview(seed.subject.id, seed.revisionId, queueBody(seed, { kind: "silent" }));
+  assert.notEqual(second.id, original.id, "a terminal job must not block a retry");
+  assert.deepEqual(second.soundtrack, original.soundtrack);
+  assert.deepEqual(second.visuals, original.visuals);
+  assert.equal(second.state, "queued");
+  const view = await store.readPreview(seed.subject.id, seed.revisionId);
+  assert.deepEqual(view.latest, second, "the retry is the latest job");
+  assert.deepEqual(view.lastReady, ready, "the earlier ready job stays the last ready one");
+  // The original request still replays to the original job.
+  assert.deepEqual(await store.queuePreview(seed.subject.id, seed.revisionId, { ...first }), ready);
+
+  // A failed attempt is retried the same way, with a new request id.
+  const failed = await store.seedFinishedPreview(second.id, "worker");
+  assert.deepEqual(failed, { ...second, state: "failed", error: "worker" });
+  const third = await store.queuePreview(seed.subject.id, seed.revisionId, queueBody(seed, { kind: "silent" }));
+  assert.notEqual(third.id, second.id);
+  assert.notEqual(third.id, original.id);
+  assert.equal(third.state, "queued");
+  const after = await store.readPreview(seed.subject.id, seed.revisionId);
+  assert.deepEqual(after.latest, third);
+  assert.deepEqual(after.lastReady, ready, "the failed attempt keeps the last ready preview");
+  // Only the active job is shared: another equivalent request joins the retry.
+  const shared = await store.queuePreview(seed.subject.id, seed.revisionId, queueBody(seed, { kind: "silent" }));
+  assert.equal(shared.id, third.id);
+}
+
 export const sharedPreviewCases = [
   ["AC-1", "readPreview returns the saved visual ids with their MIME types, WAV and selected takes in beat order", savedVisualsWithMimes],
   ["AC-2", "queuePreview rejects admission for a stale head, archived topic or rejected board", admittedOnlyForAnActiveCurrentBoard],
@@ -663,6 +699,7 @@ export const sharedPreviewCases = [
   ["AC-10", "A selection change after queue leaves the frozen job inputs unchanged", selectionChangeLeavesFrozenInputsAlone],
   ["AC-11", "Replaying a request after an assignment change returns its original job", replayAfterAnAssignmentChangeAnswersTheJob],
   ["AC-12", "Changing the body under a known request ID conflicts", changedBodyUnderKnownRequestIdConflicts],
+  ["AC-12", "a retry after a terminal job queues a distinct job under a new request id", retryAfterATerminalJobQueuesAgain],
   ["AC-13", "concurrent equivalent queues and replays of both requests share one job id", equivalentRequestsShareOneJob],
   ["AC-14", "A changed effective soundtrack queues a distinct job", changedSoundtrackQueuesADistinctJob],
 ];

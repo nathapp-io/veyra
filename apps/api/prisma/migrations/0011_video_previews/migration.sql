@@ -35,8 +35,6 @@ CREATE TABLE "preview_jobs" (
     "createdAt" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "preview_jobs_pkey" PRIMARY KEY ("id"),
-    -- One job per effective input: equivalent active requests share it.
-    CONSTRAINT "preview_jobs_dedupeKey_key" UNIQUE ("dedupeKey"),
     -- The composite reference targets for requests and artifacts.
     CONSTRAINT "preview_jobs_topicId_id_key" UNIQUE ("topicId", "id"),
     CONSTRAINT "preview_jobs_topicId_revisionId_id_key"
@@ -95,6 +93,13 @@ CREATE UNIQUE INDEX "preview_jobs_seq_key" ON "preview_jobs"("seq");
 CREATE INDEX "preview_jobs_topicId_revisionId_seq_idx"
     ON "preview_jobs"("topicId", "revisionId", "seq");
 CREATE INDEX "preview_jobs_state_seq_idx" ON "preview_jobs"("state", "seq");
+
+-- One *active* job per effective input: equivalent concurrent requests share
+-- it. A job that reached a terminal state releases its key, so an explicit
+-- retry of the same inputs under a new request id freezes a new job.
+CREATE UNIQUE INDEX "preview_jobs_dedupeKey_key"
+    ON "preview_jobs"("dedupeKey")
+    WHERE "state" IN ('queued', 'running');
 
 -- One row per accepted queue body. The primary key is the request id a creator
 -- chose within one revision, so a replay is found before any current selection

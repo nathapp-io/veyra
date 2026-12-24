@@ -13,6 +13,7 @@ import type {
   NarrationView,
   NarrationVoice,
   OutputKind,
+  PreviewErrorCode,
   PreviewJob,
   PreviewView,
   QueuePreview,
@@ -307,6 +308,14 @@ export interface TopicStore {
    * lease deadline has been reached projects as interrupted.
    */
   readPreview(topicId: string, revisionId: string): Promise<PreviewView | null>;
+  /**
+   * Test-fixture seam: ends one active preview job the way a finish report
+   * will, storing no artifact bytes, so retry and last-ready cases have
+   * terminal rows before claim and finish exist. A null `error` finishes the
+   * job ready; a code records the sanitized failure. Null for a job that is
+   * not stored or is already terminal. No request path calls it.
+   */
+  seedFinishedPreview(jobId: string, error: PreviewErrorCode | null): Promise<PreviewJob | null>;
   /**
    * Admits one private audition of a beat of the current saved board. Null for
    * an absent, foreign or Post revision; a conflict for a superseded head, an

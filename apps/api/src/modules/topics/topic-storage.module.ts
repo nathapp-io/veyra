@@ -14,6 +14,8 @@ import type {
   NarrationTake,
   NarrationView,
   OutputKind,
+  PreviewErrorCode,
+  PreviewJob,
   PreviewView,
   PreviewVisualIds,
   QueuePreview,
@@ -829,6 +831,30 @@ class MemoryTopicStore implements TopicStore {
       ),
       now: this.clock(),
     });
+  }
+
+  async seedFinishedPreview(
+    jobId: string,
+    error: PreviewErrorCode | null,
+  ): Promise<PreviewJob | null> {
+    const job = this.findPreviewJob(jobId);
+    // Only an active attempt may end, so a second call changes nothing.
+    if (job === undefined || (job.state !== "queued" && job.state !== "running")) return null;
+    job.state = error === null ? "ready" : "failed";
+    job.error = error;
+    job.lease = null;
+    job.leaseExpiresAt = null;
+    return projectPreviewJob(job, this.clock());
+  }
+
+  /** One stored preview job of any topic by its id, matching canonically. */
+  private findPreviewJob(jobId: string): MemoryPreviewJob | undefined {
+    const wanted = jobId.toLowerCase();
+    for (const record of this.topics) {
+      const job = record.previewJobs.find((row) => row.id.toLowerCase() === wanted);
+      if (job !== undefined) return job;
+    }
+    return undefined;
   }
 
   /** Everything one preview admission reads of the topic and its Video revision. */
