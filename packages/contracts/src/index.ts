@@ -369,3 +369,25 @@ export interface PreviewClaim {
 export type PreviewFinish =
   | { lease: string; error: PreviewErrorCode; mp4?: never; vtt?: never }
   | { lease: string; mp4: string; vtt: string; error?: never };
+
+/** Why a ready cut is unavailable; the first applicable code is reported. */
+export type CutBlocker = "archived" | "superseded" | "evidence" | "script" | "inputs" | "artifacts";
+
+/**
+ * The exact body of one cut review decision. Approval accepts the cut as it
+ * stands; changes requested tie a trimmed note to one playback position.
+ */
+export type CutDecision =
+  | { status: "Approved"; note?: never; positionMs?: never }
+  | { status: "Changes requested"; note: string; positionMs: number };
+
+/** One ready cut's current eligibility beside its recorded decision, if any. */
+export interface CutReview {
+  topicId: string;
+  revisionId: string;
+  jobId: string;
+  decision: CutDecision | null;
+  canDecide: boolean;
+  canExport: boolean;
+  blockedBy: CutBlocker | null;
+}

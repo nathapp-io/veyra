@@ -470,6 +470,9 @@ export function OutputsPanel({
   // A confirmed media assignment or narration selection invalidates the
   // sibling preview snapshot so it reloads without touching editor drafts.
   const [previewInputsVersion, setPreviewInputsVersion] = useState(0);
+  // A confirmed saved script decision can change cut eligibility, so the
+  // preview panel is asked to reread its separate review projection.
+  const [previewReviewVersion, setPreviewReviewVersion] = useState(0);
   function previewInputsChanged() {
     setPreviewInputsVersion((version) => version + 1);
   }
@@ -550,6 +553,7 @@ export function OutputsPanel({
     decidingRef.current = false;
     setDeciding(null);
     setDialog(null);
+    setPreviewReviewVersion(0);
     // Another topic is another export target, so no failure carries over.
     exportRef.current.generation += 1;
     exportRef.current.active = false;
@@ -1084,6 +1088,11 @@ export function OutputsPanel({
               selection: keepSelection(slot.selection, view),
             })),
           );
+          // The saved Video script decision just changed: refresh the visible
+          // cut's review eligibility without queueing another preview.
+          if (sent.kind === "Video") {
+            setPreviewReviewVersion((version) => version + 1);
+          }
         } else {
           failure = AMBIGUOUS_MESSAGE;
         }
@@ -1565,8 +1574,11 @@ export function OutputsPanel({
                               key={`${topicId}:${entry.revision.id}:preview`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
+                              revisionNumber={entry.revision.version}
+                              scriptStatus={review.primary}
                               storyboard={savedBoard}
                               inputsVersion={previewInputsVersion}
+                              reviewVersion={previewReviewVersion}
                               onChangeStyle={changePreviewStyle}
                             />
                           )}

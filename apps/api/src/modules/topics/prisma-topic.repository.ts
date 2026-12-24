@@ -13,6 +13,7 @@ import {
 import type {
   BriefView,
   Claim,
+  CutDecision,
   DecisionInput,
   EditorialState,
   FinishTake,
@@ -92,6 +93,7 @@ import {
   PREVIEW_RENDERER_VERSION,
   planPreviewQueue,
   previewKey,
+  previewSelected,
   previewSelectionsFrom,
   previewVisualMimes,
   projectPreviewJob,
@@ -113,6 +115,15 @@ import {
   samePreviewId,
   type PreviewInputRef,
 } from "./preview-lease";
+import {
+  cutCaptionsEndMs,
+  firstCutBlocker,
+  planCutDecision,
+  planCutReview,
+  storedCutDecision,
+  type CutReviewScope,
+  type StoredCutArtifacts,
+} from "./cut-review-view";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
@@ -132,6 +143,8 @@ import {
   TOPIC_CLOCK,
   projectMediaView,
   slotAcceptsMime,
+  type DecideCutResult,
+  type ExportCutResult,
   type FreezeBriefResult,
   type FinishPreviewResult,
   type FinishTakeResult,
@@ -139,8 +152,10 @@ import {
   type NarrationConflict,
   type NarrationResult,
   type PreviewArtifactKind,
+  type PreviewArtifactSeed,
   type QueuePreviewResult,
   type QueueRenderResult,
+  type ReadCutReviewResult,
   type ReadPreviewInputResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
@@ -157,6 +172,14 @@ import {
  */
 export const TOPIC_SCHEMA = Symbol("TOPIC_SCHEMA");
 
+/**
+ * Optional test seam invoked inside readCutScope immediately after the one
+ * ordered preview-job query that fixes a cut's eligibility instant. Tests use
+ * it to pause a transaction there and publish a competing finish on a second
+ * database session; production never supplies it.
+ */
+export const CUT_ELIGIBILITY_QUERY_HOOK = Symbol("CUT_ELIGIBILITY_QUERY_HOOK");
+
 // A stored duplicate keeps the record accepted first, in both stores.
 export { TopicConflictError };
 
@@ -170,6 +193,9 @@ export class PrismaTopicRepository
     private readonly prisma: PrismaService<PrismaClient>,
     @Optional() @Inject(TOPIC_SCHEMA) private readonly schema?: string,
     @Optional() @Inject(TOPIC_CLOCK) private readonly clock?: TopicClock,
+    @Optional()
+    @Inject(CUT_ELIGIBILITY_QUERY_HOOK)
+    private readonly afterCutEligibilityQuery?: () => Promise<void> | void,
   ) {
     super(tx);
   }
@@ -1247,12 +1273,15 @@ export class PrismaTopicRepository
 
   /**
    * Test-fixture seam: ends one active preview job the way a finish report
-   * will, storing no artifact bytes. The topic row serializes it with the
-   * admission that may be racing it, so a retry never sees a half-ended job.
+   * will. The topic row serializes it with the admission that may be racing
+   * it, so a retry never sees a half-ended job; when `artifacts` is supplied
+   * the named bytes are stored with the ready state, and absent/null kinds
+   * stay unstored.
    */
   async seedFinishedPreview(
     jobId: string,
     error: PreviewErrorCode | null,
+    artifacts?: PreviewArtifactSeed,
   ): Promise<PreviewJob | null> {
     if (!UUID_PATTERN.test(jobId)) return null;
     return this.tx.run(async (): Promise<PreviewJob | null> => {
@@ -1279,6 +1308,28 @@ export class PrismaTopicRepository
         },
         select: PREVIEW_JOB_SELECT,
       });
+      if (error === null && artifacts !== undefined) {
+        const rows: Prisma.PreviewArtifactCreateManyInput[] = [];
+        if (artifacts.video !== undefined && artifacts.video !== null) {
+          rows.push({
+            topicId: owner.topicId,
+            jobId: row.id,
+            kind: "video",
+            bytes: new Uint8Array(artifacts.video),
+            createdAt: now,
+          });
+        }
+        if (artifacts.captions !== undefined && artifacts.captions !== null) {
+          rows.push({
+            topicId: owner.topicId,
+            jobId: row.id,
+            kind: "captions",
+            bytes: new Uint8Array(artifacts.captions),
+            createdAt: now,
+          });
+        }
+        if (rows.length > 0) await db.previewArtifact.createMany({ data: rows });
+      }
       return projectPreviewJob(toStoredPreviewJob(row), now);
     });
   }
@@ -1529,6 +1580,213 @@ export class PrismaTopicRepository
       // memory.
       return artifact === null ? null : Buffer.from(artifact.bytes);
     });
+  }
+
+  /**
+   * Reads one ready cut's review under the caller's topic lock. The ordered
+   * preview-job query inside the scope is the eligibility instant: a finish
+   * committed before it counts, while one committing later cannot change the
+   * state this projection reflects. Null for an absent or mismatched topic,
+   * revision or job; a conflict for an existing nonready job.
+   */
+  async readCutReview(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+  ): Promise<ReadCutReviewResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<ReadCutReviewResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const scope = await this.readCutScope(db, topicId, revisionId, jobId);
+      if (scope === null) return null;
+      if ("conflict" in scope) return scope;
+      return planCutReview(scope);
+    });
+  }
+
+  /**
+   * Records one decision for one ready cut under the topic lock. The topic
+   * row serializes two decisions of the same job, so exactly one inserts and
+   * the other reads the stored decision and conflicts. Nothing here changes a
+   * saved script decision, a revision view or a preview job state.
+   */
+  async decideCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    decision: CutDecision,
+  ): Promise<DecideCutResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<DecideCutResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const scope = await this.readCutScope(db, topicId, revisionId, jobId);
+      if (scope === null) return null;
+      if ("conflict" in scope) return scope;
+      if (firstCutBlocker(scope) !== null) return { conflict: true };
+      if (scope.decision !== null) return { conflict: true };
+      const captionsEndMs = cutCaptionsEndMs(scope.artifacts);
+      if (captionsEndMs === null) return { conflict: true };
+      const plan = planCutDecision(decision, captionsEndMs);
+      if (!plan.ok) return { invalidPosition: true };
+      const row = await db.previewDecision.create({
+        data: {
+          jobId: scope.job.id,
+          status: plan.decision.status,
+          note: plan.decision.note,
+          positionMs: plan.decision.positionMs,
+        },
+        select: { status: true, note: true, positionMs: true },
+      });
+      return planCutReview({ ...scope, decision: storedCutDecision(row) });
+    });
+  }
+
+  /**
+   * Exports one artifact of an approved ready cut under the caller's topic
+   * lock. The eligibility read is the same scope a review projects and the
+   * same ordered preview-job query decides the instant: a finish committed
+   * before it supersedes this cut, while one committing later cannot cancel
+   * this export. The bytes are copied from this job's own artifact row and
+   * nothing here writes.
+   */
+  async exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<ExportCutResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<ExportCutResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const scope = await this.readCutScope(db, topicId, revisionId, jobId);
+      if (scope === null) return null;
+      if ("conflict" in scope) return scope;
+      // An undecided cut, a feedback cut and every blocker export nothing.
+      if (!planCutReview(scope).canExport) return { conflict: true };
+      const artifact = await db.previewArtifact.findUnique({
+        where: { jobId_kind: { jobId: scope.job.id, kind } },
+        select: { topicId: true, bytes: true },
+      });
+      // A damaged or foreign row serves no file, whatever the cut decided.
+      if (artifact === null || !samePreviewId(artifact.topicId, topicId)) {
+        return { conflict: true };
+      }
+      if (artifact.bytes.length === 0) return { conflict: true };
+      // A detached copy: the caller's bytes and the stored row never share
+      // memory.
+      return Buffer.from(artifact.bytes);
+    });
+  }
+
+  /**
+   * Everything one cut review reads, under the caller's topic lock. The single
+   * ordered preview-job query determines the candidate's state and the
+   * revision's lastReady job together; every other fact is read under the
+   * same topic lock that blocks script, slot, selection, evidence and archive
+   * writes, and finishPreview changes no topic-locked state.
+   */
+  private async readCutScope(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+  ): Promise<CutReviewScope | { conflict: true } | null> {
+    const topic = await db.topic.findUnique({
+      where: { id: topicId },
+      select: { id: true, archived: true },
+    });
+    if (topic === null) return null;
+    const admission = await this.readRenderAdmission(db, topic.id, revisionId);
+    if (admission === null) return null;
+    const jobs = await db.previewJob.findMany({
+      where: { topicId: topic.id, revisionId: admission.revisionId },
+      orderBy: { seq: "asc" },
+      select: {
+        ...PREVIEW_JOB_SELECT,
+        decision: { select: { status: true, note: true, positionMs: true } },
+      },
+    });
+    // The ordered query above is the eligibility instant. A test-only barrier
+    // can pause here while a second session publishes a competing ready cut;
+    // production leaves the hook unset.
+    if (typeof this.afterCutEligibilityQuery === "function") {
+      await this.afterCutEligibilityQuery();
+    }
+    const wanted = jobId.toLowerCase();
+    const candidate = jobs.find((row) => row.id.toLowerCase() === wanted);
+    if (candidate === undefined) return null;
+    if (candidate.state !== "ready") return { conflict: true };
+    const lastReady = [...jobs].reverse().find((row) => row.state === "ready");
+    const selections = await this.readNarrationSelections(
+      db,
+      topic.id,
+      admission.revisionId,
+    );
+    const artifacts = await this.readCutArtifacts(db, topic.id, candidate.id);
+    return {
+      topicId: topic.id,
+      revisionId: admission.revisionId,
+      job: toStoredPreviewJob(candidate),
+      headRevisionId: admission.headRevisionId,
+      archived: topic.archived,
+      needsReview: admission.needsReview,
+      scriptStatus: admission.status,
+      savedSlots: admission.savedSlots,
+      selectedTakes: previewSelected(selections),
+      lastReadyJobId: lastReady?.id ?? null,
+      decision:
+        candidate.decision === null ? null : storedCutDecision(candidate.decision),
+      artifacts,
+    };
+  }
+
+  /**
+   * The candidate's stored artifacts: whether its non-empty video exists and
+   * the caption bytes, read without selecting the video bytes.
+   */
+  private async readCutArtifacts(
+    db: PrismaClient,
+    topicId: string,
+    jobId: string,
+  ): Promise<StoredCutArtifacts> {
+    const video = await db.previewArtifact.findUnique({
+      where: { jobId_kind: { jobId, kind: "video" } },
+      select: { topicId: true },
+    });
+    const captions = await db.previewArtifact.findUnique({
+      where: { jobId_kind: { jobId, kind: "captions" } },
+      select: { topicId: true, bytes: true },
+    });
+    // Artifacts are topic-scoped rows of the job: a mismatched topic row
+    // cannot belong to this candidate.
+    return {
+      video: video !== null && samePreviewId(video.topicId, topicId),
+      captions:
+        captions !== null && samePreviewId(captions.topicId, topicId)
+          ? Buffer.from(captions.bytes)
+          : null,
+    };
   }
 
   /** Locks one preview job row until this transaction ends. */
