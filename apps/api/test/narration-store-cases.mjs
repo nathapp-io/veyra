@@ -8,6 +8,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { saveHead } from "./decision-cases.mjs";
+import {
+  MAX_AUDIO_BYTES,
+  badAudioFixtures,
+  paddedFlac,
+  tinyFlac,
+  tinyFlacBase64,
+} from "./narration-flac.mjs";
 import { conflict } from "./revision-cases.mjs";
 import { cleanBrief } from "./save-revision-cases.mjs";
 
@@ -15,6 +22,14 @@ import { cleanBrief } from "./save-revision-cases.mjs";
 const studio = await import("../../web/app/storyboard.ts");
 
 export const BEATS = ["Hook", "Setup", "Change", "Result", "Takeaway"];
+
+/** How long one running audition's lease stays live without renewal. */
+export const NARRATION_LEASE_MS = 20 * 60_000;
+
+/** A canonical lowercase UUID, the shape of every id and lease on the wire. */
+export const CANONICAL_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export const EXAMPLE_SECONDS = [4, 6, 6, 7, 7];
 export const EXAMPLE_LINES = {
   Hook: "Try this.",
@@ -903,6 +918,448 @@ async function unstorableInput(store) {
   );
 }
 
+/**
+ * A seeded board with one queued take that a claim turns into a running
+ * attempt, so the finish cases start from the state a worker's claim made.
+ */
+async function claimedTake(store, { title = "Claimed take", beat = "Hook", options = {} } = {}) {
+  const fixture = await narrationSeed(store, { title });
+  const request = queueRequest(fixture, beat, options);
+  const queued = await store.queueTake(fixture.subject.id, fixture.revisionId, request);
+  assert.deepEqual(queued.takes.map((take) => take.id), [request.id]);
+  const claim = await store.claimTake();
+  assert.equal(claim?.id, request.id, `the queued ${beat} take must be claimable`);
+  return { fixture, request, claim };
+}
+
+/** AC-1 */
+async function claimNothing(store) {
+  // Nothing was ever admitted, so there is nothing to claim.
+  assert.equal(await store.claimTake(), null);
+  // A finished take is not queued work either.
+  const fixture = await narrationSeed(store, { title: "Nothing to claim" });
+  await readyTake(store, fixture, "Hook");
+  assert.equal(await store.claimTake(), null);
+}
+
+/** AC-2 */
+async function oldestQueuedClaim(store, clock) {
+  clock.set(Date.UTC(2024, 4, 1, 8));
+  const fixture = await narrationSeed(store, { title: "Oldest queued" });
+  const first = queueRequest(fixture, "Hook");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, first);
+  clock.advance(1000);
+  const second = queueRequest(fixture, "Setup");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, second);
+  clock.advance(1000);
+  // Two takes admitted in one instant order by their ids.
+  const twins = [queueRequest(fixture, "Change"), queueRequest(fixture, "Result")]
+    .sort((left, right) => (left.id < right.id ? -1 : 1));
+  for (const twin of twins) await store.queueTake(fixture.subject.id, fixture.revisionId, twin);
+
+  // A new revision rewrites every line: the lines already admitted stay
+  // frozen, and the queue they belong to is untouched.
+  const rewritten = {
+    Hook: "A rewritten hook.",
+    Setup: "A rewritten setup.",
+    Change: "A rewritten change.",
+    Result: "A rewritten result.",
+    Takeaway: "A rewritten takeaway.",
+  };
+  const head = await saveNewVideoHead(store, fixture, { lines: rewritten });
+  assert.notEqual(head, fixture.revisionId);
+
+  const oldest = await store.claimTake();
+  assert.deepEqual(Object.keys(oldest).sort(), ["id", "lease", "line", "seed", "version", "voice"]);
+  assert.deepEqual(oldest, {
+    version: 1,
+    id: first.id,
+    lease: oldest.lease,
+    line: EXAMPLE_LINES.Hook,
+    voice: "River",
+    seed: first.seed,
+  });
+  assert.match(oldest.lease, CANONICAL_UUID);
+  // The remaining claims follow queue time then id, each with its frozen line.
+  const rest = [];
+  for (;;) {
+    const claim = await store.claimTake();
+    if (claim === null) break;
+    rest.push(claim);
+  }
+  assert.deepEqual(rest.map((claim) => claim.id), [second.id, ...twins.map((twin) => twin.id)]);
+  assert.deepEqual(rest.map((claim) => claim.line), [
+    EXAMPLE_LINES.Setup,
+    ...twins.map((twin) => twin.line),
+  ]);
+  // Every claimed take holds its own lease.
+  assert.equal(new Set([oldest, ...rest].map((claim) => claim.lease)).size, 4);
+  assert.equal(await store.claimTake(), null);
+  // The historical revision still reports its four running attempts.
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [
+    [first.id, "running"],
+    [second.id, "running"],
+    ...twins.map((twin) => [twin.id, "running"]),
+  ]);
+  // A take queued on the new head freezes the words that board holds now.
+  const fresh = { id: randomUUID(), beat: "Hook", line: rewritten.Hook, voice: "Cedar", seed: 7 };
+  await store.queueTake(fixture.subject.id, head, fresh);
+  const claimed = await store.claimTake();
+  assert.deepEqual(claimed, {
+    version: 1,
+    id: fresh.id,
+    lease: claimed.lease,
+    line: rewritten.Hook,
+    voice: "Cedar",
+    seed: 7,
+  });
+}
+
+/** AC-3 */
+async function simultaneousClaims(store) {
+  const fixture = await narrationSeed(store, { title: "Claim once" });
+  const request = queueRequest(fixture, "Hook");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, request);
+  const [one, two] = await Promise.all([store.claimTake(), store.claimTake()]);
+  const granted = [one, two].filter((claim) => claim !== null);
+  assert.equal(granted.length, 1, "one caller must receive the lease");
+  assert.equal(granted[0].id, request.id);
+  assert.equal(granted[0].version, 1);
+  // Nothing is left to claim, and the one stored attempt is the running one.
+  assert.equal(await store.claimTake(), null);
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [[request.id, "running"]]);
+  assert.deepEqual(view.selected, allUnselected());
+}
+
+/** AC-4 */
+async function claimProjectsRunning(store, clock) {
+  clock.set(Date.UTC(2024, 4, 2, 8));
+  const { fixture, request, claim } = await claimedTake(store, { title: "Running before deadline" });
+  // One millisecond before the twenty minute deadline the attempt is running.
+  clock.advance(NARRATION_LEASE_MS - 1);
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes, [
+    {
+      id: request.id,
+      revisionId: fixture.revisionId,
+      beat: request.beat,
+      voice: request.voice,
+      seed: request.seed,
+      state: "running",
+    },
+  ]);
+  // The lease that made it run stays private to storage.
+  assert.equal("lease" in view.takes[0], false);
+  assert.equal("leaseExpiresAt" in view.takes[0], false);
+  assert.deepEqual(view.selected, allUnselected());
+  assert.match(claim.lease, CANONICAL_UUID);
+}
+
+/** AC-5 */
+async function expiryProjectsInterrupted(store, clock) {
+  clock.set(Date.UTC(2024, 4, 2, 9));
+  const { fixture, request } = await claimedTake(store, { title: "Expiry projection" });
+  clock.advance(NARRATION_LEASE_MS - 1);
+  assert.equal(
+    (await store.readNarration(fixture.subject.id, fixture.revisionId)).takes[0].state,
+    "running",
+  );
+  // Exactly at the deadline the attempt projects as interrupted.
+  clock.advance(1);
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes, [
+    {
+      id: request.id,
+      revisionId: fixture.revisionId,
+      beat: request.beat,
+      voice: request.voice,
+      seed: request.seed,
+      state: "interrupted",
+    },
+  ]);
+  // Long after the deadline it is still interrupted, never queued again.
+  clock.advance(NARRATION_LEASE_MS * 4);
+  assert.equal(
+    (await store.readNarration(fixture.subject.id, fixture.revisionId)).takes[0].state,
+    "interrupted",
+  );
+}
+
+/** AC-6 */
+async function claimSkipsInterrupted(store, clock) {
+  clock.set(Date.UTC(2024, 4, 3, 8));
+  const { fixture, request: expired } = await claimedTake(store, { title: "Interrupted work" });
+  clock.advance(NARRATION_LEASE_MS);
+  assert.equal(
+    (await store.readNarration(fixture.subject.id, fixture.revisionId)).takes[0].state,
+    "interrupted",
+  );
+  // Interrupted work is never claimed again, however long it has waited.
+  assert.equal(await store.claimTake(), null);
+  clock.advance(NARRATION_LEASE_MS * 4);
+  assert.equal(await store.claimTake(), null);
+  // Fresh queued work beside it is what the next claim takes instead.
+  const fresh = queueRequest(fixture, "Hook", { seed: 43 });
+  await store.queueTake(fixture.subject.id, fixture.revisionId, fresh);
+  const claim = await store.claimTake();
+  assert.equal(claim.id, fresh.id);
+  assert.equal(claim.seed, 43);
+  assert.equal(claim.line, fresh.line);
+  assert.equal(await store.claimTake(), null);
+  // The skipped attempt was neither resubmitted nor claimed a second time.
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [
+    [expired.id, "interrupted"],
+    [fresh.id, "running"],
+  ]);
+  assert.deepEqual(view.selected, allUnselected());
+}
+
+/** AC-7 */
+async function finishForeignLease(store, clock) {
+  clock.set(Date.UTC(2024, 5, 1, 8));
+  const fixture = await narrationSeed(store, { title: "Foreign lease" });
+  const hook = queueRequest(fixture, "Hook");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, hook);
+  clock.advance(1000);
+  const setup = queueRequest(fixture, "Setup");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, setup);
+  const hookClaim = await store.claimTake();
+  const setupClaim = await store.claimTake();
+  assert.equal(hookClaim.id, hook.id);
+  assert.equal(setupClaim.id, setup.id);
+
+  // Each attempt refuses the other's lease and stores nothing.
+  assert.deepEqual(
+    await store.finishTake(hook.id, { lease: setupClaim.lease, audio: tinyFlacBase64() }),
+    conflict,
+  );
+  assert.deepEqual(
+    await store.finishTake(setup.id, { lease: hookClaim.lease, audio: null }),
+    conflict,
+  );
+  // A lease nobody minted conflicts, and a take nobody stored is missing.
+  assert.deepEqual(await store.finishTake(hook.id, { lease: randomUUID(), audio: null }), conflict);
+  assert.equal(await store.finishTake(randomUUID(), { lease: hookClaim.lease, audio: null }), null);
+  assert.equal(await store.finishTake("not-a-uuid", { lease: hookClaim.lease, audio: null }), null);
+  // Both attempts are still running under their own leases, with no bytes.
+  let view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => take.state), ["running", "running"]);
+  assert.equal(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, hook.id), null);
+  // Each attempt still finishes under its own lease.
+  assert.equal(
+    (await store.finishTake(hook.id, { lease: hookClaim.lease, audio: tinyFlacBase64() })).state,
+    "ready",
+  );
+  assert.equal(
+    (await store.finishTake(setup.id, { lease: setupClaim.lease, audio: null })).state,
+    "failed",
+  );
+  view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [
+    [hook.id, "ready"],
+    [setup.id, "failed"],
+  ]);
+}
+
+/** AC-9 */
+async function finishOnce(store, clock) {
+  clock.set(Date.UTC(2024, 5, 1, 9));
+  const { fixture, request, claim } = await claimedTake(store, { title: "Finish once" });
+  const recording = tinyFlacBase64();
+  // Two finishes of one lease, one with a recording and one failure report,
+  // race for the single terminal transition.
+  const [one, two] = await Promise.all([
+    store.finishTake(request.id, { lease: claim.lease, audio: recording }),
+    store.finishTake(request.id, { lease: claim.lease, audio: null }),
+  ]);
+  const finished = [one, two].filter((result) => result.conflict !== true);
+  assert.equal(finished.length, 1, "one finish must store the terminal outcome");
+  assert.deepEqual([one, two].filter((result) => result.conflict === true), [conflict]);
+  const terminal = finished[0].state;
+  assert.ok(terminal === "ready" || terminal === "failed", `unexpected terminal state ${terminal}`);
+  // A later finish of the same lease changes nothing, whichever it carries.
+  assert.deepEqual(
+    await store.finishTake(request.id, { lease: claim.lease, audio: recording }),
+    conflict,
+  );
+  assert.deepEqual(await store.finishTake(request.id, { lease: claim.lease, audio: null }), conflict);
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes, [finished[0]]);
+  // Only the ready outcome keeps a recording to play.
+  const audio = await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id);
+  if (terminal === "ready") assert.deepEqual(audio, tinyFlac());
+  else assert.equal(audio, null);
+}
+
+/** AC-10 */
+async function failedKeepsSelection(store, clock) {
+  clock.set(Date.UTC(2024, 5, 2, 8));
+  const fixture = await narrationSeed(store, { title: "Failed keeps choice" });
+  const chosen = await readyTake(store, fixture, "Hook", { audio: tinyFlacBase64() });
+  const selected = await store.selectTake(fixture.subject.id, fixture.revisionId, {
+    beat: "Hook",
+    takeId: chosen.id,
+    expected: null,
+  });
+  assert.equal(selected.selected.Hook, chosen.id);
+
+  clock.advance(1000);
+  const retry = queueRequest(fixture, "Hook", { seed: 43 });
+  await store.queueTake(fixture.subject.id, fixture.revisionId, retry);
+  const claim = await store.claimTake();
+  assert.equal(claim.id, retry.id);
+  const failed = await store.finishTake(retry.id, { lease: claim.lease, audio: null });
+  assert.deepEqual(failed, {
+    id: retry.id,
+    revisionId: fixture.revisionId,
+    beat: "Hook",
+    voice: retry.voice,
+    seed: retry.seed,
+    state: "failed",
+  });
+  assert.deepEqual(Object.keys(failed).sort(), ["beat", "id", "revisionId", "seed", "state", "voice"]);
+  // The earlier choice stands, the failed attempt stores no bytes and the
+  // recording of the chosen take still plays.
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.equal(view.selected.Hook, chosen.id);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [
+    [chosen.id, "ready"],
+    [retry.id, "failed"],
+  ]);
+  assert.equal(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, retry.id), null);
+  assert.deepEqual(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, chosen.id), tinyFlac());
+  // Nothing was retried in place, and the supplied Audio slot is untouched.
+  assert.equal(await store.claimTake(), null);
+  assert.deepEqual((await store.readMedia(fixture.subject.id, fixture.revisionId)).slots, {
+    ...allUnselected(),
+    Audio: null,
+  });
+}
+
+/** AC-11 */
+async function readyStoresRecording(store, clock) {
+  clock.set(Date.UTC(2024, 5, 3, 8));
+  const { fixture, request, claim } = await claimedTake(store, {
+    title: "Ready recording",
+    beat: "Takeaway",
+  });
+  // A running attempt has nothing to play yet.
+  assert.equal(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id), null);
+  const finished = await store.finishTake(request.id, {
+    lease: claim.lease,
+    audio: tinyFlacBase64(),
+  });
+  assert.deepEqual(finished, {
+    id: request.id,
+    revisionId: fixture.revisionId,
+    beat: "Takeaway",
+    voice: request.voice,
+    seed: request.seed,
+    state: "ready",
+  });
+  assert.deepEqual(Object.keys(finished).sort(), ["beat", "id", "revisionId", "seed", "state", "voice"]);
+  // The stored bytes are the recording the finish carried, byte for byte.
+  assert.deepEqual(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id), tinyFlac());
+  // The bytes a caller receives are its own copy: mutating them must not
+  // reach the stored recording.
+  const detached = await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id);
+  detached.fill(0);
+  assert.deepEqual(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id), tinyFlac());
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes, [finished]);
+  assert.deepEqual(view.selected, allUnselected());
+  // The finished attempt holds no lease any more: it cannot be finished again.
+  assert.deepEqual(
+    await store.finishTake(request.id, { lease: claim.lease, audio: null }),
+    conflict,
+  );
+  assert.deepEqual(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id), tinyFlac());
+}
+
+/** AC-11 */
+async function audioLimit(store, clock) {
+  clock.set(Date.UTC(2024, 5, 3, 9));
+  const { fixture, request, claim } = await claimedTake(store, { title: "Audio limit" });
+  // Every payload that is not a complete FLAC recording inside the decoded
+  // limit is refused, and the attempt keeps running with nothing to play.
+  for (const [name, audio] of badAudioFixtures()) {
+    assert.deepEqual(
+      await store.finishTake(request.id, { lease: claim.lease, audio }),
+      { invalid: true },
+      `${name} must be refused`,
+    );
+  }
+  assert.equal(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id), null);
+  let view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.equal(view.takes[0].state, "running");
+  // The boundary fixture is exactly 4 MiB and is admitted under the live lease.
+  const boundary = paddedFlac(MAX_AUDIO_BYTES);
+  assert.equal(boundary.length, MAX_AUDIO_BYTES);
+  const finished = await store.finishTake(request.id, {
+    lease: claim.lease,
+    audio: boundary.toString("base64"),
+  });
+  assert.equal(finished.state, "ready");
+  const stored = await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id);
+  assert.equal(stored?.length, MAX_AUDIO_BYTES);
+  assert.equal(stored.equals(boundary), true, "the stored recording must be the exact bytes");
+  view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.equal(view.takes[0].state, "ready");
+}
+
+/** AC-14 */
+async function absentAudio(store, clock) {
+  clock.set(Date.UTC(2024, 5, 4, 8));
+  const earlier = await narrationSeed(store, { title: "Audio visibility" });
+  const hook = await readyTake(store, earlier, "Hook", { audio: tinyFlacBase64() });
+  const ending = await readyTake(store, earlier, "Takeaway", { audio: tinyFlacBase64() });
+  // A queued take has nothing to play, and neither has an attempt that ended
+  // failed.
+  const queued = queueRequest(earlier, "Setup");
+  await store.queueTake(earlier.subject.id, earlier.revisionId, queued);
+  assert.equal(await store.readTakeAudio(earlier.subject.id, earlier.revisionId, queued.id), null);
+  clock.advance(1000);
+  const claim = await store.claimTake();
+  assert.equal(claim.id, queued.id);
+  assert.equal((await store.finishTake(queued.id, { lease: claim.lease, audio: null })).state, "failed");
+  assert.equal(await store.readTakeAudio(earlier.subject.id, earlier.revisionId, queued.id), null);
+  // A new revision with an unchanged Hook line plays the earlier recording, and
+  // not one recorded for words the board no longer holds.
+  const head = await saveNewVideoHead(store, earlier, {
+    lines: { ...EXAMPLE_LINES, Takeaway: "A different ending." },
+  });
+  assert.deepEqual(await store.readTakeAudio(earlier.subject.id, head, hook.id), tinyFlac());
+  assert.equal(await store.readTakeAudio(earlier.subject.id, head, ending.id), null);
+  // The earlier revision still plays its own Takeaway recording.
+  assert.deepEqual(await store.readTakeAudio(earlier.subject.id, earlier.revisionId, ending.id), tinyFlac());
+  // Another topic, another revision, an absent topic, a Post revision and
+  // malformed ids have no audio at all.
+  const foreign = await narrationSeed(store, { title: "Foreign audio" });
+  const foreignHook = await readyTake(store, foreign, "Hook");
+  assert.deepEqual(
+    await store.readTakeAudio(foreign.subject.id, foreign.revisionId, foreignHook.id),
+    Buffer.from(TINY_AUDIO, "base64"),
+  );
+  for (const [name, topicId, revisionId, takeId] of [
+    ["another topic's take", foreign.subject.id, foreign.revisionId, hook.id],
+    ["another topic's revision", earlier.subject.id, foreign.revisionId, hook.id],
+    ["an absent topic", randomUUID(), earlier.revisionId, hook.id],
+    ["a Post revision", earlier.subject.id, earlier.postId, hook.id],
+    ["an unknown take", earlier.subject.id, earlier.revisionId, randomUUID()],
+    ["a malformed take id", earlier.subject.id, earlier.revisionId, "not-a-uuid"],
+    ["a malformed revision id", earlier.subject.id, "not-a-uuid", hook.id],
+  ]) {
+    assert.equal(
+      await store.readTakeAudio(topicId, revisionId, takeId),
+      null,
+      `${name} must have no audio`,
+    );
+  }
+}
+
 export const sharedNarrationCases = [
   ["AC-1", "queueTake returns a view with one queued take on an unapproved board without media", firstQueuedTake],
   ["AC-2", "queueTake is null for an absent, foreign or Post revision", missingRevision],
@@ -926,4 +1383,16 @@ export const sharedNarrationCases = [
   ["ids", "mixed-case UUIDs address the same topic, revision and take", mixedCaseIds],
   ["seed", "the fixture seam keeps take ids unique across the store", seedReusesId],
   ["input", "values the wire rejects are never admitted by either store", unstorableInput],
+  ["AC-1", "claimTake is null with no queued work", claimNothing],
+  ["AC-2", "claimTake returns the version 1 claim for the oldest queued take with its frozen line", oldestQueuedClaim],
+  ["AC-3", "simultaneous claimTake calls for one queued take grant one lease", simultaneousClaims],
+  ["AC-4", "readNarration projects a claimed take as running before its deadline", claimProjectsRunning],
+  ["AC-5", "readNarration projects an attempt as interrupted exactly at expiry", expiryProjectsInterrupted],
+  ["AC-6", "claimTake skips interrupted work and takes the next queued take", claimSkipsInterrupted],
+  ["AC-7", "finishTake conflicts on a lease that belongs to another take", finishForeignLease],
+  ["AC-9", "two finishes of one lease permit only the first terminal transition", finishOnce],
+  ["AC-10", "finishTake with null audio fails the take without changing the choice", failedKeepsSelection],
+  ["AC-11", "finishTake with valid audio stores the recording of a ready take", readyStoresRecording],
+  ["AC-11", "finishTake refuses audio that is not a complete FLAC recording inside 4 MiB", audioLimit],
+  ["AC-14", "readTakeAudio is null for an invisible or nonready take", absentAudio],
 ];

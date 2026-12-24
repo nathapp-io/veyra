@@ -6,7 +6,9 @@ import type {
   NarrationVoice,
   QueueTake,
   SelectTake,
+  TakeClaim,
 } from "@veyra/contracts";
+import type { NarrationConflict } from "./topic-store";
 
 /** The five beats of a saved storyboard, in scene order. */
 export const NARRATION_BEATS = ["Hook", "Setup", "Change", "Result", "Takeaway"] as const;
@@ -16,6 +18,9 @@ export const NARRATION_VOICES = ["River", "Cedar"] as const;
 
 /** The largest seed the 32-bit generator accepts. */
 export const MAX_NARRATION_SEED = 2147483647;
+
+/** How long one running audition's lease stays live without renewal. */
+export const NARRATION_LEASE_MS = 20 * 60_000;
 
 /** Whether one beat name is one of the five a saved storyboard can speak. */
 export function isNarrationBeat(value: unknown): value is NarrationBeat {
@@ -284,6 +289,63 @@ export function projectNarrationTake(take: StoredNarrationTake, now: Date): Narr
   };
 }
 
+/** Whether one stored take is eligible for a claim: only untouched queued work. */
+export function claimableNarrationTake(take: StoredNarrationTake): boolean {
+  return take.state === "queued";
+}
+
+/**
+ * Whether a running attempt's lease has stopped being live at `now`. The
+ * deadline is reached, not passed: `now >= claim time + 20 minutes`. A running
+ * row without a recorded deadline holds no live lease either.
+ */
+export function narrationLeaseExpired(leaseExpiresAt: Date | null, now: Date): boolean {
+  return leaseExpiresAt === null || now.getTime() >= leaseExpiresAt.getTime();
+}
+
+/**
+ * One stored take as the exact version 1 claim a worker receives. The frozen
+ * line, voice and seed travel with the lease, so an edit after admission never
+ * reaches a running attempt.
+ */
+export function projectTakeClaim(take: StoredNarrationTake, lease: string): TakeClaim {
+  return {
+    version: 1,
+    id: take.id,
+    lease,
+    line: take.line,
+    voice: take.voice,
+    seed: take.seed,
+  };
+}
+
+/** The transition one finish persists, or the conflict that stops it. */
+export type NarrationFinishPlan =
+  | NarrationConflict
+  | { readonly state: "failed" }
+  | { readonly state: "ready"; readonly audio: Buffer<ArrayBuffer> };
+
+/**
+ * Plans one finish against the stored take the caller locked. Only a running
+ * attempt under this exact live lease may finish, and only once: a queued,
+ * ready or failed take, a lease of another attempt and a lease whose deadline
+ * has been reached all conflict. A null recording is the failure report; a
+ * recording is stored with the take, so a failed attempt never carries bytes.
+ */
+export function planNarrationFinish(
+  take: StoredNarrationTake,
+  lease: string,
+  audio: Buffer<ArrayBuffer> | null,
+  now: Date,
+): NarrationFinishPlan {
+  if (take.state !== "running") return { conflict: true };
+  if (take.lease === null || take.lease.toLowerCase() !== lease.toLowerCase()) {
+    return { conflict: true };
+  }
+  if (narrationLeaseExpired(take.leaseExpiresAt, now)) return { conflict: true };
+  return audio === null ? { state: "failed" } : { state: "ready", audio };
+}
+
 /**
  * The public state of one stored take at `now`. A running attempt whose lease
  * deadline has been reached is shown as interrupted; every other state is
@@ -291,9 +353,7 @@ export function projectNarrationTake(take: StoredNarrationTake, now: Date): Narr
  */
 function projectedState(take: StoredNarrationTake, now: Date): NarrationState {
   if (take.state !== "running") return take.state;
-  const deadline = take.leaseExpiresAt;
-  const expired = deadline === null || now.getTime() >= deadline.getTime();
-  return expired ? "interrupted" : "running";
+  return narrationLeaseExpired(take.leaseExpiresAt, now) ? "interrupted" : "running";
 }
 
 /** Everything one view projects from; both stores build the same shape. */

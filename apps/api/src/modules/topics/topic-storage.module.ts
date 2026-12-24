@@ -5,6 +5,7 @@ import type {
   BriefView,
   Claim,
   DecisionInput,
+  FinishTake,
   FreezeBriefInput,
   MediaAsset,
   MediaImport,
@@ -21,6 +22,7 @@ import type {
   ResearchSource,
   SaveRevisionInput,
   SelectTake,
+  TakeClaim,
   Topic,
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
@@ -40,18 +42,24 @@ import {
 } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
+  NARRATION_LEASE_MS,
+  claimableNarrationTake,
   narrationLinesFrom,
+  planNarrationFinish,
   planNarrationQueue,
   planNarrationSelection,
   projectNarrationTake,
   projectNarrationView,
+  projectTakeClaim,
   sameNarrationRequest,
   selectedTakeId,
   storableNarrationTake,
+  takeVisibleIn,
   type NarrationScope,
   type StoredNarrationSelection,
   type StoredNarrationTake,
 } from "./narration-view";
+import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
   claimEligible,
@@ -71,6 +79,7 @@ import {
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
+  type FinishTakeResult,
   type MediaConflict,
   type NarrationConflict,
   type NarrationResult,
@@ -106,6 +115,13 @@ interface MemoryRenderJob extends StoredRenderJob {
 function jobPrecedes(job: MemoryRenderJob, other: MemoryRenderJob): boolean {
   if (job.createdAt !== other.createdAt) return job.createdAt < other.createdAt;
   return job.id < other.id;
+}
+
+/** Queue order of two takes: earlier queue time first, then smaller id. */
+function takePrecedes(take: StoredNarrationTake, other: StoredNarrationTake): boolean {
+  const byTime = take.queuedAt.getTime() - other.queuedAt.getTime();
+  if (byTime !== 0) return byTime < 0;
+  return take.id < other.id;
 }
 
 /** One stored topic with everything its public views are projected from. */
@@ -489,6 +505,71 @@ class MemoryTopicStore implements TopicStore {
       if (take !== undefined) return take;
     }
     return undefined;
+  }
+
+  async claimTake(): Promise<TakeClaim | null> {
+    // Sample the server clock here, at the serialized transition: nothing
+    // below yields, so the oldest queued take, its check and the new lease are
+    // one critical section and no two claims can start the same attempt.
+    const now = this.clock();
+    let oldest: MemoryNarrationTake | undefined;
+    for (const record of this.topics) {
+      for (const take of record.narrationTakes) {
+        // Only queued work is claimable: an interrupted attempt is never
+        // resubmitted automatically, and a ready or failed one is terminal.
+        if (!claimableNarrationTake(take)) continue;
+        if (oldest !== undefined && !takePrecedes(take, oldest)) continue;
+        oldest = take;
+      }
+    }
+    if (oldest === undefined) return null;
+    const lease = randomUUID();
+    oldest.state = "running";
+    oldest.lease = lease;
+    oldest.leaseExpiresAt = new Date(now.getTime() + NARRATION_LEASE_MS);
+    return projectTakeClaim(oldest, lease);
+  }
+
+  async finishTake(takeId: string, finish: FinishTake): Promise<FinishTakeResult> {
+    // The payload is checked before anything is located: a recording no take
+    // may store is refused whatever the take is doing, and no attempt is
+    // touched by it.
+    const bytes = finish.audio === null ? null : decodeNarrationAudio(finish.audio);
+    if (finish.audio !== null && bytes === null) return { invalid: true };
+    const take = this.findTake(takeId);
+    if (take === undefined) return null;
+    // Check and publish without yielding: a competing finish or claim of this
+    // take runs entirely before or entirely after this one, so only the first
+    // terminal transition is stored.
+    const now = this.clock();
+    const plan = planNarrationFinish(take, finish.lease, bytes, now);
+    if ("conflict" in plan) return plan;
+    // The state, the recording and the released lease change together.
+    take.state = plan.state;
+    take.audio = plan.state === "ready" ? plan.audio : null;
+    take.lease = null;
+    take.leaseExpiresAt = null;
+    return projectNarrationTake(take, now);
+  }
+
+  async readTakeAudio(
+    topicId: string,
+    revisionId: string,
+    takeId: string,
+  ): Promise<Buffer | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Nothing here yields, so the saved board, the take and its bytes are one
+    // state of the store.
+    const scope = this.narrationScope(record, revision);
+    const wanted = takeId.toLowerCase();
+    const take = record.narrationTakes.find((row) => row.id.toLowerCase() === wanted);
+    if (take === undefined || take.state !== "ready" || take.audio === null) return null;
+    // Only a take this revision's view shows may be played: its own, or a
+    // ready take of the same topic with the same beat and identical line.
+    if (!takeVisibleIn(scope, take)) return null;
+    return Buffer.from(take.audio);
   }
 
   /** Everything one narration operation reads of the topic and its Video revision. */

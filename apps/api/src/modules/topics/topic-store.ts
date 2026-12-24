@@ -2,6 +2,7 @@ import type {
   BriefView,
   Claim,
   DecisionInput,
+  FinishTake,
   FreezeBriefInput,
   MediaAsset,
   MediaImport,
@@ -22,6 +23,7 @@ import type {
   RevisionView,
   SaveRevisionInput,
   SelectTake,
+  TakeClaim,
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
@@ -131,6 +133,22 @@ export interface NarrationConflict {
  * domain conflict, or null for a missing or inaccessible revision.
  */
 export type NarrationResult = NarrationView | NarrationConflict | null;
+
+/** A finish whose recording is not a complete FLAC file inside the limit. */
+export interface NarrationAudioInvalid {
+  readonly invalid: true;
+}
+
+/**
+ * One finish's outcome: the terminal public take, a domain conflict for a
+ * lease that is not the attempt's live one, `{invalid:true}` for a recording
+ * no take may store, or null for a take that is not stored.
+ */
+export type FinishTakeResult =
+  | NarrationTake
+  | NarrationConflict
+  | NarrationAudioInvalid
+  | null;
 
 /**
  * One already-ready take a test fixture seeds, with its synthetic recording
@@ -267,6 +285,31 @@ export interface TopicStore {
    * with the matching expected choice succeeds unchanged.
    */
   selectTake(topicId: string, revisionId: string, request: SelectTake): Promise<NarrationResult>;
+  /**
+   * Atomically claims the oldest queued take, ordered by queue time then id.
+   * The claim leaves the frozen input untouched and replaces nothing of a
+   * previous attempt: it issues a fresh lease valid for twenty minutes from
+   * the server time sampled after any lock wait. Only queued work is claimed,
+   * so an attempt that reached its deadline projects as interrupted and is
+   * never claimed again. Null when nothing is queued.
+   */
+  claimTake(): Promise<TakeClaim | null>;
+  /**
+   * Records the terminal outcome of one running attempt under its live lease.
+   * A recording is stored atomically with the ready state, and a failure
+   * report stores no bytes at all, so nothing partial is ever playable and no
+   * previous choice changes. Null for a take that is not stored; a conflict
+   * for a take that is not running under this exact live lease; `{invalid:true}`
+   * for a recording that is not a complete FLAC file within the decoded size
+   * limit, which leaves the attempt untouched.
+   */
+  finishTake(takeId: string, finish: FinishTake): Promise<FinishTakeResult>;
+  /**
+   * The recorded bytes of one ready take visible in this saved board's
+   * narration view. Null for an absent, foreign or Post revision, and for a
+   * take the revision's view cannot see or that has not finished.
+   */
+  readTakeAudio(topicId: string, revisionId: string, takeId: string): Promise<Buffer | null>;
   /**
    * Test-fixture seam: stores one already-ready take with its synthetic
    * recording, so selection cases have rows the claim and finish of US-003
