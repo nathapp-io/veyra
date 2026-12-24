@@ -4,6 +4,7 @@ import { Narration } from "./narration";
 import { formatPostExport } from "./post-export";
 import { SavedStoryboard } from "./saved-storyboard";
 import { StoryboardEditor } from "./storyboard-editor";
+import { VideoPreview } from "./video-preview";
 import {
   decodeStoryboard,
   encodeStoryboard,
@@ -819,6 +820,18 @@ export function OutputsPanel({
     }));
   }
 
+  /**
+   * Apply an explicit treatment change offered by the preview panel to the
+   * unsaved Video storyboard draft. The saved board is not written until the
+   * creator saves the revision themselves.
+   */
+  function changePreviewStyle(next: Style) {
+    if (kind !== "Video" || savingRef.current || state.slots.Video.saving) return;
+    const held = state.storyboards.Video;
+    if (!held.active || held.board === null || held.board.style === next) return;
+    editStoryboard({ ...held.board, style: next });
+  }
+
   function selectBrief(snapshotId: string) {
     if (savingRef.current || state.slots[kind].saving) return;
     setState((prev) =>
@@ -1534,6 +1547,18 @@ export function OutputsPanel({
                               topicId={topicId}
                               revisionId={entry.revision.id}
                               storyboard={savedBoard}
+                            />
+                          )}
+                          {savedBoard !== null && (
+                            // Keyed by the saved revision: another head is
+                            // another preview, so a late answer for the old
+                            // one can never reach this panel.
+                            <VideoPreview
+                              key={`${topicId}:${entry.revision.id}:preview`}
+                              topicId={topicId}
+                              revisionId={entry.revision.id}
+                              storyboard={savedBoard}
+                              onChangeStyle={changePreviewStyle}
                             />
                           )}
                           <p className="info" data-part="review-brief">
