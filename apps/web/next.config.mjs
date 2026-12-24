@@ -42,6 +42,7 @@ export default {
         // /api/preview-jobs routes are deliberately absent: only the browser's
         // creator routes are proxied.
         "outputs/Video/revisions/:revisionId/previews",
+        "outputs/Video/revisions/:revisionId/previews/:jobId/review",
         "outputs/Video/revisions/:revisionId/previews/:jobId/video",
         "outputs/Video/revisions/:revisionId/previews/:jobId/captions",
       ].map((path) => ({

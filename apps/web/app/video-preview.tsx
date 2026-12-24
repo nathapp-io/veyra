@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type {
+  CutBlocker,
+  CutDecision,
+  CutReview,
   PreviewJob,
   PreviewNarrationTakeIds,
   PreviewSelectedTakeIds,
@@ -366,6 +369,192 @@ async function readJob(
   return body.data;
 }
 
+/** The exact keys of one per-job cut review projection. */
+const REVIEW_KEYS = [
+  "topicId",
+  "revisionId",
+  "jobId",
+  "decision",
+  "canDecide",
+  "canExport",
+  "blockedBy",
+];
+
+/** The blockers a ready cut may report, in the server's priority order. */
+const CUT_BLOCKERS: readonly CutBlocker[] = [
+  "archived",
+  "superseded",
+  "evidence",
+  "script",
+  "inputs",
+  "artifacts",
+];
+
+const BLOCKED_MESSAGES: Record<CutBlocker, string> = {
+  archived: "This topic is archived, so its cut can no longer be decided or exported.",
+  superseded: "A newer ready cut or a newer saved revision superseded this cut.",
+  evidence: "A linked evidence brief is flagged for recheck, so this cut is blocked.",
+  script: "The saved script is not approved, so this cut cannot be decided or exported.",
+  inputs: "The saved inputs changed after this cut was rendered.",
+  artifacts: "This cut is missing usable video or caption artifacts.",
+};
+
+const CUT_NOTE_LIMIT = 500;
+const MAX_POSITION_MS = 2_147_483_647;
+
+const REVIEW_UNAVAILABLE_MESSAGE =
+  "The cut review is unavailable. The player still works; Refresh preview to check the review again.";
+const REVIEW_INVALID_MESSAGE =
+  "The cut review response could not be confirmed. Refresh preview to check the review before deciding.";
+const REVIEW_CONFLICT_MESSAGE =
+  "The cut decision was refused: the cut changed or was already decided. Refresh preview to see the current review before deciding again.";
+const REVIEW_UNCERTAIN_MESSAGE =
+  "The cut decision could not be confirmed. Refresh preview to check the current review; it is not sent again automatically.";
+const REVIEW_POSITION_MESSAGE =
+  "The feedback position is outside the cut's caption timeline. Recapture a position inside the cut and try again.";
+const APPROVAL_CONFIRM_LABEL = "Approve cut";
+
+function isCutBlocker(value: unknown): value is CutBlocker {
+  return (
+    typeof value === "string" &&
+    (CUT_BLOCKERS as readonly string[]).includes(value)
+  );
+}
+
+/** One exact decision variant with no extra field. */
+function validCutDecision(value: unknown): value is CutDecision {
+  if (!isRecord(value)) return false;
+  if (value.status === "Approved") {
+    return hasExactKeys(value, ["status"]);
+  }
+  if (value.status !== "Changes requested") return false;
+  if (!hasExactKeys(value, ["status", "note", "positionMs"])) return false;
+  if (typeof value.note !== "string" || value.note !== value.note.trim()) {
+    return false;
+  }
+  const points = Array.from(value.note).length;
+  if (points < 1 || points > CUT_NOTE_LIMIT) return false;
+  const position = value.positionMs;
+  return (
+    typeof position === "number" &&
+    Number.isInteger(position) &&
+    position >= 0 &&
+    position <= MAX_POSITION_MS
+  );
+}
+
+/**
+ * One complete cut review for exactly the requested cut. The capability flags
+ * must agree with the blocker and decision they accompany, so a disagreeing
+ * answer can never enable an action.
+ */
+function validCutReview(
+  value: unknown,
+  topicId: string,
+  revisionId: string,
+  jobId: string,
+): value is CutReview {
+  if (!isRecord(value) || !hasExactKeys(value, REVIEW_KEYS)) return false;
+  if (
+    value.topicId !== topicId ||
+    value.revisionId !== revisionId ||
+    value.jobId !== jobId
+  ) {
+    return false;
+  }
+  if (typeof value.canDecide !== "boolean" || typeof value.canExport !== "boolean") {
+    return false;
+  }
+  if (value.blockedBy !== null && !isCutBlocker(value.blockedBy)) return false;
+  let decision: CutDecision | null;
+  if (value.decision === null) decision = null;
+  else if (validCutDecision(value.decision)) decision = value.decision;
+  else return false;
+  if (value.blockedBy !== null) {
+    return value.canDecide === false && value.canExport === false;
+  }
+  const expectedCanDecide = decision === null;
+  const expectedCanExport = decision !== null && decision.status === "Approved";
+  return (
+    value.canDecide === expectedCanDecide &&
+    value.canExport === expectedCanExport
+  );
+}
+
+/** Parse one review envelope for exactly the requested cut. */
+function parseCutReview(
+  body: unknown,
+  topicId: string,
+  revisionId: string,
+  jobId: string,
+): CutReview | null {
+  if (
+    !isRecord(body) ||
+    !hasExactKeys(body, ["ret", "data"]) ||
+    body.ret !== 0 ||
+    !validCutReview(body.data, topicId, revisionId, jobId)
+  ) {
+    return null;
+  }
+  return body.data;
+}
+
+/** One review route address for a specific ready job. */
+function reviewUrl(
+  topicId: string,
+  revisionId: string,
+  jobId: string,
+): string {
+  return `${previewUrl(topicId, revisionId)}/${encodeURIComponent(jobId)}/review`;
+}
+
+/** A nonnegative millisecond position as mm:ss.SSS. */
+function formatCutTime(ms: number): string {
+  const safe = Math.max(0, Math.trunc(ms));
+  const minutes = Math.floor(safe / 60000);
+  const seconds = Math.floor((safe % 60000) / 1000);
+  const millis = safe % 1000;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+}
+
+/** The frozen soundtrack a ready job used, in readable text. */
+function soundtrackLabel(soundtrack: PreviewSoundtrack): string {
+  if (soundtrack.kind === "silent") return "Silent";
+  if (soundtrack.kind === "wav") {
+    return `Supplied WAV audio (${soundtrack.assetId})`;
+  }
+  return `Narration takes (${soundtrack.takeIds.length})`;
+}
+
+/** Whether one trimmed feedback note is inside the wire limits. */
+function validCutNote(note: string): boolean {
+  if (note.includes("\0")) return false;
+  const points = Array.from(note).length;
+  return points >= 1 && points <= CUT_NOTE_LIMIT;
+}
+
+/** A cut's visible status, separate from the saved script status. */
+function cutStatusLabel(review: CutReview | null, failed: boolean): string {
+  if (review === null) return failed ? "Unavailable" : "Checking";
+  if (review.blockedBy !== null) {
+    return review.decision === null
+      ? `Blocked (${review.blockedBy})`
+      : `${review.decision.status} · Blocked (${review.blockedBy})`;
+  }
+  return review.decision === null ? "Undecided" : review.decision.status;
+}
+
+/** One in-progress feedback capture bound to the cut it was opened on. */
+type CutFeedback = {
+  jobId: string;
+  positionMs: number;
+  note: string;
+  /** The exact review projection frozen when the feedback opened. */
+  review: CutReview;
+  /** The revision number frozen with that projection. */
+  revisionNumber: number;
+};
+
 /**
  * Private previews of one saved Video revision. The panel is mounted beside
  * the saved storyboard, loads only when the creator opens it, reads one
@@ -374,20 +563,36 @@ async function readJob(
  * ready job. An ambiguous write is never resent on its own: only an explicit
  * replay of its identical body resolves it, while a confirmed failure needs a
  * new request ID.
+ *
+ * Beneath the player, the newest ready cut's review is read separately for
+ * that exact job. Decisions stay disabled until loaded media, a current valid
+ * projection for the displayed job and an unblocked undecided cut all agree.
+ * Feedback pauses and freezes the playback position; approval is confirmed
+ * against the displayed cut. A conflict or uncertain answer locks decisions
+ * until an explicit manual refresh reads the review again.
  */
 export function VideoPreview({
   topicId,
   revisionId,
+  revisionNumber,
+  scriptStatus = "Draft",
   storyboard,
   inputsVersion = 0,
+  reviewVersion = 0,
   onChangeStyle,
 }: {
   topicId: string;
   revisionId: string;
+  /** The saved revision number shown beside the cut review. */
+  revisionNumber: number;
+  /** The saved script's recorded status, shown in text. */
+  scriptStatus?: string;
   /** The saved board whose style decides which visual slots are admissible. */
   storyboard: Storyboard;
   /** Increments after a confirmed sibling media or narration input change. */
   inputsVersion?: number;
+  /** Increments after a confirmed saved script decision. */
+  reviewVersion?: number;
   /** Apply an explicit treatment change to the editor's unsaved draft. */
   onChangeStyle?: (style: Style) => void;
 }) {
@@ -402,6 +607,17 @@ export function VideoPreview({
   // new queue until a read for the current inputs succeeds.
   const [unconfirmed, setUnconfirmed] = useState(false);
 
+  // The separate per-job review of the newest ready cut.
+  const [review, setReview] = useState<CutReview | null>(null);
+  const [reviewJobId, setReviewJobId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewLockJobId, setReviewLockJobId] = useState<string | null>(null);
+  const [reviewWriting, setReviewWriting] = useState(false);
+  const [approveJobId, setApproveJobId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<CutFeedback | null>(null);
+  const [mediaJobId, setMediaJobId] = useState<string | null>(null);
+  const [mediaLoaded, setMediaLoaded] = useState(false);
+
   // Synchronous guards: a second activation before React commits sends
   // nothing, and a response from a superseded read or revision is dropped.
   const mountRef = useRef(0);
@@ -413,12 +629,30 @@ export function VideoPreview({
   const uncertainRef = useRef<QueuePreview | null>(uncertain);
   const phaseRef = useRef<Phase>(phase);
   const inputsVersionRef = useRef(inputsVersion);
+  const reviewVersionRef = useRef(reviewVersion);
   const reloadRequestedRef = useRef(false);
   const unconfirmedRef = useRef(unconfirmed);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const reviewRef = useRef<CutReview | null>(review);
+  const reviewJobRef = useRef<string | null>(reviewJobId);
+  const reviewTokenRef = useRef(0);
+  const reviewWriteTokenRef = useRef(0);
+  const reviewLockRef = useRef<string | null>(reviewLockJobId);
+  const reviewWritingRef = useRef(false);
+  const feedbackRef = useRef<CutFeedback | null>(feedback);
+  const displayedJobRef = useRef<string | null>(null);
+  const mediaLoadedRef = useRef(false);
   viewRef.current = view;
   uncertainRef.current = uncertain;
   phaseRef.current = phase;
   unconfirmedRef.current = unconfirmed;
+  reviewRef.current = review;
+  reviewJobRef.current = reviewJobId;
+  reviewLockRef.current = reviewLockJobId;
+  reviewWritingRef.current = reviewWriting;
+  feedbackRef.current = feedback;
+  displayedJobRef.current = view?.lastReady?.id ?? null;
+  mediaLoadedRef.current = mediaLoaded;
 
   const identity = `${topicId}:${revisionId}`;
 
@@ -451,6 +685,15 @@ export function VideoPreview({
     uncertainRef.current = null;
     reloadRequestedRef.current = false;
     unconfirmedRef.current = false;
+    reviewTokenRef.current += 1;
+    reviewWriteTokenRef.current += 1;
+    reviewRef.current = null;
+    reviewJobRef.current = null;
+    reviewLockRef.current = null;
+    reviewWritingRef.current = false;
+    feedbackRef.current = null;
+    displayedJobRef.current = null;
+    mediaLoadedRef.current = false;
     setPhase("closed");
     setView(null);
     setMode("");
@@ -458,6 +701,15 @@ export function VideoPreview({
     setProblem("");
     setUncertain(null);
     setUnconfirmed(false);
+    setReview(null);
+    setReviewJobId(null);
+    setReviewError("");
+    setReviewLockJobId(null);
+    setReviewWriting(false);
+    setApproveJobId(null);
+    setFeedback(null);
+    setMediaJobId(null);
+    setMediaLoaded(false);
     return () => {
       mountRef.current += 1;
     };
@@ -484,13 +736,116 @@ export function VideoPreview({
     }
   }
 
-  /** Adopt one confirmed snapshot. A read never resolves an uncertain write. */
-  function applyView(next: PreviewView) {
+  type ViewTrigger = "open" | "input" | "refresh" | "internal";
+
+  /** Drop every review belonging to a cut that is no longer displayed. */
+  function clearReview() {
+    reviewTokenRef.current += 1;
+    reviewRef.current = null;
+    reviewJobRef.current = null;
+    reviewLockRef.current = null;
+    reviewWriteTokenRef.current += 1;
+    reviewWritingRef.current = false;
+    feedbackRef.current = null;
+    setReview(null);
+    setReviewJobId(null);
+    setReviewError("");
+    setReviewLockJobId(null);
+    setReviewWriting(false);
+    setApproveJobId(null);
+    setFeedback(null);
+  }
+
+  /**
+   * Read the separate review of one visible ready cut. The request belongs to
+   * that exact job and to this mounted revision; a late answer after a cut
+   * change or navigation never reaches the controls. Only an explicit manual
+   * refresh clears a decision lock.
+   */
+  async function loadReview(jobId: string, manual: boolean): Promise<void> {
+    const mount = mountRef.current;
+    const token = reviewTokenRef.current + 1;
+    reviewTokenRef.current = token;
+    const current = () =>
+      mountRef.current === mount &&
+      reviewTokenRef.current === token &&
+      displayedJobRef.current === jobId;
+    reviewRef.current = null;
+    reviewJobRef.current = null;
+    setReview(null);
+    setReviewJobId(null);
+    setReviewError("");
+    setApproveJobId(null);
+    try {
+      const response = await fetch(reviewUrl(topicId, revisionId, jobId), {
+        cache: "no-store",
+      });
+      if (!current()) return;
+      if (response.status !== 200) {
+        setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+        return;
+      }
+      const body: unknown = await response.json().catch(() => null);
+      if (!current()) return;
+      const next = parseCutReview(body, topicId, revisionId, jobId);
+      if (next === null) {
+        setReviewError(REVIEW_INVALID_MESSAGE);
+        return;
+      }
+      reviewRef.current = next;
+      reviewJobRef.current = jobId;
+      if (manual && reviewLockRef.current === jobId) {
+        reviewLockRef.current = null;
+        setReviewLockJobId(null);
+      }
+      setReview(next);
+      setReviewJobId(jobId);
+      setReviewError("");
+    } catch {
+      if (!current()) return;
+      setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+    }
+  }
+
+  /**
+   * Adopt one confirmed snapshot. A read never resolves an uncertain write.
+   * The review of a visible ready cut is read on open, manual refresh, input
+   * refresh and a job change, and nowhere else.
+   */
+  function applyView(next: PreviewView, trigger: ViewTrigger = "internal") {
+    const previousJob = viewRef.current?.lastReady?.id ?? null;
     viewRef.current = next;
     unconfirmedRef.current = false;
     setView(next);
     setUnconfirmed(false);
     setPhase("ready");
+    const nextJob = next.lastReady?.id ?? null;
+    if (nextJob === null) {
+      clearReview();
+      return;
+    }
+    const jobChanged = nextJob !== previousJob;
+    if (jobChanged) {
+      reviewTokenRef.current += 1;
+      reviewLockRef.current = null;
+      reviewWriteTokenRef.current += 1;
+      reviewWritingRef.current = false;
+      feedbackRef.current = null;
+      setReview(null);
+      setReviewJobId(null);
+      setReviewError("");
+      setReviewLockJobId(null);
+      setReviewWriting(false);
+      setApproveJobId(null);
+      setFeedback(null);
+    }
+    if (trigger === "refresh") {
+      void loadReview(nextJob, true);
+      return;
+    }
+    if (trigger === "open" || trigger === "input" || jobChanged) {
+      void loadReview(nextJob, false);
+    }
   }
 
   /** Reload the snapshot after a sibling confirmed a changed input. */
@@ -501,7 +856,7 @@ export function VideoPreview({
       const result = await loadView();
       if (mountRef.current !== mount) return;
       if (result.kind === "view") {
-        applyView(result.view);
+        applyView(result.view, "input");
         setProblem("");
       } else if (result.kind === "failed") {
         if (viewRef.current === null) {
@@ -533,6 +888,17 @@ export function VideoPreview({
     // The version prop is the signal; refs hold the latest state.
   }, [inputsVersion]);
 
+  useEffect(() => {
+    if (reviewVersionRef.current === reviewVersion) return;
+    reviewVersionRef.current = reviewVersion;
+    // A confirmed saved script decision changes cut eligibility: read the
+    // visible ready cut's review again without queueing any preview.
+    if (phaseRef.current !== "ready") return;
+    const job = viewRef.current?.lastReady?.id ?? null;
+    if (job === null) return;
+    void loadReview(job, false);
+  }, [reviewVersion]);
+
   async function open() {
     if (phase !== "closed" || busyRef.current !== "") return;
     const mount = mountRef.current;
@@ -543,7 +909,7 @@ export function VideoPreview({
       const result = await loadView();
       if (mountRef.current !== mount) return;
       if (result.kind === "view") {
-        applyView(result.view);
+        applyView(result.view, "open");
         setProblem("");
       } else if (result.kind === "failed") {
         setPhase("unknown");
@@ -555,7 +921,12 @@ export function VideoPreview({
   }
 
   async function refreshPreview() {
-    if (busyRef.current !== "" || phase === "closed" || phase === "loading") {
+    if (
+      busyRef.current !== "" ||
+      phase === "closed" ||
+      phase === "loading" ||
+      reviewWritingRef.current
+    ) {
       return;
     }
     const mount = mountRef.current;
@@ -564,7 +935,7 @@ export function VideoPreview({
       const result = await loadView();
       if (mountRef.current !== mount) return;
       if (result.kind === "view") {
-        applyView(result.view);
+        applyView(result.view, "refresh");
         setProblem("");
       } else if (result.kind === "failed") {
         setProblem(
@@ -639,16 +1010,18 @@ export function VideoPreview({
         const accepted = job;
         uncertainRef.current = null;
         setUncertain(null);
-        setView((prev) =>
-          prev === null
-            ? prev
-            : {
-                ...prev,
-                latest: accepted,
-                lastReady:
-                  accepted.state === "ready" ? accepted : prev.lastReady,
-              },
-        );
+        const held = viewRef.current;
+        if (held !== null) {
+          applyView(
+            {
+              ...held,
+              latest: accepted,
+              lastReady:
+                accepted.state === "ready" ? accepted : held.lastReady,
+            },
+            "internal",
+          );
+        }
         setProblem("");
         return;
       }
@@ -657,7 +1030,7 @@ export function VideoPreview({
         setUncertain(null);
         const result = await loadView();
         if (!current()) return;
-        if (result.kind === "view") applyView(result.view);
+        if (result.kind === "view") applyView(result.view, "internal");
         setProblem(CONFLICT_MESSAGE);
         return;
       }
@@ -667,7 +1040,7 @@ export function VideoPreview({
       setUncertain(body);
       const result = await loadView();
       if (!current()) return;
-      if (result.kind === "view") applyView(result.view);
+      if (result.kind === "view") applyView(result.view, "internal");
       setProblem(AMBIGUOUS_MESSAGE);
     } finally {
       if (mountRef.current === mount) {
@@ -704,6 +1077,292 @@ export function VideoPreview({
   function replayUncertain() {
     if (busyRef.current !== "" || uncertainRef.current === null) return;
     void submit(uncertainRef.current);
+  }
+
+  /** Note loaded media metadata for the displayed cut. */
+  function noteMediaReady() {
+    const video = videoRef.current;
+    const job = displayedJobRef.current;
+    if (video === null || job === null) return;
+    if (
+      video.readyState >= 1 &&
+      Number.isFinite(video.duration) &&
+      video.duration > 0
+    ) {
+      mediaLoadedRef.current = true;
+      setMediaJobId(job);
+      setMediaLoaded(true);
+    }
+  }
+
+  /** A new or emptied source has no usable metadata until it loads again. */
+  function resetMedia() {
+    mediaLoadedRef.current = false;
+    setMediaLoaded(false);
+    setMediaJobId(null);
+  }
+
+  /** The current playback position rounded to the nearest millisecond. */
+  function currentPositionMs(): number {
+    const video = videoRef.current;
+    const seconds = video?.currentTime;
+    if (typeof seconds !== "number" || !Number.isFinite(seconds)) return 0;
+    const ms = Math.round(Math.max(0, seconds) * 1000);
+    return Math.min(MAX_POSITION_MS, ms);
+  }
+
+  /** An integer millisecond inside the loaded cut's timeline. */
+  function positionInTimeline(positionMs: number): boolean {
+    if (
+      !Number.isInteger(positionMs) ||
+      positionMs < 0 ||
+      positionMs > MAX_POSITION_MS
+    ) {
+      return false;
+    }
+    const video = videoRef.current;
+    if (
+      video !== null &&
+      Number.isFinite(video.duration) &&
+      video.duration > 0
+    ) {
+      return positionMs <= Math.round(video.duration * 1000);
+    }
+    return true;
+  }
+
+  function updateFeedback(next: CutFeedback | null): void {
+    feedbackRef.current = next;
+    setFeedback(next);
+  }
+
+  /** The validated review belonging to one displayed job, if loaded. */
+  function reviewFor(jobId: string): CutReview | null {
+    return reviewJobRef.current === jobId ? reviewRef.current : null;
+  }
+
+  /** The current displayed cut can accept an undecided review action. */
+  function decisionsAllowed(jobId: string): boolean {
+    const current = reviewFor(jobId);
+    return (
+      current !== null &&
+      current.blockedBy === null &&
+      current.decision === null &&
+      current.canDecide &&
+      reviewLockRef.current !== jobId &&
+      !reviewWritingRef.current &&
+      pending === "" &&
+      mediaLoaded &&
+      mediaJobId === jobId
+    );
+  }
+
+  /** Pause playback and freeze one feedback snapshot for this cut. */
+  function openFeedback() {
+    const job = displayedJobRef.current;
+    if (job === null || !decisionsAllowed(job)) return;
+    const current = reviewFor(job);
+    const video = videoRef.current;
+    if (current === null || video === null) return;
+    video.pause();
+    setApproveJobId(null);
+    updateFeedback({
+      jobId: job,
+      positionMs: currentPositionMs(),
+      note: "",
+      review: current,
+      revisionNumber,
+    });
+  }
+
+  /** Read the current position again into the open feedback form. */
+  function recaptureFeedback() {
+    const held = feedbackRef.current;
+    const job = displayedJobRef.current;
+    if (held === null || job === null || held.jobId !== job) return;
+    if (!mediaLoaded || mediaJobId !== job || reviewWritingRef.current) return;
+    const video = videoRef.current;
+    if (video === null) return;
+    video.pause();
+    updateFeedback({ ...held, positionMs: currentPositionMs() });
+  }
+
+  function editFeedbackNote(value: string) {
+    const held = feedbackRef.current;
+    if (held === null) return;
+    updateFeedback({ ...held, note: value });
+  }
+
+  function cancelFeedback() {
+    if (reviewWritingRef.current) return;
+    updateFeedback(null);
+  }
+
+  /** Ask for explicit confirmation against the displayed cut alone. */
+  function openApproval() {
+    const job = displayedJobRef.current;
+    if (job === null || !decisionsAllowed(job)) return;
+    updateFeedback(null);
+    setApproveJobId(job);
+  }
+
+  function cancelApproval() {
+    if (reviewWritingRef.current) return;
+    setApproveJobId(null);
+  }
+
+  /** Seek the loaded player back to a saved feedback position. */
+  function seekSavedFeedback(positionMs: number) {
+    const video = videoRef.current;
+    const job = displayedJobRef.current;
+    if (video === null || job === null) return;
+    if (!mediaLoaded || mediaJobId !== job) return;
+    video.currentTime = positionMs / 1000;
+  }
+
+  type DecisionOutcome = "ok" | "conflict" | "invalid" | "uncertain";
+
+  /**
+   * Send one decision to the displayed cut. Only a validated 201 whose exact
+   * identity, flags and recorded decision match the submission is accepted.
+   * A 409, timeout, malformed or mismatching answer locks decisions for that
+   * cut until an explicit manual refresh reads a valid projection again.
+   */
+  async function sendCutDecision(
+    jobId: string,
+    body: CutDecision,
+    matches: (accepted: CutReview) => boolean,
+  ): Promise<void> {
+    if (reviewWritingRef.current) return;
+    if (displayedJobRef.current !== jobId) return;
+    if (reviewLockRef.current === jobId) return;
+    const mount = mountRef.current;
+    const writeToken = reviewWriteTokenRef.current + 1;
+    reviewWriteTokenRef.current = writeToken;
+    reviewWritingRef.current = true;
+    setReviewWriting(true);
+    setReviewError("");
+    const current = () =>
+      mountRef.current === mount &&
+      reviewWriteTokenRef.current === writeToken &&
+      displayedJobRef.current === jobId;
+    let outcome: DecisionOutcome = "uncertain";
+    let accepted: CutReview | null = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), writeTimeoutMs());
+    try {
+      const response = await fetch(reviewUrl(topicId, revisionId, jobId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!current()) return;
+      if (response.status === 409) {
+        outcome = "conflict";
+      } else if (response.status === 400) {
+        outcome = "invalid";
+      } else if (response.status === 201) {
+        try {
+          const envelope: unknown = await response.json();
+          if (!current()) return;
+          const next = parseCutReview(envelope, topicId, revisionId, jobId);
+          if (next !== null && matches(next)) {
+            accepted = next;
+            outcome = "ok";
+          } else {
+            outcome = "uncertain";
+          }
+        } catch {
+          if (!current()) return;
+          outcome = "uncertain";
+        }
+      } else {
+        outcome = "uncertain";
+      }
+    } catch {
+      if (!current()) return;
+      outcome = "uncertain";
+    } finally {
+      clearTimeout(timer);
+      if (
+        mountRef.current === mount &&
+        reviewWriteTokenRef.current === writeToken
+      ) {
+        reviewWritingRef.current = false;
+        setReviewWriting(false);
+      }
+    }
+    if (!current()) return;
+    if (outcome === "ok" && accepted !== null) {
+      const next = accepted;
+      reviewRef.current = next;
+      reviewJobRef.current = jobId;
+      setReview(next);
+      setReviewJobId(jobId);
+      setReviewError("");
+      setApproveJobId(null);
+      updateFeedback(null);
+      return;
+    }
+    if (outcome === "conflict") {
+      reviewLockRef.current = jobId;
+      setReviewLockJobId(jobId);
+      setReviewError(REVIEW_CONFLICT_MESSAGE);
+      setApproveJobId(null);
+      return;
+    }
+    if (outcome === "invalid") {
+      // An otherwise eligible position outside the caption timeline: keep the
+      // feedback so the creator can recapture it, without locking the cut.
+      setReviewError(REVIEW_POSITION_MESSAGE);
+      return;
+    }
+    reviewLockRef.current = jobId;
+    setReviewLockJobId(jobId);
+    setReviewError(REVIEW_UNCERTAIN_MESSAGE);
+    setApproveJobId(null);
+  }
+
+  function submitApproval() {
+    const job = displayedJobRef.current;
+    if (job === null || approveJobId !== job) return;
+    if (!decisionsAllowed(job)) return;
+    const decision: CutDecision = { status: "Approved" };
+    void sendCutDecision(
+      job,
+      decision,
+      (accepted) =>
+        accepted.decision !== null && accepted.decision.status === "Approved",
+    );
+  }
+
+  function submitFeedback() {
+    const held = feedbackRef.current;
+    const job = displayedJobRef.current;
+    if (held === null || job === null || held.jobId !== job) return;
+    if (!decisionsAllowed(job)) return;
+    const note = held.note.trim();
+    if (!validCutNote(note)) return;
+    if (!positionInTimeline(held.positionMs)) {
+      setReviewError(REVIEW_POSITION_MESSAGE);
+      return;
+    }
+    const decision: CutDecision = {
+      status: "Changes requested",
+      positionMs: held.positionMs,
+      note,
+    };
+    void sendCutDecision(
+      job,
+      decision,
+      (accepted) =>
+        accepted.decision !== null &&
+        accepted.decision.status === "Changes requested" &&
+        accepted.decision.note === note &&
+        accepted.decision.positionMs === held.positionMs,
+    );
   }
 
   const busy = pending !== "";
@@ -743,6 +1402,49 @@ export function VideoPreview({
   const readyOutdated =
     unconfirmed ||
     (view !== null && view.lastReady !== null && outdated(view.lastReady, view));
+  const displayedJob = view?.lastReady?.id ?? null;
+  const visibleReview =
+    review !== null && reviewJobId === displayedJob ? review : null;
+  const reviewLocked =
+    displayedJob !== null && reviewLockJobId === displayedJob;
+  const mediaReady =
+    displayedJob !== null && mediaLoaded && mediaJobId === displayedJob;
+  const canDecideCut =
+    phase === "ready" &&
+    view !== null &&
+    visibleReview !== null &&
+    visibleReview.blockedBy === null &&
+    visibleReview.decision === null &&
+    visibleReview.canDecide &&
+    !reviewLocked &&
+    !reviewWriting &&
+    !busy &&
+    mediaReady;
+  const visibleFeedback =
+    feedback !== null && displayedJob !== null && feedback.jobId === displayedJob
+      ? feedback
+      : null;
+  const canSubmitFeedback =
+    visibleFeedback !== null &&
+    canDecideCut &&
+    validCutNote(visibleFeedback.note.trim()) &&
+    positionInTimeline(visibleFeedback.positionMs);
+  const approvalOpen =
+    approveJobId !== null &&
+    displayedJob !== null &&
+    approveJobId === displayedJob &&
+    visibleReview !== null &&
+    visibleReview.blockedBy === null &&
+    visibleReview.decision === null &&
+    !reviewLocked &&
+    mediaReady;
+  const reviewState =
+    visibleReview !== null
+      ? "ready"
+      : reviewError !== ""
+        ? "failed"
+        : "loading";
+  const savedDecision = visibleReview?.decision ?? null;
 
   return (
     <section
@@ -903,7 +1605,7 @@ export function VideoPreview({
               type="button"
               className="secondary"
               data-role="video-preview-refresh"
-              disabled={busy}
+              disabled={busy || reviewWriting}
               onClick={() => void refreshPreview()}
             >
               Refresh preview
@@ -977,6 +1679,7 @@ export function VideoPreview({
             >
               <h6>Playable preview</h6>
               <video
+                ref={videoRef}
                 className="video-preview-player"
                 data-role="video-preview-player"
                 controls
@@ -988,6 +1691,14 @@ export function VideoPreview({
                   view.lastReady.id,
                   "video",
                 )}
+                onLoadedMetadata={noteMediaReady}
+                onDurationChange={noteMediaReady}
+                onCanPlay={noteMediaReady}
+                onEmptied={resetMedia}
+                onError={() => {
+                  const video = videoRef.current;
+                  if (video === null || video.readyState < 1) resetMedia();
+                }}
               >
                 <track
                   data-role="video-preview-captions"
@@ -1009,6 +1720,228 @@ export function VideoPreview({
                     : "Outdated: the confirmed inputs changed since this preview was rendered."}
                 </p>
               )}
+
+              <section
+                className="video-preview-review"
+                data-role="video-preview-review"
+                data-job-id={view.lastReady.id}
+                data-revision-number={revisionNumber}
+                data-state={reviewState}
+                data-decision={savedDecision?.status ?? ""}
+                data-can-decide={visibleReview ? String(visibleReview.canDecide) : "false"}
+                data-can-export={visibleReview ? String(visibleReview.canExport) : "false"}
+                data-blocked-by={visibleReview?.blockedBy ?? ""}
+                aria-label="Cut review"
+              >
+                <h6>Cut review</h6>
+                <p className="info" data-part="review-summary">
+                  <span data-part="review-revision">Revision r{revisionNumber}</span>{" "}
+                  · <span data-part="review-cut">Cut {view.lastReady.id}</span> ·{" "}
+                  <span data-part="review-soundtrack">
+                    Soundtrack {soundtrackLabel(view.lastReady.soundtrack)}
+                  </span>
+                </p>
+                <p className="info">
+                  <span data-part="review-script-status">
+                    Script: {scriptStatus}
+                  </span>{" "}
+                  ·{" "}
+                  <span data-part="review-cut-status">
+                    Cut: {cutStatusLabel(visibleReview, reviewError !== "")}
+                  </span>
+                </p>
+                {reviewState === "loading" && (
+                  <p
+                    className="info"
+                    role="status"
+                    data-role="video-preview-review-pending"
+                  >
+                    Checking the cut review…
+                  </p>
+                )}
+                {reviewError !== "" && (
+                  <div
+                    className="alert panel"
+                    role="alert"
+                    data-role="video-preview-review-error"
+                  >
+                    <p>{reviewError}</p>
+                  </div>
+                )}
+                {visibleReview !== null && visibleReview.blockedBy !== null && (
+                  <div
+                    className="alert panel"
+                    role="alert"
+                    data-role="video-preview-blocked"
+                    data-blocker={visibleReview.blockedBy}
+                  >
+                    <p>{BLOCKED_MESSAGES[visibleReview.blockedBy]}</p>
+                  </div>
+                )}
+
+                <div className="outputs-actions" data-role="video-preview-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    data-role="video-preview-approve"
+                    disabled={!canDecideCut || approvalOpen}
+                    onClick={() => openApproval()}
+                  >
+                    {APPROVAL_CONFIRM_LABEL}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    data-role="video-preview-feedback-open"
+                    disabled={!canDecideCut || approvalOpen}
+                    onClick={() => openFeedback()}
+                  >
+                    Request changes
+                  </button>
+                </div>
+
+                {approvalOpen && (
+                  <div
+                    className="alert panel"
+                    data-role="video-preview-approve-confirm"
+                  >
+                    <p>
+                      Approve cut {displayedJob} on revision r{revisionNumber}?
+                      This approves only this displayed cut and never the saved
+                      script or Post decision.
+                    </p>
+                    <div className="outputs-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        data-role="video-preview-approve-submit"
+                        disabled={!canDecideCut}
+                        onClick={() => submitApproval()}
+                      >
+                        {APPROVAL_CONFIRM_LABEL}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        data-role="video-preview-approve-cancel"
+                        disabled={reviewWriting}
+                        onClick={() => cancelApproval()}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {visibleReview !== null &&
+                  savedDecision !== null &&
+                  savedDecision.status === "Approved" && (
+                    <p
+                      className="info"
+                      data-role="video-preview-decision"
+                      data-decision="Approved"
+                    >
+                      This cut is approved.
+                    </p>
+                  )}
+
+                {visibleReview !== null &&
+                  savedDecision !== null &&
+                  savedDecision.status === "Changes requested" && (
+                    <div
+                      className="video-preview-saved-feedback"
+                      data-role="video-preview-saved-feedback"
+                      data-position-ms={savedDecision.positionMs}
+                    >
+                      <p className="info">
+                        Changes requested at{" "}
+                        <span data-part="saved-position">
+                          {formatCutTime(savedDecision.positionMs)}
+                        </span>
+                      </p>
+                      <p className="outputs-note" data-part="saved-feedback-note">
+                        {savedDecision.note}
+                      </p>
+                      <button
+                        type="button"
+                        className="secondary"
+                        data-role="video-preview-feedback-seek"
+                        disabled={!mediaReady || reviewWriting}
+                        onClick={() =>
+                          seekSavedFeedback(savedDecision.positionMs)
+                        }
+                      >
+                        Seek to feedback
+                      </button>
+                    </div>
+                  )}
+
+                {visibleFeedback !== null && (
+                  <div
+                    className="video-preview-feedback"
+                    data-role="video-preview-feedback"
+                    data-job-id={visibleFeedback.jobId}
+                    data-position-ms={visibleFeedback.positionMs}
+                    data-revision-number={visibleFeedback.revisionNumber}
+                  >
+                    <p className="info">
+                      Paused at{" "}
+                      <span data-part="feedback-position">
+                        {formatCutTime(visibleFeedback.positionMs)}
+                      </span>{" "}
+                      for cut {visibleFeedback.jobId} · revision r
+                      {visibleFeedback.revisionNumber} · review cut status:{" "}
+                      <span data-part="feedback-cut-status">
+                        {cutStatusLabel(visibleFeedback.review, false)}
+                      </span>
+                    </p>
+                    <div className="field">
+                      <label htmlFor="video-preview-feedback-note">
+                        Feedback note
+                      </label>
+                      <textarea
+                        id="video-preview-feedback-note"
+                        data-role="video-preview-feedback-note"
+                        rows={3}
+                        value={visibleFeedback.note}
+                        disabled={reviewWriting}
+                        onChange={(event) =>
+                          editFeedbackNote(event.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="outputs-actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        data-role="video-preview-feedback-recapture"
+                        disabled={!mediaReady || reviewWriting}
+                        onClick={() => recaptureFeedback()}
+                      >
+                        Use current position
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        data-role="video-preview-feedback-submit"
+                        disabled={!canSubmitFeedback}
+                        onClick={() => submitFeedback()}
+                      >
+                        Send feedback
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        data-role="video-preview-feedback-cancel"
+                        disabled={reviewWriting}
+                        onClick={() => cancelFeedback()}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </>

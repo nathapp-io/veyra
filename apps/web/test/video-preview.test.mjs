@@ -130,6 +130,10 @@ const isPreviewPath = (pathname) =>
   /^\/api\/topics\/[^/]+\/outputs\/Video\/revisions\/[^/]+\/previews(?:\/[^/]+\/(?:video|captions))?$/.test(
     pathname,
   );
+const isReviewPath = (pathname) =>
+  /^\/api\/topics\/[^/]+\/outputs\/Video\/revisions\/[^/]+\/previews\/[^/]+\/review$/.test(
+    pathname,
+  );
 
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -338,6 +342,7 @@ async function openStudio(t, options = {}) {
     boardStyle = "Color",
     previewView = view(),
     previewReply: initialReply,
+    reviewReply: initialReviewReply,
   } = options;
   const listed = [topic, ...extra];
   const topics = new Map(listed.map((entry) => [entry.id, entry]));
@@ -351,7 +356,24 @@ async function openStudio(t, options = {}) {
     ]),
   );
   const previewLog = [];
+  const reviewLog = [];
   let previewReply = initialReply ?? (() => ok(previewView));
+  // Review replies are isolated from the preview snapshot fixture so each
+  // scenario controls only the projection it exercises.
+  let reviewReply =
+    initialReviewReply ??
+    (({ path }) => {
+      const parts = path.split("/");
+      return ok({
+        topicId: parts[3],
+        revisionId: parts[7],
+        jobId: parts[9],
+        decision: null,
+        canDecide: true,
+        canExport: false,
+        blockedBy: null,
+      });
+    });
   let confirmed = CONFIRMED;
   let savedCounter = 0;
   const narrationTakes = [
@@ -397,6 +419,27 @@ async function openStudio(t, options = {}) {
       const method = request.method();
       const segments = url.pathname.split("/");
       const raw = request.postData() ?? "";
+
+      if (isReviewPath(url.pathname)) {
+        reviewLog.push({
+          method,
+          path: url.pathname,
+          raw,
+          range: request.headers()["range"],
+        });
+        let reply;
+        try {
+          reply = await reviewReply({ method, path: url.pathname, raw });
+        } catch {
+          reply = httpError(500);
+        }
+        if (reply.abort) {
+          await route.abort();
+          return;
+        }
+        await fulfill(route, reply);
+        return;
+      }
 
       if (isPreviewPath(url.pathname)) {
         previewLog.push({
@@ -632,11 +675,15 @@ async function openStudio(t, options = {}) {
     detail,
     panel,
     previewLog,
+    reviewLog,
     previewGets,
     previewPosts,
     openOutputs,
     setPreviewReply(next) {
       previewReply = next;
+    },
+    setReviewReply(next) {
+      reviewReply = next;
     },
     /** Replace the saved head revision, like a later revision being saved. */
     setHead(rev) {
@@ -1674,13 +1721,14 @@ test("AC-14: the built player loads matching video and default caption URLs for 
 
 // --- AC-15 ----------------------------------------------------------------
 
-test("AC-15: the rewrite allowlist forwards only the three creator preview routes", async () => {
+test("AC-15: the rewrite allowlist forwards only the four creator preview routes", async () => {
   const rules = await nextConfig.rewrites();
   const previewRules = rules.filter((rule) => rule.source.includes("/previews"));
   assert.deepEqual(
     previewRules.map((rule) => rule.source).sort(),
     [
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews",
+      "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/review",
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/captions",
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/video",
     ].sort(),
