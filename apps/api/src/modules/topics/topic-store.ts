@@ -1,6 +1,8 @@
 import type {
   BriefView,
   Claim,
+  CutDecision,
+  CutReview,
   DecisionInput,
   FinishTake,
   FreezeBriefInput,
@@ -216,6 +218,38 @@ export interface ReadyTakeSeed {
   audio: string;
 }
 
+/** The optional stored artifact pair a test-fixture ready preview may carry. */
+export interface PreviewArtifactSeed {
+  /** Raw video bytes to store, or absent/null to store no video artifact. */
+  video?: Buffer | null;
+  /** Raw caption bytes to store, or absent/null to store no caption artifact. */
+  captions?: Buffer | null;
+}
+
+/** A domain conflict on a cut review write or an export (HTTP mapping is external). */
+export interface CutConflict {
+  readonly conflict: true;
+}
+
+/** An otherwise eligible feedback position outside the caption timeline. */
+export interface CutInvalidPosition {
+  readonly invalidPosition: true;
+}
+
+/** One cut review read: the projection, a nonready conflict, or null if absent. */
+export type ReadCutReviewResult = CutReview | CutConflict | null;
+
+/** One cut decision write: the updated projection, conflict, invalidPosition or null. */
+export type DecideCutResult = CutReview | CutConflict | CutInvalidPosition | null;
+
+/**
+ * One cut export: the exact stored bytes of the requested artifact of this
+ * approved ready cut, a domain conflict for a cut that may not be exported or
+ * that stores no such artifact, or null for an absent or mismatched topic,
+ * revision or job.
+ */
+export type ExportCutResult = Buffer | CutConflict | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -345,12 +379,17 @@ export interface TopicStore {
   readPreview(topicId: string, revisionId: string): Promise<PreviewView | null>;
   /**
    * Test-fixture seam: ends one active preview job the way a finish report
-   * will, storing no artifact bytes, so retry and last-ready cases have
-   * terminal rows before claim and finish exist. A null `error` finishes the
-   * job ready; a code records the sanitized failure. Null for a job that is
-   * not stored or is already terminal. No request path calls it.
+   * will. A null `error` finishes the job ready; when `artifacts` is supplied
+   * the named bytes are stored (absent/null kinds stay unstored), so a case
+   * can represent a missing or damaged artifact a finish would refuse. A code
+   * records the sanitized failure and stores no artifact. Null for a job that
+   * is not stored or is already terminal. No request path calls it.
    */
-  seedFinishedPreview(jobId: string, error: PreviewErrorCode | null): Promise<PreviewJob | null>;
+  seedFinishedPreview(
+    jobId: string,
+    error: PreviewErrorCode | null,
+    artifacts?: PreviewArtifactSeed,
+  ): Promise<PreviewJob | null>;
   /**
    * Atomically claims the oldest claimable preview job, ordered by insertion
    * sequence: a queued job, or a running one whose attempt lease has expired,
@@ -399,6 +438,46 @@ export interface TopicStore {
     jobId: string,
     kind: PreviewArtifactKind,
   ): Promise<Buffer | null>;
+  /**
+   * Reviews one ready cut of this topic and Video revision. The projection
+   * reports the stored per-job decision, the first applicable blocker and the
+   * two capability flags; a ready job on a historical revision or superseded
+   * by a newer ready job still reads, blocked by superseded. Null for an
+   * absent or mismatched topic, revision or job; a conflict for an existing
+   * but nonready job.
+   */
+  readCutReview(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+  ): Promise<ReadCutReviewResult>;
+  /**
+   * Records one approval or feedback exactly once for one ready cut. Null for
+   * an absent or mismatched topic, revision or job; a conflict for a nonready
+   * job, any blocker, or a job already decided; `{invalidPosition:true}` for
+   * an otherwise eligible feedback position outside the caption timeline.
+   * Nothing about the saved script or Post revision changes.
+   */
+  decideCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    decision: CutDecision,
+  ): Promise<DecideCutResult>;
+  /**
+   * The exact stored bytes of one artifact of an approved ready cut which is
+   * still eligible: the same policy and the same recheck on every read that a
+   * decision applies. Null for an absent or mismatched topic, revision or job;
+   * a conflict for a nonready job, any blocker, a cut that is not approved or
+   * a job that stores no artifact of this kind. Nothing about the cut, its
+   * artifacts or its review changes.
+   */
+  exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<ExportCutResult>;
   /**
    * Admits one private audition of a beat of the current saved board. Null for
    * an absent, foreign or Post revision; a conflict for a superseded head, an

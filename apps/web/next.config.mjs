@@ -42,8 +42,12 @@ export default {
         // /api/preview-jobs routes are deliberately absent: only the browser's
         // creator routes are proxied.
         "outputs/Video/revisions/:revisionId/previews",
+        "outputs/Video/revisions/:revisionId/previews/:jobId/review",
         "outputs/Video/revisions/:revisionId/previews/:jobId/video",
         "outputs/Video/revisions/:revisionId/previews/:jobId/captions",
+        // Approved cut exports: the whole original MP4 or WebVTT attachment.
+        "outputs/Video/revisions/:revisionId/previews/:jobId/export/video",
+        "outputs/Video/revisions/:revisionId/previews/:jobId/export/captions",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `${API}/topics/:id/${path}`,

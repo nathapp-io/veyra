@@ -13,6 +13,7 @@ import {
 } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import type {
+  CutDecision,
   PreviewFinish,
   PreviewNarrationTakeIds,
   PreviewSoundtrack,
@@ -98,6 +99,99 @@ export class PreviewController {
     return this.readMedia(id, revisionId, jobId, "captions", undefined, reply);
   }
 
+  /**
+   * The review of one ready cut: its stored decision, the first applicable
+   * blocker and both capability flags. A blocked or historical cut still
+   * reads its own projection; a job that has not finished is a conflict.
+   */
+  @Get(`${PREVIEWS}/:jobId/review`)
+  async readReview(
+    @Param("id") id: string,
+    @Param("revisionId") revisionId: string,
+    @Param("jobId") jobId: string,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ) {
+    const review = await this.topics.readCutReview(
+      canonicalUuid(id),
+      canonicalUuid(revisionId),
+      canonicalUuid(jobId),
+    );
+    reply.header("Cache-Control", "no-store");
+    return JsonResponse.Ok(review);
+  }
+
+  /**
+   * Records one approval or feedback on one ready cut and answers the updated
+   * projection. The body is validated before the path, and both before the
+   * store sees anything, so an unusable decision never reaches a storage call.
+   */
+  @Post(`${PREVIEWS}/:jobId/review`)
+  @HttpCode(201)
+  async decideCut(
+    @Param("id") id: string,
+    @Param("revisionId") revisionId: string,
+    @Param("jobId") jobId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ) {
+    const decision = cutDecisionRequest(body);
+    const review = await this.topics.decideCut(
+      canonicalUuid(id),
+      canonicalUuid(revisionId),
+      canonicalUuid(jobId),
+      decision,
+    );
+    reply.header("Cache-Control", "no-store");
+    return JsonResponse.Ok(review);
+  }
+
+  /** The complete MP4 of one approved ready cut, as an attachment. */
+  @Get(`${PREVIEWS}/:jobId/export/video`)
+  async exportVideo(
+    @Param("id") id: string,
+    @Param("revisionId") revisionId: string,
+    @Param("jobId") jobId: string,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ): Promise<Buffer> {
+    return this.exportCut(id, revisionId, jobId, "video", reply);
+  }
+
+  /** The complete WebVTT of one approved ready cut, as an attachment. */
+  @Get(`${PREVIEWS}/:jobId/export/captions`)
+  async exportCaptions(
+    @Param("id") id: string,
+    @Param("revisionId") revisionId: string,
+    @Param("jobId") jobId: string,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ): Promise<Buffer> {
+    return this.exportCut(id, revisionId, jobId, "captions", reply);
+  }
+
+  /**
+   * One approved artifact of a still eligible cut, served whole. A Range
+   * header is ignored on purpose: an export is never a partial file, and the
+   * approval that admitted it is rechecked by the store on every read.
+   */
+  private async exportCut(
+    id: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+    reply: BinaryReply,
+  ): Promise<Buffer> {
+    const canonicalJobId = canonicalUuid(jobId);
+    const bytes = await this.topics.exportCut(
+      canonicalUuid(id),
+      canonicalUuid(revisionId),
+      canonicalJobId,
+      kind,
+    );
+    reply.header("Content-Type", kind === "video" ? VIDEO_CONTENT_TYPE : WEBVTT_CONTENT_TYPE);
+    reply.header("Content-Disposition", exportDisposition(canonicalJobId, kind));
+    reply.header("Cache-Control", "no-store");
+    return bytes;
+  }
+
   private async readMedia(
     id: string,
     revisionId: string,
@@ -137,6 +231,79 @@ export class PreviewController {
 
 /** The WebVTT content type, with its UTF-8 charset. */
 const WEBVTT_CONTENT_TYPE = "text/vtt; charset=utf-8";
+
+/** The MP4 content type of one exported video. */
+const VIDEO_CONTENT_TYPE = "video/mp4";
+
+/** The longest note a feedback decision may carry, in Unicode code points. */
+const MAX_NOTE_CODE_POINTS = 500;
+
+/** The largest position a stored signed 32-bit millisecond column holds. */
+const MAX_POSITION_MS = 2_147_483_647;
+
+/** Whether every UTF-16 code unit belongs to a well-formed code point pair. */
+function isWellFormedUnicode(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The attachment disposition naming the job's own exported file. */
+function exportDisposition(jobId: string, kind: PreviewArtifactKind): string {
+  return `attachment; filename="veyra-${jobId}.${kind === "video" ? "mp4" : "vtt"}"`;
+}
+
+/**
+ * The exact review body: approval with no other field, or feedback carrying a
+ * trimmed note of one to five hundred Unicode code points and an integer
+ * millisecond position inside the stored signed 32-bit range. Approval and
+ * feedback are disjoint, so any other field, any other status and any value
+ * outside those ranges is a 400 before the store is asked anything. Whether
+ * the position lies inside the caption timeline is the store's decision, and
+ * comes back as its own 400.
+ */
+function cutDecisionRequest(body: unknown): CutDecision {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new BadRequestException();
+  }
+  const status = (body as { status?: unknown }).status;
+  if (status === "Approved") {
+    exactKeys(body, ["status"]);
+    return { status: "Approved" };
+  }
+  if (status === "Changes requested") {
+    const input = exactKeys(body, ["status", "note", "positionMs"]);
+    if (typeof input.note !== "string") throw new BadRequestException();
+    const note = input.note.trim();
+    // PostgreSQL TEXT cannot store NUL, and ill-formed UTF-16 cannot round-trip
+    // through its UTF-8 text or the memory store consistently: refuse both
+    // before any storage call sees the note.
+    if (note.includes("\u0000") || !isWellFormedUnicode(note)) {
+      throw new BadRequestException();
+    }
+    const length = [...note].length;
+    if (length < 1 || length > MAX_NOTE_CODE_POINTS) throw new BadRequestException();
+    const positionMs = input.positionMs;
+    if (
+      typeof positionMs !== "number" ||
+      !Number.isInteger(positionMs) ||
+      positionMs < 0 ||
+      positionMs > MAX_POSITION_MS
+    ) {
+      throw new BadRequestException();
+    }
+    return { status: "Changes requested", note, positionMs };
+  }
+  throw new BadRequestException();
+}
 
 /** What one Range header asks of a video of a known length. */
 type VideoRangePlan =
