@@ -3,7 +3,7 @@
   "feature": "narration",
   "branchName": "feat/narration",
   "createdAt": "2026-12-24T02:21:50.394Z",
-  "updatedAt": "2026-12-24T03:32:26.741Z",
+  "updatedAt": "2026-12-24T04:03:25.346Z",
   "userStories": [
     {
       "id": "US-001",
@@ -216,14 +216,17 @@
       "dependencies": [
         "US-002"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/prisma/schema.prisma",
@@ -281,7 +284,8 @@
         },
         "costUsd": 0.000042609000000000005,
         "decidedAt": "2026-12-24T03:03:24.768Z"
-      }
+      },
+      "storyGitRef": "441c28dae8e2fa214819d5e3a304ee3ce161d478bbc0fce8b05c2df8cfdfcbe3"
     },
     {
       "id": "US-004",
