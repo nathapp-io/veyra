@@ -325,12 +325,20 @@ class BitReader {
     return -1;
   }
 
-  /** Moves to the next byte boundary, as every frame pads its last subframe. */
+  /**
+   * Moves to the next byte boundary, as every frame pads its last subframe.
+   * The remaining bits are the frame's own alignment padding: it is covered by
+   * the frame checksum and every encoder writes zeros there, so a frame that
+   * pads with data refuses the recording. An already aligned frame pads
+   * nothing and consumes no bits.
+   */
   alignToByte(): boolean {
     const aligned = (this.bit + 7) & ~7;
     if (aligned > this.limit) return false;
-    this.bit = aligned;
-    return true;
+    // readBits advances the cursor exactly to the boundary and reports -1 only
+    // when those bits run past the buffer, which the check above already ruled
+    // out; anything but zeros is not padding.
+    return this.readBits(aligned - this.bit) === 0;
   }
 }
 

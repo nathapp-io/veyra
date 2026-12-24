@@ -5,6 +5,11 @@
  * silent samples, mono, 16-bit, 8000 Hz) carrying a complete STREAMINFO
  * header, a CRC-8 frame header check and a CRC-16 frame checksum.
  *
+ * `zeroAlignmentPaddingFlac()` and `nonzeroAlignmentPaddingFlac()` are the pair
+ * that isolates a frame's byte-alignment padding: both carry valid checksums
+ * for the bytes they hold and differ only in the padding bits a frame must
+ * leave cleared.
+ *
  * `paddedFlac(4194304)` is the boundary fixture: the same tiny file with the
  * last-metadata-block flag cleared on STREAMINFO and a final PADDING block
  * inserted before the first frame, its three-byte length and zero payload
@@ -48,7 +53,7 @@ function crc16(bytes) {
 }
 
 /** The 34-byte STREAMINFO block of the tiny file. */
-function streamInfo(totalSamples = BLOCK_SAMPLES) {
+function streamInfo(totalSamples = BLOCK_SAMPLES, bitsPerSample = BITS_PER_SAMPLE) {
   const info = Buffer.alloc(34);
   info.writeUInt16BE(BLOCK_SAMPLES, 0);
   info.writeUInt16BE(BLOCK_SAMPLES, 2);
@@ -58,7 +63,7 @@ function streamInfo(totalSamples = BLOCK_SAMPLES) {
   const packed =
     (BigInt(SAMPLE_RATE) << 44n) |
     (0n << 41n) |
-    (BigInt(BITS_PER_SAMPLE - 1) << 36n) |
+    (BigInt(bitsPerSample - 1) << 36n) |
     BigInt(totalSamples);
   for (let index = 0; index < 8; index += 1) {
     info[10 + index] = Number((packed >> BigInt(56 - 8 * index)) & 0xffn);
@@ -114,6 +119,43 @@ export function multiFrameFlac() {
 /** The tiny file as canonical padded base64, the wire shape of a recording. */
 export function tinyFlacBase64() {
   return tinyFlac().toString("base64");
+}
+
+/**
+ * A recording whose last subframe ends two bytes and a half in: twelve-bit
+ * samples make every subframe of this stream a whole number of half bytes, so
+ * the frame ends four bits short of a byte boundary and pads with those four
+ * bits. The sample size comes from STREAMINFO (frame code 0), so the frame
+ * header and its CRC-8 are the tiny file's own.
+ */
+function paddedSubframeFrame(padding) {
+  // 00000000: subframe header (zero pad, CONSTANT, no wasted bits).
+  // 0x12 0x3_: twelve bits of the constant sample, then the alignment nibble.
+  return checkedFrame(frameHeader(), Buffer.from([0x00, 0x12, 0x30 | padding]));
+}
+
+/** The twelve-bit stream both alignment fixtures are frames of. */
+function twelveBitMetadata() {
+  return metadataBlock(0, streamInfo(BLOCK_SAMPLES, 12), true);
+}
+
+/**
+ * The valid alignment fixture: a complete decodable 12-bit recording whose
+ * frame pads the last four bits of its final byte with zeros, with both
+ * checksums computed over the padded frame.
+ */
+export function zeroAlignmentPaddingFlac() {
+  return Buffer.concat([FLAC_SIGNATURE, twelveBitMetadata(), paddedSubframeFrame(0x00)]);
+}
+
+/**
+ * The same recording with the four alignment padding bits set instead of
+ * cleared. Header and frame checksums are valid for the bytes as they stand,
+ * so only the rule that a frame pads with zeros separates it from the valid
+ * twin: a decoder that ignores those bits would play it.
+ */
+export function nonzeroAlignmentPaddingFlac() {
+  return Buffer.concat([FLAC_SIGNATURE, twelveBitMetadata(), paddedSubframeFrame(0x0f)]);
 }
 
 /**
@@ -290,6 +332,10 @@ export function badAudioFixtures() {
           checkedFrame(frameHeader(), Buffer.from([0x02, 0x00, 0x00, 0x00, 0x00, 0x00])),
         ),
       ),
+    ],
+    [
+      "a frame whose alignment padding is not zero",
+      nonzeroAlignmentPaddingFlac().toString("base64"),
     ],
   ];
 }
