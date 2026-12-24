@@ -3,7 +3,7 @@
 // the running API connects through the PostgreSQL driver adapter instead.
 
 generator client {
-  previewFeatures = ["relationJoins"]
+  previewFeatures = ["relationJoins", "partialIndexes"]
   provider     = "prisma-client"
   output       = "../src/generated/prisma"
   runtime      = "nodejs"
@@ -22,6 +22,8 @@ model Topic {
   renderJobs          RenderJob[]
   narrationTakes      NarrationTake[]
   narrationSelections NarrationSelection[]
+  previewJobs         PreviewJob[]
+  previewRequests     PreviewRequest[]
   id                  String           @id @db.Uuid
   title               String
   format              String
@@ -89,6 +91,7 @@ model OutputRevision {
   decision            EditorialDecision?
   mediaSlots          MediaSlot[]
   renderJobs          RenderJob[]
+  previewJobs         PreviewJob[]
   narrationTakes      NarrationTake[]
   narrationSelections NarrationSelection[]
 
@@ -207,4 +210,89 @@ model NarrationSelection {
 
   @@id([topicId, revisionId, beat])
   @@map("narration_selections")
+}
+
+/// One private video preview job: the decoded board, the effective asset
+/// references, the soundtrack and the renderer version frozen at admission,
+/// never rebuilt from later edits. The lifecycle columns exist for claim,
+/// renew and finish; the lease stays private to storage and the artifacts are
+/// stored apart from this status row.
+model PreviewJob {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId          String               @db.Uuid
+  topic            Topic                @relation(fields: [topicId], references: [id])
+  revisionId       String               @db.Uuid
+  revision         OutputRevision       @relation(fields: [topicId, revisionId], references: [topicId, id])
+  // Topic, revision, renderer version and every effective input, positional.
+  // Unique only among active jobs (see the partial index below): look it up
+  // with findFirst filtered to queued/running, never with findUnique, because
+  // Prisma applies no predicate to a unique lookup.
+  dedupeKey        String
+  rendererVersion  Int                  @default(1)
+  // The decoded VeyraStoryboard/1 board the worker renders, frozen as JSON.
+  board            Json                 @db.JsonB
+  hookVisualId     String?              @db.Uuid
+  setupVisualId    String?              @db.Uuid
+  changeVisualId   String?              @db.Uuid
+  resultVisualId   String?              @db.Uuid
+  takeawayVisualId String?              @db.Uuid
+  soundtrackKind   String
+  audioAssetId     String?              @db.Uuid
+  hookTakeId       String?              @db.Uuid
+  setupTakeId      String?              @db.Uuid
+  changeTakeId     String?              @db.Uuid
+  resultTakeId     String?              @db.Uuid
+  takeawayTakeId   String?              @db.Uuid
+  state            String               @default("queued")
+  error            String?
+  lease            String?              @db.Uuid
+  leaseExpiresAt   DateTime?            @db.Timestamptz
+  // Insertion sequence: the latest job of a revision is its highest seq.
+  seq              Int                  @unique @default(autoincrement())
+  createdAt        DateTime             @default(now()) @db.Timestamptz
+  requests         PreviewRequest[]
+  artifacts        PreviewArtifact[]
+
+  @@unique([topicId, id])
+  @@unique([topicId, revisionId, id])
+  // One active job per effective input: a terminal job releases its key, so an
+  // explicit retry with a new request id may freeze the same inputs again.
+  @@unique([dedupeKey], where: raw("state IN ('queued', 'running')"))
+  @@index([topicId, revisionId, seq])
+  @@index([state, seq])
+  @@map("preview_jobs")
+}
+
+/// One accepted queue request: the request id a creator chose, the canonical
+/// key of the body it carried and the job it answered. Keeping the mapping
+/// apart from the job is what lets a replay answer its original job after the
+/// assignment changed, while a changed body under the same id conflicts.
+model PreviewRequest {
+  topicId    String     @db.Uuid
+  topic      Topic      @relation(fields: [topicId], references: [id])
+  revisionId String     @db.Uuid
+  requestId  String     @db.Uuid
+  payloadKey String
+  jobId      String     @db.Uuid
+  job        PreviewJob @relation(fields: [topicId, revisionId, jobId], references: [topicId, revisionId, id])
+  createdAt  DateTime   @default(now()) @db.Timestamptz
+
+  @@id([topicId, revisionId, requestId])
+  @@index([jobId])
+  @@map("preview_requests")
+}
+
+/// One private preview artifact: the MP4 or its WebVTT captions of a ready
+/// job. The bytes are stored apart from the job status, so a status read never
+/// carries them and a failed attempt stores none.
+model PreviewArtifact {
+  topicId   String     @db.Uuid
+  jobId     String     @db.Uuid
+  job       PreviewJob @relation(fields: [topicId, jobId], references: [topicId, id])
+  kind      String
+  bytes     Bytes
+  createdAt DateTime   @default(now()) @db.Timestamptz
+
+  @@id([jobId, kind])
+  @@map("preview_artifacts")
 }

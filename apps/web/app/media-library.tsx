@@ -240,9 +240,12 @@ function missingSlots(view: MediaView): string[] {
 export function MediaLibrary({
   topicId,
   revisionId,
+  onInputsChanged,
 }: {
   topicId: string;
   revisionId: string;
+  /** Notify a sibling preview after a confirmed assignment change. */
+  onInputsChanged?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("closed");
   const [view, setView] = useState<MediaView | null>(null);
@@ -300,11 +303,13 @@ export function MediaLibrary({
       ),
     );
     if (selectionRef.current === identity) return;
+    const changed = selectionRef.current !== "";
     selectionRef.current = identity;
     renderGenerationRef.current += 1;
     renderBusyRef.current = false;
     setRenderView(RENDER_IDLE);
     setRenderPending("");
+    if (changed) onInputsChanged?.();
   }
 
   /** Discard the file input together with its file, rights and approval. */

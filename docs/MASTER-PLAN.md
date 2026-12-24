@@ -38,7 +38,7 @@ Every row owns one spec, one PRD, one nax workflow and one reviewable branch. ID
 | V14 | Render job lifecycle | V13 | 5–7 | An optional Python worker claims one job, reports progress and recovers interrupted jobs without duplicate outputs. |
 | V15 | [Narration](specs/SPEC-015-narration.md) | V14 | 4–7 | Audition a short ComfyUI take, compare alternatives and replace one line without regenerating accepted audio. |
 | V16 | Motion clips | V14 | 4–7 | Derive a short clip from an approved photo through a versioned ComfyUI workflow. Keep the still available when motion fails. |
-| V17 | Video composition | V14, V12 | 5–7 | FFmpeg renders a vertical preview with supplied media, timed captions and a complete audio ending. User-supplied audio works without V15 or V16. |
+| V17 | [Video composition](specs/SPEC-017-video-composition.md) | V14, V12 | 5–7 | FFmpeg renders a vertical preview with supplied media, timed captions and a complete audio ending. User-supplied audio works without V15 or V16. |
 | V18 | Video approval and export | V17, V07 | 4–6 | Inspect sound and picture at a timestamp, request a revision or download the approved MP4 with the matching captions. |
 | V19 | Private mobile review | V18, V08 | 4–6 | Review a specific revision over a user-managed private tunnel with responsive playback and explicit decisions. |
 | V20 | Backup and restore | V18, V08 | 4–6 | Restore a synthetic project into an empty installation and verify its source links, media references and approval history. |
