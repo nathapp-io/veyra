@@ -27,6 +27,12 @@ import type {
   NarrationView,
   NarrationVoice,
   OutputKind,
+  PreviewBoard,
+  PreviewErrorCode,
+  PreviewNarrationTakeIds,
+  PreviewSoundtrack,
+  PreviewView,
+  QueuePreview,
   QueueTake,
   RenderClaim,
   RenderReport,
@@ -61,6 +67,7 @@ import {
 import {
   NARRATION_LEASE_MS,
   claimableNarrationTake,
+  decodeNarrationBoard,
   narrationLinesFrom,
   planNarrationFinish,
   planNarrationQueue,
@@ -77,6 +84,19 @@ import {
   type StoredNarrationTake,
   type StoredNarrationState,
 } from "./narration-view";
+import {
+  PREVIEW_RENDERER_VERSION,
+  planPreviewQueue,
+  previewKey,
+  previewSelectionsFrom,
+  previewVisualMimes,
+  projectPreviewJob,
+  projectPreviewView,
+  storedPreviewBoard,
+  type PreviewAdmission,
+  type StoredPreviewJob,
+  type StoredPreviewState,
+} from "./preview-view";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
@@ -101,6 +121,7 @@ import {
   type MediaConflict,
   type NarrationConflict,
   type NarrationResult,
+  type QueuePreviewResult,
   type QueueRenderResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
@@ -1058,6 +1079,153 @@ export class PrismaTopicRepository
     }
   }
 
+  /**
+   * Admits one private preview job for a saved Video revision. The topic row
+   * serializes this admission with slot writes, selections, revision saves,
+   * decisions and verification changes, so the replay mapping, the saved
+   * inputs, the active equivalent job and the insert of one admission all
+   * describe one state of the database.
+   */
+  async queuePreview(
+    topicId: string,
+    revisionId: string,
+    request: QueuePreview,
+  ): Promise<QueuePreviewResult> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<QueuePreviewResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const topic = await db.topic.findUnique({
+        where: { id: topicId },
+        select: { id: true, archived: true },
+      });
+      if (topic === null) return null;
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId: topic.id, id: revisionId, kind: "Video" },
+        select: { id: true, topicId: true, text: true },
+      });
+      if (revision === null) return null;
+      const now = this.now();
+      const requestId = request.requestId.toLowerCase();
+      const submittedKey = previewKey(
+        topic.id,
+        revision.id,
+        PREVIEW_RENDERER_VERSION,
+        request.visuals,
+        request.soundtrack,
+      );
+      // Replay is checked before any current selection: the identical body is
+      // answered with its original job even after the assignment changed.
+      const mapping = await db.previewRequest.findUnique({
+        where: {
+          topicId_revisionId_requestId: {
+            topicId: topic.id,
+            revisionId: revision.id,
+            requestId,
+          },
+        },
+        select: { payloadKey: true, jobId: true },
+      });
+      if (mapping !== null) {
+        if (mapping.payloadKey !== submittedKey) return { conflict: true };
+        const mapped = await db.previewJob.findUnique({
+          where: { id: mapping.jobId },
+          select: PREVIEW_JOB_SELECT,
+        });
+        if (mapped === null) return { conflict: true };
+        return projectPreviewJob(toStoredPreviewJob(mapped), now);
+      }
+      const admission = await this.readPreviewAdmission(db, topic, revision);
+      const plan = planPreviewQueue(admission, request);
+      if (plan.conflict) return { conflict: true };
+      const frozen = plan.frozen;
+      const active = await db.previewJob.findFirst({
+        where: { dedupeKey: frozen.key, state: { in: ["queued", "running"] } },
+        orderBy: { seq: "asc" },
+        select: PREVIEW_JOB_SELECT,
+      });
+      const row = active ?? await db.previewJob.create({
+        data: {
+          id: randomUUID(),
+          topicId: admission.topicId,
+          revisionId: admission.revisionId,
+          dedupeKey: frozen.key,
+          rendererVersion: frozen.rendererVersion,
+          board: storedBoardValue(frozen.board),
+          hookVisualId: frozen.visuals[0],
+          setupVisualId: frozen.visuals[1],
+          changeVisualId: frozen.visuals[2],
+          resultVisualId: frozen.visuals[3],
+          takeawayVisualId: frozen.visuals[4],
+          soundtrackKind: frozen.soundtrack.kind,
+          audioAssetId: frozenSoundtrackAsset(frozen.soundtrack),
+          hookTakeId: frozenSoundtrackTake(frozen.soundtrack, 0),
+          setupTakeId: frozenSoundtrackTake(frozen.soundtrack, 1),
+          changeTakeId: frozenSoundtrackTake(frozen.soundtrack, 2),
+          resultTakeId: frozenSoundtrackTake(frozen.soundtrack, 3),
+          takeawayTakeId: frozenSoundtrackTake(frozen.soundtrack, 4),
+          state: "queued",
+          createdAt: now,
+        },
+        select: PREVIEW_JOB_SELECT,
+      });
+      // Every accepted request keeps its own mapping to the job it answered.
+      await db.previewRequest.create({
+        data: {
+          topicId: admission.topicId,
+          revisionId: admission.revisionId,
+          requestId,
+          payloadKey: frozen.key,
+          jobId: row.id,
+          createdAt: now,
+        },
+      });
+      return projectPreviewJob(toStoredPreviewJob(row), now);
+    });
+  }
+
+  async readPreview(topicId: string, revisionId: string): Promise<PreviewView | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<PreviewView | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      // Holding the topic row makes the saved assignment, the choices and the
+      // jobs that name them one state, so a view never mixes two revisions.
+      await this.lockTopic(db, topicId);
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId, id: revisionId, kind: "Video" },
+        select: { id: true, topicId: true },
+      });
+      if (revision === null) return null;
+      const slots = await db.mediaSlot.findMany({
+        where: { topicId, revisionId: revision.id },
+        select: { slot: true, assetId: true },
+      });
+      // Imports are append-only and this read never selects asset bytes.
+      const assets = await db.mediaAsset.findMany({
+        where: { topicId },
+        select: { id: true, mime: true },
+      });
+      const selections = await this.readNarrationSelections(db, topicId, revision.id);
+      const jobs = await db.previewJob.findMany({
+        where: { topicId, revisionId: revision.id },
+        orderBy: { seq: "asc" },
+        select: PREVIEW_JOB_SELECT,
+      });
+      const savedSlots = savedSlotsFrom(slotRows(slots));
+      return projectPreviewView({
+        savedSlots,
+        visualMimes: previewVisualMimes(
+          savedSlots,
+          new Map(assets.map((asset) => [asset.id.toLowerCase(), asset.mime])),
+        ),
+        selections,
+        jobs: jobs.map(toStoredPreviewJob),
+        now: this.now(),
+      });
+    });
+  }
+
   /** The owned Video revision a narration request names, or null. */
   private async narrationRevision(
     db: PrismaClient,
@@ -1122,6 +1290,55 @@ export class PrismaTopicRepository
       beat: storedNarrationBeat(row.beat),
       takeId: row.takeId,
     }));
+  }
+
+  /**
+   * The current Video head, the saved board, the saved slots with their asset
+   * MIME types and the revision's narration choices with their take states,
+   * read under the same topic lock as the admission that checks them.
+   */
+  private async readPreviewAdmission(
+    db: PrismaClient,
+    topic: { id: string; archived: boolean },
+    revision: NarrationRevisionRow,
+  ): Promise<PreviewAdmission> {
+    const head = await db.outputRevision.findFirst({
+      where: { topicId: revision.topicId, kind: "Video" },
+      orderBy: { version: "desc" },
+      select: { id: true },
+    });
+    const slots = await db.mediaSlot.findMany({
+      where: { topicId: revision.topicId, revisionId: revision.id },
+      select: { slot: true, assetId: true },
+    });
+    const assets = await db.mediaAsset.findMany({
+      where: { topicId: revision.topicId },
+      select: { id: true, mime: true },
+    });
+    const selections = await db.narrationSelection.findMany({
+      where: { topicId: revision.topicId, revisionId: revision.id },
+      select: { beat: true, takeId: true, take: { select: { state: true } } },
+    });
+    const savedSlots = savedSlotsFrom(slotRows(slots));
+    return {
+      topicId: revision.topicId,
+      revisionId: revision.id,
+      headRevisionId: head === null ? null : head.id,
+      archived: topic.archived,
+      board: decodeNarrationBoard(revision.text),
+      savedSlots,
+      visualMimes: previewVisualMimes(
+        savedSlots,
+        new Map(assets.map((asset) => [asset.id.toLowerCase(), asset.mime])),
+      ),
+      selections: previewSelectionsFrom(
+        selections.map((row) => ({
+          beat: storedNarrationBeat(row.beat),
+          takeId: row.takeId,
+          ready: row.take.state === "ready",
+        })),
+      ),
+    };
   }
 
   /**
@@ -1554,6 +1771,150 @@ function storedNarrationState(value: string): StoredNarrationState {
     return value;
   }
   throw new TypeError(`Stored narration state is unknown: ${value}`);
+}
+
+/** The columns every preview job projection reads; the lease stays private. */
+const PREVIEW_JOB_SELECT = {
+  id: true,
+  topicId: true,
+  revisionId: true,
+  rendererVersion: true,
+  board: true,
+  hookVisualId: true,
+  setupVisualId: true,
+  changeVisualId: true,
+  resultVisualId: true,
+  takeawayVisualId: true,
+  soundtrackKind: true,
+  audioAssetId: true,
+  hookTakeId: true,
+  setupTakeId: true,
+  changeTakeId: true,
+  resultTakeId: true,
+  takeawayTakeId: true,
+  state: true,
+  error: true,
+  lease: true,
+  leaseExpiresAt: true,
+} as const;
+
+/** One selected preview job row as the projection takes it. */
+interface PreviewJobRow {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  rendererVersion: number;
+  board: Prisma.JsonValue;
+  hookVisualId: string | null;
+  setupVisualId: string | null;
+  changeVisualId: string | null;
+  resultVisualId: string | null;
+  takeawayVisualId: string | null;
+  soundtrackKind: string;
+  audioAssetId: string | null;
+  hookTakeId: string | null;
+  setupTakeId: string | null;
+  changeTakeId: string | null;
+  resultTakeId: string | null;
+  takeawayTakeId: string | null;
+  state: string;
+  error: string | null;
+  lease: string | null;
+  leaseExpiresAt: Date | null;
+}
+
+/** The stored row with its frozen board, visuals, soundtrack and lease. */
+function toStoredPreviewJob(row: PreviewJobRow): StoredPreviewJob {
+  return {
+    id: row.id,
+    topicId: row.topicId,
+    revisionId: row.revisionId,
+    rendererVersion: row.rendererVersion,
+    board: storedPreviewBoard(row.board),
+    visuals: [
+      row.hookVisualId,
+      row.setupVisualId,
+      row.changeVisualId,
+      row.resultVisualId,
+      row.takeawayVisualId,
+    ],
+    soundtrack: storedPreviewSoundtrack(row),
+    state: storedPreviewState(row.state),
+    error: storedPreviewError(row.error),
+    lease: row.lease,
+    leaseExpiresAt: row.leaseExpiresAt,
+  };
+}
+
+/** The frozen soundtrack the job columns hold: silent, one WAV or five takes. */
+function storedPreviewSoundtrack(row: PreviewJobRow): PreviewSoundtrack {
+  if (row.soundtrackKind === "silent") return { kind: "silent" };
+  if (row.soundtrackKind === "wav") {
+    if (row.audioAssetId === null) {
+      throw new TypeError(`WAV preview job ${row.id} has no frozen asset id`);
+    }
+    return { kind: "wav", assetId: row.audioAssetId };
+  }
+  if (row.soundtrackKind === "narration") {
+    const takeIds = [
+      row.hookTakeId,
+      row.setupTakeId,
+      row.changeTakeId,
+      row.resultTakeId,
+      row.takeawayTakeId,
+    ];
+    if (takeIds.some((id) => id === null)) {
+      throw new TypeError(`Narration preview job ${row.id} has an unfrozen take`);
+    }
+    return { kind: "narration", takeIds: takeIds as PreviewNarrationTakeIds };
+  }
+  throw new TypeError(`Stored preview soundtrack kind is unknown: ${row.soundtrackKind}`);
+}
+
+/** One stored preview lifecycle state as the union the schema allows. */
+function storedPreviewState(value: string): StoredPreviewState {
+  if (value === "queued" || value === "running" || value === "ready" || value === "failed") {
+    return value;
+  }
+  throw new TypeError(`Stored preview state is unknown: ${value}`);
+}
+
+/** One stored preview failure code as the sanitized union the contract has. */
+function storedPreviewError(value: string | null): PreviewErrorCode | null {
+  if (value === null) return null;
+  if (
+    value === "media" ||
+    value === "duration" ||
+    value === "limit" ||
+    value === "tooling" ||
+    value === "worker"
+  ) {
+    return value;
+  }
+  throw new TypeError(`Stored preview error is unknown: ${value}`);
+}
+
+/** The frozen board as the JSON value the job row stores. */
+function storedBoardValue(board: PreviewBoard): Prisma.InputJsonValue {
+  return {
+    style: board.style,
+    scenes: board.scenes.map((scene) => ({
+      seconds: scene.seconds,
+      line: scene.line,
+      caption: scene.caption,
+      note: scene.note,
+    })),
+  };
+}
+
+/** The WAV asset id of a frozen soundtrack, or null for the other modes. */
+function frozenSoundtrackAsset(soundtrack: PreviewSoundtrack): string | null {
+  return soundtrack.kind === "wav" ? soundtrack.assetId : null;
+}
+
+/** One frozen narration take id, or null for the other soundtrack modes. */
+function frozenSoundtrackTake(soundtrack: PreviewSoundtrack, index: number): string | null {
+  return soundtrack.kind === "narration" ? soundtrack.takeIds[index] : null;
 }
 
 /** One selected render job row as the projection takes it. */

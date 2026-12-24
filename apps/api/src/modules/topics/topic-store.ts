@@ -13,6 +13,9 @@ import type {
   NarrationView,
   NarrationVoice,
   OutputKind,
+  PreviewJob,
+  PreviewView,
+  QueuePreview,
   QueueTake,
   RenderClaim,
   RenderJob,
@@ -122,6 +125,19 @@ export type ReadRenderResult = RenderLookupResult | null;
  * for an invalid live-lease or progress check, or null for a missing job.
  */
 export type ReportRenderResult = RenderJob | RenderConflict | null;
+
+/** A domain conflict on preview admission or replay (HTTP mapping is external). */
+export interface PreviewConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The outcome of one preview admission: the public job, which is the stored
+ * job a replayed body or an equivalent active input already answered, a
+ * conflict for ineligible input, or null for an absent, foreign or Post
+ * revision.
+ */
+export type QueuePreviewResult = PreviewJob | PreviewConflict | null;
 
 /** A domain conflict on narration queueing or selection (HTTP mapping is external). */
 export interface NarrationConflict {
@@ -267,6 +283,30 @@ export interface TopicStore {
    * own saved board.
    */
   readNarration(topicId: string, revisionId: string): Promise<NarrationView | null>;
+  /**
+   * Atomically freezes the confirmed inputs of one saved Video revision and
+   * admits a private preview job. Null for an absent, foreign or Post
+   * revision; a conflict for an archived topic, a superseded head, a board the
+   * saved text does not decode, visuals or a soundtrack that differ from the
+   * saved assignment, or a style that cannot render the saved visuals.
+   * Repeating a body already answered by this revision's request id returns
+   * its original job even when the assignment has since changed, and a changed
+   * body under a known request id conflicts. An equivalent active input shares
+   * one job, and every request mapping is kept.
+   */
+  queuePreview(
+    topicId: string,
+    revisionId: string,
+    request: QueuePreview,
+  ): Promise<QueuePreviewResult>;
+  /**
+   * The confirmed inputs of one saved Video revision — the five visual ids
+   * with their MIME types, the assigned WAV and the selected take of each beat
+   * — beside its latest preview job in insertion order and its newest ready
+   * one. Null for an absent, foreign or Post revision. A running attempt whose
+   * lease deadline has been reached projects as interrupted.
+   */
+  readPreview(topicId: string, revisionId: string): Promise<PreviewView | null>;
   /**
    * Admits one private audition of a beat of the current saved board. Null for
    * an absent, foreign or Post revision; a conflict for a superseded head, an
