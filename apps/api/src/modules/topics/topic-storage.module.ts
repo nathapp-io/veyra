@@ -10,13 +10,17 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  NarrationTake,
+  NarrationView,
   OutputKind,
+  QueueTake,
   RenderClaim,
   RenderReport,
   RenderSlots,
   Research,
   ResearchSource,
   SaveRevisionInput,
+  SelectTake,
   Topic,
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
@@ -35,6 +39,19 @@ import {
   type StoredSnapshot,
 } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
+import {
+  narrationLinesFrom,
+  planNarrationQueue,
+  planNarrationSelection,
+  projectNarrationTake,
+  projectNarrationView,
+  sameNarrationRequest,
+  selectedTakeId,
+  storableNarrationTake,
+  type NarrationScope,
+  type StoredNarrationSelection,
+  type StoredNarrationTake,
+} from "./narration-view";
 import {
   RENDER_LEASE_MS,
   claimEligible,
@@ -55,9 +72,12 @@ import {
   slotAcceptsMime,
   type FreezeBriefResult,
   type MediaConflict,
+  type NarrationConflict,
+  type NarrationResult,
   type QueueRenderResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
+  type ReadyTakeSeed,
   type ReportRenderResult,
   type SaveRevisionResult,
   type TopicClock,
@@ -67,6 +87,12 @@ import {
 /** A stored claim with the private counter its snapshot copies share. */
 interface MemoryClaim extends Claim {
   verificationLosses: number;
+}
+
+/** One narration take in memory: the stored row plus its private recording. */
+interface MemoryNarrationTake extends StoredNarrationTake {
+  /** The recording bytes of a ready take; null in every other state. */
+  audio: Buffer | null;
 }
 
 /** One admitted render job in memory: the stored row plus its dedupe key. */
@@ -103,6 +129,10 @@ interface MemoryTopic {
   slots: Map<string, Map<string, string>>;
   /** Admission-ordered render jobs of this topic, one per canonical key. */
   renderJobs: MemoryRenderJob[];
+  /** Queue-ordered narration takes of this topic, frozen at admission. */
+  narrationTakes: MemoryNarrationTake[];
+  /** One chosen take per revision and beat; a missing row means unselected. */
+  narrationSelections: StoredNarrationSelection[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -140,6 +170,8 @@ class MemoryTopicStore implements TopicStore {
       media: [],
       slots: new Map(),
       renderJobs: [],
+      narrationTakes: [],
+      narrationSelections: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -447,6 +479,149 @@ class MemoryTopicStore implements TopicStore {
       if (job !== undefined) return job;
     }
     return undefined;
+  }
+
+  /** One stored take of any topic by its id, matching ids case-insensitively. */
+  private findTake(takeId: string): MemoryNarrationTake | undefined {
+    const wanted = takeId.toLowerCase();
+    for (const record of this.topics) {
+      const take = record.narrationTakes.find((row) => row.id.toLowerCase() === wanted);
+      if (take !== undefined) return take;
+    }
+    return undefined;
+  }
+
+  /** Everything one narration operation reads of the topic and its Video revision. */
+  private narrationScope(record: MemoryTopic, revision: StoredRevision): NarrationScope {
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      lines: narrationLinesFrom(revision.text),
+    };
+  }
+
+  /** The view of one revision from the takes and choices the topic holds now. */
+  private narrationView(record: MemoryTopic, revision: StoredRevision): NarrationView {
+    const scope = this.narrationScope(record, revision);
+    // Nothing here yields, so the board, takes and choices are one state.
+    return projectNarrationView({
+      scope,
+      takes: record.narrationTakes,
+      selections: record.narrationSelections,
+      now: this.clock(),
+    });
+  }
+
+  async readNarration(topicId: string, revisionId: string): Promise<NarrationView | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    return this.narrationView(record, revision);
+  }
+
+  async queueTake(topicId: string, revisionId: string, request: QueueTake): Promise<NarrationResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Read, check and publish without yielding: the head, the saved lines,
+    // the duplicate lookup and the insert are one critical section, so a
+    // competing queue or edit runs entirely before or entirely after this.
+    const scope = this.narrationScope(record, revision);
+    const plan = planNarrationQueue(scope, request);
+    if (plan.outcome === "conflict") return { conflict: true };
+    const id = request.id.toLowerCase();
+    const existing = this.findTake(id);
+    if (existing !== undefined) {
+      // The take id is unique across topics: only the identical request is
+      // answered with the current view, anything else conflicts.
+      if (!sameNarrationRequest(existing, scope, plan.input)) return { conflict: true };
+      return this.narrationView(record, revision);
+    }
+    const now = this.clock();
+    record.narrationTakes.push({
+      id,
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      ...plan.input,
+      state: "queued",
+      lease: null,
+      leaseExpiresAt: null,
+      queuedAt: now,
+      audio: null,
+    });
+    return this.narrationView(record, revision);
+  }
+
+  async selectTake(
+    topicId: string,
+    revisionId: string,
+    request: SelectTake,
+  ): Promise<NarrationResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Read, compare and publish without yielding: the candidate, the stored
+    // choice and the expected choice are one critical section, so two
+    // selections of one beat cannot both observe the same expected choice.
+    const scope = this.narrationScope(record, revision);
+    const current = selectedTakeId(record.narrationSelections, scope, request.beat);
+    const plan = planNarrationSelection(
+      { scope, takes: record.narrationTakes, current },
+      request,
+    );
+    if (plan.outcome === "missing") return null;
+    if (plan.outcome === "conflict") return { conflict: true };
+    if (plan.outcome === "unchanged") return this.narrationView(record, revision);
+    const replaces = (row: StoredNarrationSelection): boolean =>
+      row.beat === request.beat && row.revisionId.toLowerCase() === revision.id.toLowerCase();
+    const chosen: StoredNarrationSelection = {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      beat: request.beat,
+      takeId: plan.takeId,
+    };
+    const others = record.narrationSelections.filter((row) => !replaces(row));
+    // Project before publishing the change; callers only receive detached data.
+    const view = projectNarrationView({
+      scope,
+      takes: record.narrationTakes,
+      selections: [...others, chosen],
+      now: this.clock(),
+    });
+    record.narrationSelections = [...others, chosen];
+    return view;
+  }
+
+  async seedReadyTake(
+    topicId: string,
+    revisionId: string,
+    seed: ReadyTakeSeed,
+  ): Promise<NarrationTake | NarrationConflict | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    if (!storableNarrationTake(seed)) return { conflict: true };
+    const id = seed.id.toLowerCase();
+    // One take id holds one take, across every topic of this store.
+    if (this.findTake(id) !== undefined) return { conflict: true };
+    const now = this.clock();
+    const take: MemoryNarrationTake = {
+      id,
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      beat: seed.beat,
+      line: seed.line,
+      voice: seed.voice,
+      seed: seed.seed,
+      state: "ready",
+      lease: null,
+      leaseExpiresAt: null,
+      queuedAt: now,
+      audio: Buffer.from(seed.audio, "base64"),
+    };
+    record.narrationTakes.push(take);
+    return projectNarrationTake(take, now);
   }
 
   /**

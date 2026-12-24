@@ -7,7 +7,12 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  NarrationBeat,
+  NarrationTake,
+  NarrationView,
+  NarrationVoice,
   OutputKind,
+  QueueTake,
   RenderClaim,
   RenderJob,
   RenderReport,
@@ -16,6 +21,7 @@ import type {
   ResearchSource,
   RevisionView,
   SaveRevisionInput,
+  SelectTake,
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
@@ -115,6 +121,31 @@ export type ReadRenderResult = RenderLookupResult | null;
  */
 export type ReportRenderResult = RenderJob | RenderConflict | null;
 
+/** A domain conflict on narration queueing or selection (HTTP mapping is external). */
+export interface NarrationConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The result of queueing or selecting a take: the revision's full view, a
+ * domain conflict, or null for a missing or inaccessible revision.
+ */
+export type NarrationResult = NarrationView | NarrationConflict | null;
+
+/**
+ * One already-ready take a test fixture seeds, with its synthetic recording
+ * as canonical padded base64. Selection cases need ready rows before the claim
+ * and finish of US-003 exist; no request path seeds takes.
+ */
+export interface ReadyTakeSeed {
+  id: string;
+  beat: NarrationBeat;
+  line: string;
+  voice: NarrationVoice;
+  seed: number;
+  audio: string;
+}
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -210,6 +241,43 @@ export interface TopicStore {
     lease: string,
     progress: RenderReport["progress"],
   ): Promise<ReportRenderResult>;
+  /**
+   * The narration view of one saved Video revision: its own takes of every
+   * state plus ready takes of the same topic with the same beat and the
+   * identical saved line, ordered by queue time then id ascending. Null for an
+   * absent, foreign or Post revision; a historical revision still reads its
+   * own saved board.
+   */
+  readNarration(topicId: string, revisionId: string): Promise<NarrationView | null>;
+  /**
+   * Admits one private audition of a beat of the current saved board. Null for
+   * an absent, foreign or Post revision; a conflict for a superseded head, an
+   * undecodable saved board, a line that differs from the saved one or a take
+   * id already stored for another request or scope. Repeating the identical
+   * request returns the current view; an eligible first request returns the
+   * view with the new queued take.
+   */
+  queueTake(topicId: string, revisionId: string, request: QueueTake): Promise<NarrationResult>;
+  /**
+   * Chooses one ready take that is visible in the current saved board's view
+   * for its beat. Null for an absent, foreign or Post revision and for a
+   * candidate the revision's view cannot see; a conflict for a superseded
+   * head, an undecodable saved board, a candidate that has not finished or an
+   * expected choice that is not the stored one. Rechoosing the stored take
+   * with the matching expected choice succeeds unchanged.
+   */
+  selectTake(topicId: string, revisionId: string, request: SelectTake): Promise<NarrationResult>;
+  /**
+   * Test-fixture seam: stores one already-ready take with its synthetic
+   * recording, so selection cases have rows the claim and finish of US-003
+   * will produce. Null for an absent, foreign or Post revision; a conflict
+   * when the take id is already stored anywhere. No request path calls it.
+   */
+  seedReadyTake(
+    topicId: string,
+    revisionId: string,
+    seed: ReadyTakeSeed,
+  ): Promise<NarrationTake | NarrationConflict | null>;
 }
 
 /**

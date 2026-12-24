@@ -21,13 +21,19 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  NarrationBeat,
+  NarrationTake,
+  NarrationView,
+  NarrationVoice,
   OutputKind,
+  QueueTake,
   RenderClaim,
   RenderReport,
   RenderSlots,
   Research,
   ResearchSource,
   SaveRevisionInput,
+  SelectTake,
   Style,
   Topic,
 } from "@veyra/contracts";
@@ -51,6 +57,20 @@ import {
   type StoredSnapshot,
 } from "./brief-view";
 import {
+  narrationLinesFrom,
+  planNarrationQueue,
+  planNarrationSelection,
+  projectNarrationTake,
+  projectNarrationView,
+  sameNarrationRequest,
+  selectedTakeId,
+  storableNarrationTake,
+  type NarrationScope,
+  type StoredNarrationSelection,
+  type StoredNarrationTake,
+  type StoredNarrationState,
+} from "./narration-view";
+import {
   RENDER_LEASE_MS,
   claimEligible,
   planRenderAdmission,
@@ -70,9 +90,12 @@ import {
   slotAcceptsMime,
   type FreezeBriefResult,
   type MediaConflict,
+  type NarrationConflict,
+  type NarrationResult,
   type QueueRenderResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
+  type ReadyTakeSeed,
   type ReportRenderResult,
   type SaveRevisionResult,
   type TopicClock,
@@ -663,6 +686,281 @@ export class PrismaTopicRepository
   }
 
   /**
+   * The narration view of one saved Video revision. The topic row every
+   * narration write takes is held across the reads, so the saved board, the
+   * takes and the choices of one view are one state of the database, and plain
+   * reads keep the stored queue times exact.
+   */
+  async readNarration(topicId: string, revisionId: string): Promise<NarrationView | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<NarrationView | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const revision = await this.narrationRevision(db, topicId, revisionId);
+      if (revision === null) return null;
+      const scope = await this.readNarrationScope(db, revision);
+      return projectNarrationView({
+        scope,
+        takes: await this.readNarrationTakes(db, revision.topicId),
+        selections: await this.readNarrationSelections(db, revision.topicId, revision.id),
+        now: this.now(),
+      });
+    });
+  }
+
+  /**
+   * Admits one narration take. The topic row serializes this admission with
+   * script saves, media writes and competing narration writes, so the head and
+   * the saved lines checked here cannot change before the insert commits. The
+   * take id is unique across topics, so the duplicate lookup is by id alone
+   * and a concurrent insert of the same id from another topic conflicts.
+   */
+  async queueTake(
+    topicId: string,
+    revisionId: string,
+    request: QueueTake,
+  ): Promise<NarrationResult> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    const takeId = request.id.toLowerCase();
+    if (!UUID_PATTERN.test(takeId)) return null;
+    try {
+      return await this.tx.run(async (): Promise<NarrationResult> => {
+        // Join the active Nathapp transaction (including an outer rollback).
+        const db = this.tx.getClient<PrismaClient>();
+        await this.lockTopic(db, topicId);
+        const revision = await this.narrationRevision(db, topicId, revisionId);
+        if (revision === null) return null;
+        const scope = await this.readNarrationScope(db, revision);
+        const plan = planNarrationQueue(scope, request);
+        if (plan.outcome === "conflict") return { conflict: true };
+        const existing = await db.narrationTake.findUnique({
+          where: { id: takeId },
+          select: NARRATION_TAKE_SELECT,
+        });
+        if (
+          existing !== null &&
+          !sameNarrationRequest(toStoredNarrationTake(existing), scope, plan.input)
+        ) {
+          return { conflict: true };
+        }
+        const takes = await this.readNarrationTakes(db, revision.topicId);
+        if (existing === null) {
+          const row = await db.narrationTake.create({
+            data: {
+              id: takeId,
+              topicId: revision.topicId,
+              revisionId: revision.id,
+              beat: plan.input.beat,
+              line: plan.input.line,
+              voice: plan.input.voice,
+              seed: plan.input.seed,
+              state: "queued",
+              queuedAt: this.now(),
+            },
+            select: NARRATION_TAKE_SELECT,
+          });
+          takes.push(toStoredNarrationTake(row));
+        }
+        // The consistent state read under the lock plus our own inserted row;
+        // no second live write can mix later choices into the returned view.
+        return projectNarrationView({
+          scope,
+          takes,
+          selections: await this.readNarrationSelections(db, revision.topicId, revision.id),
+          now: this.now(),
+        });
+      });
+    } catch (error) {
+      // Another topic inserted this take id while this transaction ran: the
+      // unique key rejects it and rolls the transaction back, so the id stays
+      // taken by that other request and this one conflicts.
+      if (isUniqueViolation(error)) return { conflict: true };
+      throw error;
+    }
+  }
+
+  /**
+   * Chooses one take for one beat. The topic row serializes the expected
+   * choice comparison with the switch, so two selections of one beat cannot
+   * both observe the same expected choice, and the primary key keeps one row
+   * per revision and beat. The supplied Audio slot is never read or written.
+   */
+  async selectTake(
+    topicId: string,
+    revisionId: string,
+    request: SelectTake,
+  ): Promise<NarrationResult> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<NarrationResult> => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const revision = await this.narrationRevision(db, topicId, revisionId);
+      if (revision === null) return null;
+      const scope = await this.readNarrationScope(db, revision);
+      const takes = await this.readNarrationTakes(db, revision.topicId);
+      const selections = await this.readNarrationSelections(db, revision.topicId, revision.id);
+      const current = selectedTakeId(selections, scope, request.beat);
+      const plan = planNarrationSelection({ scope, takes, current }, request);
+      if (plan.outcome === "missing") return null;
+      if (plan.outcome === "conflict") return { conflict: true };
+      if (plan.outcome === "unchanged") {
+        return projectNarrationView({ scope, takes, selections, now: this.now() });
+      }
+      await db.narrationSelection.upsert({
+        where: {
+          topicId_revisionId_beat: {
+            topicId: revision.topicId,
+            revisionId: revision.id,
+            beat: request.beat,
+          },
+        },
+        create: {
+          topicId: revision.topicId,
+          revisionId: revision.id,
+          beat: request.beat,
+          takeId: plan.takeId,
+        },
+        update: { takeId: plan.takeId },
+      });
+      const chosen: StoredNarrationSelection = {
+        topicId: revision.topicId,
+        revisionId: revision.id,
+        beat: request.beat,
+        takeId: plan.takeId,
+      };
+      const others = selections.filter(
+        (row) => row.beat !== request.beat || row.revisionId.toLowerCase() !== revision.id.toLowerCase(),
+      );
+      return projectNarrationView({
+        scope,
+        takes,
+        selections: [...others, chosen],
+        now: this.now(),
+      });
+    });
+  }
+
+  /**
+   * Test-fixture seam: stores one already-ready take and its synthetic
+   * recording, so selection cases have rows the claim and finish of US-003
+   * will produce. The take id stays unique across every topic.
+   */
+  async seedReadyTake(
+    topicId: string,
+    revisionId: string,
+    seed: ReadyTakeSeed,
+  ): Promise<NarrationTake | NarrationConflict | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    const takeId = seed.id.toLowerCase();
+    if (!UUID_PATTERN.test(takeId)) return null;
+    if (!storableNarrationTake(seed)) return { conflict: true };
+    try {
+      return await this.tx.run(async (): Promise<NarrationTake | NarrationConflict | null> => {
+        const db = this.tx.getClient<PrismaClient>();
+        // The topic row serializes this write with the takes and choices of
+        // the same topic, exactly as every other narration write does.
+        await this.lockTopic(db, topicId);
+        const revision = await this.narrationRevision(db, topicId, revisionId);
+        if (revision === null) return null;
+        // One take id holds one take, across every topic of the store.
+        const existing = await db.narrationTake.findUnique({
+          where: { id: takeId },
+          select: { id: true },
+        });
+        if (existing !== null) return { conflict: true };
+        const now = this.now();
+        const row = await db.narrationTake.create({
+          data: {
+            id: takeId,
+            topicId: revision.topicId,
+            revisionId: revision.id,
+            beat: seed.beat,
+            line: seed.line,
+            voice: seed.voice,
+            seed: seed.seed,
+            state: "ready",
+            audio: Buffer.from(seed.audio, "base64"),
+            queuedAt: now,
+          },
+          select: NARRATION_TAKE_SELECT,
+        });
+        return projectNarrationTake(toStoredNarrationTake(row), now);
+      });
+    } catch (error) {
+      // The take id is already stored somewhere: the unique key rolls the
+      // insert back, so the stored take stays the one that was admitted first.
+      if (isUniqueViolation(error)) return { conflict: true };
+      throw error;
+    }
+  }
+
+  /** The owned Video revision a narration request names, or null. */
+  private async narrationRevision(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+  ): Promise<NarrationRevisionRow | null> {
+    return db.outputRevision.findFirst({
+      where: { topicId, id: revisionId, kind: "Video" },
+      select: { id: true, topicId: true, text: true },
+    });
+  }
+
+  /**
+   * The current Video head and the saved beat lines of one owned revision, read
+   * under the same topic lock as the operation that checks them.
+   */
+  private async readNarrationScope(
+    db: PrismaClient,
+    revision: NarrationRevisionRow,
+  ): Promise<NarrationScope> {
+    const head = await db.outputRevision.findFirst({
+      where: { topicId: revision.topicId, kind: "Video" },
+      orderBy: { version: "desc" },
+      select: { id: true },
+    });
+    return {
+      topicId: revision.topicId,
+      revisionId: revision.id,
+      headRevisionId: head === null ? null : head.id,
+      lines: narrationLinesFrom(revision.text),
+    };
+  }
+
+  /**
+   * Every take of one topic without its recording: the bytes never join a
+   * metadata read, so no view or choice can leak a performance.
+   */
+  private async readNarrationTakes(
+    db: PrismaClient,
+    topicId: string,
+  ): Promise<StoredNarrationTake[]> {
+    const rows = await db.narrationTake.findMany({
+      where: { topicId },
+      select: NARRATION_TAKE_SELECT,
+    });
+    return rows.map(toStoredNarrationTake);
+  }
+
+  /** The stored choices of one revision, at most one per beat. */
+  private async readNarrationSelections(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+  ): Promise<StoredNarrationSelection[]> {
+    const rows = await db.narrationSelection.findMany({
+      where: { topicId, revisionId },
+      select: { topicId: true, revisionId: true, beat: true, takeId: true },
+    });
+    return rows.map((row) => ({
+      topicId: row.topicId,
+      revisionId: row.revisionId,
+      beat: storedNarrationBeat(row.beat),
+      takeId: row.takeId,
+    }));
+  }
+
+  /**
    * One statement reads the Video head, the revision's decision, the frozen
    * evidence with its live counters and the saved slots, so every eligibility
    * check of one admission sees the same state of the database. Null when the
@@ -1005,6 +1303,87 @@ const RENDER_JOB_SELECT = {
 const RENDER_JOB_COLUMNS = Object.keys(RENDER_JOB_SELECT)
   .map(column => quoteIdentifier(column))
   .join(", ");
+
+/**
+ * The columns every narration take projection reads; the private recording is
+ * never selected, so no metadata read can carry its bytes.
+ */
+const NARRATION_TAKE_SELECT = {
+  id: true,
+  topicId: true,
+  revisionId: true,
+  beat: true,
+  line: true,
+  voice: true,
+  seed: true,
+  state: true,
+  lease: true,
+  leaseExpiresAt: true,
+  queuedAt: true,
+} as const;
+
+/** One selected narration take row as the projection takes it. */
+interface NarrationTakeRow {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  beat: string;
+  line: string;
+  voice: string;
+  seed: number;
+  state: string;
+  lease: string | null;
+  leaseExpiresAt: Date | null;
+  queuedAt: Date;
+}
+
+/** One owned Video revision's saved text, as narration reads it. */
+interface NarrationRevisionRow {
+  id: string;
+  topicId: string;
+  text: string;
+}
+
+/** A stored narration take row with every column validated and typed. */
+function toStoredNarrationTake(row: NarrationTakeRow): StoredNarrationTake {
+  return {
+    id: row.id,
+    topicId: row.topicId,
+    revisionId: row.revisionId,
+    beat: storedNarrationBeat(row.beat),
+    line: row.line,
+    voice: storedNarrationVoice(row.voice),
+    seed: row.seed,
+    state: storedNarrationState(row.state),
+    lease: row.lease,
+    leaseExpiresAt: row.leaseExpiresAt,
+    queuedAt: row.queuedAt,
+  };
+}
+
+/** One stored beat name as the union the schema allows. */
+function storedNarrationBeat(value: string): NarrationBeat {
+  if (value === "Hook" || value === "Setup" || value === "Change" || value === "Result" || value === "Takeaway") {
+    return value;
+  }
+  throw new TypeError(`Stored narration beat is unknown: ${value}`);
+}
+
+/** One stored voice preset as the union the schema allows. */
+function storedNarrationVoice(value: string): NarrationVoice {
+  if (value === "River" || value === "Cedar") {
+    return value;
+  }
+  throw new TypeError(`Stored narration voice is unknown: ${value}`);
+}
+
+/** One stored narration state as the union the schema allows. */
+function storedNarrationState(value: string): StoredNarrationState {
+  if (value === "queued" || value === "running" || value === "ready" || value === "failed") {
+    return value;
+  }
+  throw new TypeError(`Stored narration state is unknown: ${value}`);
+}
 
 /** One selected render job row as the projection takes it. */
 interface RenderJobRow {
