@@ -834,12 +834,20 @@ export function VideoPreview({
 
   type ViewTrigger = "open" | "input" | "refresh" | "internal";
 
-  /** Drop every export belonging to a cut that is no longer displayed. */
-  function resetExport() {
+  /**
+   * Cancel an in-flight export because the inputs it was approved against
+   * became stale, without clearing a recorded failure lock for the same cut.
+   */
+  function cancelExport() {
     exportTokenRef.current += 1;
     exportingRef.current = "";
-    exportLockRef.current = null;
     setExporting("");
+  }
+
+  /** Drop every export belonging to a cut that is no longer displayed. */
+  function resetExport() {
+    cancelExport();
+    exportLockRef.current = null;
     setExportError("");
     setExportLockJobId(null);
   }
@@ -865,22 +873,23 @@ export function VideoPreview({
   }
 
   /**
-   * Invalidate the review of a previous input snapshot immediately: outstanding
-   * review reads and decision acknowledgements no longer describe the current
-   * inputs, while playback and an open feedback draft remain available.
+   * Invalidate the review projection of a previous input snapshot immediately:
+   * outstanding review reads and decision acknowledgements no longer describe
+   * the current inputs, while playback, an open feedback draft and any recorded
+   * decision or export failure lock for the displayed cut remain. Pending
+   * exports are cancelled because their approval belongs to the old inputs; a
+   * failure lock clears only after a successful manual refresh or a job change.
    */
   function invalidateReviewForInputs() {
     reviewTokenRef.current += 1;
     deferredReviewRef.current = null;
     reviewRef.current = null;
     reviewJobRef.current = null;
-    reviewLockRef.current = null;
     setReview(null);
     setReviewJobId(null);
-    setReviewError("");
-    setReviewLockJobId(null);
+    if (reviewLockRef.current === null) setReviewError("");
     setApproveJobId(null);
-    resetExport();
+    cancelExport();
   }
 
   /**
@@ -934,7 +943,7 @@ export function VideoPreview({
     reviewJobRef.current = null;
     setReview(null);
     setReviewJobId(null);
-    setReviewError("");
+    if (reviewLockRef.current !== jobId) setReviewError("");
     setApproveJobId(null);
     try {
       const response = await fetch(reviewUrl(topicId, revisionId, jobId), {
@@ -942,14 +951,18 @@ export function VideoPreview({
       });
       if (!current()) return;
       if (response.status !== 200) {
-        setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+        if (reviewLockRef.current !== jobId) {
+          setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+        }
         return;
       }
       const body: unknown = await response.json().catch(() => null);
       if (!current()) return;
       const next = parseCutReview(body, topicId, revisionId, jobId);
       if (next === null) {
-        setReviewError(REVIEW_INVALID_MESSAGE);
+        if (reviewLockRef.current !== jobId) {
+          setReviewError(REVIEW_INVALID_MESSAGE);
+        }
         return;
       }
       reviewRef.current = next;
@@ -966,10 +979,14 @@ export function VideoPreview({
       }
       setReview(next);
       setReviewJobId(jobId);
-      setReviewError("");
+      // A recorded failure lock keeps its own message until the manual refresh
+      // that clears the lock; a fresh projection alone never clears it.
+      if (reviewLockRef.current !== jobId) setReviewError("");
     } catch {
       if (!current()) return;
-      setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+      if (reviewLockRef.current !== jobId) {
+        setReviewError(REVIEW_UNAVAILABLE_MESSAGE);
+      }
     }
   }
 
@@ -1423,10 +1440,10 @@ export function VideoPreview({
     reviewWritingRef.current = true;
     setReviewWriting(true);
     setReviewError("");
+    const stillDisplayed = () =>
+      mountRef.current === mount && displayedJobRef.current === jobId;
     const current = () =>
-      mountRef.current === mount &&
-      reviewTokenRef.current === writeToken &&
-      displayedJobRef.current === jobId;
+      stillDisplayed() && reviewTokenRef.current === writeToken;
     let outcome: DecisionOutcome = "uncertain";
     let accepted: CutReview | null = null;
     const controller = new AbortController();
@@ -1439,7 +1456,10 @@ export function VideoPreview({
         cache: "no-store",
         signal: controller.signal,
       });
-      if (current()) {
+      // A refusal or untrusted answer still describes the displayed cut even
+      // when an input change has made its projection stale, so the outcome is
+      // classified for that exact cut whenever it is still shown.
+      if (stillDisplayed()) {
         if (response.status === 409) {
           outcome = "conflict";
         } else if (response.status === 400) {
@@ -1447,7 +1467,7 @@ export function VideoPreview({
         } else if (response.status === 201) {
           try {
             const envelope: unknown = await response.json();
-            if (current()) {
+            if (stillDisplayed()) {
               const next = parseCutReview(envelope, topicId, revisionId, jobId);
               if (next !== null && matches(next)) {
                 accepted = next;
@@ -1468,14 +1488,18 @@ export function VideoPreview({
     } finally {
       clearTimeout(timer);
     }
-    if (current()) {
+    if (stillDisplayed()) {
       if (outcome === "ok" && accepted !== null) {
-        const next = accepted;
-        reviewRef.current = next;
-        reviewJobRef.current = jobId;
-        setReview(next);
-        setReviewJobId(jobId);
-        setReviewError("");
+        // The acknowledgement is confirmed, but its projection only applies
+        // while no newer read or invalidation superseded it.
+        if (current()) {
+          const next = accepted;
+          reviewRef.current = next;
+          reviewJobRef.current = jobId;
+          setReview(next);
+          setReviewJobId(jobId);
+          setReviewError("");
+        }
         setApproveJobId(null);
         updateFeedback(null);
       } else if (outcome === "conflict") {

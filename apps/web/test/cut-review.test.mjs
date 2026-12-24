@@ -2026,3 +2026,143 @@ test("AC-12: a pending decision acknowledgement cannot re-enable a blocked cut a
   assert.equal(await h.panel.locator('[data-role="video-preview-download-captions"]').isDisabled(), true);
   assert.equal(await h.approve().isDisabled(), true);
 });
+
+// --- AC-12 (failure locks survive input invalidation) ---------------------
+
+test("AC-12: an unrelated input change keeps a recorded decision failure lock until a manual refresh", async (t) => {
+  const readyJob = jobId(691);
+  const ready = job({ id: readyJob, state: "ready", error: null });
+  const snapshot = () => view({ latest: ready, lastReady: ready });
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(snapshot()) : httpError(404),
+    reviewReply: ({ method }) =>
+      method === "GET" ? ok(reviewFixture(readyJob)) : httpError(409),
+  });
+  await h.openPreview();
+  await h.waitReviewReady(readyJob);
+  await h.approve().click();
+  await h.approveConfirm().waitFor();
+  await h.approveSubmit().click();
+  await h.reviewError().waitFor();
+  assert.match(await h.reviewError().innerText(), /refused/i);
+  assert.equal(await h.approve().isDisabled(), true, "the conflict locks approval");
+  assert.equal(await h.feedbackOpen().isDisabled(), true, "the conflict locks feedback");
+  assert.equal(h.reviewPosts().length, 1);
+
+  // A confirmed sibling input change reloads the snapshot and a fresh,
+  // unblocked projection for the same cut, which must not clear the lock.
+  const previewGetsBefore = h.previewGets().length;
+  const reviewGetsBefore = h.reviewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+  await h.waitReviewReady(readyJob);
+  await h.waitSettled();
+  assert.match(
+    await h.reviewError().innerText(),
+    /refused/i,
+    "the failure message survives the input reload",
+  );
+  assert.equal(await h.approve().isDisabled(), true, "approval stays locked");
+  assert.equal(await h.feedbackOpen().isDisabled(), true, "feedback stays locked");
+  // Even a forced activation sends no second decision while locked.
+  await h.approve().click({ force: true, timeout: 500 }).catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(h.reviewPosts().length, 1, "the retained lock refuses another write");
+
+  // Only a successful manual refresh clears the lock and its message.
+  const reviewGetsBeforeRefresh = h.reviewGets().length;
+  await h.refresh().click();
+  await waitUntil(() => h.reviewGets().length > reviewGetsBeforeRefresh);
+  await h.waitReviewReady(readyJob);
+  await h.waitSettled();
+  await h.waitApproveEnabled();
+  assert.equal(await h.reviewError().count(), 0);
+  assert.equal(await h.feedbackOpen().isDisabled(), false);
+});
+
+test("AC-12: a conflict or uncertain decision settling after an input change still locks the displayed cut", async (t) => {
+  const cases = [
+    { name: "409", reply: () => httpError(409), pattern: /refused/i },
+    {
+      name: "malformed acknowledgement",
+      reply: () => ({
+        status: 201,
+        contentType: "application/json",
+        body: "not json",
+      }),
+      pattern: /could not be confirmed/i,
+    },
+  ];
+  for (let index = 0; index < cases.length; index += 1) {
+    const entry = cases[index];
+    const readyJob = jobId(692 + index);
+    const ready = job({ id: readyJob, state: "ready", error: null });
+    const snapshot = () => view({ latest: ready, lastReady: ready });
+    const postStarted = Promise.withResolvers();
+    const releasePost = Promise.withResolvers();
+    const h = await openStudio(t, {
+      previewView: snapshot(),
+      previewReply: ({ method }) =>
+        method === "GET" ? ok(snapshot()) : httpError(404),
+      reviewReply: async ({ method }) => {
+        if (method === "GET") return ok(reviewFixture(readyJob));
+        postStarted.resolve();
+        await releasePost.promise;
+        return entry.reply();
+      },
+    });
+    await h.openPreview();
+    await h.waitReviewReady(readyJob);
+    await h.approve().click();
+    await h.approveConfirm().waitFor();
+    await h.approveSubmit().click();
+    await postStarted.promise;
+
+    // The unrelated input change invalidates the review generation while the
+    // decision write is still pending; its eventual failure still applies.
+    const previewGetsBefore = h.previewGets().length;
+    await changeHookInput(h.page);
+    await waitUntil(() => h.previewGets().length > previewGetsBefore);
+    await h.waitSettled();
+    const reviewGetsBefore = h.reviewGets().length;
+    await h.page.waitForTimeout(150);
+    assert.equal(
+      h.reviewGets().length,
+      reviewGetsBefore,
+      `${entry.name}: the input read waits for the pending write`,
+    );
+
+    releasePost.resolve();
+    await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+    await h.waitReviewReady(readyJob);
+    await h.waitSettled();
+    assert.match(
+      await h.reviewError().innerText(),
+      entry.pattern,
+      `${entry.name}: the failure message is retained over the fresh projection`,
+    );
+    assert.equal(
+      await h.approve().isDisabled(),
+      true,
+      `${entry.name}: approval stays locked`,
+    );
+    assert.equal(
+      await h.feedbackOpen().isDisabled(),
+      true,
+      `${entry.name}: feedback stays locked`,
+    );
+    assert.equal(h.reviewPosts().length, 1, `${entry.name}: one write only`);
+
+    // A successful manual refresh clears the lock.
+    const reviewGetsBeforeRefresh = h.reviewGets().length;
+    await h.refresh().click();
+    await waitUntil(() => h.reviewGets().length > reviewGetsBeforeRefresh);
+    await h.waitReviewReady(readyJob);
+    await h.waitSettled();
+    await h.waitApproveEnabled();
+    assert.equal(await h.reviewError().count(), 0, entry.name);
+  }
+});

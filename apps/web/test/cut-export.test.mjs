@@ -1502,6 +1502,120 @@ test("AC-11: a caption conflict after a successful video download disables furth
   assert.deepEqual(await downloadBytes(captions), WEBVTT_BYTES);
 });
 
+test("AC-11: an unrelated input change keeps an export failure lock until a manual refresh", async (t) => {
+  const jobValue = jobId(802);
+  const ready = job({ id: jobValue, state: "ready", error: null });
+  const snapshot = () => view({ latest: ready, lastReady: ready });
+  let captionsConflict = true;
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(snapshot()) : httpError(404),
+    reviewReply: ({ method, job: jobResource }) =>
+      method === "GET" ? ok(approvedReview(jobResource)) : httpError(404),
+    exportReply: ({ job: jobResource, kind }) => {
+      if (kind === "captions" && captionsConflict) return httpError(409);
+      return defaultExportReply({ job: jobResource, kind });
+    },
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobValue);
+  await h.waitExportEnabled();
+  await h.downloadCaptions().click();
+  const alert = h.exportError();
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /refresh preview/i);
+  await h.waitExportDisabled();
+
+  // A confirmed sibling input change reloads the snapshot and a fresh
+  // approved projection for the same cut without clearing the export lock.
+  const previewGetsBefore = h.previewGets().length;
+  const reviewGetsBefore = h.reviewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+  await h.waitReviewReady(jobValue);
+  await h.waitSettled();
+  assert.equal(await h.downloadVideo().isDisabled(), true, "video stays locked");
+  assert.equal(await h.downloadCaptions().isDisabled(), true, "captions stay locked");
+  assert.match(
+    await h.exportError().innerText(),
+    /refresh preview/i,
+    "the failure message survives the input reload",
+  );
+  // Even a forced activation sends no export while locked.
+  const exportGetsBefore = h.exportGets().length;
+  await h.downloadVideo().click({ force: true, timeout: 500 }).catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(
+    h.exportGets().length,
+    exportGetsBefore,
+    "the retained lock refuses another export",
+  );
+
+  // Only a successful manual refresh clears the lock and its message.
+  captionsConflict = false;
+  const reviewGetsBeforeRefresh = h.reviewGets().length;
+  await h.refresh().click();
+  await waitUntil(() => h.reviewGets().length > reviewGetsBeforeRefresh);
+  await h.waitReviewReady(jobValue);
+  await h.waitSettled();
+  await h.waitExportEnabled();
+  assert.equal(await h.exportError().count(), 0);
+  const captions = await clickAndDownload(h.page, h.downloadCaptions());
+  assert.deepEqual(await downloadBytes(captions), WEBVTT_BYTES);
+});
+
+// --- AC-12 (pending exports across input changes) --------------------------
+
+test("AC-12: an input change cancels a pending download without locking a fresh eligible cut", async (t) => {
+  const jobValue = jobId(803);
+  const ready = job({ id: jobValue, state: "ready", error: null });
+  const snapshot = () => view({ latest: ready, lastReady: ready });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(snapshot()) : httpError(404),
+    reviewReply: ({ method, job: jobResource }) =>
+      method === "GET" ? ok(approvedReview(jobResource)) : httpError(404),
+    exportReply: async ({ job: jobResource, kind }) => {
+      if (jobResource === jobValue && kind === "video") {
+        await gate;
+      }
+      return defaultExportReply({ job: jobResource, kind });
+    },
+  });
+  const downloads = collectDownloads(h.page);
+  await h.openPreview();
+  await h.waitReviewReady(jobValue);
+  await h.waitExportEnabled();
+  await h.downloadVideo().click();
+  await waitUntil(() =>
+    h.exportLog.some((entry) => entry.job === jobValue && entry.kind === "video"),
+  );
+  // The input change cancels the export that was approved for the old inputs.
+  const previewGetsBefore = h.previewGets().length;
+  const reviewGetsBefore = h.reviewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+  await h.waitReviewReady(jobValue);
+  await h.waitSettled();
+  release();
+  await h.page.waitForTimeout(300);
+  assert.equal(downloads.length, 0, "the cancelled download saved no file");
+  assert.equal(
+    await h.exportError().count(),
+    0,
+    "cancellation is not a failure lock",
+  );
+  await h.waitExportEnabled();
+});
+
 // --- AC-12 ----------------------------------------------------------------
 
 test("AC-12: a delayed download response after a job switch produces no file", async (t) => {
