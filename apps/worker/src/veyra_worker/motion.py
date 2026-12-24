@@ -565,7 +565,12 @@ def _check_still(source: str, demuxer: str, tools: _Tools, deadline: float) -> N
 def _transcode_still(
     source: str, demuxer: str, target: str, tools: _Tools, deadline: float
 ) -> None:
-    """Decode one bounded frame and re-encode it as a metadata-free PNG."""
+    """Decode one bounded frame and re-encode it as a metadata-free PNG.
+
+    The frame is always encoded as RGBA so transparency travels in the IDAT
+    samples themselves: a palette or tRNS transparency chunk from the source
+    cannot be lost when the sanitizer rebuilds the chunk list.
+    """
     argv = [
         tools.ffmpeg,
         "-hide_banner",
@@ -583,6 +588,8 @@ def _transcode_still(
         "-1",
         "-frames:v",
         "1",
+        "-pix_fmt",
+        "rgba",
         "-c:v",
         "png",
         "-f",
@@ -880,8 +887,13 @@ def _check_clip_timing(
 
     Nominal and average frame rates do not prove presentation timing: a
     displaced composition offset leaves both rates at 24 fps. The per-frame
-    timestamps must be strictly increasing and each step must equal the
-    1/24 s interval within one time-base tick of rounding.
+    presentation timestamps must be strictly increasing. When the 1/24 s
+    interval is a whole number of time-base ticks each step must equal that
+    exact count: a coarse base such as 1/48 puts one frame at two ticks, so a
+    one- or three-tick step is not rounding but a different presentation time.
+    Only a fractional tick interval is compared against the rational
+    presentation grid, allowing the rounding of each timestamp and bounding the
+    cumulative error at that one tick.
     """
     argv = [
         tools.ffprobe,
@@ -916,9 +928,25 @@ def _check_clip_timing(
             raise _Failure("unreadable candidate clip")
         ticks.append(value)
     expected = Fraction(1, motion_graph.FPS) / time_base
+    if expected <= 0:
+        raise _Failure("unreadable candidate clip")
+    if expected.denominator == 1:
+        exact = int(expected)
+        for index in range(1, len(ticks)):
+            if ticks[index] - ticks[index - 1] != exact:
+                raise _Failure("candidate clip is not a constant 24 fps stream")
+        return
+    low = expected.numerator // expected.denominator
+    if low < 1:
+        raise _Failure("unreadable candidate clip")
+    high = low + 1
+    start = ticks[0]
     for index in range(1, len(ticks)):
         step = ticks[index] - ticks[index - 1]
-        if step <= 0 or abs(Fraction(step) - expected) > 1:
+        if step not in (low, high):
+            raise _Failure("candidate clip is not a constant 24 fps stream")
+        ideal = Fraction(start) + index * expected
+        if abs(Fraction(ticks[index]) - ideal) > 1:
             raise _Failure("candidate clip is not a constant 24 fps stream")
 
 

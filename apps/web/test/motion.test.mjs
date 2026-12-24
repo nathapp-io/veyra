@@ -1626,15 +1626,15 @@ test("B6: choice recovery requires both views and stays unresolved when the moti
   const reloadedMedia = waitsForGet(h, "/media");
   await useButton(h).click();
   await reloadedMedia;
-  const problem = h.outputs().locator('[data-role="motion-problem"]');
-  await problem.waitFor();
+  const unresolvedBox = h.outputs().locator('[data-role="motion-unresolved"]');
+  await unresolvedBox.waitFor();
   await h.page.waitForFunction(
     () => document.querySelector('[data-role="motion-reconcile"]') !== null,
   );
   assert.equal(h.api.choicePosts().length, 1);
   assert.equal(h.api.mediaGets().length, mediaBefore + 1, "the media reload succeeded");
   assert.equal(motionGets, 2, "the motion reload was attempted and failed");
-  const text = (await problem.textContent()) ?? "";
+  const text = (await unresolvedBox.textContent()) ?? "";
   assert.match(text, /could not be reloaded/i);
   assert.equal(/both views were reloaded/i.test(text), false);
   assert.equal(await useButton(h).isDisabled(), true);
@@ -1648,11 +1648,254 @@ test("B6: choice recovery requires both views and stays unresolved when the moti
   await recoveredMedia;
   await recoveredMotion;
   await h.page.waitForFunction(
-    () => document.querySelector('[data-role="motion-problem"]') === null,
+    () => document.querySelector('[data-role="motion-unresolved"]') === null,
   );
   assert.equal(h.api.choicePosts().length, 1, "recovery never repeats the mutation");
   assert.equal(await useButton(h).isDisabled(), false);
   assert.equal(await h.outputs().locator('[data-role="motion-reconcile"]').count(), 0);
+});
+
+test("B6: the unresolved warning and recovery action survive switching beats", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let motionGets = 0;
+  let failMotion = false;
+  h.api.reply = (entry) => {
+    if (entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      return httpError(409);
+    }
+    if (entry.method === "GET" && /\/motion$/.test(entry.path)) {
+      motionGets += 1;
+      if (failMotion) return { abort: true };
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+
+  failMotion = true;
+  await useButton(h).click();
+  const unresolvedBox = h.outputs().locator('[data-role="motion-unresolved"]');
+  await unresolvedBox.waitFor();
+  assert.equal(motionGets, 2);
+
+  // Switching beats clears the transient problem but never the unresolved
+  // warning or its accessible recovery action.
+  await beatSelect(h).selectOption("Setup");
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion"]')?.dataset.beat === "Setup",
+  );
+  assert.equal(await h.outputs().locator('[data-role="motion-problem"]').count(), 0);
+  assert.equal(await unresolvedBox.count(), 1);
+  assert.equal(
+    await h.outputs().locator('[data-role="motion-reconcile"]').count(),
+    1,
+    "the reconciliation action is still offered",
+  );
+  await fillRequest(h);
+  assert.equal(
+    await queueButton(h).isDisabled(),
+    true,
+    "queueing stays disabled while the choice is unresolved",
+  );
+
+  await beatSelect(h).selectOption("Hook");
+  await compare(h).waitFor();
+  assert.equal(await useButton(h).isDisabled(), true);
+  assert.equal(await unresolvedBox.count(), 1);
+
+  failMotion = false;
+  const recoveredMedia = waitsForGet(h, "/media");
+  const recoveredMotion = waitsForGet(h, "/motion");
+  await h.outputs().locator('[data-role="motion-reconcile"]').click();
+  await recoveredMedia;
+  await recoveredMotion;
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-unresolved"]') === null,
+  );
+  assert.equal(await useButton(h).isDisabled(), false);
+  assert.equal(await h.outputs().locator('[data-role="motion-reconcile"]').count(), 0);
+});
+
+// --- B12 ------------------------------------------------------------------
+
+test("B12: refresh-only recovery holds the shared guard against an overlapping ordinary assignment", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let failMotion = false;
+  let holdMedia = false;
+  let releaseMedia = () => {};
+  let mediaGate = Promise.resolve();
+  let heldSnapshot = null;
+  h.api.reply = (entry, api) => {
+    if (entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      return httpError(409);
+    }
+    if (entry.method === "GET" && /\/motion$/.test(entry.path)) {
+      if (failMotion) return { abort: true };
+    }
+    if (holdMedia && entry.method === "GET" && entry.path.endsWith("/media")) {
+      holdMedia = false;
+      // The pre-assignment snapshot, held in flight until after the click.
+      heldSnapshot = api.handle(entry);
+      return mediaGate.then(() => heldSnapshot);
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  failMotion = true;
+  await useButton(h).click();
+  await h.outputs().locator('[data-role="motion-unresolved"]').waitFor();
+  failMotion = false;
+
+  mediaGate = new Promise((resolve) => {
+    releaseMedia = resolve;
+  });
+  holdMedia = true;
+  const mediaGetsBefore = h.api.mediaGets().length;
+  await h.outputs().locator('[data-role="motion-reconcile"]').click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-pending"]') !== null,
+  );
+  await h.page.waitForFunction(
+    () => document.querySelector('select[aria-label="Setup asset"]')?.disabled === true,
+  );
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (h.api.mediaGets().length > mediaGetsBefore) break;
+    await h.page.waitForTimeout(25);
+  }
+  assert.equal(heldSnapshot !== null, true, "the recovery read is in flight");
+  assert.equal(
+    await mediaSelect(h, "Setup").isDisabled(),
+    true,
+    "media controls are withheld while recovery holds the guard",
+  );
+  assert.equal(await mediaSelect(h, "Hook").isDisabled(), true);
+  const putsBefore = h.api.mediaRequests.filter((entry) => entry.method === "PUT").length;
+  await h.outputs()
+    .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+    .click({ force: true, timeout: 500 })
+    .catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(
+    h.api.mediaRequests.filter((entry) => entry.method === "PUT").length,
+    putsBefore,
+    "no ordinary assignment can overlap the recovery read",
+  );
+
+  releaseMedia();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-unresolved"]') === null,
+  );
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(2));
+  assert.equal(await mediaSelect(h, "Hook").inputValue(), assetId(1));
+
+  // The guard is released: an ordinary assignment works after recovery.
+  await mediaSelect(h, "Setup").selectOption(assetId(1));
+  const assigned = waitsForPut(h, "/media");
+  await h.outputs()
+    .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+    .click();
+  await assigned;
+  await h.page.waitForFunction(
+    (id) => document.querySelector('select[aria-label="Setup asset"]')?.value === id,
+    assetId(1),
+  );
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(1));
+});
+
+test("B12: refresh-only recovery is refused while an ordinary media assignment is pending", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let failMotion = false;
+  let holdPut = false;
+  let releasePut = () => {};
+  let putGate = Promise.resolve();
+  h.api.reply = (entry) => {
+    if (entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      return httpError(409);
+    }
+    if (entry.method === "GET" && /\/motion$/.test(entry.path)) {
+      if (failMotion) return { abort: true };
+    }
+    if (holdPut && entry.method === "PUT" && entry.path.endsWith("/media")) {
+      holdPut = false;
+      return putGate.then(() => undefined);
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  failMotion = true;
+  await useButton(h).click();
+  await h.outputs().locator('[data-role="motion-unresolved"]').waitFor();
+  failMotion = false;
+
+  putGate = new Promise((resolve) => {
+    releasePut = resolve;
+  });
+  holdPut = true;
+  await mediaSelect(h, "Setup").selectOption(assetId(1));
+  await h.outputs()
+    .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+    .click();
+  await h.outputs().locator('[data-role="media-pending"]').waitFor();
+  assert.equal(
+    h.api.mediaRequests.some(
+      (entry) => entry.method === "PUT" && entry.path.endsWith("/media"),
+    ),
+    true,
+  );
+  const mediaGets = h.api.mediaGets().length;
+  const motionGets = h.api.motionGets().length;
+  const reconcileButton = h.outputs().locator('[data-role="motion-reconcile"]');
+  assert.equal(await reconcileButton.isDisabled(), true);
+  await reconcileButton.click({ force: true, timeout: 500 }).catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(
+    h.api.mediaGets().length,
+    mediaGets,
+    "recovery cannot read the saved media while an assignment is pending",
+  );
+  assert.equal(h.api.motionGets().length, motionGets);
+
+  releasePut();
+  await h.page.waitForFunction(
+    (id) => document.querySelector('select[aria-label="Setup asset"]')?.value === id,
+    assetId(1),
+  );
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+  assert.equal(await h.outputs().locator('[data-role="motion-unresolved"]').count(), 1);
+  assert.equal(await reconcileButton.isDisabled(), false);
+
+  const recoveredMedia = waitsForGet(h, "/media");
+  const recoveredMotion = waitsForGet(h, "/motion");
+  await reconcileButton.click();
+  await recoveredMedia;
+  await recoveredMotion;
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-unresolved"]') === null,
+  );
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(1));
+  assert.equal(await mediaSelect(h, "Hook").inputValue(), assetId(1));
 });
 
 // --- AC-15 ----------------------------------------------------------------

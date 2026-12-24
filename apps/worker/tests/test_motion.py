@@ -251,6 +251,42 @@ def _png_bytes(
 PNG_BYTES = _png_bytes(8, 8)
 PNG_B64 = base64.b64encode(PNG_BYTES).decode("ascii")
 
+
+def _indexed_transparent_png() -> bytes:
+    """One 4x1 indexed PNG whose transparency lives only in its tRNS chunk."""
+    width, height = 4, 1
+    header = struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0)
+    palette = bytes([255, 0, 0, 0, 255, 0])
+    transparency = bytes([255, 0])
+    # Filter byte 0 then palette indices: opaque red, transparent green, ...
+    rows = bytes([0, 0, 1, 0, 1])
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"PLTE", palette)
+        + _png_chunk(b"tRNS", transparency)
+        + _png_chunk(b"IDAT", zlib.compress(rows, 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _decode_rgba(data: bytes) -> bytes:
+    """Decode one PNG to its exact 8-bit RGBA pixels with the local ffmpeg."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "pixels.png"
+        path.write_bytes(data)
+        result = subprocess.run(
+            [
+                _FFMPEG, "-v", "error", "-protocol_whitelist", "file",
+                "-f", "png_pipe", "-i", str(path),
+                "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+    return result.stdout
+
 # A marker a source still carries in its profile, EXIF and text metadata.
 METADATA_MARKER = b"private-source-marker-7f3a"
 
@@ -326,6 +362,71 @@ def _remove_mp4_box(data: bytes, path: Sequence[bytes]) -> bytes:
     return bytes(out)
 
 
+def _insert_mp4_box(
+    data: bytes, parent: Sequence[bytes], after: bytes, box: bytes
+) -> bytes:
+    """Insert one box into a container just after a named sibling box."""
+    offsets = _mp4_box_offsets(data, parent)
+    parent_offset, parent_size, parent_header = offsets[-1]
+    cursor, end = parent_offset + parent_header, parent_offset + parent_size
+    insert_at: int | None = None
+    while cursor + 8 <= end:
+        child = int.from_bytes(data[cursor : cursor + 4], "big")
+        if data[cursor + 4 : cursor + 8] == after:
+            insert_at = cursor + child
+            break
+        cursor += child
+    assert insert_at is not None, f"missing MP4 box {after!r}"
+    out = bytearray(data[:insert_at] + box + data[insert_at:])
+    for ancestor, _, _ in offsets:
+        current = int.from_bytes(out[ancestor : ancestor + 4], "big")
+        out[ancestor : ancestor + 4] = (current + len(box)).to_bytes(4, "big")
+    return bytes(out)
+
+
+def _coarse_timestamp_clip(
+    data: bytes,
+    offsets: Sequence[int],
+    *,
+    timescale: int = 48,
+    delta: int = 2,
+) -> bytes:
+    """Rewrite a B-frame-free clip onto a coarse 1/48 grid.
+
+    The stts durations still describe an exact 24 fps stream at the new
+    timescale (two ticks per frame), so ffprobe keeps both frame rates at 24/1
+    and a full decode succeeds even when one composition offset displaces a
+    frame's presentation time.
+    """
+    data = _remove_mp4_box(data, [b"moov", b"trak", b"edts"])
+    frames = len(offsets)
+    body = bytes([0, 0, 0, 0]) + frames.to_bytes(4, "big")
+    for offset in offsets:
+        body += (1).to_bytes(4, "big") + offset.to_bytes(4, "big")
+    ctts = (len(body) + 8).to_bytes(4, "big") + b"ctts" + body
+    data = _insert_mp4_box(
+        data,
+        [b"moov", b"trak", b"mdia", b"minf", b"stbl"],
+        b"stts",
+        ctts,
+    )
+    stts = _mp4_box_offsets(
+        data, [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stts"]
+    )[-1]
+    assert int.from_bytes(data[stts[0] + 12 : stts[0] + 16], "big") == 1
+    mdhd = _mp4_box_offsets(data, [b"moov", b"trak", b"mdia", b"mdhd"])[-1]
+    version = data[mdhd[0] + 8]
+    timescale_offset = mdhd[0] + (28 if version == 1 else 20)
+    out = bytearray(data)
+    out[stts[0] + 16 : stts[0] + 20] = frames.to_bytes(4, "big")
+    out[stts[0] + 20 : stts[0] + 24] = delta.to_bytes(4, "big")
+    out[timescale_offset : timescale_offset + 4] = timescale.to_bytes(4, "big")
+    out[timescale_offset + 4 : timescale_offset + 8] = (frames * delta).to_bytes(
+        4, "big"
+    )
+    return bytes(out)
+
+
 def _displace_presentation_timestamp(
     data: bytes, sample: int, seconds: float
 ) -> bytes:
@@ -396,6 +497,8 @@ class Media:
     wrong_count_clip: bytes
     audible_clip: bytes
     irregular_clip: bytes
+    coarse_regular_clip: bytes
+    coarse_jitter_clip: bytes
 
 
 def _make_clip(directory: Path, name: str, *args: str) -> bytes:
@@ -433,6 +536,13 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
         "-frames:v", "49", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
     )
     clip = _make_clip(directory, "clip", *silent)
+    coarse_base = _make_clip(
+        directory,
+        "coarse-base",
+        "-f", "lavfi", "-i", "color=c=gray:s=480x832:r=24:d=3",
+        "-frames:v", "49", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-preset", "veryfast", "-bf", "0",
+    )
     return Media(
         png=png,
         jpeg=jpeg_path.read_bytes(),
@@ -482,6 +592,10 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
             ),
             10,
             6.375,
+        ),
+        coarse_regular_clip=_coarse_timestamp_clip(coarse_base, [2] * 49),
+        coarse_jitter_clip=_coarse_timestamp_clip(
+            coarse_base, [1 if index == 10 else 2 for index in range(49)]
         ),
     )
 
@@ -1089,6 +1203,27 @@ def test_the_upload_drops_a_source_colour_profile_exif_text_and_private_chunks(
     assert not {"iCCP", "eXIf", "tEXt", "iTXt", "zTXt", "prVt"} & tags
     assert METADATA_MARKER not in uploaded
     assert _probe_still(uploaded) == ("png", 8, 8)
+
+
+def test_a_transparent_indexed_still_keeps_its_pixels(media: Media) -> None:
+    """AC-7/B13: tRNS transparency survives the sanitizer as decoded pixels."""
+    indexed = _indexed_transparent_png()
+    source_pixels = _decode_rgba(indexed)
+    assert len(source_pixels) == 4 * 4
+    assert any(
+        source_pixels[index] == 0 for index in range(3, len(source_pixels), 4)
+    ), "the fixture carries a fully transparent pixel"
+    claim = make_claim(still_b64=base64.b64encode(indexed).decode("ascii"))
+    with services(
+        api_responder(api_envelope(claim)), comfy_responder(media.clip)
+    ) as (api, comfy):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    upload = next(
+        request for request in comfy.requests if request.path == "/upload/image"
+    )
+    uploaded = upload_parts(upload)["image"][1]
+    assert _decode_rgba(uploaded) == source_pixels
 
 
 def _probe_still(data: bytes) -> tuple[str, int, int]:
@@ -1718,6 +1853,68 @@ def test_a_trickling_reply_is_stopped_by_the_ten_second_exchange_budget(
     assert_one_null_finish(api)
 
 
+def test_the_coarse_timestamp_fixture_retains_24_fps_and_decodes(
+    media: Media,
+) -> None:
+    """AC-12/B10: the 1/48 fixture defeats the rate checks alone and decodes."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "coarse-jitter.mp4"
+        path.write_bytes(media.coarse_jitter_clip)
+        probe = subprocess.run(
+            [
+                _FFPROBE, "-v", "error", "-protocol_whitelist", "file", "-f", "mp4",
+                "-count_frames", "-show_entries",
+                "stream=time_base,avg_frame_rate,r_frame_rate,nb_read_frames",
+                "-of", "json", str(path),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        info = json.loads(probe.stdout)
+        stream = info["streams"][0]
+        assert stream["time_base"] == "1/48"
+        assert stream["r_frame_rate"] == "24/1"
+        assert stream["avg_frame_rate"] == "24/1"
+        assert stream["nb_read_frames"] == "49"
+        timestamps = subprocess.run(
+            [
+                _FFPROBE, "-v", "error", "-protocol_whitelist", "file", "-f", "mp4",
+                "-select_streams", "v:0", "-show_entries", "frame=pts", "-of", "json",
+                str(path),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        pts = [int(frame["pts"]) for frame in json.loads(timestamps.stdout)["frames"]]
+        assert len(pts) == 49
+        steps = [second - first for first, second in itertools.pairwise(pts)]
+        assert min(steps) == 1 and max(steps) == 3, steps
+        decode = subprocess.run(
+            [
+                _FFMPEG, "-hide_banner", "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", "-f", "mp4", "-i", str(path),
+                "-f", "null", "-",
+            ],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        assert decode.returncode == 0, decode.stderr.decode("utf-8", errors="replace")
+
+
+def test_a_coarse_time_base_regular_clip_is_accepted(media: Media) -> None:
+    """AC-12/B10: an exact two-tick grid at 1/48 is a constant 24 fps clip."""
+    with services(
+        api_responder(api_envelope(make_claim())),
+        comfy_responder(media.coarse_regular_clip),
+    ) as (api, comfy):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    assert len(finishes_of(api)) == 1
+
+
 def test_the_irregular_timestamp_fixture_still_reports_24_fps_and_decodes(
     media: Media,
 ) -> None:
@@ -1782,6 +1979,7 @@ def test_the_irregular_timestamp_fixture_still_reports_24_fps_and_decodes(
         "empty",
         "not-mp4",
         "irregular-timestamps",
+        "coarse-irregular-timestamps",
     ],
 )
 def test_a_clip_that_is_not_the_pinned_candidate_is_refused(
@@ -1799,6 +1997,7 @@ def test_a_clip_that_is_not_the_pinned_candidate_is_refused(
         "empty": b"",
         "not-mp4": b"\x00\x00\x00\x18ftypmp42" + b"not really a clip",
         "irregular-timestamps": media.irregular_clip,
+        "coarse-irregular-timestamps": media.coarse_jitter_clip,
     }[variant]
     with services(
         api_responder(api_envelope(make_claim())), comfy_responder(clip)

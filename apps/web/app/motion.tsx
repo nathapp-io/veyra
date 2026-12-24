@@ -673,14 +673,20 @@ export function Motion({
       setProblem(finalMessage);
       return true;
     }
+    // The unresolved warning is its own persistent alert: transient problem
+    // text (and switching beats) never takes the recovery action away.
     setUnresolved(true);
-    setProblem(CHOICE_UNRESOLVED_MESSAGE);
+    setProblem("");
     return false;
   }
 
   /** A refresh-only recovery: read both views again, then re-enable choices. */
   async function recoverChoice() {
     if (busyRef.current || !offered) return;
+    // Recovery reads the shared saved media view, so it takes the same single
+    // mutation guard as a choice: an ordinary assignment may not overlap the
+    // read whose answer could otherwise advance the generation first.
+    if (guard.mediaBusy() || !guard.beginChoice()) return;
     busyRef.current = true;
     setPending("reconcile");
     setProblem("");
@@ -691,6 +697,7 @@ export function Motion({
       if (mountRef.current === mount) {
         busyRef.current = false;
         setPending("");
+        guard.endChoice();
       }
     }
   }
@@ -881,17 +888,24 @@ export function Motion({
           {problem !== "" && (
             <div className="alert panel" role="alert" data-role="motion-problem">
               <p>{problem}</p>
-              {unresolved && (
-                <button
-                  type="button"
-                  className="secondary"
-                  data-role="motion-reconcile"
-                  disabled={pending !== ""}
-                  onClick={() => void recoverChoice()}
-                >
-                  Refresh both views
-                </button>
-              )}
+            </div>
+          )}
+          {unresolved && (
+            <div
+              className="alert panel"
+              role="alert"
+              data-role="motion-unresolved"
+            >
+              <p>{CHOICE_UNRESOLVED_MESSAGE}</p>
+              <button
+                type="button"
+                className="secondary"
+                data-role="motion-reconcile"
+                disabled={pending !== "" || mediaPending}
+                onClick={() => void recoverChoice()}
+              >
+                Refresh both views
+              </button>
             </div>
           )}
           <div className="motion-beat">
