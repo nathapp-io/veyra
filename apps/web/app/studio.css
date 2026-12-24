@@ -1305,3 +1305,14 @@ dialog.outputting { width: min(1040px, 94vw); }
 .media-assets li {
   overflow-wrap: anywhere;
 }
+
+/* Narration drafting of one saved revision: the same column rhythm the media
+   library uses, with the private choices and takes readable at any width. */
+.narration-panel { display: grid; gap: 8px; min-width: 0; }
+.narration-panel h5, .narration-panel h6 { margin: 0; }
+.narration-panel p { margin: 0; overflow-wrap: anywhere; }
+.narration-panel ul { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.narration-panel li { overflow-wrap: anywhere; }
+.narration-draft { display: grid; gap: 8px; min-width: 0; }
+.narration-draft label { display: grid; gap: 4px; }
+.narration-preview { display: grid; gap: 6px; min-width: 0; }
