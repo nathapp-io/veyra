@@ -118,6 +118,14 @@ def _zero_min_block_flac() -> bytes:
     data[8:10] = (0).to_bytes(2, "big")
     return bytes(data)
 
+
+def _frame_size_bounds_flac(min_frame_size: int, max_frame_size: int) -> bytes:
+    """The tiny recording (one twelve-byte frame) with encoded frame-size bounds."""
+    data = bytearray(TINY_FLAC)
+    data[12:15] = min_frame_size.to_bytes(3, "big")
+    data[15:18] = max_frame_size.to_bytes(3, "big")
+    return bytes(data)
+
 Reply = tuple[int, dict[str, str], bytes]
 Responder = Callable[[str, str, bytes], Reply]
 
@@ -623,6 +631,9 @@ def history_for(item: dict[str, object]) -> dict[str, object]:
         "bad-frame-checksum",
         "nonzero-alignment",
         "zero-min-block",
+        "reversed-frame-size-bounds",
+        "frame-below-min-frame-size",
+        "frame-above-max-frame-size",
         "oversized-view",
         "oversized-history",
         "malformed-history",
@@ -660,6 +671,18 @@ def test_generation_errors_report_null_finish(failure: str) -> None:
         )
     elif failure == "zero-min-block":
         comfy_kwargs["view_reply"] = raw_reply(200, _zero_min_block_flac(), "audio/flac")
+    elif failure == "reversed-frame-size-bounds":
+        comfy_kwargs["view_reply"] = raw_reply(
+            200, _frame_size_bounds_flac(13, 11), "audio/flac"
+        )
+    elif failure == "frame-below-min-frame-size":
+        comfy_kwargs["view_reply"] = raw_reply(
+            200, _frame_size_bounds_flac(13, 0), "audio/flac"
+        )
+    elif failure == "frame-above-max-frame-size":
+        comfy_kwargs["view_reply"] = raw_reply(
+            200, _frame_size_bounds_flac(0, 11), "audio/flac"
+        )
     elif failure == "oversized-view":
         comfy_kwargs["view_reply"] = raw_reply(
             200, b"fLaC" + b"\0" * (4 * 1024 * 1024 - 3), "audio/flac"
@@ -767,6 +790,26 @@ def test_complete_zero_alignment_recording_is_accepted() -> None:
     assert body_json(finishes[0]) == {
         "lease": LEASE,
         "audio": base64.b64encode(aligned).decode("ascii"),
+    }
+
+
+def test_frame_size_bounds_admitting_the_frame_are_accepted() -> None:
+    """AC-12: nonzero frame-size bounds holding the twelve-byte frame are valid."""
+    bounded = _frame_size_bounds_flac(12, 12)
+    with services(
+        api_responder(api_envelope(CLAIM)),
+        comfy_responder(view_reply=raw_reply(200, bounded, "audio/flac")),
+    ) as (api, comfy):
+        code, out, err = run_narration(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    finishes = [
+        request
+        for request in api.requests
+        if request.path == f"/narration-jobs/{TAKE}/finish"
+    ]
+    assert body_json(finishes[0]) == {
+        "lease": LEASE,
+        "audio": base64.b64encode(bounded).decode("ascii"),
     }
 
 

@@ -58,11 +58,16 @@ function streamInfo(
   bitsPerSample = BITS_PER_SAMPLE,
   minBlockSize = BLOCK_SAMPLES,
   maxBlockSize = BLOCK_SAMPLES,
+  minFrameSize = 0,
+  maxFrameSize = 0,
 ) {
   const info = Buffer.alloc(34);
   info.writeUInt16BE(minBlockSize, 0);
   info.writeUInt16BE(maxBlockSize, 2);
-  // Minimum and maximum frame size stay zero: the encoder did not measure them.
+  // Minimum and maximum encoded frame size in bytes. Zero means the encoder
+  // did not measure them, so the bounds constrain nothing.
+  info.writeUIntBE(minFrameSize, 4, 3);
+  info.writeUIntBE(maxFrameSize, 7, 3);
   // Bytes 10..17: 20 bits sample rate, 3 bits channels-1, 5 bits bits-1, then
   // 36 bits of total samples.
   const packed =
@@ -162,6 +167,34 @@ export function malformedStreamInfoFixtures() {
     BLOCK_SAMPLES,
     BLOCK_SAMPLES,
   );
+  // The tiny file's only frame is twelve bytes long, so a minimum of 13 and a
+  // maximum of 11 both contradict it and each other; the frame bytes and their
+  // checksums stay the tiny file's own.
+  const frameSize = frame.length;
+  const reversedFrameSizes = streamInfo(
+    BLOCK_SAMPLES,
+    BITS_PER_SAMPLE,
+    BLOCK_SAMPLES,
+    BLOCK_SAMPLES,
+    frameSize + 1,
+    frameSize - 1,
+  );
+  const minFrameAboveFrame = streamInfo(
+    BLOCK_SAMPLES,
+    BITS_PER_SAMPLE,
+    BLOCK_SAMPLES,
+    BLOCK_SAMPLES,
+    frameSize + 1,
+    0,
+  );
+  const maxFrameBelowFrame = streamInfo(
+    BLOCK_SAMPLES,
+    BITS_PER_SAMPLE,
+    BLOCK_SAMPLES,
+    BLOCK_SAMPLES,
+    0,
+    frameSize - 1,
+  );
   return [
     [
       "a STREAMINFO block whose minimum block size is zero",
@@ -183,7 +216,44 @@ export function malformedStreamInfoFixtures() {
       "a frame longer than the STREAMINFO maximum block size",
       recording(maxSixteen, audioFrame(0, BLOCK_SAMPLES + 1)),
     ],
+    [
+      "a STREAMINFO block whose minimum frame size exceeds its maximum frame size",
+      recording(reversedFrameSizes, frame),
+    ],
+    [
+      "a frame shorter than the STREAMINFO minimum frame size",
+      recording(minFrameAboveFrame, frame),
+    ],
+    [
+      "a frame longer than the STREAMINFO maximum frame size",
+      recording(maxFrameBelowFrame, frame),
+    ],
   ];
+}
+
+/**
+ * The tiny recording with both encoded frame-size bounds declared: its only
+ * frame is exactly twelve bytes, so the header records twelve for each. A
+ * validator that rejected every nonzero frame-size field would refuse it.
+ */
+export function frameSizeBoundedFlac() {
+  const frame = audioFrame();
+  return Buffer.concat([
+    FLAC_SIGNATURE,
+    metadataBlock(
+      0,
+      streamInfo(
+        BLOCK_SAMPLES,
+        BITS_PER_SAMPLE,
+        BLOCK_SAMPLES,
+        BLOCK_SAMPLES,
+        frame.length,
+        frame.length,
+      ),
+      true,
+    ),
+    frame,
+  ]);
 }
 
 /** The tiny file as canonical padded base64, the wire shape of a recording. */

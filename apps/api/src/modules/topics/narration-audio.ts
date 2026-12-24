@@ -80,17 +80,27 @@ function isCompleteFlac(bytes: Buffer): boolean {
   // The recording is the frames that follow, and nothing else: they are walked
   // in order, so a truncated frame, damaged checksum or trailing junk refuses
   // the whole recording instead of being mistaken for playable audio. The
-  // STREAMINFO block sizes and declared sample count constrain the frames:
-  // every frame stays inside the declared block-size bounds (except that a
-  // final frame may end early) and the decoded samples must add up to the
-  // declared total when the header says it is known.
+  // STREAMINFO block sizes, encoded frame-size bounds and declared sample
+  // count constrain the frames: every frame stays inside the declared bounds
+  // (except that a final frame may end its block early) and the decoded
+  // samples must add up to the declared total when the header says it is
+  // known.
   let frames = 0;
   let decodedSamples = 0;
   let previousBlockSize: number | null = null;
   while (offset < bytes.length) {
     const next = frameEnd(bytes, offset, streamInfo.bitsPerSample);
     if (next === null) return false;
+    const frameBytes = next.end - offset;
     if (next.blockSize > streamInfo.maxBlockSize) return false;
+    // A recorded encoded frame-size bound constrains every parsed frame; zero
+    // on either side means the encoder did not measure that bound.
+    if (streamInfo.maxFrameSize !== 0 && frameBytes > streamInfo.maxFrameSize) {
+      return false;
+    }
+    if (streamInfo.minFrameSize !== 0 && frameBytes < streamInfo.minFrameSize) {
+      return false;
+    }
     if (
       previousBlockSize !== null &&
       previousBlockSize < streamInfo.minBlockSize
@@ -117,14 +127,16 @@ type StreamInfo = {
   bitsPerSample: number;
   minBlockSize: number;
   maxBlockSize: number;
+  minFrameSize: number;
+  maxFrameSize: number;
   totalSamples: number;
 };
 
 /**
  * The properties a complete STREAMINFO block describes, or null when the
  * header names no real audio: block sizes inside the range FLAC defines and
- * in order, a sample rate and a bit depth in range. A header of zeros is not
- * a recording.
+ * in order, encoded frame-size bounds consistent with each other, a sample
+ * rate and a bit depth in range. A header of zeros is not a recording.
  */
 function streamInfoFields(info: Buffer): StreamInfo | null {
   // The minimum block size is at least sixteen samples, and the minimum
@@ -133,6 +145,18 @@ function streamInfoFields(info: Buffer): StreamInfo | null {
   const minBlockSize = info.readUInt16BE(0);
   const maxBlockSize = info.readUInt16BE(2);
   if (minBlockSize < 16 || maxBlockSize < minBlockSize) return null;
+  // Minimum and maximum encoded frame size in bytes. Zero means the encoder
+  // did not record the bound, so it constrains nothing; when both are known
+  // the minimum cannot exceed the maximum.
+  const minFrameSize = info.readUIntBE(4, 3);
+  const maxFrameSize = info.readUIntBE(7, 3);
+  if (
+    minFrameSize !== 0 &&
+    maxFrameSize !== 0 &&
+    minFrameSize > maxFrameSize
+  ) {
+    return null;
+  }
   const sampleRate = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4);
   const bitsPerSample =
     (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1;
@@ -141,7 +165,14 @@ function streamInfoFields(info: Buffer): StreamInfo | null {
   // streaming encoder); otherwise the frames must decode to exactly this many.
   const totalSamples =
     (info[13] & 0x0f) * 0x1_0000_0000 + info.readUInt32BE(14);
-  return { bitsPerSample, minBlockSize, maxBlockSize, totalSamples };
+  return {
+    bitsPerSample,
+    minBlockSize,
+    maxBlockSize,
+    minFrameSize,
+    maxFrameSize,
+    totalSamples,
+  };
 }
 
 /**

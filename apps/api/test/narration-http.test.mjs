@@ -14,6 +14,7 @@ import {
   MAX_AUDIO_BYTES,
   badAudioFixtures,
   betweenFramesFlac,
+  frameSizeBoundedFlac,
   malformedStreamInfoFixtures,
   nonzeroAlignmentPaddingFlac,
   paddedFlac,
@@ -461,6 +462,38 @@ test("US-004 AC-10: recordings cut between frames or with malformed STREAMINFO h
     assert.equal(r.json().data.state, "ready");
     view = (await h.inject("GET", h.path)).json().data;
     assert.equal(view.takes[0].state, "ready");
+  } finally {
+    await h.app.close();
+  }
+});
+
+test("US-004 AC-10: a recording whose STREAMINFO frame-size bounds admit its own frame is accepted", async () => {
+  const h = await savedBoard("Frame size bounds");
+  try {
+    const id = randomUUID();
+    let r = await h.inject("POST", h.path, {
+      id,
+      beat: "Hook",
+      line: EXAMPLE_LINES.Hook,
+      voice: "River",
+      seed: 42,
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    const claimed = await h.inject("POST", "/narration-jobs/claim", {});
+    assert.equal(claimed.statusCode, 200, claimed.body);
+    assert.equal(claimed.json().data.id, id);
+    const lease = claimed.json().data.lease;
+
+    const bounded = frameSizeBoundedFlac();
+    r = await h.inject("POST", `/narration-jobs/${id}/finish`, {
+      lease,
+      audio: bounded.toString("base64"),
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(r.json().data.state, "ready");
+    const audio = await h.inject("GET", `${h.path}/takes/${id}/audio`);
+    assert.equal(audio.statusCode, 200);
+    assert.equal(audio.rawPayload.equals(bounded), true);
   } finally {
     await h.app.close();
   }

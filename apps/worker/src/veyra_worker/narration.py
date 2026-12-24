@@ -642,17 +642,31 @@ def _frame_end(
     return footer + 2, block_size
 
 
-def _stream_info_fields(info: bytes) -> tuple[int, int, int, int] | None:
+def _stream_info_fields(info: bytes) -> tuple[int, int, int, int, int, int] | None:
     min_block_size = int.from_bytes(info[0:2], "big")
     max_block_size = int.from_bytes(info[2:4], "big")
     if min_block_size < 16 or max_block_size < min_block_size:
+        return None
+    # Minimum and maximum encoded frame size in bytes. Zero means the encoder
+    # did not record the bound; when both are known the minimum cannot exceed
+    # the maximum.
+    min_frame_size = int.from_bytes(info[4:7], "big")
+    max_frame_size = int.from_bytes(info[7:10], "big")
+    if min_frame_size != 0 and max_frame_size != 0 and min_frame_size > max_frame_size:
         return None
     sample_rate = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4)
     bits_per_sample = (((info[12] & 0x01) << 4) | (info[13] >> 4)) + 1
     if sample_rate <= 0 or not 4 <= bits_per_sample <= 32:
         return None
     total_samples = ((info[13] & 0x0F) << 32) | int.from_bytes(info[14:18], "big")
-    return bits_per_sample, min_block_size, max_block_size, total_samples
+    return (
+        bits_per_sample,
+        min_block_size,
+        max_block_size,
+        min_frame_size,
+        max_frame_size,
+        total_samples,
+    )
 
 
 def _is_complete_flac(data: bytes) -> bool:
@@ -661,7 +675,7 @@ def _is_complete_flac(data: bytes) -> bool:
     if data[:4] != b"fLaC":
         return False
     offset = 4
-    fields: tuple[int, int, int, int] | None = None
+    fields: tuple[int, int, int, int, int, int] | None = None
     first = True
     while True:
         if offset + 4 > len(data):
@@ -686,7 +700,14 @@ def _is_complete_flac(data: bytes) -> bool:
             break
     if fields is None:
         return False
-    bits_per_sample, min_block_size, max_block_size, total_samples = fields
+    (
+        bits_per_sample,
+        min_block_size,
+        max_block_size,
+        min_frame_size,
+        max_frame_size,
+        total_samples,
+    ) = fields
     frames = 0
     decoded_samples = 0
     previous_block_size: int | None = None
@@ -695,7 +716,14 @@ def _is_complete_flac(data: bytes) -> bool:
         if next_frame is None:
             return False
         end, block_size = next_frame
+        frame_bytes = end - offset
         if block_size > max_block_size:
+            return False
+        # A recorded encoded frame-size bound constrains every parsed frame;
+        # zero on either side means the encoder did not measure that bound.
+        if max_frame_size != 0 and frame_bytes > max_frame_size:
+            return False
+        if min_frame_size != 0 and frame_bytes < min_frame_size:
             return False
         if previous_block_size is not None and previous_block_size < min_block_size:
             return False
