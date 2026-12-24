@@ -1,12 +1,13 @@
 import { Module } from "@nestjs/common";
 import { TopicsController } from "./topics.controller";
 import { RenderWorkerController } from "./render-worker.controller";
+import { NarrationController, NarrationJobsController } from "./narration.controller";
 import { TopicsService } from "./topics.service";
 import topicsConfig from "../../config/topics";
 import { TopicStorageModule } from "./topic-storage.module";
 
 @Module({
-  controllers: [TopicsController, RenderWorkerController],
+  controllers: [TopicsController, RenderWorkerController, NarrationController, NarrationJobsController],
   providers: [TopicsService],
   exports: [TopicsService],
 })

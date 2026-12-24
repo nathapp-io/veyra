@@ -15,17 +15,19 @@ datasource db {
 }
 
 model Topic {
-  sources        ResearchSource[]
-  briefSnapshots BriefSnapshot[]
-  mediaAssets    MediaAsset[]
-  mediaSlots     MediaSlot[]
-  renderJobs     RenderJob[]
-  id             String           @id @db.Uuid
-  title          String
-  format         String
-  style          String?
-  archived       Boolean          @default(false)
-  seq            Int              @unique @default(autoincrement())
+  sources             ResearchSource[]
+  briefSnapshots      BriefSnapshot[]
+  mediaAssets         MediaAsset[]
+  mediaSlots          MediaSlot[]
+  renderJobs          RenderJob[]
+  narrationTakes      NarrationTake[]
+  narrationSelections NarrationSelection[]
+  id                  String           @id @db.Uuid
+  title               String
+  format              String
+  style               String?
+  archived            Boolean          @default(false)
+  seq                 Int              @unique @default(autoincrement())
 
   @@map("topics")
 }
@@ -76,17 +78,19 @@ model BriefSnapshot {
 }
 
 model OutputRevision {
-  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  topicId    String             @db.Uuid
-  snapshotId String             @db.Uuid
-  snapshot   BriefSnapshot      @relation(fields: [topicId, snapshotId], references: [topicId, id])
-  kind       String
-  version    Int
-  text       String
+  id                  String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId             String               @db.Uuid
+  snapshotId          String               @db.Uuid
+  snapshot            BriefSnapshot        @relation(fields: [topicId, snapshotId], references: [topicId, id])
+  kind                String
+  version             Int
+  text                String
   // Optional one-to-one review state; a missing row means Draft.
-  decision   EditorialDecision?
-  mediaSlots MediaSlot[]
-  renderJobs RenderJob[]
+  decision            EditorialDecision?
+  mediaSlots          MediaSlot[]
+  renderJobs          RenderJob[]
+  narrationTakes      NarrationTake[]
+  narrationSelections NarrationSelection[]
 
   @@unique([topicId, kind, version])
   // The composite reference target for media slots.
@@ -160,4 +164,47 @@ model RenderJob {
 
   @@index([state, createdAt, id])
   @@map("render_jobs")
+}
+
+/// One private audition of a saved Video beat: the spoken line frozen at
+/// admission, never rebuilt from later edits. The lifecycle columns exist for
+/// claim and finish; the lease stays private to storage and the recording
+/// bytes are only ever read for playback of a ready take.
+model NarrationTake {
+  id             String               @id @db.Uuid
+  topicId        String               @db.Uuid
+  topic          Topic                @relation(fields: [topicId], references: [id])
+  revisionId     String               @db.Uuid
+  revision       OutputRevision       @relation(fields: [topicId, revisionId], references: [topicId, id])
+  beat           String
+  line           String
+  voice          String
+  seed           Int
+  state          String               @default("queued")
+  lease          String?              @db.Uuid
+  leaseExpiresAt DateTime?            @db.Timestamptz
+  audio          Bytes?
+  queuedAt       DateTime             @default(now()) @db.Timestamptz
+  selections     NarrationSelection[]
+
+  // The composite reference target that keeps a selection on its own topic.
+  @@unique([topicId, id])
+  @@index([topicId, beat, state])
+  @@map("narration_takes")
+}
+
+/// The one chosen performance per saved Video revision and beat. It is kept
+/// apart from media_slots, so choosing a take never overwrites the supplied
+/// Audio slot.
+model NarrationSelection {
+  topicId    String         @db.Uuid
+  topic      Topic          @relation(fields: [topicId], references: [id])
+  revisionId String         @db.Uuid
+  revision   OutputRevision @relation(fields: [topicId, revisionId], references: [topicId, id])
+  beat       String
+  takeId     String         @db.Uuid
+  take       NarrationTake  @relation(fields: [topicId, takeId], references: [topicId, id])
+
+  @@id([topicId, revisionId, beat])
+  @@map("narration_selections")
 }

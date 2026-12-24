@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MediaLibrary } from "./media-library";
+import { Narration } from "./narration";
 import { formatPostExport } from "./post-export";
 import { SavedStoryboard } from "./saved-storyboard";
 import { StoryboardEditor } from "./storyboard-editor";
@@ -1522,6 +1523,17 @@ export function OutputsPanel({
                               key={`${topicId}:${entry.revision.id}`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
+                            />
+                          )}
+                          {savedBoard !== null && (
+                            // Keyed by the saved revision: another head is
+                            // another audition, so a late answer for the old
+                            // one can never reach this panel.
+                            <Narration
+                              key={`${topicId}:${entry.revision.id}:narration`}
+                              topicId={topicId}
+                              revisionId={entry.revision.id}
+                              storyboard={savedBoard}
                             />
                           )}
                           <p className="info" data-part="review-brief">

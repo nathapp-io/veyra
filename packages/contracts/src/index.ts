@@ -217,3 +217,52 @@ export interface RenderReport {
   lease: string;
   progress: 50 | 100;
 }
+
+export type NarrationBeat = "Hook" | "Setup" | "Change" | "Result" | "Takeaway";
+
+export type NarrationVoice = "River" | "Cedar";
+
+export type NarrationState = "queued" | "running" | "interrupted" | "ready" | "failed";
+
+export interface QueueTake {
+  id: string;
+  beat: NarrationBeat;
+  line: string;
+  voice: NarrationVoice;
+  seed: number;
+}
+
+/** Public take lifecycle state; the worker lease is intentionally excluded. */
+export interface NarrationTake {
+  id: string;
+  revisionId: string;
+  beat: NarrationBeat;
+  voice: NarrationVoice;
+  seed: number;
+  state: NarrationState;
+}
+
+export interface NarrationView {
+  takes: NarrationTake[];
+  selected: Record<NarrationBeat, string | null>;
+}
+
+export interface SelectTake {
+  beat: NarrationBeat;
+  takeId: string;
+  expected: string | null;
+}
+
+export interface TakeClaim {
+  version: 1;
+  id: string;
+  lease: string;
+  line: string;
+  voice: NarrationVoice;
+  seed: number;
+}
+
+export interface FinishTake {
+  lease: string;
+  audio: string | null;
+}
