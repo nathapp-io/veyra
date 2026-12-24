@@ -287,6 +287,23 @@ const assetKeys: Expect<
   Equal<keyof MediaAsset, "id" | "name" | "mime" | "size" | "rights" | "generated">
 > = true;
 
+// AC-12 — generated provenance belongs to derived MP4 metadata only.
+const stillAssetFields = {
+  id: "A",
+  name: "demo.png",
+  mime: "image/png",
+  size: 8,
+  rights: "Original work",
+} as const;
+const jpegAssetFields = { ...stillAssetFields, name: "demo.jpg", mime: "image/jpeg" } as const;
+const wavAssetFields = { ...stillAssetFields, name: "demo.wav", mime: "audio/wav" } as const;
+// @ts-expect-error A PNG still never claims a motion job produced it.
+const pngWithProvenance: MediaAsset = { ...stillAssetFields, generated: completeProvenance };
+// @ts-expect-error A JPEG still never claims a motion job produced it.
+const jpegWithProvenance: MediaAsset = { ...jpegAssetFields, generated: completeProvenance };
+// @ts-expect-error An audio import never claims a motion job produced it.
+const wavWithProvenance: MediaAsset = { ...wavAssetFields, generated: completeProvenance };
+
 // AC-13 — MediaAsset rejects incomplete generated provenance.
 const provenanceWithoutJobId: MediaAsset = {
   ...generatedAssetFields,
@@ -419,6 +436,12 @@ void [
   assetGenerated,
   takeawayGeneratedAsset,
   assetKeys,
+  stillAssetFields,
+  jpegAssetFields,
+  wavAssetFields,
+  pngWithProvenance,
+  jpegWithProvenance,
+  wavWithProvenance,
   provenanceWithoutJobId,
   provenanceWithoutSource,
   provenanceWithoutRevision,

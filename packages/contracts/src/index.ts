@@ -153,15 +153,25 @@ export interface MediaImport {
   rights: string;
 }
 
-export interface MediaAsset {
+/** The metadata every uploaded asset carries, whatever its type. */
+interface MediaAssetMetadata {
   id: string;
   name: string;
   mime: MediaImport["mime"];
   size: number;
   rights: string;
-  /** Present only on a clip a motion job generated; imports carry no provenance. */
-  generated?: MotionProvenance;
 }
+
+/** The MIME types an uploaded still or audio import keeps; none are derived. */
+export type ImportedMediaMime = "image/png" | "image/jpeg" | "audio/wav";
+
+/**
+ * One stored asset. Generated provenance belongs to a derived MP4 clip only:
+ * no imported still, WAV or ordinary footage may claim a motion job made it.
+ */
+export type MediaAsset =
+  | (MediaAssetMetadata & { mime: "video/mp4"; generated?: MotionProvenance })
+  | (MediaAssetMetadata & { mime: ImportedMediaMime; generated?: never });
 
 export interface MediaSelection {
   slot: "Hook" | "Setup" | "Change" | "Result" | "Takeaway" | "Audio";
