@@ -3,7 +3,7 @@
   "feature": "narration",
   "branchName": "feat/narration",
   "createdAt": "2026-12-24T02:21:50.394Z",
-  "updatedAt": "2026-12-24T04:03:25.346Z",
+  "updatedAt": "2026-12-24T04:15:37.221Z",
   "userStories": [
     {
       "id": "US-001",
@@ -312,14 +312,17 @@
       "dependencies": [
         "US-003"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/api/src/app-wiring.ts",
@@ -378,7 +381,8 @@
         },
         "costUsd": 0.000039732000000000005,
         "decidedAt": "2026-12-24T03:03:24.768Z"
-      }
+      },
+      "storyGitRef": "398b48356bf4fb5ac01cb39f1072cd31d2c74930ef23c97ee58b2b8599925c66"
     },
     {
       "id": "US-005",
