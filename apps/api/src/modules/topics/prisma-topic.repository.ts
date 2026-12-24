@@ -172,6 +172,14 @@ import {
  */
 export const TOPIC_SCHEMA = Symbol("TOPIC_SCHEMA");
 
+/**
+ * Optional test seam invoked inside readCutScope immediately after the one
+ * ordered preview-job query that fixes a cut's eligibility instant. Tests use
+ * it to pause a transaction there and publish a competing finish on a second
+ * database session; production never supplies it.
+ */
+export const CUT_ELIGIBILITY_QUERY_HOOK = Symbol("CUT_ELIGIBILITY_QUERY_HOOK");
+
 // A stored duplicate keeps the record accepted first, in both stores.
 export { TopicConflictError };
 
@@ -185,6 +193,9 @@ export class PrismaTopicRepository
     private readonly prisma: PrismaService<PrismaClient>,
     @Optional() @Inject(TOPIC_SCHEMA) private readonly schema?: string,
     @Optional() @Inject(TOPIC_CLOCK) private readonly clock?: TopicClock,
+    @Optional()
+    @Inject(CUT_ELIGIBILITY_QUERY_HOOK)
+    private readonly afterCutEligibilityQuery?: () => Promise<void> | void,
   ) {
     super(tx);
   }
@@ -1716,6 +1727,12 @@ export class PrismaTopicRepository
         decision: { select: { status: true, note: true, positionMs: true } },
       },
     });
+    // The ordered query above is the eligibility instant. A test-only barrier
+    // can pause here while a second session publishes a competing ready cut;
+    // production leaves the hook unset.
+    if (typeof this.afterCutEligibilityQuery === "function") {
+      await this.afterCutEligibilityQuery();
+    }
     const wanted = jobId.toLowerCase();
     const candidate = jobs.find((row) => row.id.toLowerCase() === wanted);
     if (candidate === undefined) return null;

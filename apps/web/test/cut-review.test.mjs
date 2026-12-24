@@ -920,6 +920,24 @@ async function refreshReview(h, expectedGets) {
   await h.waitSettled();
 }
 
+/** Confirm one changed Hook media asset, which reloads the sibling preview. */
+async function changeHookInput(page, nextAsset = B) {
+  const library = page.locator('[data-role="media-library"]');
+  const openButton = library.locator('[data-role="media-open"]');
+  if ((await openButton.count()) > 0) await openButton.click();
+  const select = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await select.waitFor();
+  await select.selectOption(nextAsset);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+}
+
 // --- AC-1 -----------------------------------------------------------------
 
 test("AC-1: opening playback with a pending latest job forwards GET /review through the rewrite for lastReady", async (t) => {
@@ -1789,4 +1807,222 @@ test("AC-15: failed feedback stays available only on the original job", async (t
   await h.waitApproveEnabled();
   assert.equal(await h.review().getAttribute("data-decision"), "");
   assert.equal(await h.reviewError().count(), 0);
+});
+
+// --- AC-15 (draft preservation) -------------------------------------------
+
+test("AC-15: repeating Request changes never replaces the draft and cancelling approval recovers it", async (t) => {
+  const ready = job({ id: jobId(671), state: "ready", error: null });
+  const h = await openStudio(t, {
+    previewView: view({ latest: ready, lastReady: ready }),
+    reviewReply: ({ method }) =>
+      method === "GET" ? ok(reviewFixture(jobId(671))) : httpError(404),
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobId(671));
+  await h.setMedia({ currentTime: 12.34, paused: false });
+  await h.feedbackOpen().click();
+  await h.feedback().waitFor();
+  await h.feedbackNote().fill("  Keep this draft  ");
+  assert.equal(await h.feedback().getAttribute("data-position-ms"), "12340");
+  // The opener is disabled while its draft is open; even a forced attempt
+  // cannot recapture the position or discard the note.
+  assert.equal(await h.feedbackOpen().isDisabled(), true);
+  await h.feedbackOpen().click({ force: true, timeout: 500 }).catch(() => {});
+  await h.setMedia({ currentTime: 13, paused: false });
+  await h.page.waitForTimeout(100);
+  assert.equal(await h.feedback().getAttribute("data-position-ms"), "12340");
+  assert.equal(await h.feedbackNote().inputValue(), "  Keep this draft  ");
+  // Opening approval hides the draft; cancelling approval restores it exactly.
+  await h.approve().click();
+  await h.approveConfirm().waitFor();
+  assert.equal(await h.feedback().count(), 0);
+  await h.panel.locator('[data-role="video-preview-approve-cancel"]').click();
+  await h.approveConfirm().waitFor({ state: "detached" });
+  await h.feedback().waitFor();
+  assert.equal(await h.feedback().getAttribute("data-position-ms"), "12340");
+  assert.equal(await h.feedbackNote().inputValue(), "  Keep this draft  ");
+  assert.equal(h.reviewPosts().length, 0, "no decision POST was sent");
+});
+
+// --- AC-5 (stale input reload) --------------------------------------------
+
+test("AC-5: a failed input reload invalidates the review and disables decisions until confirmed", async (t) => {
+  const ready = job({ id: jobId(672), state: "ready", error: null });
+  let failGets = false;
+  const snapshot = () => view({ latest: ready, lastReady: ready });
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method }) =>
+      method !== "GET" ? httpError(404) : failGets ? httpError(503) : ok(snapshot()),
+    reviewReply: ({ method }) =>
+      method === "GET" ? ok(reviewFixture(jobId(672))) : httpError(404),
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobId(672));
+  assert.equal(await h.approve().isEnabled(), true);
+  await h.setMedia({ currentTime: 12.34, paused: false });
+  await h.feedbackOpen().click();
+  await h.feedback().waitFor();
+  await h.feedbackNote().fill("  Keep this draft  ");
+  failGets = true;
+  const previewGetsBefore = h.previewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await h.waitSettled();
+  await h.waitReviewFailed();
+  // The unconfirmed snapshot cannot authorize decisions or a feedback write.
+  assert.match(
+    await h.panel.locator('[data-role="video-preview-problem"]').innerText(),
+    /unconfirmed/i,
+  );
+  assert.equal(await h.approve().isDisabled(), true);
+  assert.equal(await h.feedbackOpen().isDisabled(), true);
+  assert.equal(await h.feedbackSubmit().isDisabled(), true);
+  assert.equal(await h.panel.locator('[data-role="video-preview-download-video"]').isDisabled(), true);
+  assert.equal(await h.player().isVisible(), true, "playback stays available");
+  assert.equal(await h.feedback().count(), 1, "the feedback draft stays available");
+  assert.equal(await h.feedbackNote().inputValue(), "  Keep this draft  ");
+  assert.equal(h.reviewPosts().length, 0);
+  // A confirmed refresh reloads both snapshot and matching review.
+  failGets = false;
+  const reviewGetsBefore = h.reviewGets().length;
+  await h.refresh().click();
+  await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+  await h.waitReviewReady(jobId(672));
+  await h.waitSettled();
+  await h.waitApproveEnabled();
+  assert.equal(await h.feedback().count(), 1, "the draft survives the confirmation");
+  assert.equal(await h.feedbackNote().inputValue(), "  Keep this draft  ");
+  assert.equal(await h.feedbackSubmit().isEnabled(), true);
+});
+
+// --- AC-11/12 (review write/read coordination) ----------------------------
+
+test("AC-12: an input review read waits for a pending decision acknowledgement and keeps Approved", async (t) => {
+  const ready = job({ id: jobId(681), state: "ready", error: null });
+  const approved = reviewFixture(jobId(681), {
+    decision: { status: "Approved" },
+    canDecide: false,
+    canExport: true,
+    blockedBy: null,
+  });
+  const postStarted = Promise.withResolvers();
+  const releasePost = Promise.withResolvers();
+  let writeStarted = false;
+  let committed = false;
+  const unblocked = reviewFixture(jobId(681));
+  const h = await openStudio(t, {
+    previewView: view({ latest: ready, lastReady: ready }),
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(view({ latest: ready, lastReady: ready })) : httpError(404),
+    reviewReply: async ({ method }) => {
+      if (method === "GET") {
+        if (!committed && writeStarted) {
+          // A read racing the pending write would observe the undecided cut;
+          // it must not be issued while the write is pending and must never
+          // settle after the acknowledgement to overwrite it.
+          await new Promise(() => {});
+        }
+        return ok(committed ? approved : unblocked);
+      }
+      writeStarted = true;
+      postStarted.resolve();
+      await releasePost.promise;
+      committed = true;
+      return ok(approved, 201);
+    },
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobId(681));
+  const initialGets = h.reviewGets().length;
+  await h.approve().click();
+  await h.approveConfirm().waitFor();
+  await h.approveSubmit().click();
+  await postStarted.promise;
+  // The sibling input change reloads the snapshot while the write is pending.
+  const previewGetsBefore = h.previewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await h.waitSettled();
+  await h.page.waitForTimeout(150);
+  assert.equal(
+    h.reviewGets().length,
+    initialGets,
+    "the input review read waits until the pending write settles",
+  );
+  releasePost.resolve();
+  await waitUntil(() => committed === true);
+  await h.waitDecision("Approved");
+  await h.waitSettled();
+  assert.equal(h.reviewGets().length, initialGets + 1);
+  assert.equal(await h.approve().isDisabled(), true);
+  assert.equal(await h.feedbackOpen().isDisabled(), true);
+});
+
+test("AC-12: a pending decision acknowledgement cannot re-enable a blocked cut after an input change", async (t) => {
+  const ready = job({ id: jobId(682), state: "ready", error: null });
+  const unblocked = reviewFixture(jobId(682));
+  const staleApproved = reviewFixture(jobId(682), {
+    decision: { status: "Approved" },
+    canDecide: false,
+    canExport: true,
+    blockedBy: null,
+  });
+  const blocked = reviewFixture(jobId(682), {
+    decision: { status: "Approved" },
+    canDecide: false,
+    canExport: false,
+    blockedBy: "inputs",
+  });
+  const postStarted = Promise.withResolvers();
+  const releasePost = Promise.withResolvers();
+  let blockedNow = false;
+  let releaseBlockedGet = null;
+  const h = await openStudio(t, {
+    previewView: view({ latest: ready, lastReady: ready }),
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(view({ latest: ready, lastReady: ready })) : httpError(404),
+    reviewReply: async ({ method }) => {
+      if (method === "GET") {
+        if (blockedNow) {
+          await new Promise((resolve) => {
+            releaseBlockedGet = resolve;
+          });
+          return ok(blocked);
+        }
+        return ok(unblocked);
+      }
+      postStarted.resolve();
+      await releasePost.promise;
+      return ok(staleApproved, 201);
+    },
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobId(682));
+  await h.approve().click();
+  await h.approveConfirm().waitFor();
+  await h.approveSubmit().click();
+  await postStarted.promise;
+  blockedNow = true;
+  const previewGetsBefore = h.previewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await h.waitSettled();
+  const reviewGetsBefore = h.reviewGets().length;
+  await h.page.waitForTimeout(150);
+  assert.equal(h.reviewGets().length, reviewGetsBefore, "no read while write pending");
+  // The delayed acknowledgement must not restore the stale unblocked Approved.
+  releasePost.resolve();
+  await waitUntil(() => releaseBlockedGet !== null);
+  assert.equal(await h.panel.locator('[data-role="video-preview-download-video"]').isDisabled(), true);
+  assert.equal(await h.panel.locator('[data-role="video-preview-download-captions"]').isDisabled(), true);
+  releaseBlockedGet();
+  await h.waitReviewReady(jobId(682));
+  await h.waitSettled();
+  assert.equal(await h.review().getAttribute("data-decision"), "Approved");
+  assert.equal(await h.review().getAttribute("data-blocked-by"), "inputs");
+  assert.equal(await h.panel.locator('[data-role="video-preview-download-video"]').isDisabled(), true);
+  assert.equal(await h.panel.locator('[data-role="video-preview-download-captions"]').isDisabled(), true);
+  assert.equal(await h.approve().isDisabled(), true);
 });

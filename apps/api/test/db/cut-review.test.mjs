@@ -20,7 +20,7 @@ import {
   setScript,
   sharedCutReviewCases,
 } from "../cut-review-cases.mjs";
-import { previewSeed, queueBody } from "../preview-store-cases.mjs";
+import { previewSeed } from "../preview-store-cases.mjs";
 import { createClock } from "../render-store-cases.mjs";
 import { conflict } from "../revision-cases.mjs";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
@@ -57,9 +57,12 @@ const migrateThrough = (names) => async (client, schema) => {
 };
 
 /** One application connection over the fixture's schema and shared clock. */
-async function connection(t, fixture, clock) {
+async function connection(t, fixture, clock, options = {}) {
   const app = await NestFactory.createApplicationContext(
-    TopicStorageModule.register({ databaseUrl: fixture.url }, { now: clock.now }),
+    TopicStorageModule.register(
+      { databaseUrl: fixture.url },
+      { now: clock.now, ...options },
+    ),
     { logger: false, abortOnError: false },
   );
   let closed = false;
@@ -70,6 +73,16 @@ async function connection(t, fixture, clock) {
   };
   t.after(close);
   return { store: app.get(TOPIC_STORE), close };
+}
+
+/**
+ * The PGlite wire stand-in has one session: a second connection blocks until
+ * an open transaction commits, so a case that needs two sessions overlapping
+ * cannot run against it. Real PostgreSQL runs it unchanged.
+ */
+async function singleSessionStandIn(fixture) {
+  const { rows } = await fixture.query("SELECT version() AS version");
+  return /wasm32|emscripten/i.test(String(rows[0]?.version ?? ""));
 }
 
 async function context(t, fixture, clock = createClock()) {
@@ -337,40 +350,66 @@ databaseCase("AC-14 a finish committed before the eligibility query supersedes A
 });
 
 /**
- * AC-14 across connections, finish after the eligibility query: A's accepted
- * decision is retained when B becomes ready later, and B starts undecided.
+ * AC-14 across connections, finish after the eligibility query: A pauses right
+ * after its ordered eligibility query while the second session publishes B
+ * ready and commits; A then resumes and its decision must still be accepted.
+ * A later reader sees B as the newer ready cut and A superseded.
  */
-databaseCase("AC-14 a finish committed after the eligibility read retains A's decision", async (t) => {
+databaseCase("AC-14 a finish committed after the eligibility query retains A's decision", async (t) => {
   const fixture = await createTopicFixture({
     schema: `cut later ${randomUUID().slice(0, 8)}`,
   });
   t.after(() => fixture.close());
+  if (await singleSessionStandIn(fixture)) {
+    t.skip("needs two overlapping PostgreSQL sessions; the PGlite stand-in serializes sessions");
+    return;
+  }
   const clock = createClock();
-  const first = (await connection(t, fixture, clock)).store;
+  const reached = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let pauseAtQuery = false;
+  const first = (
+    await connection(t, fixture, clock, {
+      afterCutEligibilityQuery: async () => {
+        if (!pauseAtQuery) return;
+        reached.resolve();
+        await resume.promise;
+      },
+    })
+  ).store;
   const second = (await connection(t, fixture, clock)).store;
   const { seed, job } = await eligibleCut(first, "Finish after query");
-  const accepted = await first.decideCut(
+  const queuedB = await queueCut(first, seed, { kind: "silent" });
+  const claim = await first.claimPreview();
+  assert.equal(claim?.id, queuedB.id);
+  const pair = cutPair();
+
+  // A's decision reaches its ordered eligibility query and pauses there.
+  pauseAtQuery = true;
+  const deciding = first.decideCut(
     seed.subject.id,
     seed.revisionId,
     job.id,
     approvedDecision,
   );
-  assert.equal(accepted?.canExport, true);
-  // The later finish publishes B on the second session.
-  const queuedB = await first.queuePreview(
-    seed.subject.id,
-    seed.revisionId,
-    queueBody(seed, { kind: "silent" }),
-  );
-  const claim = await first.claimPreview();
-  assert.equal(claim?.id, queuedB.id);
-  const pair = cutPair();
+  await reached.promise;
+  // The second session publishes B while A's transaction is still open.
   const readyB = await second.finishPreview(queuedB.id, {
     lease: claim.lease,
     mp4: pair.mp4,
     vtt: pair.vtt,
   });
   assert.equal(readyB?.state, "ready");
+  assert.equal(readyB?.id, queuedB.id);
+  resume.resolve();
+  const accepted = await deciding;
+  assert.equal(accepted?.decision?.status, "Approved");
+  assert.equal(accepted?.blockedBy, null);
+  assert.equal(accepted?.canDecide, false);
+  assert.equal(accepted?.canExport, true);
+
+  // Every later read observes the accepted decision on superseded A and the
+  // newer ready cut B still undecided.
   for (const store of [first, second]) {
     assert.deepEqual(
       await store.readCutReview(seed.subject.id, seed.revisionId, job.id),
@@ -386,9 +425,9 @@ databaseCase("AC-14 a finish committed after the eligibility read retains A's de
     );
     const reviewB = await store.readCutReview(seed.subject.id, seed.revisionId, readyB.id);
     assert.equal(reviewB.blockedBy, null);
+    assert.equal(reviewB.decision, null);
     assert.equal(reviewB.canDecide, true);
     assert.equal(reviewB.canExport, false);
-    assert.equal(reviewB.decision, null);
   }
 });
 

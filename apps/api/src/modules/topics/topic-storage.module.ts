@@ -49,7 +49,11 @@ import {
   type StoredRevision,
   type StoredSnapshot,
 } from "./brief-view";
-import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
+import {
+  CUT_ELIGIBILITY_QUERY_HOOK,
+  PrismaTopicRepository,
+  TOPIC_SCHEMA,
+} from "./prisma-topic.repository";
 import {
   NARRATION_LEASE_MS,
   claimableNarrationTake,
@@ -1322,6 +1326,12 @@ class MemoryTopicStore implements TopicStore {
 export interface TopicStorageOptions {
   /** The server clock every render transition samples; defaults to the system clock. */
   now?: TopicClock;
+  /**
+   * Test-only seam around a cut's eligibility query: production never sets it.
+   * An overlapping-transaction case pauses here while a second session commits
+   * a later finish.
+   */
+  afterCutEligibilityQuery?: () => Promise<void> | void;
 }
 
 @Module({})
@@ -1348,6 +1358,15 @@ export class TopicStorageModule {
         PrismaTopicRepository,
         // Raw statements cannot rely on a configured schema search path.
         { provide: TOPIC_SCHEMA, useValue: topicSchemaFromUrl(storage.url) },
+        // Only set by an overlapping-transaction database case.
+        ...(options.afterCutEligibilityQuery === undefined
+          ? []
+          : [
+              {
+                provide: CUT_ELIGIBILITY_QUERY_HOOK,
+                useValue: options.afterCutEligibilityQuery,
+              },
+            ]),
         { provide: TOPIC_STORE, useExisting: PrismaTopicRepository },
       ],
     };

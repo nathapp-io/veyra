@@ -930,6 +930,24 @@ async function waitUntil(predicate, timeout = 15000) {
   }
 }
 
+/** Confirm one changed Hook media asset, which reloads the sibling preview. */
+async function changeHookInput(page, nextAsset = B) {
+  const library = page.locator('[data-role="media-library"]');
+  const openButton = library.locator('[data-role="media-open"]');
+  if ((await openButton.count()) > 0) await openButton.click();
+  const select = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await select.waitFor();
+  await select.selectOption(nextAsset);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+}
+
 async function openApproved(t, { jobValue = jobId(701), studio = {} } = {}) {
   const ready = job({ id: jobValue, state: "ready", error: null });
   const h = await openStudio(t, {
@@ -1614,6 +1632,43 @@ test("AC-13: repeated clicks while a download is pending produce one request", a
   assert.equal(h.exportLog.length, 1);
   assert.equal(h.exportGets().length, 1);
   assert.equal(h.exportGets()[0].path, exportPath("video", jobValue));
+});
+
+// --- AC-2 (stale input) ----------------------------------------------------
+
+test("AC-2: a failed input reload invalidates the approved review and disables both downloads until refreshed", async (t) => {
+  const ready = job({ id: jobId(851), state: "ready", error: null });
+  let failGets = false;
+  const snapshot = () => view({ latest: ready, lastReady: ready });
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method }) =>
+      method !== "GET" ? httpError(404) : failGets ? httpError(503) : ok(snapshot()),
+    reviewReply: ({ method, job: jobResource }) =>
+      method === "GET" ? ok(approvedReview(jobResource)) : httpError(404),
+  });
+  await h.openPreview();
+  await h.waitReviewReady(jobId(851));
+  await h.waitExportEnabled();
+  failGets = true;
+  const previewGetsBefore = h.previewGets().length;
+  await changeHookInput(h.page);
+  await waitUntil(() => h.previewGets().length > previewGetsBefore);
+  await h.waitSettled();
+  await h.waitReviewFailed();
+  await h.waitExportDisabled();
+  assert.equal(await h.player().isVisible(), true, "playback stays available");
+  // The stale approval cannot start an export even if forced.
+  await h.downloadVideo().click({ force: true, timeout: 500 }).catch(() => {});
+  assert.equal(h.exportGets().length, 0, "no download uses the unconfirmed review");
+  // A confirmed refresh reloads the snapshot and a matching review again.
+  failGets = false;
+  const reviewGetsBefore = h.reviewGets().length;
+  await h.refresh().click();
+  await waitUntil(() => h.reviewGets().length > reviewGetsBefore);
+  await h.waitReviewReady(jobId(851));
+  await h.waitSettled();
+  await h.waitExportEnabled();
 });
 
 // --- AC-14 ----------------------------------------------------------------

@@ -241,6 +241,21 @@ const MAX_NOTE_CODE_POINTS = 500;
 /** The largest position a stored signed 32-bit millisecond column holds. */
 const MAX_POSITION_MS = 2_147_483_647;
 
+/** Whether every UTF-16 code unit belongs to a well-formed code point pair. */
+function isWellFormedUnicode(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** The attachment disposition naming the job's own exported file. */
 function exportDisposition(jobId: string, kind: PreviewArtifactKind): string {
   return `attachment; filename="veyra-${jobId}.${kind === "video" ? "mp4" : "vtt"}"`;
@@ -268,6 +283,12 @@ function cutDecisionRequest(body: unknown): CutDecision {
     const input = exactKeys(body, ["status", "note", "positionMs"]);
     if (typeof input.note !== "string") throw new BadRequestException();
     const note = input.note.trim();
+    // PostgreSQL TEXT cannot store NUL, and ill-formed UTF-16 cannot round-trip
+    // through its UTF-8 text or the memory store consistently: refuse both
+    // before any storage call sees the note.
+    if (note.includes("\u0000") || !isWellFormedUnicode(note)) {
+      throw new BadRequestException();
+    }
     const length = [...note].length;
     if (length < 1 || length > MAX_NOTE_CODE_POINTS) throw new BadRequestException();
     const positionMs = input.positionMs;

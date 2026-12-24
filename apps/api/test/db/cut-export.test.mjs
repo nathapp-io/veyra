@@ -23,9 +23,12 @@ import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 const databaseCase = (name, fn) => test(name, { skip: databaseSkipReason() }, fn);
 
 /** One application connection over the fixture's schema and shared clock. */
-async function connection(t, fixture, clock) {
+async function connection(t, fixture, clock, options = {}) {
   const app = await NestFactory.createApplicationContext(
-    TopicStorageModule.register({ databaseUrl: fixture.url }, { now: clock.now }),
+    TopicStorageModule.register(
+      { databaseUrl: fixture.url },
+      { now: clock.now, ...options },
+    ),
     { logger: false, abortOnError: false },
   );
   let closed = false;
@@ -36,6 +39,16 @@ async function connection(t, fixture, clock) {
   };
   t.after(close);
   return { store: app.get(TOPIC_STORE), close };
+}
+
+/**
+ * The PGlite wire stand-in has one session: a second connection blocks until
+ * an open transaction commits, so a case needing two overlapping sessions
+ * cannot run against it. Real PostgreSQL runs it unchanged.
+ */
+async function singleSessionStandIn(fixture) {
+  const { rows } = await fixture.query("SELECT version() AS version");
+  return /wasm32|emscripten/i.test(String(rows[0]?.version ?? ""));
 }
 
 async function context(t, fixture, clock = createClock()) {
@@ -146,6 +159,97 @@ databaseCase("AC-13 a finish committed behind the barrier conflicts the waiting 
   );
   assert.deepEqual(
     await store.exportCut(seed.subject.id, seed.revisionId, queuedB.id, "video"),
+    pairB.mp4Bytes,
+  );
+});
+
+/**
+ * AC-13 the other order: A pauses right after its ordered eligibility query
+ * while the second session publishes B ready and commits; A resumes and must
+ * still export A's video. Every later read or download sees A superseded.
+ */
+databaseCase("AC-13 a finish committed after the eligibility query does not cancel an accepted video export", async (t) => {
+  const fixture = await createTopicFixture({
+    schema: `cut export later ${randomUUID().slice(0, 8)}`,
+  });
+  t.after(() => fixture.close());
+  if (await singleSessionStandIn(fixture)) {
+    t.skip("needs two overlapping PostgreSQL sessions; the PGlite stand-in serializes sessions");
+    return;
+  }
+  const clock = createClock();
+  const reached = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let pauseAtQuery = false;
+  const first = (
+    await connection(t, fixture, clock, {
+      afterCutEligibilityQuery: async () => {
+        if (!pauseAtQuery) return;
+        reached.resolve();
+        await resume.promise;
+      },
+    })
+  ).store;
+  const second = (await connection(t, fixture, clock)).store;
+  const pairA = markerPair("A");
+  const { seed, job } = await eligibleCut(first, "Finish after export query", {
+    pair: pairA,
+  });
+  await approve(first, seed, job);
+  const queuedB = await queueCut(first, seed, { kind: "silent" });
+  const claim = await first.claimPreview();
+  assert.equal(claim?.id, queuedB.id);
+  const pairB = markerPair("B");
+
+  // A's video export reaches its ordered eligibility query and pauses there.
+  pauseAtQuery = true;
+  const exporting = first.exportCut(seed.subject.id, seed.revisionId, job.id, "video");
+  await reached.promise;
+  // The second session publishes B before A resumes.
+  const readyB = await second.finishPreview(queuedB.id, {
+    lease: claim.lease,
+    mp4: pairB.mp4,
+    vtt: pairB.vtt,
+  });
+  assert.equal(readyB?.state, "ready");
+  resume.resolve();
+  assert.deepEqual(
+    await exporting,
+    pairA.mp4Bytes,
+    "the accepted video export is not cancelled by a later finish",
+  );
+  pauseAtQuery = false;
+
+  // Subsequent reads and downloads observe the supersession.
+  for (const store of [first, second]) {
+    const reviewA = await store.readCutReview(seed.subject.id, seed.revisionId, job.id);
+    assert.equal(reviewA.blockedBy, "superseded");
+    assert.equal(reviewA.decision?.status, "Approved");
+    assert.equal(reviewA.canDecide, false);
+    assert.equal(reviewA.canExport, false);
+  }
+  assert.deepEqual(
+    await first.exportCut(seed.subject.id, seed.revisionId, job.id, "video"),
+    conflict,
+  );
+  assert.deepEqual(
+    await first.exportCut(seed.subject.id, seed.revisionId, job.id, "captions"),
+    conflict,
+  );
+  const reviewB = await second.readCutReview(seed.subject.id, seed.revisionId, readyB.id);
+  assert.equal(reviewB.decision, null);
+  assert.equal(reviewB.canDecide, true);
+  assert.deepEqual(
+    await first.exportCut(seed.subject.id, seed.revisionId, readyB.id, "captions"),
+    conflict,
+  );
+  await approve(second, seed, readyB);
+  assert.deepEqual(
+    await second.exportCut(seed.subject.id, seed.revisionId, readyB.id, "captions"),
+    pairB.vttBytes,
+  );
+  assert.deepEqual(
+    await second.exportCut(seed.subject.id, seed.revisionId, readyB.id, "video"),
     pairB.mp4Bytes,
   );
 });

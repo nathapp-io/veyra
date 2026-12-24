@@ -5,11 +5,20 @@
  * real memory store for one full review -> approve -> export round trip. Every
  * fixture is synthetic.
  */
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import test from "node:test";
 import { createApp } from "../dist/app-wiring.js";
 import { TOPIC_STORE } from "../dist/modules/topics/topic-store.js";
 import { cutPair, eligibleCut, queueCut } from "./cut-review-cases.mjs";
+
+// Every suite in this process stays database-free: unset the application URL
+// for this file only and restore whatever the run started with afterwards.
+const ambientDatabaseUrl = process.env.VEYRA_DATABASE_URL;
+delete process.env.VEYRA_DATABASE_URL;
+after(() => {
+  if (ambientDatabaseUrl === undefined) delete process.env.VEYRA_DATABASE_URL;
+  else process.env.VEYRA_DATABASE_URL = ambientDatabaseUrl;
+});
 
 const T = "11111111-1111-4111-8111-111111111111";
 const R = "22222222-2222-4222-8222-222222222222";
@@ -86,7 +95,6 @@ const captionBytes = Buffer.from("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nHook 
  * arguments a route passed with the envelope it returned.
  */
 async function harness() {
-  delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
   await app.init();
   const store = app.get(TOPIC_STORE);
@@ -194,6 +202,13 @@ function invalidReviewRequests() {
     ["POST", REVIEW, { status: "Changes requested", positionMs: 12340, note: 42 }],
     ["POST", REVIEW, { status: "Changes requested", positionMs: 12340, note: ["Hold"] }],
     ["POST", REVIEW, { status: "Changes requested", positionMs: 12340, note: { text: "Hold" } }],
+    // NUL and ill-formed UTF-16 cannot round-trip through PostgreSQL TEXT.
+    ["POST", REVIEW, { ...FEEDBACK, note: "Hold\u0000the result longer" }],
+    ["POST", REVIEW, { ...FEEDBACK, note: "\u0000" }],
+    ["POST", REVIEW, { ...FEEDBACK, note: "Hold the result longer\u0000" }],
+    ["POST", REVIEW, { ...FEEDBACK, note: "Hold \ud800 the result" }],
+    ["POST", REVIEW, { ...FEEDBACK, note: "\udfff" }],
+    ["POST", REVIEW, { ...FEEDBACK, note: "Hold the result \ud83d" }],
 
     // Positions that are not an integer millisecond of a signed 32-bit range.
     ["POST", REVIEW, { ...FEEDBACK, positionMs: "12340" }],
@@ -358,6 +373,33 @@ test("US-004 AC-7: a 500-code-point emoji note reaches the store intact", async 
     ]);
     assert.equal(h.calls[0][4].note, note);
     assert.equal(h.calls[0][4].note.length, 1000);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test("US-004: embedded NUL and ill-formed Unicode notes are rejected before the store", async () => {
+  const h = await harness();
+  try {
+    const unusable = [
+      "Hold\u0000the result longer",
+      "\u0000",
+      "Hold the result longer\u0000",
+      "Hold \ud800 the result",
+      "\udfff",
+      "Hold the result \ud83d",
+      "  \ud800  ",
+    ];
+    for (const note of unusable) {
+      const r = await h.inject("POST", REVIEW, {
+        status: "Changes requested",
+        positionMs: 12340,
+        note,
+      });
+      assert.equal(r.statusCode, 400, `${JSON.stringify(note)}: ${r.body}`);
+      assert.notEqual(r.json().ret, 0);
+    }
+    assert.deepEqual(h.calls, [], "no rejected note may reach the store");
   } finally {
     await h.app.close();
   }
@@ -574,7 +616,6 @@ test("US-004: feedback positions at both ends of the signed 32-bit range reach t
 });
 
 test("US-004: the cut routes round-trip review, approval and export through the memory store", async () => {
-  delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
   try {
     await app.init();
