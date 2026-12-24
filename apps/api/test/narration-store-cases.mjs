@@ -11,6 +11,7 @@ import { saveHead } from "./decision-cases.mjs";
 import {
   MAX_AUDIO_BYTES,
   badAudioFixtures,
+  multiFrameFlac,
   paddedFlac,
   tinyFlac,
   tinyFlacBase64,
@@ -1360,6 +1361,46 @@ async function absentAudio(store, clock) {
   }
 }
 
+/** AC-11 */
+async function multiFrameAudio(store, clock) {
+  clock.set(Date.UTC(2024, 5, 3, 10));
+  const { fixture, request, claim } = await claimedTake(store, { title: "Several frames" });
+  const recording = multiFrameFlac();
+  // A recording of several frames is a complete file too: every frame after its
+  // metadata is walked, not just the first.
+  const finished = await store.finishTake(request.id, {
+    lease: claim.lease,
+    audio: recording.toString("base64"),
+  });
+  assert.equal(finished.state, "ready");
+  const stored = await store.readTakeAudio(fixture.subject.id, fixture.revisionId, request.id);
+  assert.equal(stored?.equals(recording), true, "the stored recording must be the exact bytes");
+  // A second take whose recording stops in the middle of its second frame is
+  // refused and stays running without bytes to play.
+  clock.advance(1000);
+  const broken = queueRequest(fixture, "Hook");
+  await store.queueTake(fixture.subject.id, fixture.revisionId, broken);
+  const brokenClaim = await store.claimTake();
+  assert.equal(brokenClaim.id, broken.id);
+  const truncated = Buffer.concat([recording.subarray(0, 4 + 4 + 34 + 12), Buffer.from([0xff, 0xf8])]);
+  assert.deepEqual(
+    await store.finishTake(broken.id, { lease: brokenClaim.lease, audio: truncated.toString("base64") }),
+    { invalid: true },
+  );
+  assert.equal(await store.readTakeAudio(fixture.subject.id, fixture.revisionId, broken.id), null);
+  const view = await store.readNarration(fixture.subject.id, fixture.revisionId);
+  assert.deepEqual(view.takes.map((take) => [take.id, take.state]), [
+    [request.id, "ready"],
+    [broken.id, "running"],
+  ]);
+  // The live lease still finishes the second take with a complete recording.
+  const finishedSecond = await store.finishTake(broken.id, {
+    lease: brokenClaim.lease,
+    audio: tinyFlacBase64(),
+  });
+  assert.equal(finishedSecond.state, "ready");
+}
+
 export const sharedNarrationCases = [
   ["AC-1", "queueTake returns a view with one queued take on an unapproved board without media", firstQueuedTake],
   ["AC-2", "queueTake is null for an absent, foreign or Post revision", missingRevision],
@@ -1394,5 +1435,6 @@ export const sharedNarrationCases = [
   ["AC-10", "finishTake with null audio fails the take without changing the choice", failedKeepsSelection],
   ["AC-11", "finishTake with valid audio stores the recording of a ready take", readyStoresRecording],
   ["AC-11", "finishTake refuses audio that is not a complete FLAC recording inside 4 MiB", audioLimit],
+  ["AC-11", "finishTake accepts a complete recording of several frames", multiFrameAudio],
   ["AC-14", "readTakeAudio is null for an invisible or nonready take", absentAudio],
 ];

@@ -48,7 +48,7 @@ function crc16(bytes) {
 }
 
 /** The 34-byte STREAMINFO block of the tiny file. */
-function streamInfo() {
+function streamInfo(totalSamples = BLOCK_SAMPLES) {
   const info = Buffer.alloc(34);
   info.writeUInt16BE(BLOCK_SAMPLES, 0);
   info.writeUInt16BE(BLOCK_SAMPLES, 2);
@@ -59,7 +59,7 @@ function streamInfo() {
     (BigInt(SAMPLE_RATE) << 44n) |
     (0n << 41n) |
     (BigInt(BITS_PER_SAMPLE - 1) << 36n) |
-    BigInt(BLOCK_SAMPLES);
+    BigInt(totalSamples);
   for (let index = 0; index < 8; index += 1) {
     info[10 + index] = Number((packed >> BigInt(56 - 8 * index)) & 0xffn);
   }
@@ -67,17 +67,24 @@ function streamInfo() {
   return info;
 }
 
-/** The one audio frame of the tiny file: a constant subframe of silence. */
-function audioFrame() {
-  const header = Buffer.from([0xff, 0xf8, 0x60, 0x00, 0x00, BLOCK_SAMPLES - 1]);
-  const body = Buffer.concat([
-    header,
-    Buffer.from([crc8(header)]),
-    // One CONSTANT subframe: zero padding, type 000000, no wasted bits.
-    Buffer.from([0x00, 0x00, 0x00]),
-  ]);
+/** The header of one mono, 16-bit, 8000 Hz frame of sixteen samples. */
+function frameHeader(frameNumber = 0) {
+  return Buffer.from([0xff, 0xf8, 0x60, 0x00, frameNumber, BLOCK_SAMPLES - 1]);
+}
+
+/** One CONSTANT subframe: zero padding, type 000000, no wasted bits, silence. */
+const SUBFRAME = Buffer.from([0x00, 0x00, 0x00]);
+
+/** One frame from its header and subframe bytes, with both checksums applied. */
+function checkedFrame(header, subframe = SUBFRAME) {
+  const body = Buffer.concat([header, Buffer.from([crc8(header)]), subframe]);
   const checksum = crc16(body);
   return Buffer.concat([body, Buffer.from([(checksum >> 8) & 0xff, checksum & 0xff])]);
+}
+
+/** The one audio frame of the tiny file: a constant subframe of silence. */
+function audioFrame(frameNumber = 0) {
+  return checkedFrame(frameHeader(frameNumber));
 }
 
 /** A complete decodable FLAC file, 54 bytes long. */
@@ -87,6 +94,20 @@ export function tinyFlac() {
     Buffer.from([0x80, 0x00, 0x00, 34]),
     streamInfo(),
     audioFrame(),
+  ]);
+}
+
+/**
+ * A complete recording of two frames, the shape a real encoder writes for any
+ * audio longer than one block. Both frames carry their own number, checksums
+ * and the same STREAMINFO as the tiny file.
+ */
+export function multiFrameFlac() {
+  return Buffer.concat([
+    FLAC_SIGNATURE,
+    metadataBlock(0, streamInfo(BLOCK_SAMPLES * 2), true),
+    audioFrame(0),
+    audioFrame(1),
   ]);
 }
 
@@ -145,6 +166,13 @@ export function badAudioFixtures() {
   const frame = audioFrame();
   const metadataOf = (last) =>
     metadataBlock(0, streamInfoPayload, last);
+  const recording = (...frames) =>
+    Buffer.concat([FLAC_SIGNATURE, metadataBlock(0, streamInfoPayload, true), ...frames]);
+  const flip = (bytes, index) => {
+    const copy = Buffer.from(bytes);
+    copy[index] ^= 0x01;
+    return copy;
+  };
   return [
     ["an empty recording", ""],
     ["audio that is not base64", "not base64!"],
@@ -215,6 +243,53 @@ export function badAudioFixtures() {
     [
       "a recording one byte over 4 MiB",
       paddedFlac(MAX_AUDIO_BYTES + 1).toString("base64"),
+    ],
+    // Frame-level damage: the metadata is intact and the bytes after it are
+    // what a player cannot decode.
+    [
+      "bytes after the metadata that are no audio frame",
+      encoded(recording(Buffer.from("not a flac frame at all", "latin1"))),
+    ],
+    ["a frame truncated before its frame checksum", encoded(recording(frame.subarray(0, frame.length - 2)))],
+    ["a frame truncated inside its subframe", encoded(recording(frame.subarray(0, 8)))],
+    ["a frame cut off at its header checksum", encoded(recording(frame.subarray(0, 6)))],
+    ["a frame whose header checksum is wrong", encoded(recording(flip(frame, 6)))],
+    ["a frame whose frame checksum is wrong", encoded(recording(flip(frame, frame.length - 1)))],
+    [
+      "a frame with a reserved subframe type",
+      encoded(recording(checkedFrame(frameHeader(), Buffer.from([0x04, 0x00, 0x00])))),
+    ],
+    [
+      "a frame with a reserved channel assignment",
+      encoded(
+        recording(
+          checkedFrame(Buffer.from([0xff, 0xf8, 0x60, 0xf0, 0x00, BLOCK_SAMPLES - 1])),
+        ),
+      ),
+    ],
+    [
+      "a frame with a reserved sample size",
+      encoded(
+        recording(
+          checkedFrame(Buffer.from([0xff, 0xf8, 0x60, 0x06, 0x00, BLOCK_SAMPLES - 1])),
+        ),
+      ),
+    ],
+    [
+      "a second frame truncated after a complete first frame",
+      encoded(recording(audioFrame(0), audioFrame(1).subarray(0, 5))),
+    ],
+    [
+      "bytes appended after the last complete frame",
+      encoded(Buffer.concat([tinyFlac(), Buffer.from([0x00, 0x00])])),
+    ],
+    [
+      "a frame whose subframe claims more samples than it holds",
+      encoded(
+        recording(
+          checkedFrame(frameHeader(), Buffer.from([0x02, 0x00, 0x00, 0x00, 0x00, 0x00])),
+        ),
+      ),
     ],
   ];
 }
