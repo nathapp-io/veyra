@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
@@ -99,6 +99,57 @@ export class TopicsService {
     if (result === null) throw new NotFoundException();
     if ("conflict" in result) throw new ConflictException();
     return result;
+  }
+
+  /**
+   * One saved Video revision's private audition view. A missing or foreign
+   * revision is a 404; a historical board still reads its own saved view.
+   */
+  readNarration(topicId: string, revisionId: string): Promise<NarrationView> {
+    return this.existing(() => this.store.readNarration(topicId, revisionId));
+  }
+
+  /** Admits one audition of the current saved board, or conflicts on refusal. */
+  async queueTake(topicId: string, revisionId: string, request: QueueTake): Promise<NarrationView> {
+    const result = await this.callStore(() => this.store.queueTake(topicId, revisionId, request));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** Chooses one ready take of the current saved board, or conflicts on refusal. */
+  async selectTake(
+    topicId: string,
+    revisionId: string,
+    request: SelectTake,
+  ): Promise<NarrationView> {
+    const result = await this.callStore(() => this.store.selectTake(topicId, revisionId, request));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The oldest queued take with its fresh lease, or null when nothing waits. */
+  claimTake(): Promise<TakeClaim | null> {
+    return this.callStore(() => this.store.claimTake());
+  }
+
+  /**
+   * Records one attempt's terminal outcome. A recording no take may store is
+   * a 400, a lease that is not the attempt's live one a 409 and a take that is
+   * not stored a 404, so nothing partial was ever playable.
+   */
+  async finishTake(takeId: string, finish: FinishTake): Promise<NarrationTake> {
+    const result = await this.callStore(() => this.store.finishTake(takeId, finish));
+    if (result === null) throw new NotFoundException();
+    if ("invalid" in result) throw new BadRequestException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The recorded bytes of one ready take this revision's view shows. */
+  readTakeAudio(topicId: string, revisionId: string, takeId: string): Promise<Buffer> {
+    return this.existing(() => this.store.readTakeAudio(topicId, revisionId, takeId));
   }
 
   async setMedia(id: string, revisionId: string, input: MediaSelection): Promise<MediaView> {

@@ -32,6 +32,12 @@ export default {
         "outputs/:kind/decisions",
         "outputs/Video/revisions/:revisionId/media",
         "outputs/Video/revisions/:revisionId/render-job",
+        // Narration drafting of one saved revision. The worker's
+        // /api/narration-jobs routes are deliberately absent: only the
+        // browser's creator routes are proxied.
+        "outputs/Video/revisions/:revisionId/narration",
+        "outputs/Video/revisions/:revisionId/narration/selection",
+        "outputs/Video/revisions/:revisionId/narration/takes/:takeId/audio",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `${API}/topics/:id/${path}`,

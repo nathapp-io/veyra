@@ -2,12 +2,18 @@ import type {
   BriefView,
   Claim,
   DecisionInput,
+  FinishTake,
   FreezeBriefInput,
   MediaAsset,
   MediaImport,
   MediaSelection,
   MediaView,
+  NarrationBeat,
+  NarrationTake,
+  NarrationView,
+  NarrationVoice,
   OutputKind,
+  QueueTake,
   RenderClaim,
   RenderJob,
   RenderReport,
@@ -16,6 +22,8 @@ import type {
   ResearchSource,
   RevisionView,
   SaveRevisionInput,
+  SelectTake,
+  TakeClaim,
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
@@ -115,6 +123,47 @@ export type ReadRenderResult = RenderLookupResult | null;
  */
 export type ReportRenderResult = RenderJob | RenderConflict | null;
 
+/** A domain conflict on narration queueing or selection (HTTP mapping is external). */
+export interface NarrationConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The result of queueing or selecting a take: the revision's full view, a
+ * domain conflict, or null for a missing or inaccessible revision.
+ */
+export type NarrationResult = NarrationView | NarrationConflict | null;
+
+/** A finish whose recording is not a complete FLAC file inside the limit. */
+export interface NarrationAudioInvalid {
+  readonly invalid: true;
+}
+
+/**
+ * One finish's outcome: the terminal public take, a domain conflict for a
+ * lease that is not the attempt's live one, `{invalid:true}` for a recording
+ * no take may store, or null for a take that is not stored.
+ */
+export type FinishTakeResult =
+  | NarrationTake
+  | NarrationConflict
+  | NarrationAudioInvalid
+  | null;
+
+/**
+ * One already-ready take a test fixture seeds, with its synthetic recording
+ * as canonical padded base64. Selection cases need ready rows before the claim
+ * and finish of US-003 exist; no request path seeds takes.
+ */
+export interface ReadyTakeSeed {
+  id: string;
+  beat: NarrationBeat;
+  line: string;
+  voice: NarrationVoice;
+  seed: number;
+  audio: string;
+}
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -210,6 +259,68 @@ export interface TopicStore {
     lease: string,
     progress: RenderReport["progress"],
   ): Promise<ReportRenderResult>;
+  /**
+   * The narration view of one saved Video revision: its own takes of every
+   * state plus ready takes of the same topic with the same beat and the
+   * identical saved line, ordered by queue time then id ascending. Null for an
+   * absent, foreign or Post revision; a historical revision still reads its
+   * own saved board.
+   */
+  readNarration(topicId: string, revisionId: string): Promise<NarrationView | null>;
+  /**
+   * Admits one private audition of a beat of the current saved board. Null for
+   * an absent, foreign or Post revision; a conflict for a superseded head, an
+   * undecodable saved board, a line that differs from the saved one or a take
+   * id already stored for another request or scope. Repeating the identical
+   * request returns the current view; an eligible first request returns the
+   * view with the new queued take.
+   */
+  queueTake(topicId: string, revisionId: string, request: QueueTake): Promise<NarrationResult>;
+  /**
+   * Chooses one ready take that is visible in the current saved board's view
+   * for its beat. Null for an absent, foreign or Post revision and for a
+   * candidate the revision's view cannot see; a conflict for a superseded
+   * head, an undecodable saved board, a candidate that has not finished or an
+   * expected choice that is not the stored one. Rechoosing the stored take
+   * with the matching expected choice succeeds unchanged.
+   */
+  selectTake(topicId: string, revisionId: string, request: SelectTake): Promise<NarrationResult>;
+  /**
+   * Atomically claims the oldest queued take, ordered by queue time then id.
+   * The claim leaves the frozen input untouched and replaces nothing of a
+   * previous attempt: it issues a fresh lease valid for twenty minutes from
+   * the server time sampled after any lock wait. Only queued work is claimed,
+   * so an attempt that reached its deadline projects as interrupted and is
+   * never claimed again. Null when nothing is queued.
+   */
+  claimTake(): Promise<TakeClaim | null>;
+  /**
+   * Records the terminal outcome of one running attempt under its live lease.
+   * A recording is stored atomically with the ready state, and a failure
+   * report stores no bytes at all, so nothing partial is ever playable and no
+   * previous choice changes. Null for a take that is not stored; a conflict
+   * for a take that is not running under this exact live lease; `{invalid:true}`
+   * for a recording that is not a complete FLAC file within the decoded size
+   * limit, which leaves the attempt untouched.
+   */
+  finishTake(takeId: string, finish: FinishTake): Promise<FinishTakeResult>;
+  /**
+   * The recorded bytes of one ready take visible in this saved board's
+   * narration view. Null for an absent, foreign or Post revision, and for a
+   * take the revision's view cannot see or that has not finished.
+   */
+  readTakeAudio(topicId: string, revisionId: string, takeId: string): Promise<Buffer | null>;
+  /**
+   * Test-fixture seam: stores one already-ready take with its synthetic
+   * recording, so selection cases have rows the claim and finish of US-003
+   * will produce. Null for an absent, foreign or Post revision; a conflict
+   * when the take id is already stored anywhere. No request path calls it.
+   */
+  seedReadyTake(
+    topicId: string,
+    revisionId: string,
+    seed: ReadyTakeSeed,
+  ): Promise<NarrationTake | NarrationConflict | null>;
 }
 
 /**
