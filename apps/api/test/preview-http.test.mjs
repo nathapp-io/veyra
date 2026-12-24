@@ -323,6 +323,8 @@ test("US-004 AC-8: a valid single video byte range returns 206 with accurate Con
       ["bytes=-3", "bytes 7-9/10", "789"],
       ["bytes=0-99", "bytes 0-9/10", "0123456789"],
       ["bytes=9-9", "bytes 9-9/10", "9"],
+      ["bytes=0-999999999999999999999", "bytes 0-9/10", "0123456789"],
+      ["bytes=4-999999999999999999999", "bytes 4-9/10", "456789"],
     ];
     for (const [range, contentRange, expected] of cases) {
       h.calls.length = 0;

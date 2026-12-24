@@ -167,7 +167,11 @@ function planVideoRange(header: string, length: number): VideoRangePlan {
   if (start >= length) return { kind: "unsatisfiable" };
   if (last === "") return { kind: "partial", start, end: length - 1 };
   const end = Number(last);
-  if (!Number.isSafeInteger(end)) return { kind: "unsatisfiable" };
+  if (!Number.isSafeInteger(end)) {
+    // A decimal end past the safe-integer range is larger than any stored
+    // video, so it clamps to the last byte like any oversized end.
+    return { kind: "partial", start, end: length - 1 };
+  }
   // A range whose last position precedes its first is not a range: ignore it.
   if (end < start) return { kind: "full" };
   return { kind: "partial", start, end: Math.min(end, length - 1) };
