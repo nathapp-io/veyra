@@ -1,0 +1,1208 @@
+"""Compose one synchronized private video preview.
+
+The renderer takes the frozen board, soundtrack choice and local asset paths a
+claimed preview job supplied, computes the integer 30 fps / 48 kHz timeline
+before encoding, writes one fast-start H.264/AAC MP4 and its adjacent WebVTT
+captions, and cleans every temporary file on every exit. FFmpeg and ffprobe are
+always invoked with argument arrays, local-file protocols only, bounded
+processes, decode dimensions, temperature file usage and output bytes. Raw
+tool output, input paths and input bytes never leave this module in an error.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import struct
+import subprocess
+import tempfile
+import time
+import zlib
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import BinaryIO, Literal, cast
+
+_WIDTH = 720
+_HEIGHT = 1280
+_FPS = 30
+_SAMPLE_RATE = 48000
+_SAMPLES_PER_FRAME = 1600
+_MP4_PIXEL_FORMAT = "yuv420p"
+
+_MAX_INPUT_DIMENSION = 4096
+_MAX_DURATION_SECONDS = 450
+_MAX_DECODE_SECONDS = _MAX_DURATION_SECONDS + 1
+_MAX_MP4_BYTES = 64 * 1024 * 1024
+_MAX_VTT_BYTES = 64 * 1024
+_MAX_TEMP_BYTES = 512 * 1024 * 1024
+
+_PROBE_TIMEOUT_SECONDS = 30.0
+_DECODE_TIMEOUT_SECONDS = 120.0
+_ENCODE_TIMEOUT_SECONDS = 15 * 60.0
+_POLL_SECONDS = 0.02
+
+_BEAT_NAMES = ("Hook", "Setup", "Change", "Result", "Takeaway")
+_STYLES = ("Color", "Simple", "Documentary")
+
+_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
+)
+_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+
+_IMAGE_FORMATS = frozenset(
+    {"png_pipe", "jpeg_pipe", "png", "jpeg", "mjpeg", "jpg_pipe", "image2", "image2pipe"}
+)
+_MP4_FORMATS = frozenset({"mov", "mp4", "m4a", "3gp", "3g2", "mj2"})
+_SUPPORTED_VISUAL_KINDS = frozenset({"image", "clip"})
+
+_FIELD_COLORS: dict[str, tuple[int, int, int]] = {
+    "Color": (13, 17, 23),
+    "Simple": (244, 241, 234),
+    "Documentary": (13, 17, 23),
+}
+
+# A small built-in 5x7 bitmap alphabet renders the fixed beat names, so a build
+# without drawtext or a system font still draws its labels.
+_FONT: dict[str, tuple[str, ...]] = {
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    " ": ("00000",) * 7,
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+}
+
+PreviewErrorCode = Literal["media", "duration", "limit", "tooling", "worker"]
+SoundtrackKind = Literal["silent", "wav", "narration"]
+MediaKind = Literal["image", "clip", "wav", "flac"]
+
+_Visuals = tuple[str | None, str | None, str | None, str | None, str | None]
+
+
+class RenderError(RuntimeError):
+    """One sanitized composition failure carrying its public failure code."""
+
+    def __init__(self, code: PreviewErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code: PreviewErrorCode = code
+
+
+@dataclass(frozen=True)
+class RenderAssets:
+    """Five nullable visual paths and ordered audio paths."""
+
+    visuals: _Visuals
+    audio: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Scene:
+    seconds: int
+    line: str
+    caption: str
+    note: str
+
+
+@dataclass(frozen=True)
+class _Board:
+    style: str
+    scenes: tuple[_Scene, _Scene, _Scene, _Scene, _Scene]
+
+    @property
+    def captions(self) -> tuple[str, str, str, str, str]:
+        return (
+            self.scenes[0].caption,
+            self.scenes[1].caption,
+            self.scenes[2].caption,
+            self.scenes[3].caption,
+            self.scenes[4].caption,
+        )
+
+
+@dataclass(frozen=True)
+class _Soundtrack:
+    kind: SoundtrackKind
+
+
+@dataclass(frozen=True)
+class _Assets:
+    visuals: _Visuals
+    audio: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Tools:
+    ffmpeg: str
+    ffprobe: str
+
+
+@dataclass(frozen=True)
+class _MediaInfo:
+    kind: MediaKind
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class _Visual:
+    path: str
+    is_clip: bool
+
+
+@dataclass(frozen=True)
+class _Label:
+    path: str
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class _Timeline:
+    frames: tuple[int, int, int, int, int]
+    starts: tuple[int, int, int, int, int]
+    cues_ms: tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int]]
+
+
+class _Budget:
+    """The temporary file budget shared by every file one render writes."""
+
+    def __init__(self, limit: int) -> None:
+        self._limit = limit
+        self._used = 0
+
+    def remaining(self) -> int:
+        return max(0, self._limit - self._used)
+
+    def reserve(self, size: int) -> None:
+        if size < 0 or self._used + size > self._limit:
+            raise RenderError("limit", "temporary file budget exceeded")
+        self._used += size
+
+
+def _is_uuid(value: object) -> bool:
+    return isinstance(value, str) and _UUID.fullmatch(value) is not None
+
+
+def _valid_text(value: object, allow_blank: bool) -> str:
+    if not isinstance(value, str):
+        raise RenderError("media", "invalid storyboard")
+    if "\x00" in value:
+        raise RenderError("media", "invalid storyboard")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise RenderError("media", "invalid storyboard") from error
+    if not allow_blank and value.strip() == "":
+        raise RenderError("media", "invalid storyboard")
+    return value
+
+
+def _validate_board(value: object) -> _Board:
+    if not isinstance(value, Mapping):
+        raise RenderError("media", "invalid storyboard")
+    mapping = cast(Mapping[object, object], value)
+    if set(mapping.keys()) != {"style", "scenes"}:
+        raise RenderError("media", "invalid storyboard")
+    style = mapping["style"]
+    if not isinstance(style, str) or style not in _STYLES:
+        raise RenderError("media", "invalid storyboard")
+    scenes_value = mapping["scenes"]
+    if not isinstance(scenes_value, (list, tuple)) or len(scenes_value) != 5:
+        raise RenderError("media", "invalid storyboard")
+    scenes: list[_Scene] = []
+    for item in cast(Sequence[object], scenes_value):
+        if not isinstance(item, Mapping):
+            raise RenderError("media", "invalid storyboard")
+        scene = cast(Mapping[object, object], item)
+        if set(scene.keys()) != {"seconds", "line", "caption", "note"}:
+            raise RenderError("media", "invalid storyboard")
+        seconds = scene["seconds"]
+        if type(seconds) is not int or not 1 <= seconds <= 90:
+            raise RenderError("media", "invalid storyboard")
+        scenes.append(
+            _Scene(
+                seconds=seconds,
+                line=_valid_text(scene["line"], allow_blank=False),
+                caption=_valid_text(scene["caption"], allow_blank=False),
+                note=_valid_text(scene["note"], allow_blank=True),
+            )
+        )
+    return _Board(
+        style=style,
+        scenes=(scenes[0], scenes[1], scenes[2], scenes[3], scenes[4]),
+    )
+
+
+def _validate_soundtrack(value: object) -> _Soundtrack:
+    if not isinstance(value, Mapping):
+        raise RenderError("media", "invalid soundtrack")
+    mapping = cast(Mapping[object, object], value)
+    kind = mapping.get("kind")
+    if kind == "silent":
+        if set(mapping.keys()) != {"kind"}:
+            raise RenderError("media", "invalid soundtrack")
+        return _Soundtrack("silent")
+    if kind == "wav":
+        if set(mapping.keys()) != {"kind", "assetId"} or not _is_uuid(mapping.get("assetId")):
+            raise RenderError("media", "invalid soundtrack")
+        return _Soundtrack("wav")
+    if kind == "narration":
+        if set(mapping.keys()) != {"kind", "takeIds"}:
+            raise RenderError("media", "invalid soundtrack")
+        take_ids = mapping.get("takeIds")
+        if not isinstance(take_ids, (list, tuple)) or len(take_ids) != 5:
+            raise RenderError("media", "invalid soundtrack")
+        if not all(_is_uuid(item) for item in cast(Sequence[object], take_ids)):
+            raise RenderError("media", "invalid soundtrack")
+        return _Soundtrack("narration")
+    raise RenderError("media", "invalid soundtrack")
+
+
+def _local_path(value: object) -> str:
+    if isinstance(value, str):
+        raw = value
+    elif isinstance(value, os.PathLike):
+        path_value = os.fspath(cast("os.PathLike[str]", value))
+        if not isinstance(path_value, str):
+            raise RenderError("media", "invalid asset path")
+        raw = path_value
+    else:
+        raise RenderError("media", "invalid asset path")
+    if raw == "" or any(character in raw for character in ("\x00", "\n", "\r")):
+        raise RenderError("media", "invalid asset path")
+    if _SCHEME.match(raw) is not None and _DRIVE.match(raw) is None:
+        raise RenderError("media", "forbidden external reference in asset path")
+    if not os.path.isfile(raw):
+        raise RenderError("media", "missing or unreadable input media")
+    return raw
+
+
+def _normalize_assets(value: object, soundtrack: _Soundtrack) -> _Assets:
+    visuals_value: object
+    audio_value: object
+    if isinstance(value, RenderAssets):
+        visuals_value = value.visuals
+        audio_value = value.audio
+    elif isinstance(value, Mapping):
+        mapping = cast(Mapping[object, object], value)
+        if set(mapping.keys()) != {"visuals", "audio"}:
+            raise RenderError("media", "invalid assets")
+        visuals_value = mapping["visuals"]
+        audio_value = mapping["audio"]
+    elif isinstance(value, (list, tuple)) and len(value) == 2:
+        pair = cast(Sequence[object], value)
+        visuals_value = pair[0]
+        audio_value = pair[1]
+    else:
+        raise RenderError("media", "invalid assets")
+    if not isinstance(visuals_value, (list, tuple)) or len(visuals_value) != 5:
+        raise RenderError("media", "invalid assets")
+    slots = cast(Sequence[object], visuals_value)
+    visual_paths: list[str | None] = []
+    for slot in slots:
+        visual_paths.append(None if slot is None else _local_path(slot))
+    visuals: _Visuals = (
+        visual_paths[0],
+        visual_paths[1],
+        visual_paths[2],
+        visual_paths[3],
+        visual_paths[4],
+    )
+    if not isinstance(audio_value, (list, tuple)):
+        raise RenderError("media", "invalid assets")
+    audio = tuple(_local_path(slot) for slot in cast(Sequence[object], audio_value))
+    expected_audio = 0 if soundtrack.kind == "silent" else 1 if soundtrack.kind == "wav" else 5
+    if len(audio) != expected_audio:
+        raise RenderError("media", "invalid soundtrack audio inputs")
+    return _Assets(visuals=visuals, audio=audio)
+
+
+def _prepare_workdir(value: object) -> str:
+    if isinstance(value, str):
+        raw = value
+    elif isinstance(value, os.PathLike):
+        path_value = os.fspath(cast("os.PathLike[str]", value))
+        if not isinstance(path_value, str):
+            raise RenderError("media", "invalid work directory")
+        raw = path_value
+    else:
+        raise RenderError("media", "invalid work directory")
+    if (
+        raw == ""
+        or "\x00" in raw
+        or (_SCHEME.match(raw) is not None and _DRIVE.match(raw) is None)
+    ):
+        raise RenderError("media", "invalid work directory")
+    try:
+        os.makedirs(raw, exist_ok=True)
+    except OSError as error:
+        raise RenderError("media", "unusable work directory") from error
+    if not os.path.isdir(raw):
+        raise RenderError("media", "unusable work directory")
+    return raw
+
+
+def _cancel_requested(cancel: object) -> bool:
+    if cancel is None:
+        return False
+    if isinstance(cancel, bool):
+        return cancel
+    is_set = getattr(cancel, "is_set", None)
+    if callable(is_set):
+        return bool(cast(object, is_set()))
+    if callable(cancel):
+        return bool(cast(object, cancel()))
+    return False
+
+
+def _check_cancel(cancel: object) -> None:
+    if _cancel_requested(cancel):
+        raise RenderError("worker", "render cancelled")
+
+
+def _terminate(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    with suppress(OSError):
+        process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        with suppress(OSError):
+            process.kill()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=2)
+
+
+def _run_command(
+    argv: list[str],
+    timeout: float,
+    cancel: object,
+    output_path: str | None = None,
+    max_output_bytes: int | None = None,
+    limit_error: tuple[PreviewErrorCode, str] | None = None,
+) -> None:
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        raise RenderError("tooling", "local media tools unavailable") from error
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            _check_cancel(cancel)
+            return_code = process.poll()
+            if return_code is not None:
+                if return_code != 0:
+                    raise RenderError("media", "media processing failed")
+                return
+            if time.monotonic() >= deadline:
+                raise RenderError("worker", "media operation timed out")
+            if output_path is not None and max_output_bytes is not None:
+                size = 0
+                with suppress(OSError):
+                    size = os.path.getsize(output_path)
+                if size > max_output_bytes:
+                    code, message = limit_error or ("limit", "output exceeds the configured limit")
+                    raise RenderError(code, message)
+            time.sleep(_POLL_SECONDS)
+    finally:
+        if process.poll() is None:
+            _terminate(process)
+
+
+def _capture_command(
+    argv: list[str],
+    timeout: float,
+    cancel: object,
+    workdir: str,
+    max_bytes: int,
+) -> tuple[int, bytes]:
+    try:
+        with tempfile.TemporaryFile(dir=workdir) as sink:
+            try:
+                process = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=sink,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError as error:
+                raise RenderError("tooling", "local media tools unavailable") from error
+            deadline = time.monotonic() + timeout
+            return_code = -1
+            try:
+                while True:
+                    _check_cancel(cancel)
+                    polled = process.poll()
+                    if polled is not None:
+                        return_code = polled
+                        break
+                    if time.monotonic() >= deadline:
+                        raise RenderError("worker", "media operation timed out")
+                    try:
+                        written = os.fstat(sink.fileno()).st_size
+                    except OSError:
+                        written = 0
+                    if written > max_bytes:
+                        raise RenderError("media", "invalid or unsupported input media")
+                    time.sleep(_POLL_SECONDS)
+            finally:
+                if process.poll() is None:
+                    _terminate(process)
+            sink.seek(0)
+            data = sink.read(max_bytes + 1)
+    except OSError as error:
+        raise RenderError("worker", "local temporary storage unavailable") from error
+    if len(data) > max_bytes:
+        raise RenderError("media", "invalid or unsupported input media")
+    return return_code, data
+
+
+def _resolve_tools(cancel: object, workdir: str) -> _Tools:
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        raise RenderError("tooling", "ffmpeg and ffprobe are required")
+    return_code, output = _capture_command(
+        [ffmpeg, "-hide_banner", "-encoders"],
+        _PROBE_TIMEOUT_SECONDS,
+        cancel,
+        workdir,
+        1024 * 1024,
+    )
+    if return_code != 0:
+        raise RenderError("tooling", "local media tools are unavailable")
+    text = output.decode("utf-8", errors="replace")
+    has_h264 = False
+    has_aac = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("V") and (
+            "libx264" in line or "H.264" in line or re.search(r"\bh264\b", line)
+        ):
+            has_h264 = True
+        if stripped.startswith("A") and re.search(r"(?:^|\s)aac(?:\s|$)", line):
+            has_aac = True
+    if not has_h264 or not has_aac:
+        raise RenderError("tooling", "ffmpeg lacks H.264 or AAC encoding")
+    return _Tools(ffmpeg=ffmpeg, ffprobe=ffprobe)
+
+
+def _probe_media(
+    path: str,
+    tools: _Tools,
+    cancel: object,
+    workdir: str,
+) -> _MediaInfo:
+    command = [
+        tools.ffprobe,
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-show_entries",
+        (
+            "format=format_name:"
+            "stream=codec_type,codec_name,width,height,sample_rate,channels,avg_frame_rate"
+        ),
+        "-of",
+        "json",
+        path,
+    ]
+    return_code, output = _capture_command(
+        command,
+        _PROBE_TIMEOUT_SECONDS,
+        cancel,
+        workdir,
+        256 * 1024,
+    )
+    if return_code != 0:
+        raise RenderError("media", "invalid or unsupported input media")
+    try:
+        parsed: object = json.loads(output.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RenderError("media", "invalid or unsupported input media") from error
+    if not isinstance(parsed, dict):
+        raise RenderError("media", "invalid or unsupported input media")
+    info = cast(dict[str, object], parsed)
+    format_value = info.get("format")
+    if not isinstance(format_value, dict):
+        raise RenderError("media", "invalid or unsupported input media")
+    format_name = cast(dict[str, object], format_value).get("format_name")
+    if not isinstance(format_name, str):
+        raise RenderError("media", "invalid or unsupported input media")
+    tokens = [token.strip() for token in format_name.split(",") if token.strip()]
+    if not tokens:
+        raise RenderError("media", "invalid or unsupported input media")
+
+    width: int | None = None
+    height: int | None = None
+    has_audio = False
+    streams_value = info.get("streams")
+    if not isinstance(streams_value, list):
+        raise RenderError("media", "invalid or unsupported input media")
+    for item in cast(Sequence[object], streams_value):
+        if not isinstance(item, dict):
+            continue
+        stream = cast(dict[str, object], item)
+        codec_type = stream.get("codec_type")
+        if codec_type == "audio":
+            has_audio = True
+        if codec_type == "video" and width is None:
+            stream_width = stream.get("width")
+            stream_height = stream.get("height")
+            if type(stream_width) is int and type(stream_height) is int:
+                width = stream_width
+                height = stream_height
+
+    token_set = set(tokens)
+    if token_set <= _IMAGE_FORMATS:
+        if width is None or height is None:
+            raise RenderError("media", "invalid or unsupported input media")
+        _check_dimensions(width, height)
+        return _MediaInfo(kind="image", width=width, height=height)
+    if token_set <= _MP4_FORMATS and bool(token_set & {"mov", "mp4"}):
+        if width is None or height is None:
+            raise RenderError("media", "invalid or unsupported input media")
+        _check_dimensions(width, height)
+        return _MediaInfo(kind="clip", width=width, height=height)
+    if token_set == {"wav"}:
+        if not has_audio:
+            raise RenderError("media", "invalid or unsupported input media")
+        return _MediaInfo(kind="wav", width=0, height=0)
+    if token_set == {"flac"}:
+        if not has_audio:
+            raise RenderError("media", "invalid or unsupported input media")
+        return _MediaInfo(kind="flac", width=0, height=0)
+    raise RenderError("media", "invalid or unsupported input media")
+
+
+def _check_dimensions(width: int, height: int) -> None:
+    if width <= 0 or height <= 0:
+        raise RenderError("media", "invalid or unsupported input media")
+    if width > _MAX_INPUT_DIMENSION or height > _MAX_INPUT_DIMENSION:
+        raise RenderError("limit", "input dimensions exceed 4096 pixels")
+
+
+def _decode_audio(
+    source: str,
+    tools: _Tools,
+    cancel: object,
+    workdir: str,
+    destination: str,
+    budget: _Budget,
+) -> int:
+    command = [
+        tools.ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        source,
+        "-vn",
+        "-map",
+        "0:a:0",
+        "-ac",
+        "1",
+        "-ar",
+        str(_SAMPLE_RATE),
+        "-t",
+        str(_MAX_DECODE_SECONDS),
+        "-f",
+        "s16le",
+        destination,
+    ]
+    _run_command(
+        command,
+        _DECODE_TIMEOUT_SECONDS,
+        cancel,
+        output_path=destination,
+        max_output_bytes=budget.remaining(),
+        limit_error=("limit", "temporary file budget exceeded"),
+    )
+    try:
+        size = os.path.getsize(destination)
+    except OSError as error:
+        raise RenderError("media", "audio decoding failed") from error
+    if size == 0:
+        raise RenderError("media", "empty audio input")
+    if size % 2 != 0:
+        raise RenderError("media", "audio decoding failed")
+    budget.reserve(size)
+    return size // 2
+
+
+def _ceil_div(value: int, divisor: int) -> int:
+    return (value + divisor - 1) // divisor
+
+
+def _compute_timeline(
+    board: _Board,
+    soundtrack: _Soundtrack,
+    sample_counts: tuple[int, ...],
+) -> _Timeline:
+    frames = [scene.seconds * _FPS for scene in board.scenes]
+    if soundtrack.kind == "narration":
+        for index in range(5):
+            frames[index] = max(
+                frames[index],
+                _ceil_div(sample_counts[index], _SAMPLES_PER_FRAME),
+            )
+    elif soundtrack.kind == "wav":
+        wav_frames = _ceil_div(sample_counts[0], _SAMPLES_PER_FRAME)
+        frames[4] += max(0, wav_frames - sum(frames))
+    total = sum(frames)
+    if total > _MAX_DURATION_SECONDS * _FPS:
+        raise RenderError("duration", "adjusted duration exceeds 450 seconds")
+    starts: list[int] = []
+    cues: list[tuple[int, int]] = []
+    elapsed = 0
+    for count in frames:
+        starts.append(elapsed)
+        cues.append(
+            (
+                round(elapsed * 1000 / _FPS),
+                round((elapsed + count) * 1000 / _FPS),
+            )
+        )
+        elapsed += count
+    return _Timeline(
+        frames=(frames[0], frames[1], frames[2], frames[3], frames[4]),
+        starts=(starts[0], starts[1], starts[2], starts[3], starts[4]),
+        cues_ms=(cues[0], cues[1], cues[2], cues[3], cues[4]),
+    )
+
+
+def _timestamp(milliseconds: int) -> str:
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
+
+
+def _escape_caption(text: str) -> str:
+    escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    lines = [line.strip() for line in re.split(r"\r\n|\r|\n", escaped)]
+    kept = [line for line in lines if line != ""]
+    if not kept:
+        return "&nbsp;"
+    return "\n".join(kept)
+
+
+def _build_vtt(timeline: _Timeline, captions: tuple[str, str, str, str, str]) -> bytes:
+    blocks = ["WEBVTT"]
+    for index in range(5):
+        start, end = timeline.cues_ms[index]
+        blocks.append(f"{_timestamp(start)} --> {_timestamp(end)}\n{_escape_caption(captions[index])}")
+    data = ("\n\n".join(blocks) + "\n").encode("utf-8")
+    if len(data) > _MAX_VTT_BYTES:
+        raise RenderError("limit", "captions exceed the 64 KiB limit")
+    return data
+
+
+def _copy_file(source: str, destination: BinaryIO, cancel: object) -> None:
+    with open(source, "rb") as reader:
+        while True:
+            _check_cancel(cancel)
+            chunk = reader.read(1024 * 1024)
+            if not chunk:
+                break
+            destination.write(chunk)
+
+
+def _write_zeros(destination: BinaryIO, count: int, cancel: object) -> None:
+    chunk = b"\x00" * (1024 * 1024)
+    remaining = count
+    while remaining > 0:
+        _check_cancel(cancel)
+        size = min(remaining, len(chunk))
+        destination.write(chunk[:size])
+        remaining -= size
+
+
+def _assemble_audio(
+    soundtrack: _Soundtrack,
+    timeline: _Timeline,
+    sample_counts: tuple[int, ...],
+    decoded_paths: tuple[str, ...],
+    destination: str,
+    budget: _Budget,
+    cancel: object,
+) -> None:
+    total_bytes = sum(timeline.frames) * _SAMPLES_PER_FRAME * 2
+    budget.reserve(total_bytes)
+    with open(destination, "wb") as output:
+        if soundtrack.kind == "silent":
+            _write_zeros(output, total_bytes, cancel)
+            return
+        if soundtrack.kind == "wav":
+            source_size = sample_counts[0] * 2
+            _copy_file(decoded_paths[0], output, cancel)
+            _write_zeros(output, total_bytes - source_size, cancel)
+            return
+        for index in range(5):
+            take_size = sample_counts[index] * 2
+            beat_bytes = timeline.frames[index] * _SAMPLES_PER_FRAME * 2
+            if take_size > beat_bytes:
+                raise RenderError("media", "audio take exceeds its adjusted beat")
+            _copy_file(decoded_paths[index], output, cancel)
+            _write_zeros(output, beat_bytes - take_size, cancel)
+
+
+def _png_rgba(width: int, height: int, pixels: bytearray) -> bytes:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    raw = bytearray()
+    stride = width * 4
+    for row in range(height):
+        raw.append(0)
+        raw.extend(pixels[row * stride : (row + 1) * stride])
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _label_image(style: str, name: str) -> tuple[bytes, int, int, int, int]:
+    if style == "Color":
+        scale, padding = 6, 18
+        background: tuple[int, int, int, int] | None = (245, 165, 36, 255)
+        foreground: tuple[int, int, int, int] = (13, 17, 23, 255)
+        top = 72
+    elif style == "Simple":
+        scale, padding = 6, 0
+        background = None
+        foreground = (27, 36, 48, 255)
+        top = 96
+    else:
+        scale, padding = 4, 10
+        background = (13, 17, 23, 200)
+        foreground = (255, 255, 255, 255)
+        top = 48
+    text = name.upper()
+    glyph_width = (len(text) * 6 - 1) * scale
+    glyph_height = 7 * scale
+    width = glyph_width + 2 * padding
+    height = glyph_height + 2 * padding
+    pixels = bytearray(width * height * 4)
+    if background is not None:
+        row = bytes(background) * width
+        stride = width * 4
+        for y in range(height):
+            pixels[y * stride : (y + 1) * stride] = row
+    fg = bytes(foreground)
+    for index, character in enumerate(text):
+        glyph = _FONT.get(character, _FONT[" "])
+        origin_x = padding + index * 6 * scale
+        origin_y = padding
+        for row_index, bits in enumerate(glyph):
+            for column_index, bit in enumerate(bits):
+                if bit != "1":
+                    continue
+                for dy in range(scale):
+                    for dx in range(scale):
+                        px = origin_x + column_index * scale + dx
+                        py = origin_y + row_index * scale + dy
+                        offset = (py * width + px) * 4
+                        pixels[offset : offset + 4] = fg
+    x = max(0, (_WIDTH - width) // 2)
+    return _png_rgba(width, height, pixels), width, height, x, top
+
+
+def _write_label(
+    style: str,
+    name: str,
+    destination: str,
+    budget: _Budget,
+) -> _Label:
+    data, _width, _height, x, y = _label_image(style, name)
+    budget.reserve(len(data))
+    with open(destination, "wb") as handle:
+        handle.write(data)
+    return _Label(path=destination, x=x, y=y)
+
+
+def _hex_color(style: str) -> str:
+    red, green, blue = _FIELD_COLORS[style]
+    return f"{red:02x}{green:02x}{blue:02x}"
+
+
+def _scale_pad(style: str) -> str:
+    return (
+        f"scale={_WIDTH}:{_HEIGHT}:force_original_aspect_ratio=decrease:"
+        f"force_divisible_by=2,"
+        f"pad={_WIDTH}:{_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x{_hex_color(style)},"
+        f"setsar=1"
+    )
+
+
+def _encode_video(
+    board: _Board,
+    visuals: tuple[_Visual | None, _Visual | None, _Visual | None, _Visual | None, _Visual | None],
+    labels: tuple[_Label, _Label, _Label, _Label, _Label],
+    timeline: _Timeline,
+    audio_pcm: str,
+    destination: str,
+    tools: _Tools,
+    budget: _Budget,
+    cancel: object,
+) -> None:
+    inputs: list[list[str]] = []
+
+    def add_input(arguments: list[str]) -> int:
+        inputs.append(arguments)
+        return len(inputs) - 1
+
+    parts: list[str] = []
+    scale_pad = _scale_pad(board.style)
+    field = _hex_color(board.style)
+    for index in range(5):
+        count = timeline.frames[index]
+        duration = count / _FPS
+        visual = visuals[index]
+        if visual is None:
+            parts.append(
+                f"color=c=0x{field}:s={_WIDTH}x{_HEIGHT}:r={_FPS}:d={duration + 0.5:.3f},"
+                f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
+            )
+        elif not visual.is_clip:
+            visual_input = add_input(
+                [
+                    "-protocol_whitelist",
+                    "file",
+                    "-loop",
+                    "1",
+                    "-framerate",
+                    str(_FPS),
+                    "-t",
+                    f"{duration + 0.2:.3f}",
+                    "-i",
+                    visual.path,
+                ]
+            )
+            parts.append(
+                f"[{visual_input}:v]{scale_pad},fps={_FPS},"
+                f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
+            )
+        else:
+            visual_input = add_input(
+                [
+                    "-protocol_whitelist",
+                    "file",
+                    "-t",
+                    f"{duration + 0.2:.3f}",
+                    "-i",
+                    visual.path,
+                ]
+            )
+            parts.append(
+                f"[{visual_input}:v]{scale_pad},fps={_FPS},setpts=PTS-STARTPTS,"
+                f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},"
+                f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
+            )
+        label = labels[index]
+        label_input = add_input(
+            [
+                "-protocol_whitelist",
+                "file",
+                "-loop",
+                "1",
+                "-framerate",
+                str(_FPS),
+                "-t",
+                f"{duration + 0.2:.3f}",
+                "-i",
+                label.path,
+            ]
+        )
+        parts.append(
+            f"[b{index}][{label_input}:v]overlay={label.x}:{label.y}:format=auto,"
+            f"format={_MP4_PIXEL_FORMAT},trim=end_frame={count},setpts=PTS-STARTPTS[v{index}]"
+        )
+    joined = "".join(f"[v{index}]" for index in range(5))
+    parts.append(f"{joined}concat=n=5:v=1:a=0,format={_MP4_PIXEL_FORMAT},setsar=1[vout]")
+    audio_input = add_input(
+        [
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "s16le",
+            "-ar",
+            str(_SAMPLE_RATE),
+            "-ac",
+            "1",
+            "-i",
+            audio_pcm,
+        ]
+    )
+    command = [
+        tools.ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+    ]
+    for item in inputs:
+        command.extend(item)
+    command.extend(
+        [
+            "-filter_complex",
+            ";".join(parts),
+            "-map",
+            "[vout]",
+            "-map",
+            f"{audio_input}:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "24",
+            "-pix_fmt",
+            _MP4_PIXEL_FORMAT,
+            "-r",
+            str(_FPS),
+            "-frames:v",
+            str(sum(timeline.frames)),
+            "-c:a",
+            "aac",
+            "-ar",
+            str(_SAMPLE_RATE),
+            "-ac",
+            "1",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            "-map_metadata",
+            "-1",
+            "-f",
+            "mp4",
+            destination,
+        ]
+    )
+    remaining_budget = budget.remaining()
+    if remaining_budget < _MAX_MP4_BYTES:
+        max_output = remaining_budget
+        limit_error: tuple[PreviewErrorCode, str] = (
+            "limit",
+            "temporary file budget exceeded",
+        )
+    else:
+        max_output = _MAX_MP4_BYTES
+        limit_error = ("limit", "video exceeds the 64 MiB limit")
+    _run_command(
+        command,
+        _ENCODE_TIMEOUT_SECONDS,
+        cancel,
+        output_path=destination,
+        max_output_bytes=max_output,
+        limit_error=limit_error,
+    )
+
+
+def _remove(path: str) -> None:
+    with suppress(OSError):
+        os.remove(path)
+
+
+def render(
+    board: object,
+    soundtrack: object,
+    assets: object,
+    workdir: object,
+    cancel: object = None,
+) -> tuple[str, str]:
+    """Render one preview and return the generated MP4 and WebVTT paths.
+
+    `board` is the decoded VeyraStoryboard/1 object, `soundtrack` the frozen
+    PreviewSoundtrack choice and `assets` either RenderAssets, a mapping with
+    `visuals` and `audio` or a `(visuals, audio)` pair. `cancel` is any object
+    with `is_set()` (such as threading.Event) or a callable returning whether
+    the render must stop. Temporary files live only under `workdir`.
+    """
+    _check_cancel(cancel)
+    parsed_board = _validate_board(board)
+    parsed_soundtrack = _validate_soundtrack(soundtrack)
+    parsed_assets = _normalize_assets(assets, parsed_soundtrack)
+
+    if parsed_board.style == "Color" and any(slot is None for slot in parsed_assets.visuals):
+        raise RenderError("media", "Color requires five visuals")
+    if parsed_board.style == "Documentary" and any(
+        slot is None for slot in parsed_assets.visuals
+    ):
+        raise RenderError("media", "Documentary requires five visuals")
+
+    work = _prepare_workdir(workdir)
+    tools = _resolve_tools(cancel, work)
+    budget = _Budget(_MAX_TEMP_BYTES)
+    token = secrets.token_hex(8)
+
+    def generated(name: str) -> str:
+        return os.path.join(work, f"{token}-{name}")
+
+    created: list[str] = []
+    final_mp4 = generated("preview.mp4")
+    final_vtt = generated("preview.vtt")
+    success = False
+    try:
+        _check_cancel(cancel)
+        visual_cache: dict[str, _MediaInfo] = {}
+        visual_specs: list[_Visual | None] = []
+        for slot in parsed_assets.visuals:
+            if slot is None:
+                visual_specs.append(None)
+                continue
+            info = visual_cache.get(slot)
+            if info is None:
+                info = _probe_media(slot, tools, cancel, work)
+                visual_cache[slot] = info
+            if info.kind not in _SUPPORTED_VISUAL_KINDS:
+                raise RenderError("media", "visual input is not an image or clip")
+            is_clip = info.kind == "clip"
+            if parsed_board.style == "Documentary" and not is_clip:
+                raise RenderError("media", "Documentary requires real footage in every beat")
+            visual_specs.append(_Visual(path=slot, is_clip=is_clip))
+        visuals: tuple[
+            _Visual | None, _Visual | None, _Visual | None, _Visual | None, _Visual | None
+        ] = (
+            visual_specs[0],
+            visual_specs[1],
+            visual_specs[2],
+            visual_specs[3],
+            visual_specs[4],
+        )
+
+        audio_cache: dict[str, _MediaInfo] = {}
+        for slot in parsed_assets.audio:
+            info = audio_cache.get(slot)
+            if info is None:
+                info = _probe_media(slot, tools, cancel, work)
+                audio_cache[slot] = info
+            expected: MediaKind = "wav" if parsed_soundtrack.kind == "wav" else "flac"
+            if info.kind != expected:
+                raise RenderError("media", "audio input has the wrong media type")
+
+        decoded_paths: list[str] = []
+        sample_counts: list[int] = []
+        for index, slot in enumerate(parsed_assets.audio):
+            destination = generated(f"audio-{index}.pcm")
+            created.append(destination)
+            samples = _decode_audio(slot, tools, cancel, work, destination, budget)
+            decoded_paths.append(destination)
+            sample_counts.append(samples)
+
+        timeline = _compute_timeline(
+            parsed_board,
+            parsed_soundtrack,
+            tuple(sample_counts),
+        )
+        vtt_bytes = _build_vtt(timeline, parsed_board.captions)
+
+        audio_pcm = generated("mix.pcm")
+        created.append(audio_pcm)
+        _assemble_audio(
+            parsed_soundtrack,
+            timeline,
+            tuple(sample_counts),
+            tuple(decoded_paths),
+            audio_pcm,
+            budget,
+            cancel,
+        )
+
+        labels: list[_Label] = []
+        for index in range(5):
+            label_path = generated(f"label-{index}.png")
+            created.append(label_path)
+            labels.append(
+                _write_label(parsed_board.style, _BEAT_NAMES[index], label_path, budget)
+            )
+        label_tuple: tuple[_Label, _Label, _Label, _Label, _Label] = (
+            labels[0],
+            labels[1],
+            labels[2],
+            labels[3],
+            labels[4],
+        )
+
+        created.append(final_mp4)
+        _encode_video(
+            parsed_board,
+            visuals,
+            label_tuple,
+            timeline,
+            audio_pcm,
+            final_mp4,
+            tools,
+            budget,
+            cancel,
+        )
+        try:
+            mp4_size = os.path.getsize(final_mp4)
+        except OSError as error:
+            raise RenderError("worker", "video output is missing") from error
+        if mp4_size <= 0:
+            raise RenderError("worker", "video output is empty")
+        if mp4_size > _MAX_MP4_BYTES:
+            raise RenderError("limit", "video exceeds the 64 MiB limit")
+        budget.reserve(mp4_size)
+
+        budget.reserve(len(vtt_bytes))
+        created.append(final_vtt)
+        with open(final_vtt, "wb") as handle:
+            handle.write(vtt_bytes)
+        success = True
+        return final_mp4, final_vtt
+    except OSError as error:
+        raise RenderError("worker", "temporary storage failed") from error
+    finally:
+        keep = {final_mp4, final_vtt} if success else set()
+        for path in created:
+            if path not in keep:
+                _remove(path)
