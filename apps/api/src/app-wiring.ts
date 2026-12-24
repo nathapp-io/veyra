@@ -6,6 +6,8 @@ import { AppModule } from "./app.module";
 const MEDIA_WIRE_LIMIT = 16777216;
 /** Six mebibytes: a 4 MiB recording as canonical base64 plus its JSON envelope. */
 const NARRATION_FINISH_WIRE_LIMIT = 6291456;
+/** Ninety mebibytes: a 64 MiB MP4 and 64 KiB captions as canonical base64 JSON. */
+const PREVIEW_FINISH_WIRE_LIMIT = 94371840;
 
 /** The one route of each kind that may carry a wire body over the default limit. */
 const WIRE_LIMITS: Readonly<Record<string, number>> = {
@@ -15,6 +17,10 @@ const WIRE_LIMITS: Readonly<Record<string, number>> = {
   // where a worker reports a complete recording, and a recording is up to
   // 4 MiB decoded.
   "/narration-jobs/:takeId/finish": NARRATION_FINISH_WIRE_LIMIT,
+  // Only the preview finish POST may carry a 90 MiB JSON wire body: it is
+  // where the worker reports the preview's MP4 and captions, up to 64 MiB and
+  // 64 KiB decoded.
+  "/preview-jobs/:jobId/finish": PREVIEW_FINISH_WIRE_LIMIT,
 };
 
 export async function createApp() {
