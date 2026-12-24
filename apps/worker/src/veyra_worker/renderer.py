@@ -68,6 +68,16 @@ _DEMUXER_WHITELIST = ",".join(
 )
 _AUDIO_LENGTH_TOLERANCE = 2
 
+# WAV codec tags whose block_align maps one-to-one to sample frames, and the
+# block ADPCM codecs whose blocks decode to several samples each.
+_WAVE_FORMAT_MS_ADPCM = 0x0002
+_WAVE_FORMAT_IMA_ADPCM = 0x0011
+_WAVE_FORMAT_EXTENSIBLE = 0xFFFE
+_SIMPLE_WAV_CODECS = frozenset({0x0001, 0x0003, 0x0006, 0x0007})
+_BLOCK_WAV_CODECS = frozenset({_WAVE_FORMAT_MS_ADPCM, _WAVE_FORMAT_IMA_ADPCM})
+# The fixed KSDATAFORMAT_SUBTYPE_* GUID bytes after its first 16-bit tag.
+_KSDATAFORMAT_SUFFIX = bytes.fromhex("000000001000800000aa00389b71")
+
 _FIELD_COLORS: dict[str, tuple[int, int, int]] = {
     "Color": (13, 17, 23),
     "Simple": (244, 241, 234),
@@ -182,6 +192,8 @@ class _MediaInfo:
 class _AudioContainer:
     sample_rate: int
     frames: int | None
+    # Codec padding frames a decoder may add beyond the declared length.
+    extra_frames: int = 0
 
 
 @dataclass(frozen=True)
@@ -636,6 +648,22 @@ def _invalid_media() -> RenderError:
     return RenderError("media", "invalid or unsupported input media")
 
 
+def _adpcm_block_samples(codec: int, block_align: int, channels: int, bits: int) -> int:
+    """Samples one ADPCM block decodes to when the header omits the count."""
+    if codec == _WAVE_FORMAT_IMA_ADPCM:
+        header = 4 * channels
+        if block_align <= header:
+            raise _invalid_media()
+        return ((block_align - header) * 8) // (4 * channels) + 1
+    header = 7 * channels
+    if bits <= 0 or block_align <= header:
+        raise _invalid_media()
+    samples = ((block_align - header) * 8) // (bits * channels) + 2
+    if samples <= 2:
+        raise _invalid_media()
+    return samples
+
+
 def _inspect_wav(source: str) -> _AudioContainer:
     try:
         size = os.path.getsize(source)
@@ -653,8 +681,13 @@ def _inspect_wav(source: str) -> _AudioContainer:
                 raise _invalid_media()
             offset = 12
             sample_rate: int | None = None
+            codec: int | None = None
+            channels = 0
+            bits = 0
             block_align: int | None = None
+            block_samples: int | None = None
             data_bytes: int | None = None
+            fact_frames: int | None = None
             chunks = 0
             while offset + 8 <= riff_end:
                 chunks += 1
@@ -671,11 +704,12 @@ def _inspect_wav(source: str) -> _AudioContainer:
                 if data_end > riff_end:
                     raise _invalid_media()
                 if chunk_id == b"fmt ":
-                    if chunk_size < 16:
+                    if chunk_size < 16 or codec is not None:
                         raise _invalid_media()
                     handle.seek(data_start)
-                    fmt = handle.read(16)
-                    if len(fmt) != 16:
+                    wanted = min(chunk_size, 40)
+                    fmt = handle.read(wanted)
+                    if len(fmt) != wanted:
                         raise _invalid_media()
                     format_tag = int.from_bytes(fmt[0:2], "little")
                     channels = int.from_bytes(fmt[2:4], "little")
@@ -683,27 +717,90 @@ def _inspect_wav(source: str) -> _AudioContainer:
                     byte_rate = int.from_bytes(fmt[8:12], "little")
                     align = int.from_bytes(fmt[12:14], "little")
                     bits = int.from_bytes(fmt[14:16], "little")
-                    if (
-                        format_tag == 0
-                        or channels <= 0
-                        or rate <= 0
-                        or byte_rate <= 0
-                        or align <= 0
-                        or bits <= 0
+                    if format_tag == _WAVE_FORMAT_EXTENSIBLE:
+                        if chunk_size < 40:
+                            raise _invalid_media()
+                        cb_size = int.from_bytes(fmt[16:18], "little")
+                        if cb_size < 22 or cb_size > chunk_size - 18:
+                            raise _invalid_media()
+                        if fmt[26:40] != _KSDATAFORMAT_SUFFIX:
+                            raise _invalid_media()
+                        codec = int.from_bytes(fmt[24:26], "little")
+                    else:
+                        codec = format_tag
+                        if chunk_size >= 18:
+                            cb_size = int.from_bytes(fmt[16:18], "little")
+                            if cb_size > chunk_size - 18:
+                                raise _invalid_media()
+                            if (
+                                codec in _BLOCK_WAV_CODECS
+                                and cb_size >= 2
+                                and chunk_size >= 20
+                            ):
+                                declared = int.from_bytes(fmt[18:20], "little")
+                                if declared <= 0:
+                                    raise _invalid_media()
+                                block_samples = declared
+                    if codec == 0 or channels <= 0 or rate <= 0 or align <= 0:
+                        raise _invalid_media()
+                    if codec in _SIMPLE_WAV_CODECS and (
+                        bits <= 0 or byte_rate <= 0
                     ):
                         raise _invalid_media()
                     sample_rate = rate
                     block_align = align
                 elif chunk_id == b"data" and data_bytes is None:
                     data_bytes = chunk_size
+                elif chunk_id == b"fact" and fact_frames is None:
+                    if chunk_size < 4:
+                        raise _invalid_media()
+                    handle.seek(data_start)
+                    fact = handle.read(4)
+                    if len(fact) != 4:
+                        raise _invalid_media()
+                    declared = int.from_bytes(fact, "little")
+                    if declared > 0:
+                        fact_frames = declared
                 offset = data_end + (chunk_size & 1)
-            if sample_rate is None or block_align is None or data_bytes is None:
+            if (
+                sample_rate is None
+                or codec is None
+                or block_align is None
+                or data_bytes is None
+            ):
                 raise _invalid_media()
-            if data_bytes % block_align != 0:
-                raise _invalid_media()
+            extra_frames = 0
+            if codec in _SIMPLE_WAV_CODECS:
+                # Uncompressed, float and companded samples fill whole frames.
+                if data_bytes % block_align != 0:
+                    raise _invalid_media()
+                frames: int | None = data_bytes // block_align
+            elif codec in _BLOCK_WAV_CODECS:
+                # Every ADPCM block decodes to a fixed sample count, which the
+                # fmt extension may state explicitly.
+                if data_bytes % block_align != 0:
+                    raise _invalid_media()
+                per_block = block_samples
+                if per_block is None:
+                    per_block = _adpcm_block_samples(codec, block_align, channels, bits)
+                frames = (data_bytes // block_align) * per_block
+                if fact_frames is not None and fact_frames > frames:
+                    raise _invalid_media()
+            else:
+                # Other compressed codecs cannot be sized by block, so the
+                # fact chunk is the only declared length, widened by one block
+                # of decoder padding.
+                frames = fact_frames
+                if frames is not None:
+                    extra_frames = (
+                        max(1, (block_align * 8) // bits)
+                        if bits > 0
+                        else block_align
+                    )
             return _AudioContainer(
                 sample_rate=sample_rate,
-                frames=data_bytes // block_align,
+                frames=frames,
+                extra_frames=extra_frames,
             )
     except OSError as error:
         raise _invalid_media() from error
@@ -775,9 +872,13 @@ def _check_declared_length(container: _AudioContainer, samples: int) -> None:
     if container.frames is None:
         return
     expected = round(container.frames * _SAMPLE_RATE / container.sample_rate)
+    extra = round(container.extra_frames * _SAMPLE_RATE / container.sample_rate)
     cap = _MAX_DECODE_SECONDS * _SAMPLE_RATE
     target = min(expected, cap)
-    if abs(samples - target) > _AUDIO_LENGTH_TOLERANCE:
+    if samples < target - _AUDIO_LENGTH_TOLERANCE:
+        raise RenderError("media", "audio decoding failed")
+    upper = min(cap, target + max(extra, _AUDIO_LENGTH_TOLERANCE))
+    if samples > upper:
         raise RenderError("media", "audio decoding failed")
 
 
@@ -1044,13 +1145,18 @@ def _hex_color(style: str) -> str:
 
 
 def _scale_pad(style: str) -> str:
+    sar = "if(gt(sar,0),sar,1)"
+    aspect = f"(iw*{sar}/ih)"
+    fit_width = f"max(2,2*round({_HEIGHT}*{aspect}/2))"
+    fit_height = f"max(2,2*round({_WIDTH}/{aspect}/2))"
     return (
-        # Normalise the input's sample aspect ratio to square pixels before
-        # fitting it, so an anamorphic clip keeps its display proportions.
-        f"scale=w='max(2,round(iw*if(gt(sar,0),sar,1)))':h=ih,"
+        # Fit the input's display aspect ratio, including any non-square
+        # sample aspect ratio, straight into the bounded canvas. A normalising
+        # scale to iw*sar first would materialise an unbounded intermediate
+        # frame for extreme SAR inputs.
+        f"scale=w='if(gte({aspect},{_WIDTH}/{_HEIGHT}),{_WIDTH},{fit_width})':"
+        f"h='if(gte({aspect},{_WIDTH}/{_HEIGHT}),{fit_height},{_HEIGHT})',"
         f"setsar=1,"
-        f"scale={_WIDTH}:{_HEIGHT}:force_original_aspect_ratio=decrease:"
-        f"force_divisible_by=2,"
         f"pad={_WIDTH}:{_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x{_hex_color(style)},"
         f"setsar=1"
     )

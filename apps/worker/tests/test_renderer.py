@@ -65,9 +65,13 @@ class Media:
     motion_clip: Path
     sound_clip: Path
     anamorphic_clip: Path
+    extreme_sar_clip: Path
     short_wav: Path
     extended_wav: Path
     truncated_wav: Path
+    ima_adpcm_wav: Path
+    ms_adpcm_wav: Path
+    yamaha_adpcm_wav: Path
     take_silent_1s: Path
     take_silent_2s: Path
     take_silent_101: Path
@@ -282,6 +286,40 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
         str(anamorphic_clip),
     )
 
+    extreme_sar_clip = base / "extreme-sar.mp4"
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=512x512:r=30:d=1",
+        "-vf",
+        "setsar=100/1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(extreme_sar_clip),
+    )
+
+    def adpcm_wav(name: str, encoder: str) -> Path:
+        path = base / name
+        _ffmpeg(
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1:sample_rate=48000",
+            "-ac",
+            "1",
+            "-c:a",
+            encoder,
+            str(path),
+        )
+        return path
+
+    ima_adpcm_wav = adpcm_wav("ima-adpcm.wav", "adpcm_ima_wav")
+    ms_adpcm_wav = adpcm_wav("ms-adpcm.wav", "adpcm_ms")
+    yamaha_adpcm_wav = adpcm_wav("yamaha-adpcm.wav", "adpcm_yamaha")
+
     take_silent_1s = base / "take-silent-1s.flac"
     _silence_flac(take_silent_1s, SAMPLE_RATE)
     take_silent_2s = base / "take-silent-2s.flac"
@@ -319,9 +357,13 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
         motion_clip=motion_clip,
         sound_clip=sound_clip,
         anamorphic_clip=anamorphic_clip,
+        extreme_sar_clip=extreme_sar_clip,
         short_wav=short_wav,
         extended_wav=extended_wav,
         truncated_wav=truncated_wav,
+        ima_adpcm_wav=ima_adpcm_wav,
+        ms_adpcm_wav=ms_adpcm_wav,
+        yamaha_adpcm_wav=yamaha_adpcm_wav,
         take_silent_1s=take_silent_1s,
         take_silent_2s=take_silent_2s,
         take_silent_101=take_silent_101,
@@ -627,6 +669,48 @@ def test_ac1_synthetic_png_and_jpeg_scenes_retain_aspect_ratio_and_centered_padd
     assert width < WIDTH - 20
 
 
+def test_ac1_extreme_sar_fits_the_bounded_canvas_under_an_allocation_cap(
+    media: Media, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-1/AC-15: a 100:1 SAR clip fits without a huge intermediate frame."""
+    original = renderer._run_command
+    cap = 16 * 1024 * 1024
+
+    def capped_command(
+        argv: list[str],
+        timeout: float,
+        cancel: object,
+        output_path: str | None = None,
+        max_output_bytes: int | None = None,
+        limit_error: tuple[renderer.PreviewErrorCode, str] | None = None,
+    ) -> None:
+        if argv and argv[0] == _FFMPEG:
+            argv = [argv[0], "-max_alloc", str(cap), *argv[1:]]
+        original(argv, timeout, cancel, output_path, max_output_bytes, limit_error)
+
+    monkeypatch.setattr(renderer, "_run_command", capped_command)
+    board = _board("Color", [1, 1, 1, 1, 1])
+    assets = _assets(
+        (
+            str(media.extreme_sar_clip),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+        )
+    )
+    mp4, _vtt = renderer.render(board, _silent(), assets, tmp_path, None)
+
+    frame = _extract_frame(Path(mp4), 0.5)
+    min_x, min_y, max_x, max_y = _bbox(frame, _is_red)
+    width = max_x - min_x + 1
+    height = max_y - min_y + 1
+    assert width == WIDTH
+    assert 2 <= height <= 10
+    assert abs((min_x + max_x) / 2 - (WIDTH - 1) / 2) <= 2
+    assert abs((min_y + max_y) / 2 - (HEIGHT - 1) / 2) <= 2
+
+
 def test_ac1_anamorphic_clip_retains_display_aspect_ratio(
     media: Media, tmp_path: Path
 ) -> None:
@@ -839,6 +923,27 @@ def test_ac15_truncated_supplied_wav_reports_media_without_artifacts(
         renderer.render(board, _wav_soundtrack(), assets, tmp_path, None)
     assert caught.value.code == "media"
     assert _remaining_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "fixture_name",
+    ["ima_adpcm_wav", "ms_adpcm_wav", "yamaha_adpcm_wav"],
+)
+def test_ac8_valid_compressed_adpcm_wav_passes_declared_length_validation(
+    media: Media, tmp_path: Path, fixture_name: str
+) -> None:
+    """AC-8: valid IMA, MS and Yamaha ADPCM WAVs render without length failure."""
+    wav = cast(Path, getattr(media, fixture_name))
+    board = _board("Simple", [1, 1, 1, 1, 1])
+    assets = _assets((None, None, None, None, None), (str(wav),))
+    work = tmp_path / fixture_name
+    work.mkdir()
+    mp4, _vtt = renderer.render(board, _wav_soundtrack(), assets, work, None)
+
+    info = _probe(Path(mp4))
+    assert int(cast(str, _stream(info, "video")["nb_frames"])) == 150
+    samples = _decode_audio(Path(mp4))
+    assert _tone_energy(samples, 0.1, 440.0) > 0.01
 
 
 def test_ac10_an_overlong_middle_flac_shifts_subsequent_beat_starts_without_overlap(

@@ -1298,6 +1298,102 @@ test("AC-12: a confirmed assignment reloads preview and Queue uses fresh inputs"
   assert.deepEqual(body.visuals, [B, B, B, B, B]);
 });
 
+test("AC-12: a failed automatic reload marks the retained snapshot unconfirmed and disables Queue", async (t) => {
+  let hook = A;
+  let failGets = false;
+  const readyA = job({
+    id: jobId(68),
+    visuals: [A, A, A, A, A],
+    soundtrack: { kind: "silent" },
+    state: "ready",
+    error: null,
+  });
+  const readyB = job({
+    id: jobId(69),
+    visuals: [B, B, B, B, B],
+    soundtrack: { kind: "silent" },
+    state: "ready",
+    error: null,
+  });
+  const snapshot = () => {
+    const visuals = [hook, hook, hook, hook, hook];
+    const ready = hook === A ? readyA : readyB;
+    return view({ visuals, latest: ready, lastReady: ready });
+  };
+  const h = await openStudio(t, {
+    previewView: snapshot(),
+    previewReply: ({ method, raw }) => {
+      if (method === "GET") {
+        return failGets ? httpError(503) : ok(snapshot());
+      }
+      if (method === "POST") {
+        const body = JSON.parse(raw);
+        return ok(
+          job({
+            id: jobId(70),
+            visuals: body.visuals,
+            soundtrack: body.soundtrack,
+            state: "queued",
+          }),
+        );
+      }
+      return httpError(404);
+    },
+  });
+  await h.openPreview();
+  await h.player().waitFor();
+  await h.soundtrack().selectOption("silent");
+  assert.equal(await h.queue().isEnabled(), true);
+  failGets = true;
+  const getsBefore = h.previewGets().length;
+  const library = h.page.locator('[data-role="media-library"]');
+  await library.locator('[data-role="media-open"]').click();
+  const hookSelect = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await hookSelect.waitFor();
+  hook = B;
+  await hookSelect.selectOption(B);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+  await waitUntil(() => h.previewGets().length > getsBefore);
+  await h.waitSettled();
+  // The earlier snapshot is retained but its validity is unconfirmed.
+  await h.problem().waitFor();
+  assert.match(await h.problem().innerText(), /unconfirmed/i);
+  assert.equal(await h.queue().isDisabled(), true);
+  assert.equal(await h.status().getAttribute("data-outdated"), "true");
+  assert.equal(await h.status().getAttribute("data-unconfirmed"), "true");
+  const result = h.panel.locator('[data-role="video-preview-result"]');
+  assert.equal(await result.getAttribute("data-outdated"), "true");
+  assert.equal(await result.getAttribute("data-unconfirmed"), "true");
+  assert.match(await h.outdated().innerText(), /Unconfirmed/);
+  await h.player().waitFor();
+  await h.queue().click({ force: true, timeout: 500 }).catch(() => {});
+  assert.equal(h.previewPosts().length, 0, "no queue uses the unconfirmed snapshot");
+  // A still failing refresh cannot re-enable Queue.
+  await h.refresh().click();
+  await h.waitSettled();
+  assert.equal(await h.queue().isDisabled(), true);
+  // A successful refresh confirms the current inputs and re-enables Queue.
+  failGets = false;
+  await h.refresh().click();
+  await h.waitSettled();
+  await h.status().waitFor();
+  assert.equal(await h.status().getAttribute("data-outdated"), "false");
+  assert.equal(await h.status().getAttribute("data-unconfirmed"), "false");
+  assert.equal(await h.queue().isEnabled(), true);
+  await h.queue().click();
+  await waitUntil(() => h.previewPosts().length === 1);
+  const body = JSON.parse(h.previewPosts()[0].raw);
+  assert.deepEqual(body.visuals, [B, B, B, B, B]);
+  assert.deepEqual(body.soundtrack, { kind: "silent" });
+});
+
 test("AC-12: a confirmed narration selection reloads the preview snapshot", async (t) => {
   const narrationJob = job({
     id: jobId(65),

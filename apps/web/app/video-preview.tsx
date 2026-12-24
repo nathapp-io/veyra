@@ -63,6 +63,8 @@ const UNAVAILABLE_MESSAGE =
   "The preview panel could not be confirmed. Refresh to check what is saved; nothing is queued again automatically.";
 const REFRESH_MESSAGE =
   "The preview could not be refreshed. The last confirmed preview is still shown.";
+const UNCONFIRMED_MESSAGE =
+  "The saved inputs changed and the current preview snapshot could not be loaded. The retained result is unconfirmed; Refresh to confirm the current inputs before queueing a preview.";
 const CONFLICT_MESSAGE =
   "The preview request was refused: the saved revision, visuals or soundtrack changed. Refresh to see what is saved.";
 const AMBIGUOUS_MESSAGE =
@@ -395,6 +397,10 @@ export function VideoPreview({
   const [pending, setPending] = useState<Pending>("");
   const [problem, setProblem] = useState("");
   const [uncertain, setUncertain] = useState<QueuePreview | null>(null);
+  // The retained snapshot was loaded for an earlier inputsVersion and the
+  // reload after a confirmed input change failed, so it cannot authorise a
+  // new queue until a read for the current inputs succeeds.
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   // Synchronous guards: a second activation before React commits sends
   // nothing, and a response from a superseded read or revision is dropped.
@@ -408,9 +414,11 @@ export function VideoPreview({
   const phaseRef = useRef<Phase>(phase);
   const inputsVersionRef = useRef(inputsVersion);
   const reloadRequestedRef = useRef(false);
+  const unconfirmedRef = useRef(unconfirmed);
   viewRef.current = view;
   uncertainRef.current = uncertain;
   phaseRef.current = phase;
+  unconfirmedRef.current = unconfirmed;
 
   const identity = `${topicId}:${revisionId}`;
 
@@ -442,12 +450,14 @@ export function VideoPreview({
     viewRef.current = null;
     uncertainRef.current = null;
     reloadRequestedRef.current = false;
+    unconfirmedRef.current = false;
     setPhase("closed");
     setView(null);
     setMode("");
     setPending("");
     setProblem("");
     setUncertain(null);
+    setUnconfirmed(false);
     return () => {
       mountRef.current += 1;
     };
@@ -477,7 +487,9 @@ export function VideoPreview({
   /** Adopt one confirmed snapshot. A read never resolves an uncertain write. */
   function applyView(next: PreviewView) {
     viewRef.current = next;
+    unconfirmedRef.current = false;
     setView(next);
+    setUnconfirmed(false);
     setPhase("ready");
   }
 
@@ -496,7 +508,9 @@ export function VideoPreview({
           setPhase("unknown");
           setProblem(UNAVAILABLE_MESSAGE);
         } else {
-          setProblem(REFRESH_MESSAGE);
+          unconfirmedRef.current = true;
+          setUnconfirmed(true);
+          setProblem(UNCONFIRMED_MESSAGE);
         }
       }
     } finally {
@@ -554,7 +568,11 @@ export function VideoPreview({
         setProblem("");
       } else if (result.kind === "failed") {
         setProblem(
-          viewRef.current === null ? UNAVAILABLE_MESSAGE : REFRESH_MESSAGE,
+          viewRef.current === null
+            ? UNAVAILABLE_MESSAGE
+            : unconfirmedRef.current
+              ? UNCONFIRMED_MESSAGE
+              : REFRESH_MESSAGE,
         );
       }
     } finally {
@@ -670,6 +688,7 @@ export function VideoPreview({
   function queuePreview() {
     if (busyRef.current !== "" || phase !== "ready" || view === null) return;
     if (pending !== "" || uncertainRef.current !== null) return;
+    if (unconfirmed || unconfirmedRef.current) return;
     if (!visualsAdmitted(storyboard.style, view)) return;
     const soundtrack = chosenSoundtrack(mode, view);
     if (soundtrack === null) return;
@@ -695,6 +714,7 @@ export function VideoPreview({
     view !== null &&
     pending === "" &&
     uncertain === null &&
+    !unconfirmed &&
     visualsAdmitted(storyboard.style, view) &&
     selectedSoundtrack !== null;
   const missingVisuals =
@@ -717,6 +737,12 @@ export function VideoPreview({
       : BEATS.map((_beat, index) => index).filter(
           (index) => view.selected[index] === null,
         );
+  const statusOutdated =
+    unconfirmed ||
+    (view !== null && view.latest !== null && outdated(view.latest, view));
+  const readyOutdated =
+    unconfirmed ||
+    (view !== null && view.lastReady !== null && outdated(view.lastReady, view));
 
   return (
     <section
@@ -917,7 +943,8 @@ export function VideoPreview({
               data-role="video-preview-status"
               data-state={view.latest.state}
               data-job-id={view.latest.id}
-              data-outdated={outdated(view.latest, view) ? "true" : "false"}
+              data-outdated={statusOutdated ? "true" : "false"}
+              data-unconfirmed={unconfirmed ? "true" : "false"}
             >
               <p>
                 Preview{" "}
@@ -945,7 +972,8 @@ export function VideoPreview({
               className="video-preview-result"
               data-role="video-preview-result"
               data-job-id={view.lastReady.id}
-              data-outdated={outdated(view.lastReady, view) ? "true" : "false"}
+              data-outdated={readyOutdated ? "true" : "false"}
+              data-unconfirmed={unconfirmed ? "true" : "false"}
             >
               <h6>Playable preview</h6>
               <video
@@ -974,10 +1002,11 @@ export function VideoPreview({
                   )}
                 />
               </video>
-              {outdated(view.lastReady, view) && (
+              {readyOutdated && (
                 <p className="info" data-role="video-preview-outdated">
-                  Outdated: the confirmed inputs changed since this preview was
-                  rendered.
+                  {unconfirmed
+                    ? "Unconfirmed: the saved inputs changed and the current snapshot could not be loaded, so this preview may be outdated."
+                    : "Outdated: the confirmed inputs changed since this preview was rendered."}
                 </p>
               )}
             </div>
