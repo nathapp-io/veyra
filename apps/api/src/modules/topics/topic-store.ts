@@ -8,6 +8,10 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderClaim,
+  RenderJob,
+  RenderReport,
+  RenderSlots,
   Research,
   ResearchSource,
   RevisionView,
@@ -17,6 +21,15 @@ import type {
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
+
+/**
+ * The server clock a store samples at each serialized render transition. The
+ * default is the system clock; tests inject a controllable one.
+ */
+export type TopicClock = () => Date;
+
+/** Injection token of the server clock; defaults to the system clock. */
+export const TOPIC_CLOCK = Symbol("TOPIC_CLOCK");
 
 /**
  * Raised when a topic id is already stored; the accepted record is kept. Both
@@ -72,6 +85,35 @@ export function projectMediaView(
   ) as MediaView["slots"];
   return { revisionId, assets: assets.map((asset) => ({ ...asset })), slots };
 }
+
+/** A domain conflict on render admission (HTTP mapping is external). */
+export interface RenderConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The outcome of one admission: the public job, which is the stored job for
+ * an input already queued, a conflict for ineligible input, or null for an
+ * absent, foreign or non-Video revision.
+ */
+export type QueueRenderResult = RenderJob | RenderConflict | null;
+
+/**
+ * One owned Video revision's lookup: the job matching its current saved
+ * selection, or null when no current selection has been prepared.
+ */
+export interface RenderLookupResult {
+  readonly job: RenderJob | null;
+}
+
+/** A lookup result, or null for an absent, foreign or non-Video revision. */
+export type ReadRenderResult = RenderLookupResult | null;
+
+/**
+ * One report's outcome: the public job after the transition, a domain conflict
+ * for an invalid live-lease or progress check, or null for a missing job.
+ */
+export type ReportRenderResult = RenderJob | RenderConflict | null;
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
@@ -134,6 +176,40 @@ export interface TopicStore {
     revisionId: string,
     input: MediaSelection,
   ): Promise<MediaView | MediaConflict | null>;
+  /**
+   * Atomically admits the confirmed media of a saved Video revision as one
+   * preparation job, freezing the submitted slots. Null for an absent, foreign
+   * or non-Video revision; a conflict for a superseded head, an editorial
+   * state other than Approved, a flagged brief, an unassigned visual or slots
+   * that differ from the saved selection. Repeating an eligible input returns
+   * the job already admitted for it.
+   */
+  queueRender(topicId: string, revisionId: string, slots: RenderSlots): Promise<QueueRenderResult>;
+  /**
+   * The job whose frozen slots match the revision's current saved selection,
+   * or a null job when none has been prepared. Null for an absent, foreign or
+   * non-Video revision. A running attempt whose lease deadline has been
+   * reached projects as interrupted with its last progress.
+   */
+  readRender(topicId: string, revisionId: string): Promise<ReadRenderResult>;
+  /**
+   * Atomically claims the oldest eligible job, ordered by creation time then
+   * id: a queued job, or a running one whose attempt lease has expired. The
+   * claim replaces the lease with a fresh one, resets progress to zero and
+   * leaves the frozen slots untouched. Null when nothing is eligible.
+   */
+  claimRender(): Promise<RenderClaim | null>;
+  /**
+   * Reports one step of the job's running attempt. Resolves to the public job
+   * after the transition, `{conflict:true}` when the lease is not the job's
+   * current live one or the transition is out of order, and null for a job
+   * that is not stored.
+   */
+  reportRender(
+    jobId: string,
+    lease: string,
+    progress: RenderReport["progress"],
+  ): Promise<ReportRenderResult>;
 }
 
 /**

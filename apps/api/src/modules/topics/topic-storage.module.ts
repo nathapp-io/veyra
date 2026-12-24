@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Module, type DynamicModule } from "@nestjs/common";
+import { Module, Optional, Inject, type DynamicModule } from "@nestjs/common";
 import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
   BriefView,
@@ -11,6 +11,9 @@ import type {
   MediaSelection,
   MediaView,
   OutputKind,
+  RenderClaim,
+  RenderReport,
+  RenderSlots,
   Research,
   ResearchSource,
   SaveRevisionInput,
@@ -19,6 +22,7 @@ import type {
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
 import {
+  evidenceNeedsReview,
   planDecision,
   planRevisionAppend,
   projectBriefView,
@@ -32,20 +36,50 @@ import {
 } from "./brief-view";
 import { PrismaTopicRepository, TOPIC_SCHEMA } from "./prisma-topic.repository";
 import {
+  RENDER_LEASE_MS,
+  claimEligible,
+  planRenderAdmission,
+  planRenderReport,
+  projectRenderClaim,
+  projectRenderJob,
+  renderKey,
+  savedSlotsFrom,
+  type RenderAdmission,
+  type StoredRenderJob,
+} from "./render-view";
+import {
+  TOPIC_CLOCK,
   TOPIC_STORE,
   TopicConflictError,
   projectMediaView,
   slotAcceptsMime,
   type FreezeBriefResult,
   type MediaConflict,
+  type QueueRenderResult,
+  type ReadRenderResult,
   type ReadRevisionsResult,
+  type ReportRenderResult,
   type SaveRevisionResult,
+  type TopicClock,
   type TopicStore,
 } from "./topic-store";
 
 /** A stored claim with the private counter its snapshot copies share. */
 interface MemoryClaim extends Claim {
   verificationLosses: number;
+}
+
+/** One admitted render job in memory: the stored row plus its dedupe key. */
+interface MemoryRenderJob extends StoredRenderJob {
+  dedupeKey: string;
+  /** Creation ordering, as PostgreSQL's transaction timestamp orders rows. */
+  createdAt: string;
+}
+
+/** Creation order of two jobs: earlier creation time first, then smaller id. */
+function jobPrecedes(job: MemoryRenderJob, other: MemoryRenderJob): boolean {
+  if (job.createdAt !== other.createdAt) return job.createdAt < other.createdAt;
+  return job.id < other.id;
 }
 
 /** One stored topic with everything its public views are projected from. */
@@ -67,6 +101,8 @@ interface MemoryTopic {
   media: Array<{ meta: MediaAsset; bytes: Buffer }>;
   /** Slot choices keyed by revision id, then slot. */
   slots: Map<string, Map<string, string>>;
+  /** Admission-ordered render jobs of this topic, one per canonical key. */
+  renderJobs: MemoryRenderJob[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -81,6 +117,11 @@ function publicClaim({ id, sourceId, text, status }: MemoryClaim): Claim {
 class MemoryTopicStore implements TopicStore {
   private readonly topics: MemoryTopic[] = [];
   private readonly byId = new Map<string, MemoryTopic>();
+  private readonly clock: TopicClock;
+
+  constructor(@Optional() @Inject(TOPIC_CLOCK) clock?: TopicClock) {
+    this.clock = clock ?? (() => new Date());
+  }
 
   async insert(topic: Topic): Promise<Topic> {
     // PostgreSQL rejects a duplicate primary key, so the memory backlog keeps
@@ -98,6 +139,7 @@ class MemoryTopicStore implements TopicStore {
       decisions: [],
       media: [],
       slots: new Map(),
+      renderJobs: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -273,6 +315,140 @@ class MemoryTopicStore implements TopicStore {
     return projectMediaView(revision.id, assets ?? [], chosen);
   }
 
+  /** The current head of one kind: its highest stored version. */
+  private head(record: MemoryTopic, kind: OutputKind): StoredRevision | undefined {
+    return record.revisions
+      .filter((row) => row.kind === kind)
+      .reduce<StoredRevision | undefined>(
+        (current, row) => (current === undefined || row.version > current.version ? row : current),
+        undefined,
+      );
+  }
+
+  /** Everything one admission reads of the topic and its owned Video revision. */
+  private renderAdmission(record: MemoryTopic, revision: StoredRevision): RenderAdmission {
+    const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
+    const liveLosses = new Map(
+      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    const decision = record.decisions.find(
+      (row) => row.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      status: decision?.status ?? null,
+      // A revision whose brief is missing has no clean evidence to prepare.
+      needsReview:
+        snapshot === undefined || evidenceNeedsReview(snapshot.evidence, liveLosses),
+      savedSlots: savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>()),
+    };
+  }
+
+  async queueRender(
+    topicId: string,
+    revisionId: string,
+    slots: RenderSlots,
+  ): Promise<QueueRenderResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // Read, check and publish without yielding: the head, decision, evidence
+    // and slots of one admission are one critical section, so a competing slot
+    // write runs entirely before or entirely after it.
+    const now = this.clock();
+    const admission = this.renderAdmission(record, revision);
+    const plan = planRenderAdmission(admission, slots);
+    if ("conflict" in plan) return plan;
+    const dedupeKey = renderKey(admission.topicId, admission.revisionId, plan);
+    const existing = record.renderJobs.find((job) => job.dedupeKey === dedupeKey);
+    if (existing !== undefined) return projectRenderJob(existing, now);
+    const job: MemoryRenderJob = {
+      id: randomUUID(),
+      topicId: admission.topicId,
+      revisionId: admission.revisionId,
+      slots: { ...plan },
+      dedupeKey,
+      state: "queued",
+      progress: 0,
+      receipt: null,
+      lease: null,
+      leaseExpiresAt: null,
+      createdAt: now.toISOString(),
+    };
+    record.renderJobs.push(job);
+    return projectRenderJob(job, now);
+  }
+
+  async readRender(topicId: string, revisionId: string): Promise<ReadRenderResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    // The current saved selection decides which job, if any, this revision has.
+    const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
+    const dedupeKey = renderKey(record.topic.id, revision.id, savedSlots);
+    const job = record.renderJobs.find((row) => row.dedupeKey === dedupeKey);
+    return { job: job === undefined ? null : projectRenderJob(job, this.clock()) };
+  }
+
+  async claimRender(): Promise<RenderClaim | null> {
+    // Sample the server clock here, at the serialized transition: nothing
+    // below yields, so selection, checks and write are one critical section.
+    const now = this.clock();
+    let oldest: MemoryRenderJob | undefined;
+    for (const record of this.topics) {
+      for (const job of record.renderJobs) {
+        if (!claimEligible(job, now)) continue;
+        if (oldest !== undefined && !jobPrecedes(job, oldest)) continue;
+        oldest = job;
+      }
+    }
+    if (oldest === undefined) return null;
+    const lease = randomUUID();
+    oldest.state = "running";
+    oldest.progress = 0;
+    oldest.receipt = null;
+    oldest.lease = lease;
+    oldest.leaseExpiresAt = new Date(now.getTime() + RENDER_LEASE_MS);
+    return projectRenderClaim(oldest, lease);
+  }
+
+  async reportRender(
+    jobId: string,
+    lease: string,
+    progress: RenderReport["progress"],
+  ): Promise<ReportRenderResult> {
+    const job = this.findRenderJob(jobId);
+    if (job === undefined) return null;
+    // Check and publish without yielding: a competing report or claim runs
+    // entirely before or entirely after this one.
+    const now = this.clock();
+    const plan = planRenderReport(job, lease, progress, now);
+    if ("conflict" in plan) return plan;
+    if (plan.progress === 100) {
+      job.state = "prepared";
+      job.progress = 100;
+      job.receipt = plan.receipt;
+      // Prepared is terminal, so the finished attempt holds no live lease.
+      job.lease = null;
+      job.leaseExpiresAt = null;
+    } else {
+      job.progress = 50;
+    }
+    return projectRenderJob(job, now);
+  }
+
+  /** One stored job of any topic by its id, matching ids case-insensitively. */
+  private findRenderJob(jobId: string): MemoryRenderJob | undefined {
+    const wanted = jobId.toLowerCase();
+    for (const record of this.topics) {
+      const job = record.renderJobs.find((row) => row.id.toLowerCase() === wanted);
+      if (job !== undefined) return job;
+    }
+    return undefined;
+  }
+
   /**
    * The topic's state as one revision view reads it: the frozen briefs with
    * their live counters plus the whole append-only history. Both the shared
@@ -351,15 +527,22 @@ class MemoryTopicStore implements TopicStore {
   }
 }
 
+/** Optional collaborators one application's storage is built with. */
+export interface TopicStorageOptions {
+  /** The server clock every render transition samples; defaults to the system clock. */
+  now?: TopicClock;
+}
+
 @Module({})
 export class TopicStorageModule {
-  static register(config: TopicsConfig): DynamicModule {
+  static register(config: TopicsConfig, options: TopicStorageOptions = {}): DynamicModule {
     const storage = selectTopicStorage(config);
     const base = { module: TopicStorageModule, exports: [TOPIC_STORE] };
+    const clock = { provide: TOPIC_CLOCK, useValue: options.now ?? (() => new Date()) };
     if (storage.mode === "memory") {
       return {
         ...base,
-        providers: [{ provide: TOPIC_STORE, useClass: MemoryTopicStore }],
+        providers: [clock, { provide: TOPIC_STORE, useClass: MemoryTopicStore }],
       };
     }
     return {
@@ -370,6 +553,7 @@ export class TopicStorageModule {
         }),
       ],
       providers: [
+        clock,
         PrismaTopicRepository,
         // Raw statements cannot rely on a configured schema search path.
         { provide: TOPIC_SCHEMA, useValue: topicSchemaFromUrl(storage.url) },

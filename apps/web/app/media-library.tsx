@@ -3,6 +3,8 @@ import type {
   MediaAsset,
   MediaImport,
   MediaView,
+  RenderJob,
+  RenderSlots,
 } from "@veyra/contracts";
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -13,10 +15,30 @@ const MIMES: ReadonlyArray<MediaImport["mime"]> = [
   "video/mp4",
 ];
 const SLOT_NAMES = ["Hook", "Setup", "Change", "Result", "Takeaway", "Audio"];
+const VISUAL_SLOTS = ["Hook", "Setup", "Change", "Result", "Takeaway"] as const;
 const UNKNOWN_MESSAGE =
   "The media library could not be confirmed. Refresh to check what is saved; nothing is sent again automatically.";
 const SIZE_MESSAGE = "That file is over 10 MiB. Choose a smaller file.";
 const TYPE_MESSAGE = "Choose a PNG, JPEG, WAV or MP4 file.";
+const STATE_LABELS: Record<RenderJob["state"], string> = {
+  queued: "Queued",
+  running: "Running",
+  interrupted: "Interrupted",
+  prepared: "Prepared",
+};
+const RENDER_JOB_KEYS = [
+  "id",
+  "topicId",
+  "revisionId",
+  "slots",
+  "state",
+  "progress",
+  "receipt",
+];
+const RENDER_UNKNOWN_MESSAGE =
+  "Preparation could not be confirmed. Refresh to check; nothing is queued again automatically.";
+const RENDER_GUIDANCE_MESSAGE =
+  "Preparation was refused. Check approval for this saved revision, then reload media.";
 
 // Match the API's raw character checks and trimmed Unicode code-point limits.
 function nameError(name: string): string {
@@ -109,8 +131,91 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+function isCanonicalUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+      value,
+    )
+  );
+}
+
+/** The frozen RenderSlots of a confirmed view, or null when incomplete. */
+function confirmedSlots(view: MediaView): RenderSlots | null {
+  const slots: Record<string, string | null> = { ...view.slots };
+  for (const name of VISUAL_SLOTS) {
+    if (typeof slots[name] !== "string") return null;
+  }
+  return {
+    Hook: slots.Hook as string,
+    Setup: slots.Setup as string,
+    Change: slots.Change as string,
+    Result: slots.Result as string,
+    Takeaway: slots.Takeaway as string,
+    Audio: typeof slots.Audio === "string" ? slots.Audio : null,
+  };
+}
+
+/** The canonical identity of one saved selection: topic, revision, slots. */
+function selectionOf(
+  topicId: string,
+  revisionId: string,
+  values: ReadonlyArray<string | null>,
+): string {
+  return JSON.stringify([topicId, revisionId, values]);
+}
+
+function sameSlots(value: unknown, expected: RenderSlots): boolean {
+  return (
+    isRecord(value) &&
+    sameKeys(value, SLOT_NAMES) &&
+    SLOT_NAMES.every(
+      (name) => value[name] === expected[name as keyof RenderSlots],
+    )
+  );
+}
+
+/** A public job for exactly this topic, revision and frozen selection. */
+function validRenderJob(
+  value: unknown,
+  topicId: string,
+  revisionId: string,
+  slots: RenderSlots,
+): value is RenderJob {
+  if (!isRecord(value) || !sameKeys(value, RENDER_JOB_KEYS)) return false;
+  if (!isCanonicalUuid(value.id)) return false;
+  if (value.topicId !== topicId || value.revisionId !== revisionId) return false;
+  if (!sameSlots(value.slots, slots)) return false;
+  const state = value.state;
+  if (state === "queued") return value.progress === 0 && value.receipt === null;
+  if (state === "running" || state === "interrupted") {
+    return (
+      (value.progress === 0 || value.progress === 50) && value.receipt === null
+    );
+  }
+  if (state !== "prepared") return false;
+  const receipt = value.receipt;
+  return (
+    value.progress === 100 &&
+    isRecord(receipt) &&
+    sameKeys(receipt, ["version", "jobId"]) &&
+    receipt.version === 1 &&
+    receipt.jobId === value.id
+  );
+}
+
+type RenderView =
+  | { kind: "idle" }
+  | { kind: "job"; job: RenderJob }
+  | { kind: "empty" }
+  | { kind: "unknown" }
+  | { kind: "guidance" };
+
+const RENDER_IDLE: RenderView = { kind: "idle" };
+
 type Phase = "closed" | "ready" | "unknown";
 type Pending = "" | "load" | "import" | "assign";
+type RenderPending = "" | "queue" | "refresh";
 const VISUAL_MIMES = ["image/png", "image/jpeg", "video/mp4"];
 
 /** Slots whose confirmed reference is absent, unresolved or mistyped. */
@@ -149,21 +254,58 @@ export function MediaLibrary({
   const [approved, setApproved] = useState(false);
   const [inputKey, setInputKey] = useState(0);
   const [proposed, setProposed] = useState<Record<string, string>>({});
+  const [renderView, setRenderView] = useState<RenderView>(RENDER_IDLE);
+  const [renderBlocked, setRenderBlocked] = useState(false);
+  const [renderPending, setRenderPending] = useState<RenderPending>("");
   // One synchronous guard for every mutation control; the generation ties any
-  // response to the identity that issued it.
+  // response to the identity that issued it. Preparation requests use their own
+  // guard so a lookup cannot freeze the library while it is in flight.
   const busyRef = useRef(false);
   const generationRef = useRef(0);
+  const renderBusyRef = useRef(false);
+  const renderGenerationRef = useRef(0);
+  const selectionRef = useRef("");
 
   useEffect(() => {
     generationRef.current += 1;
     busyRef.current = false;
+    renderGenerationRef.current += 1;
+    renderBusyRef.current = false;
+    selectionRef.current = "";
+    setRenderView(RENDER_IDLE);
+    setRenderBlocked(false);
+    setRenderPending("");
     return () => {
       generationRef.current += 1;
       busyRef.current = false;
+      renderGenerationRef.current += 1;
+      renderBusyRef.current = false;
     };
   }, [topicId, revisionId]);
 
   const libraryUrl = `/api/topics/${encodeURIComponent(topicId)}/outputs/Video/revisions/${encodeURIComponent(revisionId)}/media`;
+  const renderUrl = `/api/topics/${encodeURIComponent(topicId)}/outputs/Video/revisions/${encodeURIComponent(revisionId)}/render-job`;
+
+  /**
+   * Drop the prior preparation display and every response still in flight for
+   * an older saved selection. An unresolved ambiguity is not cleared here: only
+   * a validated Refresh of the current selection confirms the new one.
+   */
+  function adoptSelection(next: MediaView) {
+    const identity = selectionOf(
+      topicId,
+      revisionId,
+      SLOT_NAMES.map(
+        (name) => next.slots[name as keyof MediaView["slots"]] ?? null,
+      ),
+    );
+    if (selectionRef.current === identity) return;
+    selectionRef.current = identity;
+    renderGenerationRef.current += 1;
+    renderBusyRef.current = false;
+    setRenderView(RENDER_IDLE);
+    setRenderPending("");
+  }
 
   /** Discard the file input together with its file, rights and approval. */
   function resetForm() {
@@ -187,6 +329,7 @@ export function MediaLibrary({
       if (!validMediaView(data, revisionId)) {
         throw Error("Invalid media response");
       }
+      adoptSelection(data);
       setView(data);
       setPhase("ready");
       setMessage("");
@@ -273,6 +416,83 @@ export function MediaLibrary({
     rightsError === "" &&
     approved &&
     fileError === "";
+  const frozen = view === null ? null : confirmedSlots(view);
+  const canPrepare =
+    phase === "ready" &&
+    frozen !== null &&
+    pending === "" &&
+    renderPending === "";
+  // Queue also needs a complete confirmed selection and no unresolved result.
+  const canQueue =
+    canPrepare &&
+    view !== null &&
+    missingSlots(view).length === 0 &&
+    !renderBlocked;
+
+  /** Dispatch one preparation request; never repeats a Queue on its own. */
+  async function prepare(method: "POST" | "GET") {
+    const generation = generationRef.current;
+    const renderGeneration = renderGenerationRef.current;
+    const stale = () =>
+      generationRef.current !== generation ||
+      renderGenerationRef.current !== renderGeneration;
+    if (view === null || frozen === null) return;
+    renderBusyRef.current = true;
+    setRenderPending(method === "POST" ? "queue" : "refresh");
+    try {
+      try {
+        const response = await fetch(renderUrl, {
+          method,
+          ...(method === "POST"
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ slots: frozen }),
+              }
+            : {}),
+          cache: "no-store",
+        });
+        if (stale()) return;
+        if (method === "POST" && response.status === 409) {
+          setRenderView({ kind: "guidance" });
+          return;
+        }
+        const data = await readEnvelope(response, 200);
+        if (stale()) return;
+        if (data === null && method === "GET") {
+          setRenderView({ kind: "empty" });
+          setRenderBlocked(false);
+          return;
+        }
+        if (!validRenderJob(data, topicId, revisionId, frozen)) {
+          throw Error("Invalid render job");
+        }
+        setRenderView({ kind: "job", job: data });
+        setRenderBlocked(false);
+      } catch {
+        if (stale()) return;
+        setRenderView({ kind: "unknown" });
+        // Ambiguity withholds Queue whatever the request was: a failed or
+        // malformed admission and a failed or malformed lookup both leave the
+        // saved selection's preparation unconfirmed until Refresh succeeds.
+        setRenderBlocked(true);
+      }
+    } finally {
+      if (!stale()) {
+        renderBusyRef.current = false;
+        setRenderPending("");
+      }
+    }
+  }
+
+  async function queueRender() {
+    if (busyRef.current || renderBusyRef.current || !canQueue) return;
+    await prepare("POST");
+  }
+
+  async function refreshRender() {
+    if (busyRef.current || renderBusyRef.current || !canPrepare) return;
+    await prepare("GET");
+  }
 
   async function importMedia() {
     if (busyRef.current || !canImport || file === null) return;
@@ -406,6 +626,87 @@ export function MediaLibrary({
             }
             onAssign={(slot, id) => void assign(slot, id)}
           />
+          <div className="render-job" data-role="render-job">
+            <h6>Preparation</h6>
+            <div className="outputs-actions">
+              <button
+                type="button"
+                className="primary"
+                data-role="render-queue"
+                aria-label="Queue saved video"
+                disabled={!canQueue}
+                onClick={() => void queueRender()}
+              >
+                Queue
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                data-role="render-refresh"
+                aria-label="Refresh preparation"
+                disabled={!canPrepare}
+                onClick={() => void refreshRender()}
+              >
+                Refresh
+              </button>
+            </div>
+            {renderPending !== "" && (
+              <p className="info" role="status" data-role="render-pending">
+                {renderPending === "queue"
+                  ? "Queueing preparation…"
+                  : "Refreshing preparation…"}
+              </p>
+            )}
+            {renderView.kind === "job" && (
+              <div
+                className="info"
+                role="status"
+                data-role="render-status"
+                data-state={renderView.job.state}
+                data-progress={String(renderView.job.progress)}
+              >
+                <p>
+                  Saved revision{" "}
+                  <span data-part="render-revision">
+                    {renderView.job.revisionId}
+                  </span>{" "}
+                  ·{" "}
+                  <span data-part="render-state">
+                    {STATE_LABELS[renderView.job.state]}
+                  </span>{" "}
+                  <span data-part="render-progress">
+                    {`${renderView.job.progress}%`}
+                  </span>
+                </p>
+                {renderView.job.state === "prepared" && (
+                  <p data-role="render-complete">Preparation complete</p>
+                )}
+              </div>
+            )}
+            {renderView.kind === "empty" && (
+              <p className="info" role="status" data-role="render-empty">
+                No job for this selection
+              </p>
+            )}
+            {renderView.kind === "unknown" && (
+              <div
+                className="alert panel"
+                role="alert"
+                data-role="render-unknown"
+              >
+                <p>{RENDER_UNKNOWN_MESSAGE}</p>
+              </div>
+            )}
+            {renderView.kind === "guidance" && (
+              <div
+                className="alert panel"
+                role="alert"
+                data-role="render-guidance"
+              >
+                <p>{RENDER_GUIDANCE_MESSAGE}</p>
+              </div>
+            )}
+          </div>
         </>
       )}
       {/* Keep the native file input mounted across unrelated GET/PUT errors. */}

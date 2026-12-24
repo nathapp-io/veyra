@@ -1,7 +1,7 @@
 import { BadRequestException, PayloadTooLargeException, Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
-import type { MediaImport, MediaSelection, DecisionInput, OutputKind, SaveRevisionInput } from "@veyra/contracts";
+import type { MediaImport, MediaSelection, DecisionInput, OutputKind, RenderSlots, SaveRevisionInput } from "@veyra/contracts";
 import { TopicsService } from "./topics.service";
 import { CreateTopicDto } from "./create-topic.dto";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
@@ -74,6 +74,19 @@ export class TopicsController {
     return JsonResponse.Ok(await this.topics.importMedia(topicId, mediaImport(body)));
   }
 
+  @Get(":id/outputs/Video/revisions/:revisionId/render-job")
+  async readRender(@Param("id") id: string, @Param("revisionId") revisionId: string) {
+    return JsonResponse.Ok(await this.topics.readRender(canonicalUuid(id), canonicalUuid(revisionId)));
+  }
+
+  @Post(":id/outputs/Video/revisions/:revisionId/render-job")
+  @HttpCode(200)
+  async queueRender(@Param("id") id: string, @Param("revisionId") revisionId: string, @Body() body: unknown) {
+    const input = fields(body, ["slots"]);
+    const slots = renderSlots(input.slots);
+    return JsonResponse.Ok(await this.topics.queueRender(canonicalUuid(id), canonicalUuid(revisionId), slots));
+  }
+
   @Get(":id/outputs/Video/revisions/:revisionId/media")
   async readMedia(@Param("id") id: string, @Param("revisionId") revisionId: string) {
     const topicId = uuid(id);
@@ -140,6 +153,27 @@ export class TopicsController {
   async create(@Body() input: CreateTopicDto) {
     return JsonResponse.Ok(await this.topics.create(input));
   }
+}
+
+const RENDER_SLOT_KEYS = ["Hook", "Setup", "Change", "Result", "Takeaway", "Audio"] as const;
+
+function renderSlots(value: unknown): RenderSlots {
+  const input = fields(value, [...RENDER_SLOT_KEYS]);
+  for (const key of RENDER_SLOT_KEYS) {
+    const item = input[key];
+    if (key === "Audio" && item === null) continue;
+    if (typeof item !== "string" || !isCanonicalUuid(item)) throw new BadRequestException();
+  }
+  return input as unknown as RenderSlots;
+}
+
+function isCanonicalUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+function canonicalUuid(value: string): string {
+  if (!isCanonicalUuid(value)) throw new BadRequestException();
+  return value;
 }
 
 function outputKind(value: string): OutputKind {

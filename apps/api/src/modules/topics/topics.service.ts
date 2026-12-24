@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FreezeBriefInput, OutputKind, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SourceInput, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type TopicStore,
@@ -75,6 +75,30 @@ export class TopicsService {
 
   readMedia(id: string, revisionId: string): Promise<MediaView> {
     return this.existing(() => this.store.readMedia(id, revisionId));
+  }
+
+  async queueRender(id: string, revisionId: string, slots: RenderSlots): Promise<RenderJob> {
+    const result = await this.callStore(() => this.store.queueRender(id, revisionId, slots));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  async readRender(id: string, revisionId: string): Promise<RenderJob | null> {
+    const result = await this.callStore(() => this.store.readRender(id, revisionId));
+    if (result === null) throw new NotFoundException();
+    return result.job;
+  }
+
+  async claimRender() {
+    return this.callStore(() => this.store.claimRender());
+  }
+
+  async reportRender(jobId: string, lease: string, progress: RenderReport["progress"]): Promise<RenderJob> {
+    const result = await this.callStore(() => this.store.reportRender(jobId, lease, progress));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
   }
 
   async setMedia(id: string, revisionId: string, input: MediaSelection): Promise<MediaView> {
