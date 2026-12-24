@@ -3,7 +3,7 @@
   "feature": "video-composition",
   "branchName": "feat/video-composition",
   "createdAt": "2026-12-24T06:10:23.885Z",
-  "updatedAt": "2026-12-24T07:36:22.079Z",
+  "updatedAt": "2026-12-24T07:58:19.263Z",
   "userStories": [
     {
       "id": "US-001",
@@ -408,14 +408,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/worker/src/veyra_worker/narration.py",
@@ -470,7 +473,8 @@
         },
         "costUsd": 0.000055503,
         "decidedAt": "2026-12-24T06:17:54.540Z"
-      }
+      },
+      "storyGitRef": "31b7a69e0e2bc7e9f1745364ec4a463b05daee3d78c282bbac7b65fb22911e36"
     },
     {
       "id": "US-006",
