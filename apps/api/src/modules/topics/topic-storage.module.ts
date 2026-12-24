@@ -12,6 +12,7 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  MotionView,
   NarrationTake,
   NarrationView,
   OutputKind,
@@ -22,6 +23,7 @@ import type {
   PreviewJob,
   PreviewView,
   PreviewVisualIds,
+  QueueMotion,
   QueuePreview,
   QueueTake,
   RenderClaim,
@@ -119,6 +121,16 @@ import {
   type StoredRenderJob,
 } from "./render-view";
 import {
+  motionLeaseExpired,
+  motionRequestInput,
+  planMotionQueue,
+  projectMotionJob,
+  projectMotionView,
+  sameMotionRequest,
+  type MotionAdmission,
+  type StoredMotionJob,
+} from "./motion-view";
+import {
   TOPIC_CLOCK,
   TOPIC_STORE,
   TopicConflictError,
@@ -134,6 +146,7 @@ import {
   type ExportCutResult,
   type PreviewArtifactKind,
   type PreviewArtifactSeed,
+  type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
   type ReadCutReviewResult,
@@ -233,6 +246,8 @@ interface MemoryTopic {
   narrationTakes: MemoryNarrationTake[];
   /** One chosen take per revision and beat; a missing row means unselected. */
   narrationSelections: StoredNarrationSelection[];
+  /** Admission-ordered motion jobs of this topic, one per request id. */
+  motionJobs: StoredMotionJob[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -250,6 +265,8 @@ class MemoryTopicStore implements TopicStore {
   private readonly clock: TopicClock;
   /** The next preview insertion sequence, as the serial column counts rows. */
   private previewSeq = 0;
+  /** The next motion insertion sequence, as its serial column counts rows. */
+  private motionSeq = 0;
   /** The private artifact pairs of ready preview jobs, keyed canonically. */
   private readonly previewArtifacts = new Map<string, MemoryPreviewArtifacts>();
 
@@ -279,6 +296,7 @@ class MemoryTopicStore implements TopicStore {
       previewDecisions: new Map(),
       narrationTakes: [],
       narrationSelections: [],
+      motionJobs: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -797,6 +815,124 @@ class MemoryTopicStore implements TopicStore {
   }
 
   /**
+   * The motion attempts of one saved Video revision, oldest first. Nothing
+   * here yields, so the revision, its jobs and their states are one state of
+   * the store.
+   */
+  async readMotion(topicId: string, revisionId: string): Promise<MotionView | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const wanted = revision.id.toLowerCase();
+    return projectMotionView(
+      revision.id,
+      record.motionJobs.filter((job) => job.revisionId.toLowerCase() === wanted),
+      this.clock(),
+    );
+  }
+
+  /**
+   * Admits one deliberate motion attempt for a confirmed still. Read, check and
+   * publish without yielding: the replay mapping, the saved board, the still,
+   * the live attempt of the beat and the insert are one critical section, so a
+   * competing queue or an assignment write runs entirely before or after it.
+   */
+  async queueMotion(
+    topicId: string,
+    revisionId: string,
+    request: QueueMotion,
+  ): Promise<QueueMotionResult> {
+    // A request the storage representation cannot hold is refused whatever the
+    // revision is doing; the wire rejects the rest before it reaches a store.
+    const input = motionRequestInput(request);
+    if (input === null) return { conflict: true };
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const now = this.clock();
+    const wanted = revision.id.toLowerCase();
+    // Replay is answered before any current selection: the identical request
+    // returns its original job even after the assignment changed, and a
+    // changed body under that id conflicts.
+    const replay = record.motionJobs.find(
+      (job) => job.requestId === input.requestId && job.revisionId.toLowerCase() === wanted,
+    );
+    if (replay !== undefined) {
+      if (!sameMotionRequest(replay, input)) return { conflict: true };
+      return projectMotionJob(replay, now);
+    }
+    const plan = planMotionQueue(this.motionAdmission(record, revision), input);
+    if (plan.conflict) return { conflict: true };
+    // A running attempt whose lease ran out is interrupted before the beat is
+    // admitted again: expired work is never silently treated as still running.
+    this.interruptExpiredMotion(record, revision, plan.frozen.beat, now);
+    const live = record.motionJobs.find(
+      (job) =>
+        job.revisionId.toLowerCase() === wanted &&
+        job.beat === plan.frozen.beat &&
+        (job.state === "queued" || job.state === "running"),
+    );
+    if (live !== undefined) return { conflict: true };
+    const job: StoredMotionJob = {
+      id: randomUUID(),
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      beat: plan.frozen.beat,
+      sourceAssetId: plan.frozen.sourceAssetId,
+      direction: plan.frozen.direction,
+      seed: plan.frozen.seed,
+      workflow: plan.frozen.workflow,
+      state: "queued",
+      assetId: null,
+      lease: null,
+      leaseExpiresAt: null,
+      requestId: input.requestId,
+      requestKey: input.key,
+      seq: (this.motionSeq += 1),
+    };
+    record.motionJobs.push(job);
+    return projectMotionJob(job, now);
+  }
+
+  /**
+   * Ends every running attempt of one beat whose lease deadline has been
+   * reached, keeping the frozen inputs and any promoted asset it already has.
+   */
+  private interruptExpiredMotion(
+    record: MemoryTopic,
+    revision: StoredRevision,
+    beat: StoredMotionJob["beat"],
+    now: Date,
+  ): void {
+    const wanted = revision.id.toLowerCase();
+    for (const job of record.motionJobs) {
+      if (job.revisionId.toLowerCase() !== wanted || job.beat !== beat) continue;
+      if (job.state !== "running" || !motionLeaseExpired(job.leaseExpiresAt, now)) continue;
+      job.state = "interrupted";
+      job.lease = null;
+      job.leaseExpiresAt = null;
+    }
+  }
+
+  /** Everything one motion admission reads of the topic and its Video revision. */
+  private motionAdmission(record: MemoryTopic, revision: StoredRevision): MotionAdmission {
+    const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
+    const liveLosses = new Map(
+      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      archived: record.archived,
+      board: decodeNarrationBoard(revision.text),
+      needsReview: snapshot === undefined || evidenceNeedsReview(snapshot.evidence, liveLosses),
+      savedSlots: savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>()),
+      assetMimes: this.assetMimes(record),
+    };
+  }
+
+  /**
    * Admits one private preview job for a saved Video revision. Read, check and
    * publish without yielding: the replay mapping, the saved inputs, the active
    * equivalent job and the insert are one critical section, so a competing
@@ -876,7 +1012,7 @@ class MemoryTopicStore implements TopicStore {
     const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
     return projectPreviewView({
       savedSlots,
-      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      visualMimes: previewVisualMimes(savedSlots, this.assetMimes(record)),
       selections: this.revisionSelections(record, revision),
       jobs: record.previewJobs.filter(
         (job) => job.revisionId.toLowerCase() === revision.id.toLowerCase(),
@@ -1214,7 +1350,7 @@ class MemoryTopicStore implements TopicStore {
       archived: record.archived,
       board: decodeNarrationBoard(revision.text),
       savedSlots,
-      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      visualMimes: previewVisualMimes(savedSlots, this.assetMimes(record)),
       selections: previewSelectionsFrom(
         this.revisionSelections(record, revision).map((row) => ({
           beat: row.beat,
@@ -1229,7 +1365,7 @@ class MemoryTopicStore implements TopicStore {
   }
 
   /** The MIME type of each imported asset, keyed by its canonical id. */
-  private previewAssetMimes(record: MemoryTopic): Map<string, string> {
+  private assetMimes(record: MemoryTopic): Map<string, string> {
     return new Map(record.media.map(({ meta }) => [meta.id.toLowerCase(), meta.mime]));
   }
 

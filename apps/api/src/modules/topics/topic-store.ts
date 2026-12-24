@@ -10,6 +10,8 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  MotionJob,
+  MotionView,
   NarrationBeat,
   NarrationTake,
   NarrationView,
@@ -20,6 +22,7 @@ import type {
   PreviewFinish,
   PreviewJob,
   PreviewView,
+  QueueMotion,
   QueuePreview,
   QueueTake,
   RenderClaim,
@@ -249,6 +252,19 @@ export type DecideCutResult = CutReview | CutConflict | CutInvalidPosition | nul
  * revision or job.
  */
 export type ExportCutResult = Buffer | CutConflict | null;
+
+/** A domain conflict on motion admission (HTTP mapping is external). */
+export interface MotionConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The outcome of one motion admission: the public job, which is the stored job
+ * an already-used request id answered, a conflict for a request the storage
+ * cannot hold or an ineligible revision, or null for an absent, foreign or Post
+ * revision.
+ */
+export type QueueMotionResult = MotionJob | MotionConflict | null;
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
@@ -532,6 +548,26 @@ export interface TopicStore {
     revisionId: string,
     seed: ReadyTakeSeed,
   ): Promise<NarrationTake | NarrationConflict | null>;
+  /**
+   * The motion attempts of one saved Video revision, oldest first by insertion
+   * sequence. Null for an absent, foreign or Post revision; a superseded
+   * revision still reads its own attempts. A running attempt whose lease
+   * deadline has been reached projects as interrupted, and the lease, the
+   * request identity and the candidate bytes never leave storage.
+   */
+  readMotion(topicId: string, revisionId: string): Promise<MotionView | null>;
+  /**
+   * Atomically admits one deliberate motion attempt for the confirmed still of
+   * one saved Color or Simple beat, freezing the exact trimmed direction, the
+   * source asset, the beat, the seed and the pinned workflow with its consent.
+   * Null for an absent, foreign or Post revision; a conflict for a request the
+   * storage cannot hold, an archived topic, a superseded head, an undecodable
+   * board, Documentary, a flagged brief, an empty slot, a source that is not
+   * the still the beat holds, footage, or another live attempt of that beat. A
+   * repeated request id of this revision answers its original job even after
+   * the assignment changed, and a changed body under that id conflicts.
+   */
+  queueMotion(topicId: string, revisionId: string, request: QueueMotion): Promise<QueueMotionResult>;
 }
 
 /**
