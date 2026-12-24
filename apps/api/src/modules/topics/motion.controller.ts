@@ -176,16 +176,28 @@ export class MotionJobsController {
 
   @Post("claim")
   @HttpCode(200)
-  async claim(@Body() body: unknown) {
+  async claim(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ) {
     exactKeys(body, []);
-    return JsonResponse.Ok(await this.topics.claimMotion());
+    const claim = await this.topics.claimMotion();
+    // A claim carries the frozen still's private bytes, so no cache may keep it.
+    reply.header("Cache-Control", "no-store");
+    return JsonResponse.Ok(claim);
   }
 
   @Post(":jobId/finish")
   @HttpCode(200)
-  async finish(@Param("jobId") jobId: string, @Body() body: unknown) {
+  async finish(
+    @Param("jobId") jobId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ) {
     const id = canonicalUuid(jobId);
-    return JsonResponse.Ok(await this.topics.finishMotion(id, finishRequest(body)));
+    const job = await this.topics.finishMotion(id, finishRequest(body));
+    reply.header("Cache-Control", "no-store");
+    return JsonResponse.Ok(job);
   }
 }
 

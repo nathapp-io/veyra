@@ -377,6 +377,32 @@ test("US-005 AC-7: POST /motion-jobs/claim with {} returns enveloped null when i
   }
 });
 
+test("US-005 F1: worker claim and finish responses carry Cache-Control: no-store", async () => {
+  const h = await harness();
+  try {
+    // The claim carries the still's private bytes, so no cache may keep it.
+    let r = await h.inject("POST", "/motion-jobs/claim", {});
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(r.headers["cache-control"], "no-store", "claim response");
+    assert.deepEqual(r.json(), { ret: 0, data: claim });
+
+    // An idle claim is private in the same way.
+    h.store.claimMotion = async () => null;
+    r = await h.inject("POST", "/motion-jobs/claim", {});
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(r.headers["cache-control"], "no-store", "idle claim response");
+    assert.deepEqual(r.json(), { ret: 0, data: null });
+
+    // The finish response reports the worker's terminal outcome privately.
+    r = await h.inject("POST", `/motion-jobs/${J}/finish`, finish);
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(r.headers["cache-control"], "no-store", "finish response");
+    assert.deepEqual(r.json(), { ret: 0, data: finished });
+  } finally {
+    await h.app.close();
+  }
+});
+
 test("US-005 AC-8: a queued job reaches claim, finish, playback and choice with matching identity and bytes", async () => {
   const h = await motionApp("Motion HTTP round trip");
   try {
