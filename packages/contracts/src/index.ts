@@ -159,6 +159,8 @@ export interface MediaAsset {
   mime: MediaImport["mime"];
   size: number;
   rights: string;
+  /** Present only on a clip a motion job generated; imports carry no provenance. */
+  generated?: MotionProvenance;
 }
 
 export interface MediaSelection {
@@ -390,4 +392,93 @@ export interface CutReview {
   canDecide: boolean;
   canExport: boolean;
   blockedBy: CutBlocker | null;
+}
+
+/** The five visual beats a generated motion clip can replace. */
+export type MotionBeat = "Hook" | "Setup" | "Change" | "Result" | "Takeaway";
+
+/** The only Wan image-to-video workflow version a motion job may request. */
+export type MotionWorkflow = "wan22-i2v-v1";
+
+/**
+ * Where a generated clip came from: the job that produced it, the still it
+ * animated, the one revision and beat that own it, and the pinned workflow.
+ */
+export interface MotionProvenance {
+  jobId: string;
+  sourceAssetId: string;
+  revisionId: string;
+  beat: MotionBeat;
+  workflow: MotionWorkflow;
+}
+
+/**
+ * The exact body of one motion queue request for a confirmed still on a saved
+ * Video beat. Consent is the literal true: it is never inferred from an import.
+ */
+export interface QueueMotion {
+  requestId: string;
+  beat: MotionBeat;
+  sourceAssetId: string;
+  direction: string;
+  seed: number;
+  workflow: MotionWorkflow;
+  allowTransfer: true;
+}
+
+/** The lifecycle of one deliberate motion attempt; claims stay private. */
+export type MotionState = "queued" | "running" | "interrupted" | "failed" | "ready";
+
+/**
+ * One motion attempt's public metadata. The promoted asset ID stays null until
+ * the creator first uses the clip and is kept after a restore.
+ */
+export interface MotionJob {
+  id: string;
+  revisionId: string;
+  beat: MotionBeat;
+  sourceAssetId: string;
+  direction: string;
+  seed: number;
+  workflow: MotionWorkflow;
+  state: MotionState;
+  assetId: string | null;
+}
+
+/** One saved Video revision's motion attempts, oldest first. */
+export interface MotionView {
+  revisionId: string;
+  jobs: MotionJob[];
+}
+
+/** Choosing the clip or restoring the still, guarded by the displayed slot. */
+export interface MotionChoice {
+  action: "use" | "restore";
+  expectedAssetId: string;
+}
+
+/** The still formats a motion job can animate; footage and audio never are. */
+export type MotionImageMime = "image/png" | "image/jpeg";
+
+/** The one bounded still a claimed worker animates, as canonical base64. */
+export interface MotionClaimImage {
+  mime: MotionImageMime;
+  base64: string;
+}
+
+/** The version 1 lease a claimed motion worker renders from; null when idle. */
+export interface MotionClaim {
+  version: 1;
+  id: string;
+  lease: string;
+  workflow: MotionWorkflow;
+  direction: string;
+  seed: number;
+  image: MotionClaimImage;
+}
+
+/** The exact finish body: clip bytes as base64 or null for a known failure. */
+export interface MotionFinish {
+  lease: string;
+  clipBase64: string | null;
 }
