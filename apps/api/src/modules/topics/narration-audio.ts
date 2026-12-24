@@ -51,8 +51,8 @@ function isCompleteFlac(bytes: Buffer): boolean {
   if (bytes.length < 4 + 4 + STREAMINFO_LENGTH) return false;
   if (bytes.subarray(0, 4).toString("latin1") !== FLAC_SIGNATURE) return false;
   // The metadata blocks are walked in order from the signature: STREAMINFO is
-  // always the first and is exactly 34 bytes long, and the last block is the
-  // one whose last-block flag is set.
+  // always the first, appears only once and is exactly 34 bytes long, and the
+  // last block is the one whose last-block flag is set.
   let offset = 4;
   let streamInfo: StreamInfo | null = null;
   let first = true;
@@ -65,6 +65,7 @@ function isCompleteFlac(bytes: Buffer): boolean {
     // 127 is not a metadata block type any decoder accepts.
     if (type === 127) return false;
     if (first && (type !== 0 || length !== STREAMINFO_LENGTH)) return false;
+    if (!first && type === 0) return false;
     if (offset + 4 + length > bytes.length) return false;
     if (first) {
       streamInfo = streamInfoFields(

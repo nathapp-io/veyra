@@ -400,6 +400,23 @@ export function badAudioFixtures() {
         ]),
       ),
     ],
+    // Only one STREAMINFO block is permitted, even when a duplicate carries
+    // a complete payload and the following frame still has valid checksums.
+    [
+      "a second STREAMINFO block with an empty payload",
+      encoded(
+        Buffer.concat([
+          FLAC_SIGNATURE,
+          metadataOf(false),
+          metadataBlock(0, Buffer.alloc(0), true),
+          frame,
+        ]),
+      ),
+    ],
+    [
+      "a second complete STREAMINFO block",
+      encoded(Buffer.concat([FLAC_SIGNATURE, metadataOf(false), metadataOf(true), frame])),
+    ],
     [
       "a STREAMINFO block with no last-block flag anywhere",
       encoded(Buffer.concat([FLAC_SIGNATURE, metadataOf(false), frame])),
