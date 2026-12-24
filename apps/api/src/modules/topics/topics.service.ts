@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, CutDecision, CutReview, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type PreviewArtifactKind,
@@ -170,6 +170,61 @@ export class TopicsService {
     return this.existing(() =>
       this.store.readPreviewMedia(topicId, revisionId, jobId, kind),
     );
+  }
+
+  /**
+   * One ready cut's review: its stored decision, the first applicable blocker
+   * and both capability flags. A missing or mismatched topic, revision or job
+   * is a 404 and a job that has not finished is a 409; a blocked or historical
+   * cut still reads its own projection.
+   */
+  async readCutReview(topicId: string, revisionId: string, jobId: string): Promise<CutReview> {
+    const result = await this.callStore(() =>
+      this.store.readCutReview(topicId, revisionId, jobId),
+    );
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /**
+   * Records one approval or feedback exactly once for one ready cut. A missing
+   * or mismatched resource is a 404, a position outside the caption timeline a
+   * 400, and any blocker, nonready job or already decided cut a 409.
+   */
+  async decideCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    decision: CutDecision,
+  ): Promise<CutReview> {
+    const result = await this.callStore(() =>
+      this.store.decideCut(topicId, revisionId, jobId, decision),
+    );
+    if (result === null) throw new NotFoundException();
+    if ("invalidPosition" in result) throw new BadRequestException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /**
+   * The exact stored bytes of one artifact of an approved ready cut that is
+   * still eligible. A missing or mismatched resource is a 404; a cut that is
+   * not approved, no longer eligible, not ready or stores no such artifact is
+   * a 409.
+   */
+  async exportCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: PreviewArtifactKind,
+  ): Promise<Buffer> {
+    const result = await this.callStore(() =>
+      this.store.exportCut(topicId, revisionId, jobId, kind),
+    );
+    if (result === null) throw new NotFoundException();
+    if (!Buffer.isBuffer(result)) throw new ConflictException();
+    return result;
   }
 
   /**
