@@ -4,6 +4,7 @@ import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
   BriefView,
   Claim,
+  CutDecision,
   DecisionInput,
   FinishTake,
   FreezeBriefInput,
@@ -74,6 +75,7 @@ import {
   previewKey,
   previewSelectionsFrom,
   previewVisualMimes,
+  previewSelected,
   projectPreviewJob,
   projectPreviewView,
   type PreviewAdmission,
@@ -91,6 +93,14 @@ import {
   type PreviewInputRef,
   type PreviewInputSource,
 } from "./preview-lease";
+import {
+  cutCaptionsEndMs,
+  firstCutBlocker,
+  planCutDecision,
+  planCutReview,
+  type CutReviewScope,
+  type StoredCutDecision,
+} from "./cut-review-view";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
   RENDER_LEASE_MS,
@@ -116,9 +126,12 @@ import {
   type MediaConflict,
   type NarrationConflict,
   type NarrationResult,
+  type DecideCutResult,
   type PreviewArtifactKind,
+  type PreviewArtifactSeed,
   type QueuePreviewResult,
   type QueueRenderResult,
+  type ReadCutReviewResult,
   type ReadPreviewInputResult,
   type ReadRenderResult,
   type ReadRevisionsResult,
@@ -150,8 +163,8 @@ interface MemoryPreviewJob extends StoredPreviewJob {
 
 /** The private artifacts of one ready preview job, apart from its status. */
 interface MemoryPreviewArtifacts {
-  video: Buffer;
-  captions: Buffer;
+  video?: Buffer;
+  captions?: Buffer;
 }
 
 /** One accepted preview request: the body it answered and the job it maps to. */
@@ -209,6 +222,8 @@ interface MemoryTopic {
   previewJobs: MemoryPreviewJob[];
   /** One row per accepted preview request body, keyed by revision and id. */
   previewRequests: MemoryPreviewRequest[];
+  /** One cut decision per preview job, keyed canonically by job id. */
+  previewDecisions: Map<string, StoredCutDecision>;
   /** Queue-ordered narration takes of this topic, frozen at admission. */
   narrationTakes: MemoryNarrationTake[];
   /** One chosen take per revision and beat; a missing row means unselected. */
@@ -256,6 +271,7 @@ class MemoryTopicStore implements TopicStore {
       renderJobs: [],
       previewJobs: [],
       previewRequests: [],
+      previewDecisions: new Map(),
       narrationTakes: [],
       narrationSelections: [],
     };
@@ -867,6 +883,7 @@ class MemoryTopicStore implements TopicStore {
   async seedFinishedPreview(
     jobId: string,
     error: PreviewErrorCode | null,
+    artifacts?: PreviewArtifactSeed,
   ): Promise<PreviewJob | null> {
     const job = this.findPreviewJob(jobId);
     // Only an active attempt may end, so a second call changes nothing.
@@ -875,6 +892,16 @@ class MemoryTopicStore implements TopicStore {
     job.error = error;
     job.lease = null;
     job.leaseExpiresAt = null;
+    if (error === null && artifacts !== undefined) {
+      const stored: MemoryPreviewArtifacts = {};
+      if (artifacts.video !== undefined && artifacts.video !== null) {
+        stored.video = Buffer.from(artifacts.video);
+      }
+      if (artifacts.captions !== undefined && artifacts.captions !== null) {
+        stored.captions = Buffer.from(artifacts.captions);
+      }
+      this.previewArtifacts.set(job.id.toLowerCase(), stored);
+    }
     return projectPreviewJob(job, this.clock());
   }
 
@@ -1037,6 +1064,109 @@ class MemoryTopicStore implements TopicStore {
     const bytes = stored?.[kind];
     // A detached copy: the caller's bytes and the stored row share no memory.
     return bytes === undefined ? null : Buffer.from(bytes);
+  }
+
+  /** The stored job of one owned revision and topic by id, or undefined. */
+  private cutJob(
+    record: MemoryTopic,
+    revision: StoredRevision,
+    jobId: string,
+  ): MemoryPreviewJob | undefined {
+    const wanted = jobId.toLowerCase();
+    return record.previewJobs.find(
+      (job) =>
+        job.id.toLowerCase() === wanted &&
+        job.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+  }
+
+  /** Everything one cut review projects, read without yielding. */
+  private cutReviewScope(
+    record: MemoryTopic,
+    revision: StoredRevision,
+    job: MemoryPreviewJob,
+  ): CutReviewScope {
+    const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
+    const liveLosses = new Map(
+      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    const scriptDecision = record.decisions.find(
+      (row) => row.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+    const revisionJobs = record.previewJobs
+      .filter((row) => row.revisionId.toLowerCase() === revision.id.toLowerCase())
+      .sort((left, right) => left.seq - right.seq);
+    const lastReady = [...revisionJobs].reverse().find((row) => row.state === "ready");
+    const savedSlots = savedSlotsFrom(
+      record.slots.get(revision.id) ?? new Map<string, string>(),
+    );
+    const storedArtifacts = this.previewArtifacts.get(job.id.toLowerCase());
+    const storedDecision = record.previewDecisions.get(job.id.toLowerCase());
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      job,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      archived: record.archived,
+      needsReview:
+        snapshot === undefined || evidenceNeedsReview(snapshot.evidence, liveLosses),
+      scriptStatus: scriptDecision?.status ?? null,
+      savedSlots,
+      selectedTakes: previewSelected(this.revisionSelections(record, revision)),
+      lastReadyJobId: lastReady?.id ?? null,
+      decision: storedDecision === undefined ? null : storedDecision,
+      artifacts: {
+        video: storedArtifacts?.video !== undefined && storedArtifacts.video.length > 0,
+        captions: storedArtifacts?.captions ?? null,
+      },
+    };
+  }
+
+  /**
+   * Reads one ready cut's review. Nothing here yields, so locating the
+   * revision and job, deriving the blockers and reading the stored decision
+   * describe one state of the store.
+   */
+  async readCutReview(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+  ): Promise<ReadCutReviewResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const job = this.cutJob(record, revision, jobId);
+    if (job === undefined) return null;
+    if (job.state !== "ready") return { conflict: true };
+    return planCutReview(this.cutReviewScope(record, revision, job));
+  }
+
+  /**
+   * Records one cut decision. Read, check and publish without yielding: the
+   * blockers, the stored decision and the insert are one critical section, so
+   * two concurrent decisions of one job leave exactly one stored.
+   */
+  async decideCut(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    decision: CutDecision,
+  ): Promise<DecideCutResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const job = this.cutJob(record, revision, jobId);
+    if (job === undefined) return null;
+    if (job.state !== "ready") return { conflict: true };
+    const scope = this.cutReviewScope(record, revision, job);
+    if (firstCutBlocker(scope) !== null) return { conflict: true };
+    if (scope.decision !== null) return { conflict: true };
+    const captionsEndMs = cutCaptionsEndMs(scope.artifacts);
+    if (captionsEndMs === null) return { conflict: true };
+    const plan = planCutDecision(decision, captionsEndMs);
+    if (!plan.ok) return { invalidPosition: true };
+    record.previewDecisions.set(job.id.toLowerCase(), plan.decision);
+    return planCutReview({ ...scope, decision: plan.decision });
   }
 
   /** Everything one preview admission reads of the topic and its Video revision. */

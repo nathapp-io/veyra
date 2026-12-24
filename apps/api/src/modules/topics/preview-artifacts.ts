@@ -122,13 +122,27 @@ const BLOCK_KEYWORD = /^(?:NOTE|STYLE|REGION)(?:[ \t].*)?$/;
  * document the store accepted.
  */
 function isCompleteWebVtt(bytes: Buffer): boolean {
+  return previewCaptionsEndMs(bytes) !== null;
+}
+
+/**
+ * The maximum cue end of one structurally complete WebVTT document in
+ * milliseconds, or null for anything no preview may store or read: an unusable
+ * encoding, a malformed block or geometry, or a document with no cue. NOTE,
+ * STYLE and REGION blocks carry no cue timing and their timestamps are
+ * ignored; every cue timing is parsed, so the maximum does not depend on the
+ * block order. A narration recording that overran its scene stretches the
+ * cue the worker wrote, so its end is included automatically.
+ */
+export function previewCaptionsEndMs(bytes: Buffer): number | null {
   const text = decodeUtf8(bytes);
-  if (text === null) return false;
+  if (text === null) return null;
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const lines = body.split(/\r\n|\r|\n/);
-  if (!WEBVTT_HEADER.test(lines[0] ?? "")) return false;
+  if (!WEBVTT_HEADER.test(lines[0] ?? "")) return null;
   let index = 1;
   let cues = 0;
+  let maxEnd: number | null = null;
   while (index < lines.length) {
     const line = lines[index];
     if (isBlank(line)) {
@@ -142,14 +156,17 @@ function isCompleteWebVtt(bytes: Buffer): boolean {
     // A cue block: an optional identifier line, then its timing line, then the
     // caption text lines up to the next blank line.
     let payload = index + 1;
-    if (!cueTimingValid(line)) {
-      if (!cueTimingValid(lines[index + 1] ?? "")) return false;
+    let timing = parseCueTiming(line);
+    if (timing === null) {
+      timing = parseCueTiming(lines[index + 1] ?? "");
+      if (timing === null) return null;
       payload = index + 2;
     }
     cues += 1;
+    if (maxEnd === null || timing.end > maxEnd) maxEnd = timing.end;
     index = skipBlock(lines, payload);
   }
-  return cues > 0;
+  return cues > 0 ? maxEnd : null;
 }
 
 /** One document decoded strictly, or null when its bytes are not UTF-8. */
@@ -173,17 +190,24 @@ function skipBlock(lines: readonly string[], index: number): number {
   return cursor;
 }
 
+/** One cue timing line in milliseconds, or null when it is not a cue. */
+interface CueTiming {
+  start: number;
+  end: number;
+}
+
 /**
- * Whether one timing line is a cue: both timestamps parse, every field is in
- * range, and the cue ends strictly after it starts.
+ * Parses one timing line: both timestamps must parse, every field must be in
+ * range, and the cue must end strictly after it starts.
  */
-function cueTimingValid(line: string): boolean {
+function parseCueTiming(line: string): CueTiming | null {
   const match = CUE_TIMING.exec(line);
-  if (match === null) return false;
+  if (match === null) return null;
   const start = timestampMs(match[1], match[2], match[3], match[4]);
   const end = timestampMs(match[5], match[6], match[7], match[8]);
-  if (start === null || end === null) return false;
-  return end > start;
+  if (start === null || end === null) return null;
+  if (!(end > start)) return null;
+  return { start, end };
 }
 
 /** One cue timestamp in milliseconds, or null for a field out of range. */

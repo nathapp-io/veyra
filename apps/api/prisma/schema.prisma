@@ -252,6 +252,7 @@ model PreviewJob {
   createdAt        DateTime             @default(now()) @db.Timestamptz
   requests         PreviewRequest[]
   artifacts        PreviewArtifact[]
+  decision         PreviewDecision?
 
   @@unique([topicId, id])
   @@unique([topicId, revisionId, id])
@@ -295,4 +296,18 @@ model PreviewArtifact {
 
   @@id([jobId, kind])
   @@map("preview_artifacts")
+}
+
+/// One recorded review of a ready cut, kept apart from the saved script
+/// decision. The job key makes a job decided at most once; an absent row is an
+/// undecided cut and every new job starts undecided. The status and payload are
+/// the exact contract decision the store validated.
+model PreviewDecision {
+  jobId      String     @id @db.Uuid
+  job        PreviewJob @relation(fields: [jobId], references: [id], onUpdate: Cascade, onDelete: Restrict)
+  status     String
+  note       String?
+  positionMs Int?
+
+  @@map("preview_decisions")
 }
