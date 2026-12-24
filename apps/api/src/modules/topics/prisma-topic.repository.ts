@@ -24,6 +24,9 @@ import type {
   MediaSelection,
   MediaView,
   MotionBeat,
+  MotionClaim,
+  MotionClaimImage,
+  MotionFinish,
   MotionState,
   MotionView,
   NarrationBeat,
@@ -130,6 +133,7 @@ import {
 } from "./cut-review-view";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
+  MOTION_LEASE_MS,
   motionRequestInput,
   planMotionQueue,
   projectMotionJob,
@@ -138,6 +142,14 @@ import {
   type MotionAdmission,
   type StoredMotionJob,
 } from "./motion-view";
+import {
+  claimableMotionJob,
+  motionClaimImage,
+  motionFinishPayload,
+  motionJobAdmissible,
+  planMotionFinish,
+  projectMotionClaim,
+} from "./motion-lease";
 import {
   RENDER_LEASE_MS,
   claimEligible,
@@ -166,6 +178,8 @@ import {
   type NarrationResult,
   type PreviewArtifactKind,
   type PreviewArtifactSeed,
+  type FinishMotionResult,
+  type MotionBytesKind,
   type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
@@ -1413,6 +1427,211 @@ export class PrismaTopicRepository
   }
 
   /**
+   * Claims the oldest queued motion job with the topic row and the job row
+   * locked across the stale check and the lease replacement, so independent
+   * connections lease one job once. One claim selects at a time under its own
+   * advisory lock, which is taken before any row; when both a topic and a job
+   * are locked the topic comes first, as every writer that needs both does.
+   * Every running attempt whose lease deadline was reached is stored as
+   * interrupted first, and a queued job whose frozen still no longer describes
+   * the saved board is failed before its bytes are ever exposed. The clock is
+   * sampled after each lock wait, so a claim that waited still issues a full
+   * twenty-minute lease.
+   */
+  async claimMotion(): Promise<MotionClaim | null> {
+    return this.tx.run(async (): Promise<MotionClaim | null> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      // One claim selects at a time: the advisory lock is taken before any
+      // row and is released with this transaction, rollback included.
+      await this.advisoryLock(db, MOTION_CLAIM_SELECTION_KEY);
+      const start = this.now();
+      // Expired work is reconciled before anything is selected, without any
+      // metadata read having to happen first.
+      await db.motionJob.updateMany({
+        where: { state: "running", leaseExpiresAt: { lte: start } },
+        data: { state: "interrupted", lease: null, leaseExpiresAt: null },
+      });
+      for (;;) {
+        const candidate = await db.motionJob.findFirst({
+          where: { state: "queued" },
+          orderBy: { seq: "asc" },
+          select: { id: true, topicId: true },
+        });
+        if (candidate === null) return null;
+        await this.lockTopic(db, candidate.topicId);
+        const job = await this.lockedMotionJob(db, candidate.id);
+        // The row may have left the queue while this claim waited: only the
+        // work still queued under the lock is considered at all.
+        if (job === null || !claimableMotionJob(job)) continue;
+        // Sampled after the lock waits: this is the instant the claim issues.
+        const now = this.now();
+        const image = await this.motionClaimStill(db, job);
+        if (image === null) {
+          // Stale queued work is failed before its bytes are exposed, and the
+          // beat is released to a fresh deliberate request.
+          await db.motionJob.update({
+            where: { id: job.id },
+            data: { state: "failed", lease: null, leaseExpiresAt: null },
+            select: { id: true },
+          });
+          continue;
+        }
+        const lease = randomUUID();
+        await db.motionJob.update({
+          where: { id: job.id },
+          data: {
+            state: "running",
+            lease,
+            leaseExpiresAt: new Date(now.getTime() + MOTION_LEASE_MS),
+          },
+          select: { id: true },
+        });
+        return projectMotionClaim(job, lease, image);
+      }
+    });
+  }
+
+  /** One motion job row locked until this transaction ends, or null when absent. */
+  private async lockedMotionJob(
+    db: PrismaClient,
+    jobId: string,
+  ): Promise<StoredMotionJob | null> {
+    const id = jobId.toLowerCase();
+    const locked = await db.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT "id" FROM ${this.table("motion_jobs")} WHERE "id" = $1::uuid FOR UPDATE`,
+      id,
+    );
+    if (locked.length === 0) return null;
+    const row = await db.motionJob.findUnique({ where: { id }, select: MOTION_JOB_SELECT });
+    return row === null ? null : toStoredMotionJob(row);
+  }
+
+  /**
+   * The frozen still of one queued job, or null when the job is stale: its
+   * revision, archived topic, saved board, flagged brief, beat assignment or
+   * still type no longer match the admission the job was given. The topic row
+   * is held by the caller, so this reads one state of the saved board.
+   */
+  private async motionClaimStill(
+    db: PrismaClient,
+    job: StoredMotionJob,
+  ): Promise<MotionClaimImage | null> {
+    const topic = await db.topic.findUnique({
+      where: { id: job.topicId },
+      select: { id: true, archived: true },
+    });
+    if (topic === null) return null;
+    const revision = await db.outputRevision.findFirst({
+      where: { topicId: job.topicId, id: job.revisionId, kind: "Video" },
+      select: { id: true, topicId: true, text: true, snapshotId: true },
+    });
+    if (revision === null) return null;
+    const admission = await this.readMotionAdmission(db, topic, revision);
+    if (!motionJobAdmissible(admission, job)) return null;
+    const asset = await db.mediaAsset.findFirst({
+      where: { topicId: job.topicId, id: job.sourceAssetId },
+      select: { mime: true, bytes: true },
+    });
+    if (asset === null) return null;
+    return motionClaimImage(asset.mime, Buffer.from(asset.bytes));
+  }
+
+  /**
+   * Records the terminal outcome of one running motion attempt. The payload is
+   * checked before the row is located, so a clip no job may store is refused
+   * without touching an attempt. The job row is then locked and read again:
+   * only the running attempt of this exact live lease may finish, and the
+   * ready state and the private candidate bytes commit together. No saved
+   * slot, asset or preview is written by a finish.
+   */
+  async finishMotion(jobId: string, finish: MotionFinish): Promise<FinishMotionResult> {
+    const payload = motionFinishPayload(finish);
+    if (payload.kind === "invalid") return { invalid: true };
+    if (payload.kind === "tooLarge") return { tooLarge: true };
+    if (!UUID_PATTERN.test(jobId)) return null;
+    const id = jobId.toLowerCase();
+    return this.tx.run(async (): Promise<FinishMotionResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedMotionJob(db, id);
+      if (job === null) return null;
+      // Sampled after the lock wait: a lease that reached its deadline while
+      // this finish waited is no longer live and stores nothing.
+      const now = this.now();
+      const plan = planMotionFinish(job, finish.lease, payload, now);
+      if ("conflict" in plan) return plan;
+      if (plan.state === "ready") {
+        // The clip is stored apart from the status row, in this attempt's own
+        // transaction: a commit makes the state and the bytes visible together.
+        await db.motionCandidate.create({
+          data: { topicId: job.topicId, jobId: job.id, bytes: plan.clip, createdAt: now },
+        });
+      }
+      const updated = await db.motionJob.update({
+        where: { id: job.id },
+        data: { state: plan.state, lease: null, leaseExpiresAt: null },
+        select: MOTION_JOB_SELECT,
+      });
+      return projectMotionJob(toStoredMotionJob(updated), now);
+    });
+  }
+
+  /**
+   * The stored bytes of one private kind of a motion job of this topic and
+   * revision. The job row is read without ever selecting its candidate bytes,
+   * and the bytes are then fetched by their own key: a metadata read carries
+   * nothing private and a candidate clip never leaves the tables otherwise.
+   */
+  async readMotionBytes(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: MotionBytesKind,
+  ): Promise<Buffer | null> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<Buffer | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await db.motionJob.findFirst({
+        where: { topicId, revisionId, id: jobId.toLowerCase() },
+        select: { id: true, topicId: true, sourceAssetId: true, assetId: true, state: true },
+      });
+      if (job === null) return null;
+      if (kind === "source") {
+        // The still the job froze stays readable in every state, so a creator
+        // can compare it with a clip that has not arrived yet.
+        const asset = await db.mediaAsset.findFirst({
+          where: { topicId: job.topicId, id: job.sourceAssetId },
+          select: { bytes: true },
+        });
+        // A detached copy: the caller's bytes and the stored row never share memory.
+        return asset === null ? null : Buffer.from(asset.bytes);
+      }
+      // A queued, running, interrupted or failed attempt holds no clip at all.
+      if (job.state !== "ready") return null;
+      const candidate = await db.motionCandidate.findUnique({
+        where: { jobId: job.id },
+        select: { bytes: true },
+      });
+      if (candidate !== null) return Buffer.from(candidate.bytes);
+      // Once the creator uses the clip the bytes live in the promoted asset,
+      // and the job keeps serving its own clip from there.
+      if (job.assetId === null) return null;
+      const promoted = await db.mediaAsset.findFirst({
+        where: { topicId: job.topicId, id: job.assetId },
+        select: { bytes: true },
+      });
+      return promoted === null ? null : Buffer.from(promoted.bytes);
+    });
+  }
+
+  /**
    * The current Video head, the saved board, the saved slots with their asset
    * MIME types and whether the brief behind the revision is flagged, read under
    * the same topic lock as the admission that checks them.
@@ -2452,6 +2671,13 @@ export const NARRATION_CLAIM_SELECTION_KEY = 0x76657973;
  * waits for their selections, and it is exported so tests can hold it.
  */
 export const PREVIEW_CLAIM_SELECTION_KEY = 0x76657974;
+
+/**
+ * The advisory lock key every motion claim takes for its selection. It is a
+ * different key from the render, narration and preview ones, so a motion claim
+ * never waits for their selections, and it is exported so tests can hold it.
+ */
+export const MOTION_CLAIM_SELECTION_KEY = 0x76657975;
 
 /** The columns every render job projection reads; the lease never leaves storage. */
 const RENDER_JOB_SELECT = {
