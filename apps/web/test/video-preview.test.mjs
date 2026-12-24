@@ -1721,7 +1721,7 @@ test("AC-14: the built player loads matching video and default caption URLs for 
 
 // --- AC-15 ----------------------------------------------------------------
 
-test("AC-15: the rewrite allowlist forwards only the four creator preview routes", async () => {
+test("AC-15: the rewrite allowlist forwards only the six creator preview routes", async () => {
   const rules = await nextConfig.rewrites();
   const previewRules = rules.filter((rule) => rule.source.includes("/previews"));
   assert.deepEqual(
@@ -1731,6 +1731,8 @@ test("AC-15: the rewrite allowlist forwards only the four creator preview routes
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/review",
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/captions",
       "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/video",
+      "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/export/video",
+      "/api/topics/:id/outputs/Video/revisions/:revisionId/previews/:jobId/export/captions",
     ].sort(),
   );
   for (const rule of previewRules) {

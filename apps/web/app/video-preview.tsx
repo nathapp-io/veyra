@@ -508,6 +508,59 @@ function reviewUrl(
   return `${previewUrl(topicId, revisionId)}/${encodeURIComponent(jobId)}/review`;
 }
 
+/** The two artifacts one approved cut may export. */
+type CutExportKind = "video" | "captions";
+
+/** The expected MIME essence and attachment extension of each export. */
+const CUT_EXPORTS: Record<
+  CutExportKind,
+  { readonly mime: string; readonly extension: string }
+> = {
+  video: { mime: "video/mp4", extension: "mp4" },
+  captions: { mime: "text/vtt", extension: "vtt" },
+};
+
+const EXPORT_CONFLICT_MESSAGE =
+  "The export was refused: the cut is no longer approved or eligible. Refresh preview to check the current cut before downloading again.";
+const EXPORT_INVALID_MESSAGE =
+  "The export response could not be confirmed. Refresh preview to check the cut before downloading again.";
+const EXPORT_UNCERTAIN_MESSAGE =
+  "The export could not be confirmed. Refresh preview to check the cut; it is not retried automatically.";
+
+/** One export route address for a specific ready job. */
+function exportUrl(
+  topicId: string,
+  revisionId: string,
+  jobId: string,
+  kind: CutExportKind,
+): string {
+  return `${previewUrl(topicId, revisionId)}/${encodeURIComponent(jobId)}/export/${kind}`;
+}
+
+/** The exact attachment filename a cut export response must carry. */
+function attachmentFilename(header: string | null): string | null {
+  if (header === null) return null;
+  const match = /^attachment;\s*filename="([^"]+)"$/i.exec(header.trim());
+  return match === null ? null : (match[1] ?? null);
+}
+
+/** A Content-Type header's essence, without its parameters. */
+function mediaEssence(header: string | null): string {
+  if (header === null) return "";
+  return (header.split(";", 1)[0] ?? "").trim().toLowerCase();
+}
+
+/** Whether one loaded projection admits an approved export. */
+function reviewAllowsExport(review: CutReview | null): boolean {
+  return (
+    review !== null &&
+    review.blockedBy === null &&
+    review.canExport &&
+    review.decision !== null &&
+    review.decision.status === "Approved"
+  );
+}
+
 /** A nonnegative millisecond position as mm:ss.SSS. */
 function formatCutTime(ms: number): string {
   const safe = Math.max(0, Math.trunc(ms));
@@ -618,6 +671,12 @@ export function VideoPreview({
   const [mediaJobId, setMediaJobId] = useState<string | null>(null);
   const [mediaLoaded, setMediaLoaded] = useState(false);
 
+  // One approved cut export at a time: a validated response is saved, a
+  // refusal or untrusted answer locks both downloads until a manual refresh.
+  const [exporting, setExporting] = useState<CutExportKind | "">("");
+  const [exportError, setExportError] = useState("");
+  const [exportLockJobId, setExportLockJobId] = useState<string | null>(null);
+
   // Synchronous guards: a second activation before React commits sends
   // nothing, and a response from a superseded read or revision is dropped.
   const mountRef = useRef(0);
@@ -642,6 +701,9 @@ export function VideoPreview({
   const feedbackRef = useRef<CutFeedback | null>(feedback);
   const displayedJobRef = useRef<string | null>(null);
   const mediaLoadedRef = useRef(false);
+  const exportingRef = useRef<CutExportKind | "">("");
+  const exportTokenRef = useRef(0);
+  const exportLockRef = useRef<string | null>(null);
   viewRef.current = view;
   uncertainRef.current = uncertain;
   phaseRef.current = phase;
@@ -653,6 +715,8 @@ export function VideoPreview({
   feedbackRef.current = feedback;
   displayedJobRef.current = view?.lastReady?.id ?? null;
   mediaLoadedRef.current = mediaLoaded;
+  exportingRef.current = exporting;
+  exportLockRef.current = exportLockJobId;
 
   const identity = `${topicId}:${revisionId}`;
 
@@ -710,6 +774,12 @@ export function VideoPreview({
     setFeedback(null);
     setMediaJobId(null);
     setMediaLoaded(false);
+    exportTokenRef.current += 1;
+    exportingRef.current = "";
+    exportLockRef.current = null;
+    setExporting("");
+    setExportError("");
+    setExportLockJobId(null);
     return () => {
       mountRef.current += 1;
     };
@@ -738,6 +808,16 @@ export function VideoPreview({
 
   type ViewTrigger = "open" | "input" | "refresh" | "internal";
 
+  /** Drop every export belonging to a cut that is no longer displayed. */
+  function resetExport() {
+    exportTokenRef.current += 1;
+    exportingRef.current = "";
+    exportLockRef.current = null;
+    setExporting("");
+    setExportError("");
+    setExportLockJobId(null);
+  }
+
   /** Drop every review belonging to a cut that is no longer displayed. */
   function clearReview() {
     reviewTokenRef.current += 1;
@@ -754,6 +834,7 @@ export function VideoPreview({
     setReviewWriting(false);
     setApproveJobId(null);
     setFeedback(null);
+    resetExport();
   }
 
   /**
@@ -798,6 +879,12 @@ export function VideoPreview({
         reviewLockRef.current = null;
         setReviewLockJobId(null);
       }
+      if (manual) {
+        // Only an explicit manual refresh clears an export lock or failure.
+        exportLockRef.current = null;
+        setExportLockJobId(null);
+        setExportError("");
+      }
       setReview(next);
       setReviewJobId(jobId);
       setReviewError("");
@@ -838,6 +925,7 @@ export function VideoPreview({
       setReviewWriting(false);
       setApproveJobId(null);
       setFeedback(null);
+      resetExport();
     }
     if (trigger === "refresh") {
       void loadReview(nextJob, true);
@@ -1365,6 +1453,134 @@ export function VideoPreview({
     );
   }
 
+  type ExportOutcome = "ok" | "conflict" | "invalid" | "uncertain";
+
+  /**
+   * Fetch one artifact of the displayed approved cut. The response is checked
+   * for its expected MIME essence, exact attachment filename for this job and
+   * nonempty bytes before a Blob exists; a redirect, refusal or untrusted body
+   * saves nothing and locks exports until an explicit manual refresh.
+   */
+  async function downloadCut(kind: CutExportKind) {
+    const job = displayedJobRef.current;
+    if (phase !== "ready" || view === null || job === null) return;
+    if (exportingRef.current !== "") return;
+    if (exportLockRef.current === job) return;
+    if (!mediaLoaded || mediaJobId !== job) return;
+    if (!reviewAllowsExport(reviewFor(job))) return;
+    const mount = mountRef.current;
+    const token = exportTokenRef.current + 1;
+    exportTokenRef.current = token;
+    exportingRef.current = kind;
+    setExporting(kind);
+    setExportError("");
+    const release = () => {
+      if (mountRef.current === mount && exportTokenRef.current === token) {
+        exportingRef.current = "";
+        setExporting("");
+      }
+    };
+    const current = () =>
+      mountRef.current === mount &&
+      exportTokenRef.current === token &&
+      displayedJobRef.current === job &&
+      reviewJobRef.current === job &&
+      reviewAllowsExport(reviewRef.current);
+    let failed = false;
+    let outcome: ExportOutcome = "ok";
+    let filename: string | null = null;
+    let blob: Blob | null = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), writeTimeoutMs());
+    try {
+      const response = await fetch(exportUrl(topicId, revisionId, job, kind), {
+        cache: "no-store",
+        redirect: "manual",
+        signal: controller.signal,
+      });
+      if (!current()) {
+        release();
+        return;
+      }
+      const expected = CUT_EXPORTS[kind];
+      if (response.type === "opaqueredirect" || response.redirected) {
+        failed = true;
+        outcome = "invalid";
+      } else if (response.status === 409) {
+        failed = true;
+        outcome = "conflict";
+      } else if (response.status !== 200) {
+        failed = true;
+        outcome = "uncertain";
+      } else {
+        const essence = mediaEssence(response.headers.get("content-type"));
+        const headerName = attachmentFilename(
+          response.headers.get("content-disposition"),
+        );
+        if (
+          essence !== expected.mime ||
+          headerName !== `veyra-${job}.${expected.extension}`
+        ) {
+          failed = true;
+          outcome = "invalid";
+        } else {
+          const bytes = await response.arrayBuffer();
+          if (!current()) {
+            release();
+            return;
+          }
+          if (bytes.byteLength === 0) {
+            failed = true;
+            outcome = "invalid";
+          } else {
+            filename = headerName;
+            blob = new Blob([bytes], { type: expected.mime });
+          }
+        }
+      }
+    } catch {
+      if (!current()) {
+        release();
+        return;
+      }
+      failed = true;
+      outcome = "uncertain";
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!current()) {
+      release();
+      return;
+    }
+    if (!failed && filename !== null && blob !== null) {
+      let url: string | null = null;
+      try {
+        url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+      } catch {
+        failed = true;
+        outcome = "uncertain";
+      } finally {
+        if (url !== null) URL.revokeObjectURL(url);
+      }
+    }
+    release();
+    if (failed) {
+      exportLockRef.current = job;
+      setExportLockJobId(job);
+      setExportError(
+        outcome === "conflict"
+          ? EXPORT_CONFLICT_MESSAGE
+          : outcome === "invalid"
+            ? EXPORT_INVALID_MESSAGE
+            : EXPORT_UNCERTAIN_MESSAGE,
+      );
+    }
+  }
+
   const busy = pending !== "";
   const selectedSoundtrack =
     phase === "ready" && view !== null ? chosenSoundtrack(mode, view) : null;
@@ -1445,6 +1661,19 @@ export function VideoPreview({
         ? "failed"
         : "loading";
   const savedDecision = visibleReview?.decision ?? null;
+  const exportLocked =
+    displayedJob !== null && exportLockJobId === displayedJob;
+  const canExportCut =
+    phase === "ready" &&
+    view !== null &&
+    displayedJob !== null &&
+    visibleReview !== null &&
+    reviewAllowsExport(visibleReview) &&
+    !exportLocked &&
+    exporting === "" &&
+    !reviewWriting &&
+    !busy &&
+    mediaReady;
 
   return (
     <section
@@ -1799,6 +2028,42 @@ export function VideoPreview({
                     Request changes
                   </button>
                 </div>
+
+                <div
+                  className="outputs-actions"
+                  data-role="video-preview-exports"
+                  data-job-id={view.lastReady.id}
+                >
+                  <button
+                    type="button"
+                    className="primary"
+                    data-role="video-preview-download-video"
+                    data-job-id={view.lastReady.id}
+                    disabled={!canExportCut}
+                    onClick={() => void downloadCut("video")}
+                  >
+                    Download MP4
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    data-role="video-preview-download-captions"
+                    data-job-id={view.lastReady.id}
+                    disabled={!canExportCut}
+                    onClick={() => void downloadCut("captions")}
+                  >
+                    Download captions
+                  </button>
+                </div>
+                {exportError !== "" && (
+                  <div
+                    className="alert panel"
+                    role="alert"
+                    data-role="video-preview-export-error"
+                  >
+                    <p>{exportError}</p>
+                  </div>
+                )}
 
                 {approvalOpen && (
                   <div
