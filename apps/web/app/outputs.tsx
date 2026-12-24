@@ -467,6 +467,12 @@ export function OutputsPanel({
   const [kind, setKind] = useState<OutputKind>(offered[0]);
   const [state, setState] = useState<PanelState>(INITIAL_STATE);
   const [comparisonId, setComparisonId] = useState<string | null>(null);
+  // A confirmed media assignment or narration selection invalidates the
+  // sibling preview snapshot so it reloads without touching editor drafts.
+  const [previewInputsVersion, setPreviewInputsVersion] = useState(0);
+  function previewInputsChanged() {
+    setPreviewInputsVersion((version) => version + 1);
+  }
   const compareButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const requestRef = useRef(0);
   // A save belongs to the kind and mounted session that started it.
@@ -1536,6 +1542,7 @@ export function OutputsPanel({
                               key={`${topicId}:${entry.revision.id}`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
+                              onInputsChanged={previewInputsChanged}
                             />
                           )}
                           {savedBoard !== null && (
@@ -1547,6 +1554,7 @@ export function OutputsPanel({
                               topicId={topicId}
                               revisionId={entry.revision.id}
                               storyboard={savedBoard}
+                              onInputsChanged={previewInputsChanged}
                             />
                           )}
                           {savedBoard !== null && (
@@ -1558,6 +1566,7 @@ export function OutputsPanel({
                               topicId={topicId}
                               revisionId={entry.revision.id}
                               storyboard={savedBoard}
+                              inputsVersion={previewInputsVersion}
                               onChangeStyle={changePreviewStyle}
                             />
                           )}

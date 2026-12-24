@@ -268,11 +268,14 @@ export function Narration({
   topicId,
   revisionId,
   storyboard,
+  onInputsChanged,
 }: {
   topicId: string;
   revisionId: string;
   /** The saved board whose beats and exact lines are auditioned. */
   storyboard: Storyboard;
+  /** Notify a sibling preview after a confirmed selection change. */
+  onInputsChanged?: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("closed");
   const [view, setView] = useState<NarrationView | null>(null);
@@ -330,6 +333,7 @@ export function Narration({
     }
     setPhase("closed");
     setView(null);
+    viewRef.current = null;
     setDraft(null);
     setWaiting(null);
     setPending("");
@@ -408,8 +412,16 @@ export function Narration({
    * lets the creator's explicit Retry appear.
    */
   function applyView(next: NarrationView) {
+    const previous = viewRef.current;
+    viewRef.current = next;
     setView(next);
     setPhase("ready");
+    if (
+      previous !== null &&
+      BEATS.some((beat) => previous.selected[beat] !== next.selected[beat])
+    ) {
+      onInputsChanged?.();
+    }
     const held = waitingRef.current;
     if (held !== null) {
       if (next.takes.some((take) => take.id === held.body.id)) {

@@ -354,6 +354,27 @@ async function openStudio(t, options = {}) {
   let previewReply = initialReply ?? (() => ok(previewView));
   let confirmed = CONFIRMED;
   let savedCounter = 0;
+  const narrationTakes = [
+    ...BEATS.map((beat, index) => ({
+      id: SELECTED[index],
+      revisionId: REV,
+      beat,
+      voice: "River",
+      seed: index + 1,
+      state: "ready",
+    })),
+    {
+      id: takeId(6),
+      revisionId: REV,
+      beat: "Hook",
+      voice: "Cedar",
+      seed: 99,
+      state: "ready",
+    },
+  ];
+  let narrationSelected = Object.fromEntries(
+    BEATS.map((beat, index) => [beat, SELECTED[index]]),
+  );
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   t.after(() => context.close());
@@ -497,6 +518,59 @@ async function openStudio(t, options = {}) {
         }
       }
 
+      if (
+        segments.length === 9 &&
+        segments[2] === "topics" &&
+        segments[4] === "outputs" &&
+        segments[5] === "Video" &&
+        segments[6] === "revisions" &&
+        segments[8] === "narration" &&
+        method === "GET"
+      ) {
+        await fulfill(
+          route,
+          ok({ takes: narrationTakes, selected: narrationSelected }),
+        );
+        return;
+      }
+
+      if (
+        segments.length === 10 &&
+        segments[2] === "topics" &&
+        segments[4] === "outputs" &&
+        segments[5] === "Video" &&
+        segments[6] === "revisions" &&
+        segments[8] === "narration" &&
+        segments[9] === "selection" &&
+        method === "POST"
+      ) {
+        let payload = null;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          payload = null;
+        }
+        if (
+          payload !== null &&
+          typeof payload === "object" &&
+          typeof payload.beat === "string" &&
+          typeof payload.takeId === "string" &&
+          BEATS.includes(payload.beat)
+        ) {
+          narrationSelected = {
+            ...narrationSelected,
+            [payload.beat]: payload.takeId,
+          };
+          await fulfill(
+            route,
+            ok({ takes: narrationTakes, selected: narrationSelected }),
+          );
+          return;
+        }
+        await fulfill(route, httpError(400));
+        return;
+      }
+
       await fulfill(route, httpError(404));
     },
   );
@@ -602,6 +676,18 @@ async function openStudio(t, options = {}) {
         state,
       ),
   };
+}
+
+/** Polls a Node-side condition until it holds or the deadline passes. */
+async function waitUntil(predicate, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for a test condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 /** Collects revision-save POSTs from the browser, not the intercepted log. */
@@ -1163,6 +1249,215 @@ test("AC-12: a narration result turns outdated when its selected takes change", 
   await h.refresh().click();
   await h.waitSettled();
   await h.outdated().waitFor();
+});
+
+// --- AC-12 (sibling input changes) -----------------------------------------
+
+test("AC-12: a confirmed assignment reloads preview and Queue uses fresh inputs", async (t) => {
+  let hook = A;
+  const visuals = () => [hook, hook, hook, hook, hook];
+  const h = await openStudio(t, {
+    previewView: view({ visuals: visuals(), latest: null, lastReady: null }),
+    previewReply: ({ method, raw }) => {
+      if (method === "GET") {
+        return ok(view({ visuals: visuals(), latest: null, lastReady: null }));
+      }
+      const body = JSON.parse(raw);
+      return ok(
+        job({
+          id: jobId(64),
+          visuals: body.visuals,
+          soundtrack: body.soundtrack,
+        }),
+      );
+    },
+  });
+  await h.openPreview();
+  await h.soundtrack().selectOption("silent");
+  const getsBefore = h.previewGets().length;
+  const library = h.page.locator('[data-role="media-library"]');
+  await library.locator('[data-role="media-open"]').click();
+  const hookSelect = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await hookSelect.waitFor();
+  hook = B;
+  await hookSelect.selectOption(B);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+  // The sibling preview reloads its own unified snapshot without Refresh.
+  await waitUntil(() => h.previewGets().length > getsBefore);
+  await h.waitSettled();
+  await h.queue().click();
+  await waitUntil(() => h.previewPosts().length === 1);
+  const body = JSON.parse(h.previewPosts()[0].raw);
+  assert.deepEqual(body.visuals, [B, B, B, B, B]);
+});
+
+test("AC-12: a confirmed narration selection reloads the preview snapshot", async (t) => {
+  const narrationJob = job({
+    id: jobId(65),
+    visuals: VISUALS,
+    soundtrack: { kind: "narration", takeIds: SELECTED },
+    state: "ready",
+    error: null,
+  });
+  let snapshot = view({
+    selected: SELECTED,
+    latest: narrationJob,
+    lastReady: narrationJob,
+  });
+  const h = await openStudio(t, {
+    previewReply: ({ method }) =>
+      method === "GET" ? ok(snapshot) : httpError(404),
+  });
+  await h.openPreview();
+  await h.player().waitFor();
+  assert.equal(await h.outdated().count(), 0);
+  const getsBefore = h.previewGets().length;
+  await h.page.locator('[data-role="narration-open"]').click();
+  const choose = h.page.locator(
+    `[data-role="narration-take"][data-take-id="${takeId(6)}"] [data-role="narration-choose"]`,
+  );
+  await choose.waitFor();
+  snapshot = view({
+    selected: [takeId(6), takeId(2), takeId(3), takeId(4), takeId(5)],
+    latest: narrationJob,
+    lastReady: narrationJob,
+  });
+  await choose.click();
+  await waitUntil(() => h.previewGets().length > getsBefore);
+  await h.waitSettled();
+  await h.outdated().waitFor();
+});
+
+test("AC-12: a pre-change snapshot response cannot replace reloaded inputs", async (t) => {
+  let hook = A;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let gets = 0;
+  const visuals = () => [hook, hook, hook, hook, hook];
+  const h = await openStudio(t, {
+    previewView: view({ visuals: visuals(), latest: null, lastReady: null }),
+    previewReply: async ({ method, raw }) => {
+      if (method === "POST") {
+        const body = JSON.parse(raw);
+        return ok(
+          job({
+            id: jobId(66),
+            visuals: body.visuals,
+            soundtrack: body.soundtrack,
+          }),
+        );
+      }
+      gets += 1;
+      if (gets === 2) {
+        await gate;
+        return ok(
+          view({
+            visuals: [A, A, A, A, A],
+            latest: null,
+            lastReady: null,
+          }),
+        );
+      }
+      return ok(view({ visuals: visuals(), latest: null, lastReady: null }));
+    },
+  });
+  await h.openPreview();
+  // A Refresh that stays unanswered belongs to the previous inputs.
+  await h.refresh().click();
+  await h.page.locator('[data-role="video-preview-pending"]').waitFor();
+  // Keep an unsaved editor draft across the confirmed assignment.
+  await h.page
+    .locator('[data-role="storyboard-scene-tab"][data-scene="Setup"]')
+    .click();
+  await h.page
+    .locator('[data-role="scene-line"]')
+    .fill("Draft kept through an input change");
+  const library = h.page.locator('[data-role="media-library"]');
+  await library.locator('[data-role="media-open"]').click();
+  const hookSelect = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await hookSelect.waitFor();
+  hook = B;
+  await hookSelect.selectOption(B);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+  await waitUntil(() => h.previewGets().length >= 3);
+  await h.waitSettled();
+  release();
+  await h.page.waitForTimeout(300);
+  assert.equal(
+    await h.page.locator('[data-role="scene-line"]').inputValue(),
+    "Draft kept through an input change",
+  );
+  await h.soundtrack().selectOption("silent");
+  await h.queue().click();
+  await waitUntil(() => h.previewPosts().length === 1);
+  const body = JSON.parse(h.previewPosts()[0].raw);
+  assert.deepEqual(body.visuals, [B, B, B, B, B]);
+});
+
+test("AC-12: an uncertain request body survives a confirmed input change", async (t) => {
+  let abortPost = true;
+  const h = await openStudio(t, {
+    previewReply: ({ method, raw }) => {
+      if (method === "POST") {
+        if (abortPost) {
+          abortPost = false;
+          return { abort: true };
+        }
+        const body = JSON.parse(raw);
+        return ok(
+          job({
+            id: jobId(67),
+            visuals: body.visuals,
+            soundtrack: body.soundtrack,
+          }),
+        );
+      }
+      return ok(view());
+    },
+  });
+  await h.openPreview();
+  await h.soundtrack().selectOption("silent");
+  await h.queue().click();
+  await h.replay().waitFor();
+  await h.waitSettled();
+  const first = JSON.parse(h.previewPosts()[0].raw);
+  const getsBefore = h.previewGets().length;
+  const library = h.page.locator('[data-role="media-library"]');
+  await library.locator('[data-role="media-open"]').click();
+  const hookSelect = library.locator(
+    '[data-role="media-slot"][data-slot="Hook"] select',
+  );
+  await hookSelect.waitFor();
+  await hookSelect.selectOption(B);
+  await library
+    .locator('[data-role="media-slot"][data-slot="Hook"] [data-role="media-confirm"]')
+    .click();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="media-pending"]') === null,
+  );
+  await waitUntil(() => h.previewGets().length > getsBefore);
+  await h.waitSettled();
+  await h.replay().click();
+  await waitUntil(() => h.previewPosts().length === 2);
+  const second = JSON.parse(h.previewPosts()[1].raw);
+  assert.equal(second.requestId, first.requestId);
+  assert.deepEqual(second, first);
 });
 
 // --- AC-13 ----------------------------------------------------------------

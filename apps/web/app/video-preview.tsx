@@ -377,12 +377,15 @@ export function VideoPreview({
   topicId,
   revisionId,
   storyboard,
+  inputsVersion = 0,
   onChangeStyle,
 }: {
   topicId: string;
   revisionId: string;
   /** The saved board whose style decides which visual slots are admissible. */
   storyboard: Storyboard;
+  /** Increments after a confirmed sibling media or narration input change. */
+  inputsVersion?: number;
   /** Apply an explicit treatment change to the editor's unsaved draft. */
   onChangeStyle?: (style: Style) => void;
 }) {
@@ -397,24 +400,48 @@ export function VideoPreview({
   // nothing, and a response from a superseded read or revision is dropped.
   const mountRef = useRef(0);
   const busyRef = useRef<"" | "load" | "queue">("");
+  const activeRef = useRef(0);
   const requestRef = useRef(0);
   const queueRef = useRef(0);
   const viewRef = useRef<PreviewView | null>(view);
   const uncertainRef = useRef<QueuePreview | null>(uncertain);
+  const phaseRef = useRef<Phase>(phase);
+  const inputsVersionRef = useRef(inputsVersion);
+  const reloadRequestedRef = useRef(false);
   viewRef.current = view;
   uncertainRef.current = uncertain;
+  phaseRef.current = phase;
 
   const identity = `${topicId}:${revisionId}`;
+
+  /** Claim the single busy slot for one operation. */
+  function beginBusy(kind: "load" | "queue"): number {
+    const token = activeRef.current + 1;
+    activeRef.current = token;
+    busyRef.current = kind;
+    setPending(kind);
+    return token;
+  }
+
+  /** Release the busy slot only if this operation still owns it. */
+  function endBusy(token: number): void {
+    if (activeRef.current !== token) return;
+    activeRef.current += 1;
+    busyRef.current = "";
+    setPending("");
+  }
 
   useEffect(() => {
     // Another saved revision is another preview: the prior snapshot, choice
     // and in-flight answers belong to it and are dropped here.
     mountRef.current += 1;
+    activeRef.current += 1;
     busyRef.current = "";
     requestRef.current += 1;
     queueRef.current += 1;
     viewRef.current = null;
     uncertainRef.current = null;
+    reloadRequestedRef.current = false;
     setPhase("closed");
     setView(null);
     setMode("");
@@ -454,13 +481,50 @@ export function VideoPreview({
     setPhase("ready");
   }
 
+  /** Reload the snapshot after a sibling confirmed a changed input. */
+  async function reloadForInputs() {
+    const mount = mountRef.current;
+    const op = beginBusy("load");
+    try {
+      const result = await loadView();
+      if (mountRef.current !== mount) return;
+      if (result.kind === "view") {
+        applyView(result.view);
+        setProblem("");
+      } else if (result.kind === "failed") {
+        if (viewRef.current === null) {
+          setPhase("unknown");
+          setProblem(UNAVAILABLE_MESSAGE);
+        } else {
+          setProblem(REFRESH_MESSAGE);
+        }
+      }
+    } finally {
+      if (mountRef.current === mount) endBusy(op);
+    }
+  }
+
+  useEffect(() => {
+    if (inputsVersionRef.current === inputsVersion) return;
+    inputsVersionRef.current = inputsVersion;
+    // Every read started before this confirmed input change is stale.
+    requestRef.current += 1;
+    if (phaseRef.current === "closed") return;
+    if (busyRef.current === "queue") {
+      reloadRequestedRef.current = true;
+      return;
+    }
+    reloadRequestedRef.current = false;
+    void reloadForInputs();
+    // The version prop is the signal; refs hold the latest state.
+  }, [inputsVersion]);
+
   async function open() {
     if (phase !== "closed" || busyRef.current !== "") return;
-    busyRef.current = "load";
-    setPhase("loading");
-    setPending("load");
-    setProblem("");
     const mount = mountRef.current;
+    const op = beginBusy("load");
+    setPhase("loading");
+    setProblem("");
     try {
       const result = await loadView();
       if (mountRef.current !== mount) return;
@@ -472,10 +536,7 @@ export function VideoPreview({
         setProblem(UNAVAILABLE_MESSAGE);
       }
     } finally {
-      if (mountRef.current === mount) {
-        busyRef.current = "";
-        setPending("");
-      }
+      if (mountRef.current === mount) endBusy(op);
     }
   }
 
@@ -483,9 +544,8 @@ export function VideoPreview({
     if (busyRef.current !== "" || phase === "closed" || phase === "loading") {
       return;
     }
-    busyRef.current = "load";
-    setPending("load");
     const mount = mountRef.current;
+    const op = beginBusy("load");
     try {
       const result = await loadView();
       if (mountRef.current !== mount) return;
@@ -498,10 +558,7 @@ export function VideoPreview({
         );
       }
     } finally {
-      if (mountRef.current === mount) {
-        busyRef.current = "";
-        setPending("");
-      }
+      if (mountRef.current === mount) endBusy(op);
     }
   }
 
@@ -512,10 +569,9 @@ export function VideoPreview({
    */
   async function submit(body: QueuePreview) {
     if (busyRef.current !== "") return;
-    busyRef.current = "queue";
-    setPending("queue");
-    setProblem("");
     const mount = mountRef.current;
+    const op = beginBusy("queue");
+    setProblem("");
     const token = queueRef.current + 1;
     queueRef.current = token;
     const current = () =>
@@ -597,8 +653,15 @@ export function VideoPreview({
       setProblem(AMBIGUOUS_MESSAGE);
     } finally {
       if (mountRef.current === mount) {
-        busyRef.current = "";
-        setPending("");
+        endBusy(op);
+        if (
+          reloadRequestedRef.current &&
+          phaseRef.current !== "closed" &&
+          busyRef.current === ""
+        ) {
+          reloadRequestedRef.current = false;
+          void reloadForInputs();
+        }
       }
     }
   }

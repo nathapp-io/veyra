@@ -60,6 +60,14 @@ _IMAGE_FORMATS = frozenset(
 _MP4_FORMATS = frozenset({"mov", "mp4", "m4a", "3gp", "3g2", "mj2"})
 _SUPPORTED_VISUAL_KINDS = frozenset({"image", "clip"})
 
+# Restrict every probe and input to the demuxers the renderer accepts, so a
+# playlist such as FFconcat or HLS is refused before it can dereference a
+# referenced local or remote file.
+_DEMUXER_WHITELIST = ",".join(
+    sorted(set(_IMAGE_FORMATS) | {"mov", "wav", "flac", "s16le"})
+)
+_AUDIO_LENGTH_TOLERANCE = 2
+
 _FIELD_COLORS: dict[str, tuple[int, int, int]] = {
     "Color": (13, 17, 23),
     "Simple": (244, 241, 234),
@@ -168,6 +176,12 @@ class _MediaInfo:
     kind: MediaKind
     width: int
     height: int
+
+
+@dataclass(frozen=True)
+class _AudioContainer:
+    sample_rate: int
+    frames: int | None
 
 
 @dataclass(frozen=True)
@@ -532,6 +546,8 @@ def _probe_media(
         "error",
         "-protocol_whitelist",
         "file",
+        "-format_whitelist",
+        _DEMUXER_WHITELIST,
         "-show_entries",
         (
             "format=format_name:"
@@ -616,23 +632,177 @@ def _check_dimensions(width: int, height: int) -> None:
         raise RenderError("limit", "input dimensions exceed 4096 pixels")
 
 
+def _invalid_media() -> RenderError:
+    return RenderError("media", "invalid or unsupported input media")
+
+
+def _inspect_wav(source: str) -> _AudioContainer:
+    try:
+        size = os.path.getsize(source)
+        with open(source, "rb") as handle:
+            header = handle.read(12)
+            if (
+                len(header) != 12
+                or header[:4] != b"RIFF"
+                or header[8:12] != b"WAVE"
+            ):
+                raise _invalid_media()
+            riff_size = int.from_bytes(header[4:8], "little")
+            riff_end = riff_size + 8
+            if riff_end < 12 or riff_end > size:
+                raise _invalid_media()
+            offset = 12
+            sample_rate: int | None = None
+            block_align: int | None = None
+            data_bytes: int | None = None
+            chunks = 0
+            while offset + 8 <= riff_end:
+                chunks += 1
+                if chunks > 4096:
+                    raise _invalid_media()
+                handle.seek(offset)
+                chunk_header = handle.read(8)
+                if len(chunk_header) != 8:
+                    raise _invalid_media()
+                chunk_id = chunk_header[:4]
+                chunk_size = int.from_bytes(chunk_header[4:8], "little")
+                data_start = offset + 8
+                data_end = data_start + chunk_size
+                if data_end > riff_end:
+                    raise _invalid_media()
+                if chunk_id == b"fmt ":
+                    if chunk_size < 16:
+                        raise _invalid_media()
+                    handle.seek(data_start)
+                    fmt = handle.read(16)
+                    if len(fmt) != 16:
+                        raise _invalid_media()
+                    format_tag = int.from_bytes(fmt[0:2], "little")
+                    channels = int.from_bytes(fmt[2:4], "little")
+                    rate = int.from_bytes(fmt[4:8], "little")
+                    byte_rate = int.from_bytes(fmt[8:12], "little")
+                    align = int.from_bytes(fmt[12:14], "little")
+                    bits = int.from_bytes(fmt[14:16], "little")
+                    if (
+                        format_tag == 0
+                        or channels <= 0
+                        or rate <= 0
+                        or byte_rate <= 0
+                        or align <= 0
+                        or bits <= 0
+                    ):
+                        raise _invalid_media()
+                    sample_rate = rate
+                    block_align = align
+                elif chunk_id == b"data" and data_bytes is None:
+                    data_bytes = chunk_size
+                offset = data_end + (chunk_size & 1)
+            if sample_rate is None or block_align is None or data_bytes is None:
+                raise _invalid_media()
+            if data_bytes % block_align != 0:
+                raise _invalid_media()
+            return _AudioContainer(
+                sample_rate=sample_rate,
+                frames=data_bytes // block_align,
+            )
+    except OSError as error:
+        raise _invalid_media() from error
+
+
+def _inspect_flac(source: str) -> _AudioContainer:
+    try:
+        size = os.path.getsize(source)
+        with open(source, "rb") as handle:
+            if handle.read(4) != b"fLaC":
+                raise _invalid_media()
+            offset = 4
+            stream: _AudioContainer | None = None
+            saw_last = False
+            blocks = 0
+            while offset + 4 <= size:
+                blocks += 1
+                if blocks > 4096:
+                    raise _invalid_media()
+                handle.seek(offset)
+                header = handle.read(4)
+                if len(header) != 4:
+                    raise _invalid_media()
+                last = (header[0] & 0x80) != 0
+                block_type = header[0] & 0x7F
+                length = int.from_bytes(header[1:4], "big")
+                data_start = offset + 4
+                data_end = data_start + length
+                if data_end > size:
+                    raise _invalid_media()
+                if block_type == 0:
+                    if blocks != 1 or length < 34 or stream is not None:
+                        raise _invalid_media()
+                    handle.seek(data_start)
+                    info = handle.read(34)
+                    if len(info) != 34:
+                        raise _invalid_media()
+                    packed = int.from_bytes(info[10:18], "big")
+                    rate = packed >> 44
+                    channels = ((packed >> 41) & 0x07) + 1
+                    bits = ((packed >> 36) & 0x1F) + 1
+                    total = packed & ((1 << 36) - 1)
+                    if rate <= 0 or channels <= 0 or bits <= 0:
+                        raise _invalid_media()
+                    stream = _AudioContainer(
+                        sample_rate=rate,
+                        frames=total if total > 0 else None,
+                    )
+                offset = data_end
+                if last:
+                    saw_last = True
+                    break
+            if stream is None or not saw_last or offset > size:
+                raise _invalid_media()
+            return stream
+    except OSError as error:
+        raise _invalid_media() from error
+
+
+def _inspect_audio_container(source: str, kind: MediaKind) -> _AudioContainer:
+    if kind == "wav":
+        return _inspect_wav(source)
+    if kind == "flac":
+        return _inspect_flac(source)
+    raise _invalid_media()
+
+
+def _check_declared_length(container: _AudioContainer, samples: int) -> None:
+    if container.frames is None:
+        return
+    expected = round(container.frames * _SAMPLE_RATE / container.sample_rate)
+    cap = _MAX_DECODE_SECONDS * _SAMPLE_RATE
+    target = min(expected, cap)
+    if abs(samples - target) > _AUDIO_LENGTH_TOLERANCE:
+        raise RenderError("media", "audio decoding failed")
+
+
 def _decode_audio(
     source: str,
+    kind: MediaKind,
     tools: _Tools,
     cancel: object,
     workdir: str,
     destination: str,
     budget: _Budget,
 ) -> int:
+    container = _inspect_audio_container(source, kind)
     command = [
         tools.ffmpeg,
         "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
+        "-xerror",
         "-y",
         "-protocol_whitelist",
         "file",
+        "-format_whitelist",
+        kind,
         "-i",
         source,
         "-vn",
@@ -664,8 +834,10 @@ def _decode_audio(
         raise RenderError("media", "empty audio input")
     if size % 2 != 0:
         raise RenderError("media", "audio decoding failed")
+    samples = size // 2
+    _check_declared_length(container, samples)
     budget.reserve(size)
-    return size // 2
+    return samples
 
 
 def _ceil_div(value: int, divisor: int) -> int:
@@ -873,6 +1045,10 @@ def _hex_color(style: str) -> str:
 
 def _scale_pad(style: str) -> str:
     return (
+        # Normalise the input's sample aspect ratio to square pixels before
+        # fitting it, so an anamorphic clip keeps its display proportions.
+        f"scale=w='max(2,round(iw*if(gt(sar,0),sar,1)))':h=ih,"
+        f"setsar=1,"
         f"scale={_WIDTH}:{_HEIGHT}:force_original_aspect_ratio=decrease:"
         f"force_divisible_by=2,"
         f"pad={_WIDTH}:{_HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=0x{_hex_color(style)},"
@@ -914,6 +1090,8 @@ def _encode_video(
                 [
                     "-protocol_whitelist",
                     "file",
+                    "-format_whitelist",
+                    _DEMUXER_WHITELIST,
                     "-loop",
                     "1",
                     "-framerate",
@@ -933,6 +1111,8 @@ def _encode_video(
                 [
                     "-protocol_whitelist",
                     "file",
+                    "-format_whitelist",
+                    _DEMUXER_WHITELIST,
                     "-t",
                     f"{duration + 0.2:.3f}",
                     "-i",
@@ -949,6 +1129,8 @@ def _encode_video(
             [
                 "-protocol_whitelist",
                 "file",
+                "-format_whitelist",
+                _DEMUXER_WHITELIST,
                 "-loop",
                 "1",
                 "-framerate",
@@ -969,6 +1151,8 @@ def _encode_video(
         [
             "-protocol_whitelist",
             "file",
+            "-format_whitelist",
+            _DEMUXER_WHITELIST,
             "-f",
             "s16le",
             "-ar",
@@ -1119,13 +1303,13 @@ def render(
         )
 
         audio_cache: dict[str, _MediaInfo] = {}
+        audio_kind: MediaKind = "wav" if parsed_soundtrack.kind == "wav" else "flac"
         for slot in parsed_assets.audio:
             info = audio_cache.get(slot)
             if info is None:
                 info = _probe_media(slot, tools, cancel, work)
                 audio_cache[slot] = info
-            expected: MediaKind = "wav" if parsed_soundtrack.kind == "wav" else "flac"
-            if info.kind != expected:
+            if info.kind != audio_kind:
                 raise RenderError("media", "audio input has the wrong media type")
 
         decoded_paths: list[str] = []
@@ -1133,7 +1317,9 @@ def render(
         for index, slot in enumerate(parsed_assets.audio):
             destination = generated(f"audio-{index}.pcm")
             created.append(destination)
-            samples = _decode_audio(slot, tools, cancel, work, destination, budget)
+            samples = _decode_audio(
+                slot, audio_kind, tools, cancel, work, destination, budget
+            )
             decoded_paths.append(destination)
             sample_counts.append(samples)
 

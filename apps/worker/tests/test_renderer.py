@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.server
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -63,8 +64,10 @@ class Media:
     two_tone_clip: Path
     motion_clip: Path
     sound_clip: Path
+    anamorphic_clip: Path
     short_wav: Path
     extended_wav: Path
+    truncated_wav: Path
     take_silent_1s: Path
     take_silent_2s: Path
     take_silent_101: Path
@@ -259,6 +262,25 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
     first = _sine_pcm(440.0, 4 * SAMPLE_RATE)
     second = _sine_pcm(880.0, 2 * SAMPLE_RATE, phase_offset=4 * SAMPLE_RATE)
     _write_wav(extended_wav, first + second)
+    truncated_wav = base / "truncated.wav"
+    _write_wav(truncated_wav, _sine_pcm(440.0, 192000))
+    declared = truncated_wav.read_bytes()
+    truncated_wav.write_bytes(declared[: len(declared) - (192000 - 144000) * 2])
+
+    anamorphic_clip = base / "anamorphic.mp4"
+    _ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=180x320:r=30:d=1",
+        "-vf",
+        "setsar=2/1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(anamorphic_clip),
+    )
 
     take_silent_1s = base / "take-silent-1s.flac"
     _silence_flac(take_silent_1s, SAMPLE_RATE)
@@ -296,8 +318,10 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
         two_tone_clip=two_tone_clip,
         motion_clip=motion_clip,
         sound_clip=sound_clip,
+        anamorphic_clip=anamorphic_clip,
         short_wav=short_wav,
         extended_wav=extended_wav,
+        truncated_wav=truncated_wav,
         take_silent_1s=take_silent_1s,
         take_silent_2s=take_silent_2s,
         take_silent_101=take_silent_101,
@@ -603,6 +627,32 @@ def test_ac1_synthetic_png_and_jpeg_scenes_retain_aspect_ratio_and_centered_padd
     assert width < WIDTH - 20
 
 
+def test_ac1_anamorphic_clip_retains_display_aspect_ratio(
+    media: Media, tmp_path: Path
+) -> None:
+    """AC-1: a 180x320 clip with 2:1 SAR fits as a centered 720x640 image."""
+    board = _board("Color", [1, 1, 1, 1, 1])
+    assets = _assets(
+        (
+            str(media.anamorphic_clip),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+            str(media.wide_green_png),
+        )
+    )
+    mp4, _vtt = renderer.render(board, _silent(), assets, tmp_path, None)
+
+    frame = _extract_frame(Path(mp4), 0.5)
+    min_x, min_y, max_x, max_y = _bbox(frame, _is_red)
+    width = max_x - min_x + 1
+    height = max_y - min_y + 1
+    assert abs(width / height - 9 / 8) < 0.02
+    assert abs(height - 640) <= 4
+    assert abs((min_x + max_x) / 2 - (WIDTH - 1) / 2) <= 2
+    assert abs((min_y + max_y) / 2 - (HEIGHT - 1) / 2) <= 2
+
+
 def test_ac2_simple_draws_a_heading_over_a_solid_field_when_a_slot_is_empty(
     tmp_path: Path,
 ) -> None:
@@ -777,6 +827,18 @@ def test_ac9_a_short_wav_receives_trailing_silence_through_the_last_frame(
     assert _tone_energy(samples, 0.1, 880.0) > 0.01
     tail = samples[int(0.6 * SAMPLE_RATE) : 5 * SAMPLE_RATE]
     assert _peak_normalized(tail) <= 0.002
+
+
+def test_ac15_truncated_supplied_wav_reports_media_without_artifacts(
+    media: Media, tmp_path: Path
+) -> None:
+    """AC-15: a WAV declaring more samples than it contains fails as media."""
+    board = _board("Simple", [1, 1, 1, 1, 1])
+    assets = _assets((None, None, None, None, None), (str(media.truncated_wav),))
+    with pytest.raises(renderer.RenderError) as caught:
+        renderer.render(board, _wav_soundtrack(), assets, tmp_path, None)
+    assert caught.value.code == "media"
+    assert _remaining_files(tmp_path) == []
 
 
 def test_ac10_an_overlong_middle_flac_shifts_subsequent_beat_starts_without_overlap(
@@ -1063,6 +1125,38 @@ def test_ac15_forbidden_external_references_stop_without_contacting_them(
         assert caught.value.code == "media"
         assert server.paths == []
     assert _remaining_files(tmp_path) == ["external.m3u8"]
+
+
+def test_ac15_local_reference_playlist_is_rejected_before_dereferencing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-15: a local playlist naming a local file never opens that file."""
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("requires named pipes")
+    monkeypatch.setattr(renderer, "_PROBE_TIMEOUT_SECONDS", 2.0)
+    fixtures = tmp_path / "fixtures"
+    work = tmp_path / "work"
+    fixtures.mkdir()
+    work.mkdir()
+    referenced = fixtures / "referenced.wav"
+    os.mkfifo(referenced)
+    playlist = fixtures / "local.ffconcat"
+    playlist.write_text(
+        f"ffconcat version 1.0\nfile '{referenced}'\n",
+        encoding="utf-8",
+    )
+    board = _board("Simple", [1, 1, 1, 1, 1])
+
+    with pytest.raises(renderer.RenderError) as caught:
+        renderer.render(
+            board,
+            _silent(),
+            _assets((str(playlist), None, None, None, None)),
+            work,
+            None,
+        )
+    assert caught.value.code == "media"
+    assert _remaining_files(work) == []
 
 
 def test_ac15_exhausted_file_budget_fails_closed(
