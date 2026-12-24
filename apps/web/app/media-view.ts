@@ -115,9 +115,12 @@ export function generatedOf(asset: MediaAsset): MotionProvenance | null {
 }
 
 /**
- * A complete MediaView for exactly the requested saved revision. Assets keep
- * their own provenance, and a derived clip belongs to the one beat it reports,
- * so no slot may display it under another beat or as the soundtrack.
+ * A complete MediaView for exactly the requested saved revision. The library
+ * is topic-wide, so its assets carry their own complete provenance whatever
+ * revision the panel displays: a generated clip of an earlier revision stays
+ * valid library metadata. It binds to one revision and one beat only where a
+ * slot actually displays it, so no slot may show another revision's clip,
+ * another beat's clip or the soundtrack in its place.
  */
 export function validMediaView(
   value: unknown,
@@ -129,7 +132,7 @@ export function validMediaView(
   if (value.revisionId !== revisionId) return false;
   if (
     !Array.isArray(value.assets) ||
-    !value.assets.every((asset) => validAsset(asset, revisionId))
+    !value.assets.every((asset) => validAsset(asset))
   ) {
     return false;
   }
@@ -152,6 +155,9 @@ export function validMediaView(
     const asset = assets.find((item) => item.id === id);
     if (asset === undefined) return true;
     const provenance = generatedOf(asset);
-    return provenance === null || provenance.beat === name;
+    return (
+      provenance === null ||
+      (provenance.revisionId === revisionId && provenance.beat === name)
+    );
   });
 }

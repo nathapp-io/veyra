@@ -29,6 +29,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, cast
 
 from . import motion_graph
@@ -92,6 +93,9 @@ _SEED_LIMIT = 2147483647
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC = b"\xff\xd8\xff"
+# The only PNG chunks an upload may carry: no profile, EXIF, text or private
+# chunk survives from the source still.
+_PNG_SAFE_CHUNKS = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
 
 # The container families ffprobe reports for an MP4 movie.
 _CLIP_FORMATS = frozenset({"mov", "mp4", "m4a", "3gp", "3g2", "mj2"})
@@ -598,6 +602,42 @@ def _transcode_still(
         raise _Failure("still could not be decoded")
 
 
+def _sanitize_png(data: bytes) -> bytes:
+    """Rebuild one PNG keeping only the chunks an image needs to decode.
+
+    FFmpeg's metadata mapping does not remove inherited frame side data: a
+    source iCCP colour profile or eXIf block survives the transcode. This
+    explicit chunk allowlist keeps only the header, palette (if present),
+    image data and terminator, so no source profile, EXIF, text chunk or
+    private chunk can leave this process with the uploaded still.
+    """
+    if not data.startswith(_PNG_MAGIC):
+        raise _Failure("still could not be decoded")
+    out = bytearray(_PNG_MAGIC)
+    offset = len(_PNG_MAGIC)
+    kinds: list[bytes] = []
+    while offset < len(data):
+        if offset + 8 > len(data):
+            raise _Failure("still could not be decoded")
+        length = int.from_bytes(data[offset : offset + 4], "big")
+        kind = data[offset + 4 : offset + 8]
+        end = offset + 8 + length + 4
+        if end > len(data):
+            raise _Failure("still could not be decoded")
+        if kind in _PNG_SAFE_CHUNKS:
+            out += data[offset:end]
+            kinds.append(kind)
+        offset = end
+    if (
+        len(kinds) < 3
+        or kinds[0] != b"IHDR"
+        or kinds[-1] != b"IEND"
+        or b"IDAT" not in kinds
+    ):
+        raise _Failure("still could not be decoded")
+    return bytes(out)
+
+
 def _prepare_still(
     claim: _Claim, workdir: str, tools: _Tools, deadline: float
 ) -> bytes:
@@ -611,7 +651,7 @@ def _prepare_still(
     _check_still(source, demuxer, tools, deadline)
     frame = os.path.join(workdir, f"{token}.png")
     _transcode_still(source, demuxer, frame, tools, deadline)
-    return _read_file(frame, _MAX_STILL_BYTES)
+    return _sanitize_png(_read_file(frame, _MAX_STILL_BYTES))
 
 
 def _upload_body(boundary: str, name: str, png: bytes) -> bytes:
@@ -760,7 +800,20 @@ def _fetch_clip(filename: str, subfolder: str, deadline: float) -> bytes:
     )
 
 
-def _check_clip_stream(path: str, tools: _Tools, deadline: float) -> None:
+def _parse_time_base(value: object) -> Fraction:
+    """One stream time base as the seconds of a single tick."""
+    if not isinstance(value, str) or value.count("/") != 1:
+        raise _Failure("unreadable candidate clip")
+    numerator, denominator = value.split("/")
+    if not numerator.isdigit() or not denominator.isdigit():
+        raise _Failure("unreadable candidate clip")
+    num, den = int(numerator), int(denominator)
+    if num <= 0 or den <= 0:
+        raise _Failure("unreadable candidate clip")
+    return Fraction(num, den)
+
+
+def _check_clip_stream(path: str, tools: _Tools, deadline: float) -> Fraction:
     """One 24 fps H.264 stream, 49 decoded frames at 480 x 832 and nothing else."""
     argv = [
         tools.ffprobe,
@@ -775,7 +828,7 @@ def _check_clip_stream(path: str, tools: _Tools, deadline: float) -> None:
         (
             "format=format_name:"
             "stream=codec_type,codec_name,width,height,avg_frame_rate,"
-            "r_frame_rate,nb_read_frames"
+            "r_frame_rate,nb_read_frames,time_base"
         ),
         "-of",
         "json",
@@ -817,6 +870,56 @@ def _check_clip_stream(path: str, tools: _Tools, deadline: float) -> None:
         raise _Failure("candidate clip is not a constant 24 fps stream")
     if video.get("nb_read_frames") != str(motion_graph.FRAMES):
         raise _Failure("candidate clip has an unexpected frame count")
+    return _parse_time_base(video.get("time_base"))
+
+
+def _check_clip_timing(
+    path: str, time_base: Fraction, tools: _Tools, deadline: float
+) -> None:
+    """Every one of the 49 frames presents at a uniform 1/24 s interval.
+
+    Nominal and average frame rates do not prove presentation timing: a
+    displaced composition offset leaves both rates at 24 fps. The per-frame
+    timestamps must be strictly increasing and each step must equal the
+    1/24 s interval within one time-base tick of rounding.
+    """
+    argv = [
+        tools.ffprobe,
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "mp4",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "frame=pts",
+        "-of",
+        "json",
+        path,
+    ]
+    return_code, output = _run_tool(
+        argv, _budget(_PROBE_TIMEOUT_SECONDS, deadline), _MAX_PROBE_BYTES
+    )
+    if return_code != 0:
+        raise _Failure("unreadable candidate clip")
+    frames = _json_mapping(output).get("frames")
+    if not isinstance(frames, list) or len(frames) != motion_graph.FRAMES:
+        raise _Failure("candidate clip has an unexpected frame count")
+    ticks: list[int] = []
+    for frame in frames:
+        if not isinstance(frame, Mapping):
+            raise _Failure("unreadable candidate clip")
+        value = cast(Mapping[object, object], frame).get("pts")
+        if type(value) is not int:
+            raise _Failure("unreadable candidate clip")
+        ticks.append(value)
+    expected = Fraction(1, motion_graph.FPS) / time_base
+    for index in range(1, len(ticks)):
+        step = ticks[index] - ticks[index - 1]
+        if step <= 0 or abs(Fraction(step) - expected) > 1:
+            raise _Failure("candidate clip is not a constant 24 fps stream")
 
 
 def _decode_clip(path: str, tools: _Tools, deadline: float) -> None:
@@ -850,7 +953,8 @@ def _verify_clip(clip: bytes, workdir: str, tools: _Tools, deadline: float) -> N
         raise _Failure("candidate clip exceeds its limit")
     path = os.path.join(workdir, f"{secrets.token_hex(8)}.clip.mp4")
     _write_file(path, clip)
-    _check_clip_stream(path, tools, deadline)
+    time_base = _check_clip_stream(path, tools, deadline)
+    _check_clip_timing(path, time_base, tools, deadline)
     _decode_clip(path, tools, deadline)
 
 
@@ -914,21 +1018,25 @@ def _run() -> str:
         return "idle"
     claim = _validate_claim(claim_value)
     deadline = _monotonic() + _WORK_BUDGET_SECONDS
-    workdir = tempfile.mkdtemp(prefix="veyra-motion-")
+    workdir: str | None = None
     try:
         try:
+            # Temporary storage is part of the generation phase: a machine
+            # that cannot create it is a known local failure after the claim.
+            workdir = tempfile.mkdtemp(prefix="veyra-motion-")
             clip = _generate(claim, workdir, deadline)
         except Exception:
             # One known failure is reported while the lease is valid; an
             # uncertain answer is never retried, so a refused report only ends
-            # this attempt.
+            # this attempt. An ambiguous finish stays outside this handler.
             with suppress(Exception):
                 _finish(claim, None)
             raise
         _finish(claim, base64.b64encode(clip).decode("ascii"))
         return "ready"
     finally:
-        shutil.rmtree(workdir, ignore_errors=True)
+        if workdir is not None:
+            shutil.rmtree(workdir, ignore_errors=True)
 
 
 def main() -> int:

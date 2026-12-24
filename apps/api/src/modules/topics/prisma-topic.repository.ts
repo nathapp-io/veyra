@@ -1504,11 +1504,27 @@ export class PrismaTopicRepository
       await this.advisoryLock(db, MOTION_CLAIM_SELECTION_KEY);
       const start = this.now();
       // Expired work is reconciled before anything is selected, without any
-      // metadata read having to happen first.
-      await db.motionJob.updateMany({
+      // metadata read having to happen first. Each expired row is reached
+      // through its topic row, taken before any of its jobs in ascending
+      // topic order: every writer that needs both locks takes the topic
+      // first, so reconciliation cannot hold a job an admission is waiting
+      // for while waiting on the topic that admission holds.
+      const expired = await db.motionJob.findMany({
         where: { state: "running", leaseExpiresAt: { lte: start } },
-        data: { state: "interrupted", lease: null, leaseExpiresAt: null },
+        select: { topicId: true },
+        orderBy: { topicId: "asc" },
       });
+      const reconciled = new Set<string>();
+      for (const row of expired) {
+        const key = row.topicId.toLowerCase();
+        if (reconciled.has(key)) continue;
+        reconciled.add(key);
+        await this.lockTopic(db, row.topicId);
+        await db.motionJob.updateMany({
+          where: { topicId: row.topicId, state: "running", leaseExpiresAt: { lte: start } },
+          data: { state: "interrupted", lease: null, leaseExpiresAt: null },
+        });
+      }
       for (;;) {
         const candidate = await db.motionJob.findFirst({
           where: { state: "queued" },
@@ -1677,11 +1693,21 @@ export class PrismaTopicRepository
         select: { bytes: true },
       });
       if (candidate !== null) return Buffer.from(candidate.bytes);
+      // A miss can be the promotion committing between this read and the job
+      // read above: promotion deletes the candidate and points the job at the
+      // promoted asset in one commit. Re-read that reference before concluding
+      // nothing is stored, so playback never transiently answers 404.
+      let promotedId = job.assetId;
+      const latest = await db.motionJob.findUnique({
+        where: { id: job.id },
+        select: { assetId: true },
+      });
+      if (latest !== null) promotedId = latest.assetId;
       // Once the creator uses the clip the bytes live in the promoted asset,
       // and the job keeps serving its own clip from there.
-      if (job.assetId === null) return null;
+      if (promotedId === null) return null;
       const promoted = await db.mediaAsset.findFirst({
-        where: { topicId: job.topicId, id: job.assetId },
+        where: { topicId: job.topicId, id: promotedId },
         select: { bytes: true },
       });
       return promoted === null ? null : Buffer.from(promoted.bytes);

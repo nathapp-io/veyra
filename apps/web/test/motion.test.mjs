@@ -515,15 +515,24 @@ test("AC-2: the request shows source, rights, beat, direction, seed, workflow, d
   assert.equal(await shown.locator('[data-part="motion-beat"]').textContent(), "Hook");
   assert.equal(await shown.locator('[data-part="motion-seed"]').textContent(), "42");
   assert.equal(await shown.locator('[data-part="motion-workflow"]').textContent(), WORKFLOW);
-  assert.match(
-    (await shown.locator('[data-part="motion-destination"]').textContent()) ?? "",
-    /operator's ComfyUI instance/,
+  const destination = (await shown.locator('[data-part="motion-destination"]').textContent()) ?? "";
+  assert.match(destination, /operator's configured ComfyUI instance/);
+  assert.equal(
+    /on this machine/i.test(destination),
+    false,
+    "the browser cannot establish that the instance is local",
   );
   const retention = (await shown.locator('[data-part="motion-retention"]').textContent()) ?? "";
   assert.match(retention, /may retain/i);
   assert.match(retention, /uploaded image/i);
   assert.match(retention, /history/i);
   assert.match(retention, /output/i);
+  assert.match(retention, /privately forwarded/i);
+  assert.equal(
+    /on this machine/i.test(retention),
+    false,
+    "retention cannot claim the files stay local",
+  );
 
   // The permission is asked explicitly and names both the image and the worker.
   const label = (await shown.locator('[data-part="motion-consent-label"]').textContent()) ?? "";
@@ -939,9 +948,9 @@ test("AC-11: an asset with incomplete provenance is rejected", async (t) => {
   const cases = [
     ["a missing provenance field", missingBeat, { Hook: assetId(1) }],
     [
-      "another revision's clip",
-      generatedClip(3, { job: jobId(1), source: assetId(2), beat: "Setup", revision: OTHER_REV }),
-      { Hook: assetId(1) },
+      "another revision's clip assigned to a slot",
+      generatedClip(3, { job: jobId(1), source: assetId(2), beat: "Hook", revision: OTHER_REV }),
+      { Hook: assetId(3) },
     ],
     [
       "a clip assigned to another beat",
@@ -956,6 +965,76 @@ test("AC-11: an asset with incomplete provenance is rejected", async (t) => {
     await h.outputs().locator('[data-role="media-open"]').click();
     await h.outputs().locator('[data-role="media-unknown"]').waitFor();
     assert.equal(await panel(h).count(), 0, name);
+  }
+});
+
+test("B1: a promoted clip from an earlier revision stays valid library metadata on later revisions", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({ assets: [still(1)], slots: { Hook: assetId(1) } }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  await openMotion(h);
+  await compare(h).waitFor();
+  const used = waitsForPost(h, "/choice");
+  await useButton(h).click();
+  await used;
+  await restoreButton(h).waitFor();
+  const promotedId = h.api.view.slots.Hook;
+  assert.equal(promotedId, assetId(600));
+
+  // Save another Video revision of the same topic. Its library is topic-wide:
+  // the promoted clip still carries the older revision's provenance.
+  await h.outputs()
+    .locator('[data-role="storyboard-scene-tab"][data-scene="Hook"]')
+    .click();
+  await h.outputs().locator('[data-role="scene-line"]').fill("A newer saved hook");
+  const saved = waitsForPost(h, "/revisions");
+  await h.outputs().locator('[data-role="outputs-save"]').click();
+  await saved;
+  const nextRevision = h.fixture.view(TOPIC.id, "Video").history[0].revision.id;
+  assert.notEqual(nextRevision, REV);
+  // The newer revision's saved view lists the topic library with an empty
+  // slot assignment: the clip's provenance belongs to REV.
+  const nextView = mediaView({
+    assets: [...h.api.view.assets],
+    revision: nextRevision,
+  });
+  h.api.reply = (entry, api) => {
+    if (
+      entry.method === "GET" &&
+      entry.path.endsWith("/media") &&
+      revisionOf(entry.path) === nextRevision
+    ) {
+      return ok(nextView);
+    }
+    if (
+      entry.method === "GET" &&
+      /\/motion$/.test(entry.path) &&
+      revisionOf(entry.path) === nextRevision
+    ) {
+      return ok({ revisionId: nextRevision, jobs: [] });
+    }
+    return undefined;
+  };
+  await h.page.waitForFunction(
+    (rev) =>
+      document.querySelector('[data-role="media-library"]')?.dataset.revisionId === rev,
+    nextRevision,
+  );
+  await openLibrary(h);
+  await h.outputs().locator('[data-role="media-assets"]').waitFor();
+  assert.equal(await h.outputs().locator('[data-role="media-unknown"]').count(), 0);
+  const clipRow = h.outputs()
+    .locator('[data-role="media-asset"]')
+    .filter({ hasText: promotedId });
+  assert.equal(
+    await clipRow.locator('[data-part="generated-label"]').textContent(),
+    GENERATED,
+  );
+  // The clip is not offered as a generic assignment option on the new revision.
+  for (const slot of BEATS) {
+    const values = await optionValues(mediaSelect(h, slot));
+    assert.equal(values.includes(promotedId), false, slot);
   }
 });
 
@@ -1209,6 +1288,371 @@ test("AC-14: a motion selection preserves unsaved work, Audio and an approved Po
   await h.page.waitForTimeout(300);
   assert.equal(downloads.length, 1, "the approved Post is still downloadable");
   assert.equal(downloads[0].suggestedFilename(), `topic-${topic.id}-post-r1.md`);
+});
+
+// --- B7 -------------------------------------------------------------------
+
+test("B7: consent is cleared across beat and source round trips", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2), still(3)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+  });
+  await openMotion(h);
+  await consentBox(h).check();
+  assert.equal(await consentBox(h).isChecked(), true);
+  await beatSelect(h).selectOption("Setup");
+  assert.equal(await consentBox(h).isChecked(), false);
+  await beatSelect(h).selectOption("Hook");
+  assert.equal(
+    await consentBox(h).isChecked(),
+    false,
+    "Hook -> Setup -> Hook must not restore the old permission",
+  );
+
+  // A source change and return must not restore it either.
+  await consentBox(h).check();
+  assert.equal(await consentBox(h).isChecked(), true);
+  h.api.view = mediaView({
+    assets: [still(1), still(2), still(3)],
+    slots: { Hook: assetId(3), Setup: assetId(2) },
+  });
+  const swapped = waitsForGet(h, "/media");
+  await mediaRefresh(h).click();
+  await swapped;
+  await h.page.waitForFunction(
+    (id) => document.querySelector('[data-role="motion-preview"]')?.dataset.sourceAssetId === id,
+    assetId(3),
+  );
+  assert.equal(await consentBox(h).isChecked(), false);
+  h.api.view = mediaView({
+    assets: [still(1), still(2), still(3)],
+    slots: { Hook: assetId(1), Setup: assetId(2) },
+  });
+  const returned = waitsForGet(h, "/media");
+  await mediaRefresh(h).click();
+  await returned;
+  await h.page.waitForFunction(
+    (id) => document.querySelector('[data-role="motion-preview"]')?.dataset.sourceAssetId === id,
+    assetId(1),
+  );
+  assert.equal(
+    await consentBox(h).isChecked(),
+    false,
+    "still 1 -> still 3 -> still 1 must not restore the old permission",
+  );
+
+  // Returning through a generated slot and restore clears it as well.
+  const h2 = await openStudio(t, {
+    media: mediaView({ assets: [still(1)], slots: { Hook: assetId(1) } }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  await openMotion(h2);
+  await compare(h2).waitFor();
+  await consentBox(h2).check();
+  assert.equal(await consentBox(h2).isChecked(), true);
+  const used = waitsForPost(h2, "/choice");
+  await useButton(h2).click();
+  await used;
+  await restoreButton(h2).waitFor();
+  assert.equal(await consentBox(h2).count(), 0, "a generated slot shows no consent");
+  const restored = waitsForPost(h2, "/choice");
+  await restoreButton(h2).click();
+  await restored;
+  await useButton(h2).waitFor();
+  assert.equal(
+    await consentBox(h2).isChecked(),
+    false,
+    "a detour through a generated slot must not restore the old permission",
+  );
+});
+
+// --- B9 -------------------------------------------------------------------
+
+test("B9: an earlier ready attempt is selectable and survives use and restore", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({ assets: [still(1)], slots: { Hook: assetId(1) } }),
+    jobs: [job(1, { state: "ready" }), job(2, { state: "ready" })],
+  });
+  await openMotion(h);
+  await compare(h).waitFor();
+  assert.equal(
+    await compare(h).getAttribute("data-job-id"),
+    jobId(2),
+    "the newest ready attempt is the default comparison",
+  );
+  const olderSelect = jobRow(h, 1).locator('[data-role="motion-job-select"]');
+  await olderSelect.waitFor();
+  assert.equal(
+    await jobRow(h, 2).locator('[data-role="motion-job-select"]').getAttribute("aria-pressed"),
+    "true",
+  );
+  await olderSelect.click();
+  await h.page.waitForFunction(
+    (id) => document.querySelector('[data-role="motion-compare"]')?.dataset.jobId === id,
+    jobId(1),
+  );
+  assert.equal(await compare(h).getAttribute("data-job-id"), jobId(1));
+
+  const used = waitsForPost(h, "/choice");
+  await useButton(h).click();
+  await used;
+  await restoreButton(h).waitFor();
+  assert.deepEqual(JSON.parse(h.api.choicePosts()[0].body), {
+    action: "use",
+    expectedAssetId: assetId(1),
+  });
+  assert.equal(h.api.view.slots.Hook, assetId(600));
+
+  const restored = waitsForPost(h, "/choice");
+  await restoreButton(h).click();
+  await restored;
+  await useButton(h).waitFor();
+  assert.equal(h.api.view.slots.Hook, assetId(1));
+  assert.equal(
+    await compare(h).getAttribute("data-job-id"),
+    jobId(1),
+    "the older selected attempt is still reachable after restore",
+  );
+  assert.equal(
+    await jobRow(h, 1).locator('[data-role="motion-job-select"]').getAttribute("aria-pressed"),
+    "true",
+  );
+  // The newer attempt can still be selected again.
+  await jobRow(h, 2).locator('[data-role="motion-job-select"]').click();
+  await h.page.waitForFunction(
+    (id) => document.querySelector('[data-role="motion-compare"]')?.dataset.jobId === id,
+    jobId(2),
+  );
+  assert.equal(await compare(h).getAttribute("data-job-id"), jobId(2));
+});
+
+// --- B5 -------------------------------------------------------------------
+
+test("B5: a pending motion choice holds the shared guard against ordinary assignments", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  h.api.reply = (entry) => {
+    if (!held && entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      held = true;
+      return gate.then(() => undefined);
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  await useButton(h).click();
+  await h.outputs().locator('[data-role="motion-pending"]').waitFor();
+
+  assert.equal(await mediaSelect(h, "Setup").isDisabled(), true);
+  assert.equal(
+    await h.outputs()
+      .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+      .isDisabled(),
+    true,
+  );
+  assert.equal(
+    await h.outputs()
+      .locator('[data-role="media-clear"][aria-label="Clear Setup selection"]')
+      .isDisabled(),
+    true,
+  );
+  assert.equal(await h.outputs().locator('[data-role="media-file"]').isDisabled(), true);
+  assert.equal(await h.outputs().locator('[data-role="media-import"]').isDisabled(), true);
+
+  // An ordinary assignment cannot slip in while the choice holds the guard.
+  await h
+    .outputs()
+    .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+    .click({ force: true, timeout: 500 })
+    .catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(
+    h.api.mediaRequests.filter((entry) => entry.method === "PUT").length,
+    0,
+  );
+
+  release();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-restore"]') !== null,
+  );
+  await h.page.waitForFunction(
+    () => document.querySelector('select[aria-label="Setup asset"]')?.disabled === false,
+  );
+  assert.equal(h.api.view.slots.Hook, assetId(600));
+  assert.equal(await mediaSelect(h, "Hook").inputValue(), assetId(600));
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(2));
+});
+
+test("B5: a pending ordinary media assignment holds the shared guard against a choice", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: assetId(2) },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  h.api.reply = (entry) => {
+    if (!held && entry.method === "PUT" && entry.path.endsWith("/media")) {
+      held = true;
+      return gate.then(() => undefined);
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  await mediaSelect(h, "Setup").selectOption(assetId(1));
+  await h.outputs()
+    .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
+    .click();
+  await h.outputs().locator('[data-role="media-pending"]').waitFor();
+  assert.equal(await useButton(h).isDisabled(), true);
+  await h
+    .outputs()
+    .locator('[data-role="motion-use"]')
+    .click({ force: true, timeout: 500 })
+    .catch(() => {});
+  await h.page.waitForTimeout(150);
+  assert.equal(h.api.choicePosts().length, 0, "no choice can start while media is saving");
+  release();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-use"]')?.disabled === false,
+  );
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(1));
+  assert.equal(h.api.choicePosts().length, 0);
+});
+
+test("B5: a delayed older choice reply never replaces a newer confirmed media view", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({
+      assets: [still(1), still(2)],
+      slots: { Hook: assetId(1), Setup: null },
+    }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let heldReply = null;
+  h.api.reply = (entry, api) => {
+    if (entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      // The server commits the choice now, but its reply is held in flight.
+      const reply = api.handle(entry);
+      heldReply = reply;
+      return gate.then(() => reply);
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  await useButton(h).click();
+  await h.outputs().locator('[data-role="motion-pending"]').waitFor();
+  assert.equal(heldReply === null, false);
+
+  // A newer confirmed media assignment lands while the older reply is delayed;
+  // the manual refresh shows that newer view.
+  h.api.view = {
+    ...h.api.view,
+    slots: { ...h.api.view.slots, Setup: assetId(2) },
+  };
+  const refreshed = waitsForGet(h, "/media");
+  await h.outputs().locator('[data-role="media-refresh"]').click();
+  await refreshed;
+  await h.page.waitForFunction(
+    (id) => document.querySelector('select[aria-label="Setup asset"]')?.value === id,
+    assetId(2),
+  );
+  const mediaGets = h.api.mediaGets().length;
+  const motionGets = h.api.motionGets().length;
+
+  release();
+  const problem = h.outputs().locator('[data-role="motion-problem"]');
+  await problem.waitFor();
+  assert.match((await problem.textContent()) ?? "", /saved media changed/i);
+  // Both views were reconciled; the stale reply did not revert Setup.
+  await h.page.waitForFunction(
+    (id) => document.querySelector('select[aria-label="Setup asset"]')?.value === id,
+    assetId(2),
+  );
+  assert.equal(await mediaSelect(h, "Setup").inputValue(), assetId(2));
+  assert.equal(await mediaSelect(h, "Hook").inputValue(), assetId(600));
+  assert.equal(h.api.mediaGets().length >= mediaGets + 1, true);
+  assert.equal(h.api.motionGets().length >= motionGets + 1, true);
+  assert.equal(h.api.choicePosts().length, 1, "the choice is never repeated");
+});
+
+// --- B6 -------------------------------------------------------------------
+
+test("B6: choice recovery requires both views and stays unresolved when the motion read fails", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({ assets: [still(1)], slots: { Hook: assetId(1) } }),
+    jobs: [job(1, { state: "ready" })],
+  });
+  let motionGets = 0;
+  let failMotion = false;
+  h.api.reply = (entry) => {
+    if (entry.method === "POST" && /\/choice$/.test(entry.path)) {
+      return httpError(409);
+    }
+    if (entry.method === "GET" && /\/motion$/.test(entry.path)) {
+      motionGets += 1;
+      if (failMotion) return { abort: true };
+    }
+    return undefined;
+  };
+  await openMotion(h);
+  await compare(h).waitFor();
+  assert.equal(motionGets, 1);
+
+  failMotion = true;
+  const mediaBefore = h.api.mediaGets().length;
+  const reloadedMedia = waitsForGet(h, "/media");
+  await useButton(h).click();
+  await reloadedMedia;
+  const problem = h.outputs().locator('[data-role="motion-problem"]');
+  await problem.waitFor();
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-reconcile"]') !== null,
+  );
+  assert.equal(h.api.choicePosts().length, 1);
+  assert.equal(h.api.mediaGets().length, mediaBefore + 1, "the media reload succeeded");
+  assert.equal(motionGets, 2, "the motion reload was attempted and failed");
+  const text = (await problem.textContent()) ?? "";
+  assert.match(text, /could not be reloaded/i);
+  assert.equal(/both views were reloaded/i.test(text), false);
+  assert.equal(await useButton(h).isDisabled(), true);
+  assert.equal(await h.outputs().locator('[data-role="motion-reconcile"]').isDisabled(), false);
+
+  // The refresh-only recovery validates both views before re-enabling choices.
+  failMotion = false;
+  const recoveredMedia = waitsForGet(h, "/media");
+  const recoveredMotion = waitsForGet(h, "/motion");
+  await h.outputs().locator('[data-role="motion-reconcile"]').click();
+  await recoveredMedia;
+  await recoveredMotion;
+  await h.page.waitForFunction(
+    () => document.querySelector('[data-role="motion-problem"]') === null,
+  );
+  assert.equal(h.api.choicePosts().length, 1, "recovery never repeats the mutation");
+  assert.equal(await useButton(h).isDisabled(), false);
+  assert.equal(await h.outputs().locator('[data-role="motion-reconcile"]').count(), 0);
 });
 
 // --- AC-15 ----------------------------------------------------------------

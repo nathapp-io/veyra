@@ -56,11 +56,11 @@ const JOB_KEYS = [
   "assetId",
 ];
 
-const DESTINATION = "the operator's ComfyUI instance on this machine";
+const DESTINATION = "the operator's configured ComfyUI instance";
 const CONSENT_LABEL =
-  "I have permission to animate this image and send it to the operator's ComfyUI instance";
+  "I have permission to animate this image and send it to the operator's configured ComfyUI instance";
 const RETENTION_NOTICE =
-  "ComfyUI may retain the uploaded image, its generation history and the output files on this machine. Veyra does not delete them.";
+  "The operator's ComfyUI instance may be privately forwarded, and it may retain the uploaded image, its generation history and the output files. Veyra does not delete them.";
 const GENERATED_LABEL = "Generated motion";
 const ARTIFACT_WARNING =
   "Generated motion. Check the result for deformation and misleading action before you use this clip. A finished render never changes a beat on its own.";
@@ -78,12 +78,36 @@ const CHOICE_CONFLICT_MESSAGE =
   "That choice was refused: the saved slot or the clip already changed. Both views were reloaded; nothing was repeated.";
 const CHOICE_AMBIGUOUS_MESSAGE =
   "The choice could not be confirmed. Both views were reloaded; nothing is sent again automatically.";
+const CHOICE_STALE_MESSAGE =
+  "The saved media changed while the choice was pending. Both views were reloaded; nothing was replaced.";
+const CHOICE_UNRESOLVED_MESSAGE =
+  "The choice could not be confirmed and both saved views could not be reloaded. Refresh to check what is saved; nothing is sent again automatically.";
 const LIVE_BLOCKED_MESSAGE = "This beat already has a request in flight.";
 const RECOVERY_MESSAGE =
   "The saved motion view could not be read, so the retained request is still unresolved.";
 
 type Phase = "loading" | "ready" | "unknown";
-type Pending = "" | "load" | "queue" | "choice";
+type Pending = "" | "load" | "queue" | "choice" | "reconcile";
+
+/**
+ * Shared coordination between the media library and its motion panel. Every
+ * confirmed replacement of the displayed saved view advances one generation,
+ * so either panel can tell whether the state it acted on is still displayed.
+ * A choice takes the one mutation guard so an ordinary assignment cannot run
+ * while its write is pending.
+ */
+export interface MediaGuard {
+  /** The saved view the library last confirmed, or null while unknown. */
+  view(): MediaView | null;
+  /** Advances whenever a confirmed saved view replaces the displayed one. */
+  generation(): number;
+  /** True while an ordinary media mutation or refresh is in flight. */
+  mediaBusy(): boolean;
+  /** Hold the shared mutation guard for one choice; false when media holds it. */
+  beginChoice(): boolean;
+  /** Release the shared mutation guard held by a choice. */
+  endChoice(): void;
+}
 
 function wellFormedUnicode(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
@@ -267,6 +291,8 @@ export function Motion({
   needsReview,
   active,
   refreshKey = 0,
+  guard,
+  mediaPending,
   onAdoptView,
   onReloadView,
 }: {
@@ -282,8 +308,15 @@ export function Motion({
   active: boolean;
   /** Bumped whenever the saved media view is refreshed manually. */
   refreshKey?: number;
-  /** Adopt a MediaView a confirmed choice returned. */
-  onAdoptView: (next: MediaView) => void;
+  /** Shared view generation and mutation guard of the media library. */
+  guard: MediaGuard;
+  /** True while an ordinary media mutation or refresh is in flight. */
+  mediaPending: boolean;
+  /**
+   * Adopt a MediaView a confirmed choice returned, only while the displayed
+   * view is still the generation the choice was based on.
+   */
+  onAdoptView: (next: MediaView, baseline: number) => boolean;
   /** Re-read the saved media view of this revision. */
   onReloadView: () => Promise<boolean>;
 }) {
@@ -294,10 +327,18 @@ export function Motion({
   const [beat, setBeat] = useState<MotionBeat | null>(null);
   const [direction, setDirection] = useState("");
   const [seedText, setSeedText] = useState(DEFAULT_SEED);
-  // The still one permission was granted for, as `beat:assetId`; a permission
-  // is only ever read together with the source it named, so changing the beat
-  // or its still withdraws it in the same render.
-  const [consentSource, setConsentSource] = useState("");
+  // A permission is granted for one concrete source of this panel; every
+  // change of the beat or of its still, including a detour through an
+  // unassigned or generated slot, starts a new consent epoch, so returning to
+  // an earlier source can never restore a stale checked state.
+  const [consentStamp, setConsentStamp] = useState("");
+  const consentKeyRef = useRef("");
+  const consentEpochRef = useRef(0);
+  // An explicit candidate a creator picked among ready attempts, by job id.
+  const [chosenJobId, setChosenJobId] = useState("");
+  // A choice whose outcome could not be reconciled by reading both views is
+  // unresolved until a refresh-only recovery validates them both.
+  const [unresolved, setUnresolved] = useState(false);
   // Every queue request whose outcome is still unknown, kept exactly as it
   // was sent so an explicit replay can reconcile it by its own ID.
   const [waiting, setWaiting] = useState<QueueMotion[]>([]);
@@ -310,8 +351,10 @@ export function Motion({
   const writeRef = useRef(0);
   const viewRef = useRef(view);
   const phaseRef = useRef(phase);
+  const mediaPendingRef = useRef(mediaPending);
   viewRef.current = view;
   phaseRef.current = phase;
+  mediaPendingRef.current = mediaPending;
 
   const motionUrl = `/api/topics/${encodeURIComponent(topicId)}/outputs/Video/revisions/${encodeURIComponent(revisionId)}/motion`;
   const identity = `${topicId}:${revisionId}`;
@@ -328,13 +371,20 @@ export function Motion({
     activeBeat !== null;
 
   // Permission to animate one image is never permission for another one: the
-  // key names the still it was given for, so any change of the beat or of its
-  // still withdraws it in the same render.
+  // key names the panel, beat and still it was given for, and every change of
+  // that key advances an epoch. A permission stamped for an earlier epoch is
+  // never restored when a beat or its still returns.
   const sourceKey =
     activeBeat === null || source === null ? "" : `${activeBeat}:${source.id}`;
-  const consent = sourceKey !== "" && consentSource === sourceKey;
+  const consentKey = `${identity}:${activeBeat ?? ""}:${source?.id ?? ""}`;
+  if (consentKeyRef.current !== consentKey) {
+    consentKeyRef.current = consentKey;
+    consentEpochRef.current += 1;
+  }
+  const consentStampNow = `${consentEpochRef.current}:${sourceKey}`;
+  const consent = sourceKey !== "" && consentStamp === consentStampNow;
   function setConsent(given: boolean) {
-    setConsentSource(given ? sourceKey : "");
+    setConsentStamp(given ? consentStampNow : "");
   }
 
   useEffect(() => {
@@ -344,6 +394,7 @@ export function Motion({
     busyRef.current = false;
     loadRef.current += 1;
     writeRef.current += 1;
+    guard.endChoice();
     phaseRef.current = "loading";
     setPhase("loading");
     setJobs([]);
@@ -352,10 +403,13 @@ export function Motion({
     setBeat(null);
     setDirection("");
     setSeedText(DEFAULT_SEED);
-    setConsent(false);
+    setConsentStamp("");
+    setChosenJobId("");
+    setUnresolved(false);
     setWaiting([]);
     return () => {
       mountRef.current += 1;
+      guard.endChoice();
     };
   }, [identity]);
 
@@ -446,6 +500,7 @@ export function Motion({
       current.filter((item) => item.requestId !== request.requestId),
     );
     setDirection("");
+    setChosenJobId("");
     setConsent(false);
   }
 
@@ -519,6 +574,7 @@ export function Motion({
           current.filter((item) => item.requestId !== request.requestId),
         );
         setDirection("");
+        setChosenJobId("");
         setConsent(false);
         return;
       }
@@ -560,6 +616,8 @@ export function Motion({
   const canQueue =
     phase === "ready" &&
     pending === "" &&
+    !unresolved &&
+    !mediaPending &&
     source !== null &&
     activeBeat !== null &&
     trimmedDirection !== null &&
@@ -569,7 +627,7 @@ export function Motion({
     !blocked;
 
   function queueMotion() {
-    if (busyRef.current || !canQueue) return;
+    if (busyRef.current || guard.mediaBusy() || !canQueue) return;
     if (
       source === null ||
       activeBeat === null ||
@@ -599,15 +657,59 @@ export function Motion({
   }
 
   /**
+   * Re-read both authoritative views after a choice that could not be adopted.
+   * The doubt is cleared only when the media view and the motion view were
+   * both confirmed; otherwise the panel stays unresolved and offers only a
+   * refresh, never another choice.
+   */
+  async function reconcile(finalMessage: string): Promise<boolean> {
+    const mount = mountRef.current;
+    const media = await onReloadView();
+    if (mountRef.current !== mount) return false;
+    const motion = await loadJobs();
+    if (mountRef.current !== mount) return false;
+    if (media && motion) {
+      setUnresolved(false);
+      setProblem(finalMessage);
+      return true;
+    }
+    setUnresolved(true);
+    setProblem(CHOICE_UNRESOLVED_MESSAGE);
+    return false;
+  }
+
+  /** A refresh-only recovery: read both views again, then re-enable choices. */
+  async function recoverChoice() {
+    if (busyRef.current || !offered) return;
+    busyRef.current = true;
+    setPending("reconcile");
+    setProblem("");
+    const mount = mountRef.current;
+    try {
+      await reconcile("");
+    } finally {
+      if (mountRef.current === mount) {
+        busyRef.current = false;
+        setPending("");
+      }
+    }
+  }
+
+  /**
    * Select the clip or restore the still of one ready job. The displayed
    * expected slot travels with the choice; the returned view is adopted only
-   * when it shows that exact result, and a refusal or an uncertain answer
-   * reloads both views without repeating the mutation.
+   * when it shows that exact result and the media it was based on is still
+   * the displayed state. A refusal, an uncertain answer or a reply that
+   * outlived a newer confirmed media view reloads both views without
+   * replacing the newer one and without repeating the mutation.
    */
   async function choose(action: MotionChoice["action"], job: MotionJob) {
-    if (busyRef.current) return;
-    const expectedAssetId = view.slots[job.beat] ?? null;
-    if (expectedAssetId === null) return;
+    if (busyRef.current || unresolved || guard.mediaBusy() || !offered) return;
+    const baselineView = guard.view();
+    const baseline = guard.generation();
+    const expectedAssetId = baselineView?.slots[job.beat] ?? null;
+    if (baselineView === null || expectedAssetId === null) return;
+    if (!guard.beginChoice()) return;
     busyRef.current = true;
     setPending("choice");
     setProblem("");
@@ -615,7 +717,7 @@ export function Motion({
     const token = writeRef.current + 1;
     writeRef.current = token;
     const current = () => mountRef.current === mount && writeRef.current === token;
-    let outcome: "adopted" | "refused" | "uncertain" = "uncertain";
+    let outcome: "adopted" | "refused" | "uncertain" | "stale" = "uncertain";
     let next: MediaView | null = null;
     try {
       const body: MotionChoice = { action, expectedAssetId };
@@ -634,13 +736,25 @@ export function Motion({
       } else {
         try {
           const data = await readEnvelope(response, 200);
+          if (!current()) return;
           if (
-            current() &&
             validMediaView(data, revisionId) &&
             confirmsChoice(data, action, job, expectedAssetId)
           ) {
-            next = data;
-            outcome = "adopted";
+            const shown = guard.view();
+            if (
+              guard.generation() === baseline &&
+              shown !== null &&
+              (shown.slots[job.beat] ?? null) === expectedAssetId
+            ) {
+              next = data;
+              outcome = "adopted";
+            } else {
+              // The displayed saved media moved on while this reply was in
+              // flight: it belongs to the earlier state and must not replace
+              // the newer confirmed selection.
+              outcome = "stale";
+            }
           }
         } catch {
           outcome = "uncertain";
@@ -652,28 +766,50 @@ export function Motion({
     try {
       if (!current()) return;
       if (outcome === "adopted" && next !== null) {
-        setProblem("");
-        onAdoptView(next);
-        return;
+        if (onAdoptView(next, baseline)) {
+          setProblem("");
+          setUnresolved(false);
+          return;
+        }
+        outcome = "stale";
       }
-      setProblem(
-        outcome === "refused" ? CHOICE_CONFLICT_MESSAGE : CHOICE_AMBIGUOUS_MESSAGE,
-      );
-      await onReloadView();
-      if (!current()) return;
-      await loadJobs();
+      const message =
+        outcome === "refused"
+          ? CHOICE_CONFLICT_MESSAGE
+          : outcome === "stale"
+            ? CHOICE_STALE_MESSAGE
+            : CHOICE_AMBIGUOUS_MESSAGE;
+      await reconcile(message);
     } finally {
-      if (mountRef.current === mount && writeRef.current === token) {
-        busyRef.current = false;
-        setPending("");
+      if (mountRef.current === mount) {
+        if (writeRef.current === token) {
+          busyRef.current = false;
+          setPending("");
+        }
+        guard.endChoice();
       }
     }
   }
 
   if (!offered || activeBeat === null) return null;
 
-  // The one candidate this beat compares: the clip already assigned to it, or
-  // the newest ready attempt that animated the still this beat still holds.
+  // The candidates this beat can compare: the clip already assigned to it, or
+  // every ready attempt that animated the still this beat still holds. An
+  // explicit choice by job ID wins over the newest attempt; without one the
+  // newest ready attempt of the still is shown.
+  const readyMatches =
+    source === null
+      ? []
+      : jobs.filter(
+          (job) =>
+            job.beat === activeBeat &&
+            job.sourceAssetId === source.id &&
+            job.state === "ready",
+        );
+  const chosenReady =
+    chosenJobId === ""
+      ? undefined
+      : readyMatches.find((job) => job.id === chosenJobId);
   const candidate: MotionJob | null = (() => {
     if (assignedClip !== null) {
       const provenance = generatedOf(assignedClip);
@@ -691,13 +827,8 @@ export function Motion({
       return found;
     }
     if (source === null) return null;
-    const ready = jobs.filter(
-      (job) =>
-        job.beat === activeBeat &&
-        job.sourceAssetId === source.id &&
-        job.state === "ready",
-    );
-    return ready.length === 0 ? null : ready[ready.length - 1];
+    if (chosenReady !== undefined) return chosenReady;
+    return readyMatches.length === 0 ? null : readyMatches[readyMatches.length - 1];
   })();
   const candidateAction: MotionChoice["action"] | null =
     candidate === null ? null : assignedClip !== null ? "restore" : "use";
@@ -750,6 +881,17 @@ export function Motion({
           {problem !== "" && (
             <div className="alert panel" role="alert" data-role="motion-problem">
               <p>{problem}</p>
+              {unresolved && (
+                <button
+                  type="button"
+                  className="secondary"
+                  data-role="motion-reconcile"
+                  disabled={pending !== ""}
+                  onClick={() => void recoverChoice()}
+                >
+                  Refresh both views
+                </button>
+              )}
             </div>
           )}
           <div className="motion-beat">
@@ -954,7 +1096,7 @@ export function Motion({
                     type="button"
                     className="primary"
                     data-role="motion-use"
-                    disabled={pending !== ""}
+                    disabled={pending !== "" || unresolved || mediaPending}
                     onClick={() => void choose("use", candidate)}
                   >
                     Use clip
@@ -964,7 +1106,7 @@ export function Motion({
                     type="button"
                     className="secondary"
                     data-role="motion-restore"
-                    disabled={pending !== ""}
+                    disabled={pending !== "" || unresolved || mediaPending}
                     onClick={() => void choose("restore", candidate)}
                   >
                     Restore still
@@ -992,6 +1134,23 @@ export function Motion({
                   <span data-part="job-beat">{job.beat}</span> ·{" "}
                   <span data-part="job-state">{STATE_LABELS[job.state]}</span> ·
                   seed <span data-part="job-seed">{job.seed}</span>
+                  {source !== null &&
+                    job.state === "ready" &&
+                    job.beat === activeBeat &&
+                    job.sourceAssetId === source.id && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        data-role="motion-job-select"
+                        data-job-id={job.id}
+                        aria-label={`Compare ${job.beat} motion attempt ${job.id}`}
+                        aria-pressed={candidate?.id === job.id}
+                        disabled={pending !== "" || unresolved || mediaPending}
+                        onClick={() => setChosenJobId(job.id)}
+                      >
+                        {candidate?.id === job.id ? "Comparing" : "Compare"}
+                      </button>
+                    )}
                   {job.state === "interrupted" && (
                     <p
                       className="info"

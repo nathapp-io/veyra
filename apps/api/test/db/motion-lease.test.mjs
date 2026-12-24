@@ -162,6 +162,59 @@ databaseCase("AC-5 claimMotion stores an expired attempt interrupted without a p
 });
 
 /**
+ * B3: expiry reconciliation racing queue admission. A queue admission holds
+ * the topic row and then the expired attempt row; the claim's reconciliation
+ * must take the topic row first as well, or one transaction waits on the
+ * topic while the other waits on the attempt row and PostgreSQL aborts one as
+ * a deadlock.
+ */
+databaseCase("B3 expiry reconciliation and queue admission never deadlock", async (t) => {
+  const { fixture, store, clock } = await context(t);
+  clock.set(Date.UTC(2024, 6, 30, 9));
+  const seed = await motionSeed(store, { title: "Reconciliation lock order" });
+  const hook = await store.queueMotion(seed.subject.id, seed.revisionId, motionBody(seed, "Hook"));
+  const setup = await store.queueMotion(seed.subject.id, seed.revisionId, motionBody(seed, "Setup"));
+  const first = await store.claimMotion();
+  assert.equal(first.id, hook.id);
+  // The Hook attempt reaches its deadline while the Setup job stays queued.
+  clock.advance(MOTION_LEASE_MS);
+
+  // A concurrent admission takes the topic row, then locks the expired attempt
+  // row the way queueMotion's reconciliation does.
+  await fixture.query("BEGIN");
+  await fixture.query('SELECT "id" FROM topics WHERE "id" = $1::uuid FOR UPDATE', [
+    seed.subject.id,
+  ]);
+  let waiting;
+  try {
+    waiting = store.claimMotion();
+    // Let the claim reach the topic lock (real PostgreSQL) or the stand-in's
+    // serialized transaction (PGlite) before the admission locks the row.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await fixture.query(
+      'UPDATE motion_jobs SET "state" = \'running\' WHERE "id" = $1::uuid',
+      [hook.id],
+    );
+    await fixture.query("COMMIT");
+  } catch (error) {
+    await fixture.query("ROLLBACK").catch(() => {});
+    if (waiting) await waiting.catch(() => {});
+    throw error;
+  }
+  const claim = await waiting;
+  assert.ok(claim !== null, "the queued Setup job is claimable after the wait");
+  assert.equal(claim.id, setup.id);
+  const rows = await motionRows(fixture, seed.subject.id);
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.state]),
+    [
+      [hook.id, "interrupted"],
+      [setup.id, "running"],
+    ],
+  );
+});
+
+/**
  * AC-2 stored: a stale queued job is stored as failed before its bytes are
  * exposed, and the next eligible job is leased instead.
  */

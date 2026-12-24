@@ -14,6 +14,7 @@ import base64
 import http.server
 import importlib
 import io
+import itertools
 import json
 import os
 import re
@@ -250,6 +251,124 @@ def _png_bytes(
 PNG_BYTES = _png_bytes(8, 8)
 PNG_B64 = base64.b64encode(PNG_BYTES).decode("ascii")
 
+# A marker a source still carries in its profile, EXIF and text metadata.
+METADATA_MARKER = b"private-source-marker-7f3a"
+
+
+def _png_with_hidden_metadata(width: int = 8, height: int = 8) -> bytes:
+    """One PNG carrying a source iCCP profile, EXIF, text and a private chunk."""
+    rows = bytearray()
+    for _ in range(height):
+        rows.append(0)
+        rows.extend(b"\x80" * width)
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    profile = b"\x00" * 128 + METADATA_MARKER
+    iccp = b"private-profile\x00" + b"\x00" + zlib.compress(profile)
+    # A minimal little-endian TIFF IFD with one ASCII entry holding the marker.
+    exif = (
+        b"II*\x00"
+        + struct.pack("<I", 8)
+        + struct.pack("<H", 1)
+        + struct.pack("<HHI", 0x010E, 2, len(METADATA_MARKER) + 1)
+        + struct.pack("<I", 26)
+        + struct.pack("<I", 0)
+        + METADATA_MARKER
+        + b"\x00"
+    )
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", header)
+        + _png_chunk(b"iCCP", iccp)
+        + _png_chunk(b"eXIf", exif)
+        + _png_chunk(b"tEXt", b"Comment\x00" + METADATA_MARKER)
+        + _png_chunk(b"prVt", METADATA_MARKER)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _mp4_box_offsets(data: bytes, path: Sequence[bytes]) -> list[tuple[int, int, int]]:
+    """The (offset, size, header) of each box along one nested MP4 path."""
+    offsets: list[tuple[int, int, int]] = []
+    start, end = 0, len(data)
+    for kind in path:
+        cursor = start
+        found: tuple[int, int, int] | None = None
+        while cursor + 8 <= end:
+            size = int.from_bytes(data[cursor : cursor + 4], "big")
+            header = 8
+            if size == 1:
+                size = int.from_bytes(data[cursor + 8 : cursor + 16], "big")
+                header = 16
+            elif size == 0:
+                size = end - cursor
+            if size < header or cursor + size > end:
+                break
+            if data[cursor + 4 : cursor + 8] == kind:
+                found = (cursor, size, header)
+                break
+            cursor += size
+        if found is None:
+            raise AssertionError(f"missing MP4 box {kind!r}")
+        offsets.append(found)
+        start, end = found[0] + found[2], found[0] + found[1]
+    return offsets
+
+
+def _remove_mp4_box(data: bytes, path: Sequence[bytes]) -> bytes:
+    """Remove one box and shrink every ancestor box by its size."""
+    offsets = _mp4_box_offsets(data, path)
+    offset, size, _ = offsets[-1]
+    out = bytearray(data[:offset] + data[offset + size :])
+    for ancestor, _, _ in offsets[:-1]:
+        current = int.from_bytes(out[ancestor : ancestor + 4], "big")
+        out[ancestor : ancestor + 4] = (current - size).to_bytes(4, "big")
+    return bytes(out)
+
+
+def _displace_presentation_timestamp(
+    data: bytes, sample: int, seconds: float
+) -> bytes:
+    """Keep the nominal timing but shift one sample's composition offset.
+
+    The mp4 sample durations (stts) still describe a perfect 24 fps stream, so
+    ffprobe reports both r_frame_rate and avg_frame_rate as 24/1 and a full
+    decode exits zero, yet one presented frame jumps away and the next goes
+    backwards. The edit list is removed first so the displaced frame is not
+    trimmed away as outside the movie duration.
+    """
+    data = _remove_mp4_box(data, [b"moov", b"trak", b"edts"])
+    mdhd = _mp4_box_offsets(data, [b"moov", b"trak", b"mdia", b"mdhd"])[-1]
+    mu = data[mdhd[0] + 8]
+    timescale_offset = mdhd[0] + (28 if mu == 1 else 20)
+    timescale = int.from_bytes(data[timescale_offset : timescale_offset + 4], "big")
+    ctts_path = [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"ctts"]
+    offsets = _mp4_box_offsets(data, ctts_path)
+    offset, size, _ = offsets[-1]
+    version = data[offset + 8]
+    count = int.from_bytes(data[offset + 12 : offset + 16], "big")
+    cursor = offset + 16
+    samples: list[int] = []
+    for _ in range(count):
+        run = int.from_bytes(data[cursor : cursor + 4], "big")
+        raw = data[cursor + 4 : cursor + 8]
+        value = int.from_bytes(raw, "big") if version == 0 else struct.unpack(">i", raw)[0]
+        samples.extend([value] * run)
+        cursor += 8
+    samples[sample] += int(seconds * timescale)
+    body = bytes([version, 0, 0, 0]) + len(samples).to_bytes(4, "big")
+    for value in samples:
+        body += (1).to_bytes(4) + (
+            value.to_bytes(4, "big") if version == 0 else struct.pack(">i", value)
+        )
+    new_box = (len(body) + 8).to_bytes(4, "big") + b"ctts" + body
+    delta = len(new_box) - size
+    out = bytearray(data[:offset] + new_box + data[offset + size :])
+    for ancestor, _, _ in offsets[:-1]:
+        current = int.from_bytes(out[ancestor : ancestor + 4], "big")
+        out[ancestor : ancestor + 4] = (current + delta).to_bytes(4, "big")
+    return bytes(out)
+
 
 def _ffmpeg(*args: str, timeout: float = 120) -> None:
     result = subprocess.run(
@@ -276,6 +395,7 @@ class Media:
     wrong_rate_clip: bytes
     wrong_count_clip: bytes
     audible_clip: bytes
+    irregular_clip: bytes
 
 
 def _make_clip(directory: Path, name: str, *args: str) -> bytes:
@@ -351,6 +471,17 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
             "-frames:v", "49", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
             "-c:a", "aac", "-shortest",
+        ),
+        irregular_clip=_displace_presentation_timestamp(
+            _make_clip(
+                directory,
+                "irregular-base",
+                "-f", "lavfi", "-i", "color=c=gray:s=480x832:r=24:d=3",
+                "-frames:v", "49", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-preset", "veryfast",
+            ),
+            10,
+            6.375,
         ),
     )
 
@@ -937,6 +1068,29 @@ def test_the_upload_is_one_metadata_free_png_named_for_the_job(
     assert _probe_still(uploaded) == ("png", 8, 8)
 
 
+def test_the_upload_drops_a_source_colour_profile_exif_text_and_private_chunks(
+    media: Media,
+) -> None:
+    """AC-7: frame side data such as an ICC profile or EXIF never leaves."""
+    rich = _png_with_hidden_metadata()
+    assert b"iCCP" in rich and b"eXIf" in rich and METADATA_MARKER in rich
+    claim = make_claim(still_b64=base64.b64encode(rich).decode("ascii"))
+    with services(
+        api_responder(api_envelope(claim)), comfy_responder(media.clip)
+    ) as (api, comfy):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    uploads = [request for request in comfy.requests if request.path == "/upload/image"]
+    assert len(uploads) == 1
+    uploaded = upload_parts(uploads[0])["image"][1]
+    assert uploaded.startswith(b"\x89PNG\r\n\x1a\n")
+    tags = set(png_chunk_types(uploaded))
+    assert tags <= {"IHDR", "PLTE", "IDAT", "IEND"}, tags
+    assert not {"iCCP", "eXIf", "tEXt", "iTXt", "zTXt", "prVt"} & tags
+    assert METADATA_MARKER not in uploaded
+    assert _probe_still(uploaded) == ("png", 8, 8)
+
+
 def _probe_still(data: bytes) -> tuple[str, int, int]:
     """Probe one uploaded still with the local ffprobe, forcing the PNG demuxer."""
     with tempfile.TemporaryDirectory() as directory:
@@ -1126,6 +1280,24 @@ def test_a_known_generation_failure_reports_null_once(
     assert marker not in out
     assert marker not in err
     assert_one_null_finish(api)
+
+
+def test_an_unwritable_temporary_directory_reports_null_once(media: Media) -> None:
+    """AC-13: a setup failure after claim reports null once and releases the attempt."""
+    module = importlib.import_module("veyra_worker.motion")
+    with (
+        services(
+            api_responder(api_envelope(make_claim())),
+            comfy_responder(media.clip),
+        ) as (api, comfy),
+        patch.object(module.tempfile, "mkdtemp", side_effect=OSError("no temp")),
+        patch.object(module.shutil, "rmtree") as cleanup,
+    ):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (1, "", "motion failed\n")
+    assert comfy.requests == []
+    assert_one_null_finish(api)
+    assert cleanup.call_count == 0, "no directory was initialized to clean up"
 
 
 @pytest.mark.parametrize(
@@ -1546,6 +1718,57 @@ def test_a_trickling_reply_is_stopped_by_the_ten_second_exchange_budget(
     assert_one_null_finish(api)
 
 
+def test_the_irregular_timestamp_fixture_still_reports_24_fps_and_decodes(
+    media: Media,
+) -> None:
+    """The irregular fixture defeats the rate checks alone, as the finding says."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "irregular.mp4"
+        path.write_bytes(media.irregular_clip)
+        probe = subprocess.run(
+            [
+                _FFPROBE, "-v", "error", "-protocol_whitelist", "file", "-f", "mp4",
+                "-count_frames", "-show_entries",
+                "stream=avg_frame_rate,r_frame_rate,nb_read_frames", "-of", "json",
+                str(path),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        info = json.loads(probe.stdout)
+        stream = info["streams"][0]
+        assert stream["r_frame_rate"] == "24/1"
+        assert stream["avg_frame_rate"] == "24/1"
+        assert stream["nb_read_frames"] == "49"
+        timestamps = subprocess.run(
+            [
+                _FFPROBE, "-v", "error", "-protocol_whitelist", "file", "-f", "mp4",
+                "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        ).stdout.decode("utf-8")
+        seconds = [float(token.strip(",")) for token in timestamps.split() if token.strip(",")]
+        assert len(seconds) == 49
+        steps = [b - a for a, b in itertools.pairwise(seconds)]
+        assert max(steps) > 1.0, steps
+        assert min(steps) < 0.0, steps
+        decode = subprocess.run(
+            [
+                _FFMPEG, "-hide_banner", "-nostdin", "-v", "error", "-xerror",
+                "-protocol_whitelist", "file", "-f", "mp4", "-i", str(path),
+                "-f", "null", "-",
+            ],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        assert decode.returncode == 0, decode.stderr.decode("utf-8", errors="replace")
+
+
 @pytest.mark.parametrize(
     "variant",
     [
@@ -1558,6 +1781,7 @@ def test_a_trickling_reply_is_stopped_by_the_ten_second_exchange_budget(
         "audible",
         "empty",
         "not-mp4",
+        "irregular-timestamps",
     ],
 )
 def test_a_clip_that_is_not_the_pinned_candidate_is_refused(
@@ -1574,6 +1798,7 @@ def test_a_clip_that_is_not_the_pinned_candidate_is_refused(
         "audible": media.audible_clip,
         "empty": b"",
         "not-mp4": b"\x00\x00\x00\x18ftypmp42" + b"not really a clip",
+        "irregular-timestamps": media.irregular_clip,
     }[variant]
     with services(
         api_responder(api_envelope(make_claim())), comfy_responder(clip)

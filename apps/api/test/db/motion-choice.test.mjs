@@ -25,6 +25,34 @@ import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
 
 const databaseCase = (name, fn) => test(name, { skip: databaseSkipReason() }, fn);
 
+/**
+ * The PGlite wire stand-in has one session: a second connection blocks until
+ * an open transaction commits, so a case that needs two sessions overlapping
+ * cannot run against it. Real PostgreSQL runs it unchanged.
+ */
+async function singleSessionStandIn(fixture) {
+  const { rows } = await fixture.query("SELECT version() AS version");
+  return /wasm32|emscripten/i.test(String(rows[0]?.version ?? ""));
+}
+
+/** Wait until the store connection is blocked on a row or table lock. */
+async function waitForStoreLock(fixture) {
+  const observer = await fixture.connectObserver();
+  try {
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      const { rows } = await observer.query(
+        "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0",
+        [`veyra-topic-store-${fixture.schema}`],
+      );
+      if (rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail("the playback read never waited on the candidate table lock");
+  } finally {
+    await observer.end();
+  }
+}
+
 async function context(t, fixture, clock = createClock()) {
   fixture ??= await createTopicFixture({ schema: `motion choice "quoted" ${randomUUID().slice(0, 8)}` });
   if (!fixture.registered) {
@@ -200,6 +228,68 @@ databaseCase("AC-12 a promoted clip and its saved slot survive reopening Postgre
   );
   assert.equal(await candidateRows(fixture, job.id), 0, "one copy of the clip is kept");
   assert.equal(await promotedAssetId(fixture, job.id), generatedId);
+});
+
+/**
+ * B4: playback racing first promotion never transiently answers 404. A read
+ * that already saw the job before promotion can miss the candidate after
+ * promotion deletes it in the same commit that points the job at the promoted
+ * asset; the promoted reference is re-read after the miss instead of
+ * concluding no clip exists.
+ */
+databaseCase("B4 a clip read racing promotion never misses the promoted bytes", async (t) => {
+  const fixture = await createTopicFixture({
+    schema: `motion playback ${randomUUID().slice(0, 8)}`,
+  });
+  t.after(() => fixture.close());
+  if (await singleSessionStandIn(fixture)) {
+    t.skip("needs two overlapping PostgreSQL sessions; the PGlite stand-in serializes sessions");
+    return;
+  }
+  const clock = createClock();
+  const store = await connection(t, fixture, clock);
+  const seed = await perBeatStills(store, { title: "Playback during promotion" });
+  const clip = syntheticMp4({ payloads: { mdat: Buffer.from("playback clip", "latin1") } });
+  const { job } = await readyBeatMotion(store, seed, "Hook", {
+    clip: clip.toString("base64"),
+  });
+
+  // Hold the candidate table exclusively: the playback read finishes its job
+  // read (which still sees assetId null) and then stops before the candidate
+  // query. The promotion commits inside this same fixture transaction.
+  await fixture.query("BEGIN");
+  await fixture.query("LOCK TABLE motion_candidates IN ACCESS EXCLUSIVE MODE");
+  let reading;
+  try {
+    reading = store.readMotionBytes(seed.subject.id, seed.revisionId, job.id, "clip");
+    await waitForStoreLock(fixture);
+    const promotedId = randomUUID();
+    await fixture.query(
+      `INSERT INTO media_assets ("id", "topicId", "name", "mime", "size", "rights", "bytes")
+       VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7)`,
+      [promotedId, seed.subject.id, "hook-motion.mp4", "video/mp4", clip.length, "Original work", clip],
+    );
+    await fixture.query(
+      'UPDATE motion_jobs SET "assetId" = $1::uuid WHERE "id" = $2::uuid',
+      [promotedId, job.id],
+    );
+    await fixture.query('DELETE FROM motion_candidates WHERE "jobId" = $1::uuid', [job.id]);
+    await fixture.query("COMMIT");
+  } catch (error) {
+    await fixture.query("ROLLBACK").catch(() => {});
+    if (reading) await reading.catch(() => {});
+    throw error;
+  }
+  const bytes = await reading;
+  assert.equal(
+    bytes?.equals(clip),
+    true,
+    "a playback racing promotion must still serve the promoted clip",
+  );
+  assert.equal(
+    (await store.readMotionBytes(seed.subject.id, seed.revisionId, job.id, "clip"))?.equals(clip),
+    true,
+  );
 });
 
 /**

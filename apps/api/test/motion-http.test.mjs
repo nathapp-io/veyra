@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { after } from "node:test";
 import { createApp } from "../dist/app-wiring.js";
 import { TOPIC_STORE } from "../dist/modules/topics/topic-store.js";
 import { DIRECTION, motionBody, motionSeed } from "./motion-queue-cases.mjs";
@@ -24,6 +24,15 @@ import {
   tinyBox,
 } from "./motion-lease-cases.mjs";
 import { CANONICAL_UUID, JPEG, PNG, mediaOf } from "./preview-store-cases.mjs";
+
+// Every case here runs on the memory store; the ambient database URL is
+// restored when this file ends so it never leaks to the rest of the process.
+const ambientDatabaseUrl = process.env.VEYRA_DATABASE_URL;
+delete process.env.VEYRA_DATABASE_URL;
+after(() => {
+  if (ambientDatabaseUrl === undefined) delete process.env.VEYRA_DATABASE_URL;
+  else process.env.VEYRA_DATABASE_URL = ambientDatabaseUrl;
+});
 
 const T = "11111111-1111-4111-8111-111111111111";
 const R = "22222222-2222-4222-8222-222222222222";
@@ -108,7 +117,6 @@ const mediaView = {
  * exact arguments a route passed with the envelope it returned.
  */
 async function harness() {
-  delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
   await app.init();
   const store = app.get(TOPIC_STORE);
@@ -142,7 +150,6 @@ async function harness() {
 
 /** One app on the memory store with a saved Color board and assigned stills. */
 async function motionApp(title) {
-  delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
   await app.init();
   const store = app.get(TOPIC_STORE);
@@ -360,7 +367,6 @@ test("US-005 AC-7: POST /motion-jobs/claim with {} returns enveloped null when i
   }
 
   // A freshly initialized memory store is idle as well.
-  delete process.env.VEYRA_DATABASE_URL;
   const app = await createApp();
   try {
     await app.init();
