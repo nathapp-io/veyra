@@ -35,6 +35,8 @@ const BACKUP_FORMAT = "VeyraBackup/1";
 const GZIP_MAGIC_FIRST = 0x1f;
 const GZIP_MAGIC_SECOND = 0x8b;
 const LINE_FEED = 0x0a;
+/** One record line's bytes, line feed included: fits the largest artifact. */
+const MAX_LINE_BYTES = 100663296;
 
 /** A valid header and the lazy stream of its records. */
 export interface DecodedBackup {
@@ -361,7 +363,6 @@ class ArchiveLines {
 
   private async pull(): Promise<void> {
     this.takeReceived();
-    if (this.buffer.length > 0) return;
     if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
     if (this.gunzipEnded) {
       this.done = true;
@@ -371,9 +372,7 @@ class ArchiveLines {
       await this.finishGunzip();
       this.takeReceived();
       if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
-      if (this.gunzipEnded && this.received.length === 0) {
-        this.done = true;
-      }
+      if (this.gunzipEnded) this.done = true;
       return;
     }
     let next: IteratorResult<unknown>;
@@ -463,6 +462,9 @@ async function* decodeRecords(
         return;
       }
       if (trailerSeen) throw new BackupInvalidError("checksum");
+      if (line.raw.length > MAX_LINE_BYTES) {
+        throw new BackupInvalidError("record");
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(line.text);
