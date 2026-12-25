@@ -26,7 +26,7 @@ bun run test
 
 Open [the studio](http://127.0.0.1:3000). Both servers bind to loopback. The web app forwards `/api/topics` to `http://127.0.0.1:8080/topics`. Check API availability at [liveness](http://127.0.0.1:8080/liveness).
 
-There is no authentication yet. Keep both services local and use synthetic content. The default demo needs no account, model key, database or Redis instance. Without `VEYRA_DATABASE_URL`, the API keeps topics in memory and clears them on restart.
+There is no authentication yet. Keep both services local and use synthetic content. Both answer only requests addressed to `127.0.0.1`, `localhost` or `[::1]`, on any port, and refuse any other host name with 403. The default demo needs no account, model key, database or Redis instance. Without `VEYRA_DATABASE_URL`, the API keeps topics in memory and clears them on restart.
 
 For durable topics, provide a synthetic PostgreSQL URL and apply the versioned migration explicitly before starting the API. For example:
 

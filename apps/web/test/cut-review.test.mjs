@@ -248,7 +248,7 @@ before(async () => {
   // Next writes next-env.d.ts and may update tsconfig in its project root, so
   // build a private copy. The rewrite destination is baked in at build time.
   project = mkdtempSync(join(webRoot, ".next-cut-review-"));
-  for (const entry of ["app", "next.config.mjs", "package.json", "tsconfig.json"]) {
+  for (const entry of ["app", "proxy.ts", "next.config.mjs", "package.json", "tsconfig.json"]) {
     cpSync(join(webRoot, entry), join(project, entry), { recursive: true });
   }
   const env = { ...process.env, VEYRA_TEST_API_PORT: String(apiPort) };
