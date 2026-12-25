@@ -284,6 +284,32 @@ async function confirmRestore(page) {
 
 // --- AC-1: open a same-title row by UUID in Grid and List -----------------
 
+test("the topic details dialog keeps its heading and every action inside a 390 px viewport", async () => {
+  const topic = video(13, "How much space did this image conversion save?", "Color");
+  const { context, page } = await openStudio({
+    width: 390,
+    height: 844,
+    active: [topic],
+  });
+  try {
+    await waitForCollection(page, [topic.id]);
+    await openTopicCard(page, topic.id);
+    const outside = await detail(page).evaluate((dialog) => {
+      const limit = document.documentElement.clientWidth;
+      return [...dialog.querySelectorAll("h2, h3, button")]
+        .map((el) => ({
+          text: (el.textContent ?? "").trim(),
+          box: el.getBoundingClientRect(),
+        }))
+        .filter(({ box }) => box.left < 0 || box.right > limit)
+        .map(({ text, box }) => `${text} ${Math.round(box.left)}..${Math.round(box.right)}`);
+    });
+    assert.deepEqual(outside, []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("AC-1: opening the second same-title topic in Grid and List shows its Video · Simple summary", async () => {
   const first = post(11, "Sunset");
   const second = video(12, "Sunset", "Simple");
