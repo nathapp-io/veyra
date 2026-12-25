@@ -38,6 +38,9 @@ after(() => {
 /** The one media type a restore accepts. */
 const MEDIA_TYPE = "application/vnd.veyra.backup";
 
+/** The fixed body every unsupported media type answers. */
+const MEDIA_TYPE_REFUSAL = { ret: -1, message: "Unsupported Media Type" };
+
 /** The two routes under test. */
 const BACKUP_URL = "/backup";
 const RESTORE_URL = "/restore";
@@ -455,7 +458,46 @@ test("US-007 AC-5 POST /restore with a JSON content type answers 415 and never r
     "content-type": "application/json",
   });
   assert.equal(response.statusCode, 415, response.body);
+  assert.deepEqual(response.json(), MEDIA_TYPE_REFUSAL);
   assert.deepEqual(calls, []);
+});
+
+test("US-007 AC-5 the media-type refusal precedes parsing a malformed or oversized body", async (t) => {
+  const { store, server } = await withApp(t);
+  const calls = stubRestore(store, () => {
+    throw new Error("restoreBackup must not be called");
+  });
+
+  // Fastify's JSON parser answers 400 for this body and 413 for a body over
+  // the default limit; the restore contract answers 415 for both.
+  const malformed = await postRestore(server, '{"title":', {
+    "content-type": "application/json",
+  });
+  assert.equal(malformed.statusCode, 415, malformed.body);
+  assert.deepEqual(malformed.json(), MEDIA_TYPE_REFUSAL);
+
+  const oversized = await postRestore(server, "x".repeat(2 * 1024 * 1024), {
+    "content-type": "application/json",
+  });
+  assert.equal(oversized.statusCode, 415, oversized.body);
+  assert.deepEqual(oversized.json(), MEDIA_TYPE_REFUSAL);
+
+  // A media type with a parameter and one with a different case keep the
+  // archive's own type accepted, so only the media type decided these.
+  for (const contentType of [
+    ` ${MEDIA_TYPE.toUpperCase()}; charset=utf-8`,
+    MEDIA_TYPE,
+  ]) {
+    const accepted = await postRestore(server, Buffer.from("not an archive"), {
+      "content-type": contentType,
+    });
+    assert.notEqual(
+      accepted.statusCode,
+      415,
+      `${contentType} must not be refused as an unsupported media type`,
+    );
+  }
+  assert.deepEqual(calls, [], "no restore of another media type reaches the store");
 });
 
 test("US-007 AC-6 POST /restore with an Origin header answers 403 and never restores", async (t) => {
@@ -501,8 +543,9 @@ test("US-007 AC-6 an Origin header is refused before an unregistered media type 
     throw new Error("restoreBackup must not be called");
   });
 
-  // Neither media type has a parser: without the early refusal Fastify answers
-  // its own 415 before any handler sees the Origin header.
+  // Neither media type has a parser, and the media-type refusal answers before
+  // any handler runs either way: without the early Origin refusal Fastify or
+  // that hook would answer 415 before the Origin header was ever read.
   for (const contentType of ["application/octet-stream", "multipart/form-data"]) {
     const refused = await postRestore(server, Buffer.from("ignored"), {
       origin: "http://localhost:3000",
@@ -511,11 +554,12 @@ test("US-007 AC-6 an Origin header is refused before an unregistered media type 
     assert.equal(refused.statusCode, 403, `${contentType}: ${refused.body}`);
     assert.deepEqual(refused.json(), { ret: 40003, message: "Forbidden" });
   }
-  // The same upload without an Origin header still answers 415.
+  // The same upload without an Origin header answers 415 for its media type.
   const refusedMediaType = await postRestore(server, Buffer.from("ignored"), {
     "content-type": "application/octet-stream",
   });
   assert.equal(refusedMediaType.statusCode, 415, refusedMediaType.body);
+  assert.deepEqual(refusedMediaType.json(), MEDIA_TYPE_REFUSAL);
   assert.deepEqual(calls, []);
 });
 
@@ -534,10 +578,13 @@ test("US-007 AC-6 an Origin header is refused before a malformed JSON body is re
   assert.equal(refused.statusCode, 403, refused.body);
   assert.deepEqual(refused.json(), { ret: 40003, message: "Forbidden" });
 
+  // Without an Origin header the same body is refused for its media type,
+  // not for its JSON: the media-type refusal runs before the body is parsed.
   const malformed = await postRestore(server, '{"title":', {
     "content-type": "application/json",
   });
-  assert.equal(malformed.statusCode, 400, malformed.body);
+  assert.equal(malformed.statusCode, 415, malformed.body);
+  assert.deepEqual(malformed.json(), MEDIA_TYPE_REFUSAL);
   assert.deepEqual(calls, []);
 });
 

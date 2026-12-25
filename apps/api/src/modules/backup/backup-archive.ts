@@ -37,6 +37,8 @@ const GZIP_MAGIC_SECOND = 0x8b;
 const LINE_FEED = 0x0a;
 /** One record line's bytes, line feed included: fits the largest artifact. */
 const MAX_LINE_BYTES = 100663296;
+/** The CRC32 and ISIZE that close one gzip member. */
+const GZIP_TRAILER_BYTES = 8;
 
 /** A valid header and the lazy stream of its records. */
 export interface DecodedBackup {
@@ -301,13 +303,22 @@ interface ArchiveLine {
 /**
  * Pulls uncompressed lines from a gzip archive one at a time. Nothing is
  * pulled from the archive until a line actually needs more input.
+ *
+ * Decoded bytes wait as a queue of chunks: a line is assembled once, when it
+ * is complete, so a line that grows towards the limit is neither copied nor
+ * rescanned on every chunk and the limit is enforced while it grows.
  */
 class ArchiveLines {
   private readonly archive: Readable;
   private readonly source: AsyncIterator<unknown>;
   private readonly gunzip: Gunzip = createGunzip();
   private readonly received: Buffer[] = [];
-  private buffer = Buffer.alloc(0);
+  /** Decoded bytes not yet split into lines, oldest chunk first. */
+  private input: Buffer[] = [];
+  /** The chunks of the one line being assembled, none holding a line feed. */
+  private line: Buffer[] = [];
+  /** The bytes of the line being assembled so far. */
+  private lineBytes = 0;
   private head = Buffer.alloc(0);
   private magicChecked = false;
   private sourceDone = false;
@@ -333,17 +344,12 @@ class ArchiveLines {
 
   async nextLine(): Promise<ArchiveLine | null> {
     for (;;) {
-      const end = this.buffer.indexOf(LINE_FEED);
-      if (end >= 0) {
-        const raw = this.buffer.subarray(0, end + 1);
-        const text = this.buffer.subarray(0, end).toString("utf8");
-        this.buffer = this.buffer.subarray(end + 1);
-        return { text, raw, terminated: true };
-      }
+      const line = this.takeLine();
+      if (line !== null) return line;
       if (this.done) {
-        if (this.buffer.length === 0) return null;
-        const raw = this.buffer;
-        this.buffer = Buffer.alloc(0);
+        if (this.lineBytes === 0) return null;
+        const raw = Buffer.concat(this.line.splice(0));
+        this.lineBytes = 0;
         return { text: raw.toString("utf8"), raw, terminated: false };
       }
       await this.pull();
@@ -355,14 +361,60 @@ class ArchiveLines {
     if (!this.archive.destroyed) this.archive.destroy();
   }
 
+  /**
+   * Splits the first complete line out of the buffered bytes, or reports null
+   * when no line feed has arrived yet. The line limit holds on every line,
+   * the header and an unterminated line included, and it is checked before
+   * the line's text is decoded.
+   */
+  private takeLine(): ArchiveLine | null {
+    while (this.input.length > 0) {
+      const chunk = this.input[0] as Buffer;
+      const feed = chunk.indexOf(LINE_FEED);
+      if (feed < 0) {
+        // The whole chunk continues the line being assembled.
+        this.input.shift();
+        this.line.push(chunk);
+        this.lineBytes += chunk.length;
+        // More input would only make the line longer, so the archive is
+        // refused here instead of pulling or buffering another byte.
+        if (this.lineBytes > MAX_LINE_BYTES) throw new BackupInvalidError("record");
+        continue;
+      }
+      const length = this.lineBytes + feed + 1;
+      if (length > MAX_LINE_BYTES) throw new BackupInvalidError("record");
+      const tail = chunk.subarray(feed + 1);
+      if (tail.length > 0) this.input[0] = tail;
+      else this.input.shift();
+      const pieces = this.line.splice(0);
+      this.lineBytes = 0;
+      const raw = Buffer.concat([...pieces, chunk.subarray(0, feed + 1)]);
+      return {
+        text: raw.subarray(0, raw.length - 1).toString("utf8"),
+        raw,
+        terminated: true,
+      };
+    }
+    return null;
+  }
+
+  /** Whether a buffered line feed is waiting to be split into a line. */
+  private hasBufferedLine(): boolean {
+    return this.input.some((chunk) => chunk.indexOf(LINE_FEED) >= 0);
+  }
+
   private takeReceived(): void {
     if (this.received.length === 0) return;
-    const produced = Buffer.concat(this.received.splice(0));
-    this.buffer = Buffer.concat([this.buffer, produced]);
+    for (const produced of this.received.splice(0)) {
+      if (produced.length > 0) this.input.push(produced);
+    }
   }
 
   private async pull(): Promise<void> {
+    // Bytes already decoded are taken first: everything they form is served
+    // before the gzip stream is asked for more or its failure is reported.
     this.takeReceived();
+    if (this.hasBufferedLine()) return;
     if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
     if (this.gunzipEnded) {
       this.done = true;
@@ -371,8 +423,6 @@ class ArchiveLines {
     if (this.sourceDone) {
       await this.finishGunzip();
       this.takeReceived();
-      if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
-      if (this.gunzipEnded) this.done = true;
       return;
     }
     let next: IteratorResult<unknown>;
@@ -397,30 +447,47 @@ class ArchiveLines {
       chunk = this.head;
       this.head = Buffer.alloc(0);
     }
-    await this.writeGunzip(chunk);
+    await this.feedCompressed(chunk);
     this.takeReceived();
-    if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
   }
 
-  private async writeGunzip(chunk: Buffer): Promise<void> {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        const finish = (error?: Error | null): void => {
-          if (settled) return;
-          settled = true;
-          this.gunzip.off("error", onError);
-          if (error) reject(error);
-          else resolve();
-        };
-        const onError = (error: Error): void => finish(error);
-        this.gunzip.once("error", onError);
-        this.gunzip.write(chunk, finish);
-      });
-    } catch {
-      throw new BackupInvalidError(this.failureReason);
+  /**
+   * Hands compressed bytes to the decompressor. The last eight bytes of a fed
+   * chunk go in a write of their own: they are what closes a gzip member (its
+   * CRC32 and ISIZE), and a write that fails discards the output it produced,
+   * so the lines the archive decoded before its trailer are handed over
+   * before that trailer is judged, whichever chunks the archive arrived in.
+   */
+  private async feedCompressed(chunk: Buffer): Promise<void> {
+    if (chunk.length <= GZIP_TRAILER_BYTES) {
+      await this.writeGunzip(chunk);
+      return;
     }
-    if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
+    const body = chunk.subarray(0, chunk.length - GZIP_TRAILER_BYTES);
+    const tail = chunk.subarray(chunk.length - GZIP_TRAILER_BYTES);
+    await this.writeGunzip(body);
+    if (this.gunzipError !== null) return;
+    await this.writeGunzip(tail);
+  }
+
+  /**
+   * Hands one write's compressed bytes to the decompressor and waits for them
+   * to be consumed. A gzip failure is only recorded here, never thrown: `pull`
+   * reports it once every line the write decoded has been served.
+   */
+  private async writeGunzip(chunk: Buffer): Promise<void> {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        this.gunzip.off("error", onError);
+        resolve();
+      };
+      const onError = (): void => finish();
+      this.gunzip.once("error", onError);
+      this.gunzip.write(chunk, finish);
+    });
   }
 
   private async finishGunzip(): Promise<void> {
@@ -462,9 +529,8 @@ async function* decodeRecords(
         return;
       }
       if (trailerSeen) throw new BackupInvalidError("checksum");
-      if (line.raw.length > MAX_LINE_BYTES) {
-        throw new BackupInvalidError("record");
-      }
+      // The line limit is enforced while a line is assembled, so every line
+      // that reaches this point is within it.
       let parsed: unknown;
       try {
         parsed = JSON.parse(line.text);

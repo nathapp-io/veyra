@@ -15,6 +15,7 @@ import { TOPIC_STORE } from "../../dist/modules/topics/topic-store.js";
 import { TopicStorageUnavailableError } from "../../dist/modules/topics/topic-store.js";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../dist/config/topics.js";
 import { BackupInvalidError } from "../../dist/modules/backup/backup-records.js";
+import { BACKUP_RESTORE_LOCK_KEY } from "../../dist/modules/backup/prisma-backup.js";
 import {
   editorialSeed,
   exportRecords,
@@ -202,6 +203,96 @@ databaseCase("AC-6 two overlapping restores end with one count map and one confl
   const won = outcomes.findIndex((result) => !isConflict(result));
   assert.deepEqual(counted[0], tally(won === 0 ? recordsA : recordsB));
   assert.deepEqual(await store.list(), await (won === 0 ? first : second).list());
+});
+
+/**
+ * AC-14: a restore holds the advisory lock for its whole transaction, so a
+ * second restore that overlaps it conflicts even when the archive it competes
+ * with carries no record at all and leaves the installation empty. Both this
+ * case and AC-15 below need two sessions at once, which a single-session
+ * stand-in cannot offer: run them against a real PostgreSQL database.
+ */
+databaseCase("AC-14 two overlapping restores of empty archives conflict", async (t) => {
+  const { store } = await open(t);
+  // A restore pulls its first record only after it holds the lock, so the
+  // competing restore below runs while the first one is still in its
+  // transaction.
+  let reachedRecords;
+  const holdingLock = new Promise((resolve) => {
+    reachedRecords = resolve;
+  });
+  let openGate;
+  const gate = new Promise((resolve) => {
+    openGate = resolve;
+  });
+  const heldEmpty = {
+    async *[Symbol.asyncIterator]() {
+      reachedRecords();
+      await gate;
+    },
+  };
+  const first = store.restoreBackup(heldEmpty);
+  await holdingLock;
+  const second = store.restoreBackup(iterate([]));
+  const stillWaiting = Symbol("still waiting");
+  let timer;
+  const answered = await Promise.race([
+    second,
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(stillWaiting), 2_000);
+    }),
+  ]);
+  clearTimeout(timer);
+  // The first restore is released whichever way the race went, so a stand-in
+  // that serializes connections fails the case instead of hanging the suite.
+  openGate();
+  const firstOutcome = await first;
+  const secondOutcome = answered === stillWaiting ? await second : answered;
+  assert.notEqual(
+    answered,
+    stillWaiting,
+    "an overlapping restore must answer conflict while the lock is held",
+  );
+  assert.deepEqual(secondOutcome, { conflict: true });
+  assert.equal(isConflict(firstOutcome), false, "the first restore must resolve its counts");
+  assert.deepEqual(firstOutcome, zeroCounts());
+  assert.deepEqual(await store.list(), []);
+});
+
+/**
+ * AC-15: a restore that cannot take the restore lock conflicts at once, even
+ * when the installation is empty, and never waits for the lock to be released.
+ */
+databaseCase("AC-15 a restore finding the restore lock held answers conflict", async (t) => {
+  const { store, fixture } = await open(t);
+  const holder = await fixture.connectObserver();
+  try {
+    await holder.query("BEGIN");
+    await holder.query("SELECT pg_advisory_xact_lock($1::bigint)", [BACKUP_RESTORE_LOCK_KEY]);
+    const pending = store.restoreBackup(iterate([]));
+    const stillWaiting = Symbol("still waiting");
+    let timer;
+    const answered = await Promise.race([
+      pending,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(stillWaiting), 2_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    // Releasing the holder whichever way the race went keeps a stand-in that
+    // serializes connections from hanging the suite.
+    await holder.query("ROLLBACK");
+    const outcome = answered === stillWaiting ? await pending : answered;
+    assert.notEqual(
+      answered,
+      stillWaiting,
+      "a restore must not wait for a held restore lock",
+    );
+    assert.deepEqual(outcome, { conflict: true });
+    assert.deepEqual(await store.list(), [], "the refused restore installed nothing");
+  } finally {
+    await holder.end();
+  }
 });
 
 /** AC-7 */

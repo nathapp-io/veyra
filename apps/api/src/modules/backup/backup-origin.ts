@@ -1,4 +1,5 @@
 import { CommonExceptionCode, JsonResponse } from "@nathapp/nestjs-common";
+import { isBackupMediaType } from "./backup-media-type";
 
 /**
  * The two loopback backup routes. A request that carries an Origin header
@@ -7,21 +8,34 @@ import { CommonExceptionCode, JsonResponse } from "@nathapp/nestjs-common";
  */
 const BACKUP_ROUTE_PATHS: readonly string[] = ["/backup", "/restore"];
 
+/** The one route that takes a body, and the only one with a media type. */
+const RESTORE_ROUTE_PATH = "/restore";
+
 /** The 403 body the application filter writes, reused by the early refusal. */
 const ORIGIN_REFUSAL = JsonResponse.Error(CommonExceptionCode.FORBIDDEN, "Forbidden");
 
-/** The request fields the early refusal reads. */
+/** The 415 body the application filter writes for an unsupported media type. */
+const MEDIA_TYPE_REFUSAL = JsonResponse.Error(
+  CommonExceptionCode.UNKNOWN_ERROR,
+  "Unsupported Media Type",
+);
+
+/** The request fields the early refusals read. */
 export interface OriginRequest {
-  headers: { origin?: string | string[] };
+  method?: string;
+  headers: {
+    origin?: string | string[];
+    "content-type"?: string | string[];
+  };
   routeOptions?: { url?: string };
 }
 
-/** The reply surface the early refusal answers with. */
+/** The reply surface the early refusals answer with. */
 export interface OriginReply {
   code(statusCode: number): { send(payload: unknown): unknown };
 }
 
-/** The one hook surface of the instance the early refusal is installed on. */
+/** The one hook surface of the instance the early refusals are installed on. */
 export interface OriginHookInstance {
   addHook(
     name: "onRequest",
@@ -45,8 +59,39 @@ export function refuseBackupOrigin(instance: OriginHookInstance): void {
   });
 }
 
+/**
+ * Refuses a restore whose media type is not the archive's, before Fastify
+ * parses or buffers the body. A check inside the route handler would run too
+ * late: the request's body is decoded by its media type, so a malformed JSON
+ * body would answer 400 and a JSON body over the default limit 413, where the
+ * restore contract answers 415 for any media type but the archive's.
+ *
+ * It is installed after the Origin refusal, so a request carrying both an
+ * Origin header and another media type still answers 403.
+ */
+export function refuseBackupMediaType(instance: OriginHookInstance): void {
+  instance.addHook("onRequest", async (request, reply) => {
+    if (request.method !== "POST") return undefined;
+    if (!isRestoreRoute(request.routeOptions?.url)) return undefined;
+    if (isBackupMediaType(mediaTypeOf(request.headers["content-type"]))) return undefined;
+    return reply.code(415).send(MEDIA_TYPE_REFUSAL);
+  });
+}
+
 /** Whether a routed path is one of the two loopback backup routes. */
 function isBackupRoute(route: string | undefined): boolean {
   if (route === undefined) return false;
   return BACKUP_ROUTE_PATHS.some((path) => route === path || route.endsWith(path));
+}
+
+/** Whether a routed path is the loopback restore route. */
+function isRestoreRoute(route: string | undefined): boolean {
+  if (route === undefined) return false;
+  return route === RESTORE_ROUTE_PATH || route.endsWith(RESTORE_ROUTE_PATH);
+}
+
+/** The Content-Type header as one string, absent when the request sent none. */
+function mediaTypeOf(header: string | string[] | undefined): string | undefined {
+  if (header === undefined) return undefined;
+  return Array.isArray(header) ? header[0] : header;
 }

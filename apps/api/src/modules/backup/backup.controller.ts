@@ -16,14 +16,14 @@ import {
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { Readable } from "node:stream";
 import { encodeBackup } from "./backup-archive";
+import { BACKUP_MEDIA_TYPE, isBackupMediaType } from "./backup-media-type";
 import { BackupInvalidError, type BackupRecord } from "./backup-records";
 import type { BackupStore } from "./backup-store";
 import { restoreArchive, type RestoreArchiveOutcome } from "./restore-archive";
 import { TOPIC_STORE } from "../topics/topic-store";
 import { TopicStorageUnavailableFilter } from "../topics/topic-storage-unavailable.filter";
 
-/** The one media type of a Veyra backup archive. */
-export const BACKUP_MEDIA_TYPE = "application/vnd.veyra.backup";
+export { BACKUP_MEDIA_TYPE, isBackupMediaType } from "./backup-media-type";
 
 /** The fixed message a restore into an installation holding a topic answers. */
 export const INSTALLATION_NOT_EMPTY = "Installation is not empty";
@@ -113,13 +113,6 @@ export class BackupController {
  */
 export function refuseOrigin(origin: string | undefined): void {
   if (origin !== undefined) throw new ForbiddenException();
-}
-
-/** Whether a Content-Type header names the one media type a restore accepts. */
-export function isBackupMediaType(contentType: string | undefined): boolean {
-  if (contentType === undefined) return false;
-  const [mediaType] = contentType.split(";");
-  return mediaType.trim().toLowerCase() === BACKUP_MEDIA_TYPE;
 }
 
 /**

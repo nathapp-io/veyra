@@ -52,10 +52,12 @@ import {
 import { emptyBackupCounts, type RestoreResult } from "./backup-store";
 
 /**
- * The advisory lock key one restore takes for its whole transaction. Any fixed
- * value works as long as nothing else in the database uses it; the key is
- * exported so a case can hold it. The render, narration, preview and motion
- * claims use their own keys, so a restore never waits for a claim.
+ * The advisory lock key one restore takes for its whole transaction, with a
+ * nonblocking attempt: a restore that finds the key held conflicts instead of
+ * waiting. Any fixed value works as long as nothing else in the database uses
+ * it; the key is exported so a case can hold it. The render, narration,
+ * preview and motion claims use their own keys, so a restore never waits for
+ * a claim.
  */
 export const BACKUP_RESTORE_LOCK_KEY = 0x76657976;
 
@@ -146,13 +148,17 @@ export async function restorePrismaBackup(
   try {
     return await tx.run(async () => {
       const db = tx.getClient<PrismaClient>();
-      // Two restores never both succeed: the transaction-scoped advisory lock
-      // makes the second wait for the first to commit, and then read a
-      // non-empty installation.
-      await db.$queryRawUnsafe(
-        "SELECT true AS locked FROM (SELECT pg_advisory_xact_lock($1::bigint)) AS selection",
+      // Two restores never both succeed: one restore holds the
+      // transaction-scoped advisory lock for its whole transaction, and a
+      // second that finds it taken conflicts at once instead of waiting for
+      // the installation to change. Waiting would make an overlapping restore
+      // of an empty archive succeed after the first committed nothing, and
+      // would hold the lock query against the pool's own query timeout.
+      const lock = await db.$queryRawUnsafe<{ locked: boolean }[]>(
+        "SELECT pg_try_advisory_xact_lock($1::bigint) AS locked",
         BACKUP_RESTORE_LOCK_KEY,
       );
+      if (lock[0]?.locked !== true) return { conflict: true };
       // A restore is accepted only by an installation holding no topic at all,
       // archived ones included.
       if ((await db.topic.count()) > 0) return { conflict: true };

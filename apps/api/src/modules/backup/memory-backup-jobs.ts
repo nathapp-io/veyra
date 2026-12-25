@@ -141,6 +141,16 @@ export function mediaAndJobRecords(state: MemoryBackupState): BackupRecord[] {
   // `topics` is newest first; insertion order is its reverse.
   const inserted = [...state.topics].reverse();
   const records: BackupRecord[] = [];
+  // Preview and motion jobs order by one insertion sequence across the whole
+  // store, not by their topic: a restore renumbers them in archive order, so
+  // grouping them by topic would hand the next claim to the wrong job. The
+  // topic travels beside each job for the records that name it.
+  const previewJobs = inserted
+    .flatMap((record) => record.previewJobs.map((job) => ({ topic: record, job })))
+    .sort((left, right) => left.job.seq - right.job.seq);
+  const motionJobs = inserted
+    .flatMap((record) => record.motionJobs.map((job) => ({ topic: record, job })))
+    .sort((left, right) => left.job.seq - right.job.seq);
   for (const record of inserted) {
     for (const asset of record.media) {
       records.push({
@@ -222,24 +232,22 @@ export function mediaAndJobRecords(state: MemoryBackupState): BackupRecord[] {
       });
     }
   }
-  for (const record of inserted) {
-    for (const job of record.previewJobs) {
-      records.push({
-        type: "previewJob",
-        row: {
-          id: job.id,
-          topicId: job.topicId,
-          revisionId: job.revisionId,
-          rendererVersion: job.rendererVersion,
-          board: copyBoard(job.board),
-          visuals: copyVisuals(job.visuals),
-          soundtrack: copySoundtrack(job.soundtrack),
-          state: job.state === "running" ? "interrupted" : job.state,
-          error: job.error,
-          dedupeKey: job.key,
-        },
-      });
-    }
+  for (const { job } of previewJobs) {
+    records.push({
+      type: "previewJob",
+      row: {
+        id: job.id,
+        topicId: job.topicId,
+        revisionId: job.revisionId,
+        rendererVersion: job.rendererVersion,
+        board: copyBoard(job.board),
+        visuals: copyVisuals(job.visuals),
+        soundtrack: copySoundtrack(job.soundtrack),
+        state: job.state === "running" ? "interrupted" : job.state,
+        error: job.error,
+        dedupeKey: job.key,
+      },
+    });
   }
   for (const record of inserted) {
     for (const request of record.previewRequests) {
@@ -255,83 +263,75 @@ export function mediaAndJobRecords(state: MemoryBackupState): BackupRecord[] {
       });
     }
   }
-  for (const record of inserted) {
-    for (const job of record.previewJobs) {
-      const artifacts = state.previewArtifacts.get(job.id.toLowerCase());
-      if (artifacts === undefined) continue;
-      if (artifacts.video !== undefined) {
-        records.push({
-          type: "previewArtifact",
-          row: {
-            topicId: record.topic.id,
-            jobId: job.id,
-            kind: "video",
-            bytesBase64: artifacts.video.toString("base64"),
-          },
-        });
-      }
-      if (artifacts.captions !== undefined) {
-        records.push({
-          type: "previewArtifact",
-          row: {
-            topicId: record.topic.id,
-            jobId: job.id,
-            kind: "captions",
-            bytesBase64: artifacts.captions.toString("base64"),
-          },
-        });
-      }
-    }
-  }
-  for (const record of inserted) {
-    for (const job of record.previewJobs) {
-      const decision = record.previewDecisions.get(job.id.toLowerCase());
-      if (decision === undefined) continue;
+  for (const { topic, job } of previewJobs) {
+    const artifacts = state.previewArtifacts.get(job.id.toLowerCase());
+    if (artifacts === undefined) continue;
+    if (artifacts.video !== undefined) {
       records.push({
-        type: "previewDecision",
+        type: "previewArtifact",
         row: {
+          topicId: topic.topic.id,
           jobId: job.id,
-          status: decision.status,
-          note: decision.note,
-          positionMs: decision.positionMs,
+          kind: "video",
+          bytesBase64: artifacts.video.toString("base64"),
         },
       });
     }
-  }
-  for (const record of inserted) {
-    for (const job of record.motionJobs) {
+    if (artifacts.captions !== undefined) {
       records.push({
-        type: "motionJob",
+        type: "previewArtifact",
         row: {
-          id: job.id,
-          topicId: job.topicId,
-          revisionId: job.revisionId,
-          beat: job.beat,
-          sourceAssetId: job.sourceAssetId,
-          direction: job.direction,
-          seed: job.seed,
-          workflow: job.workflow,
-          state: job.state === "running" ? "interrupted" : job.state,
-          assetId: job.assetId,
-          requestId: job.requestId,
-          requestKey: job.requestKey,
-        },
-      });
-    }
-  }
-  for (const record of inserted) {
-    for (const job of record.motionJobs) {
-      const clip = state.motionCandidates.get(job.id.toLowerCase());
-      if (clip === undefined) continue;
-      records.push({
-        type: "motionCandidate",
-        row: {
-          topicId: record.topic.id,
+          topicId: topic.topic.id,
           jobId: job.id,
-          bytesBase64: clip.toString("base64"),
+          kind: "captions",
+          bytesBase64: artifacts.captions.toString("base64"),
         },
       });
     }
+  }
+  for (const { topic, job } of previewJobs) {
+    const decision = topic.previewDecisions.get(job.id.toLowerCase());
+    if (decision === undefined) continue;
+    records.push({
+      type: "previewDecision",
+      row: {
+        jobId: job.id,
+        status: decision.status,
+        note: decision.note,
+        positionMs: decision.positionMs,
+      },
+    });
+  }
+  for (const { job } of motionJobs) {
+    records.push({
+      type: "motionJob",
+      row: {
+        id: job.id,
+        topicId: job.topicId,
+        revisionId: job.revisionId,
+        beat: job.beat,
+        sourceAssetId: job.sourceAssetId,
+        direction: job.direction,
+        seed: job.seed,
+        workflow: job.workflow,
+        state: job.state === "running" ? "interrupted" : job.state,
+        assetId: job.assetId,
+        requestId: job.requestId,
+        requestKey: job.requestKey,
+      },
+    });
+  }
+  for (const { topic, job } of motionJobs) {
+    const clip = state.motionCandidates.get(job.id.toLowerCase());
+    if (clip === undefined) continue;
+    records.push({
+      type: "motionCandidate",
+      row: {
+        topicId: topic.topic.id,
+        jobId: job.id,
+        bytesBase64: clip.toString("base64"),
+      },
+    });
   }
   return records;
 }

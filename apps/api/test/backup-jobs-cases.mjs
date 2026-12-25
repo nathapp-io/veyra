@@ -696,6 +696,100 @@ async function newRowsSortAfterRestoredRows(open) {
 }
 
 /**
+ * Preview jobs are archived in one insertion order across the whole store: two
+ * topics whose jobs were queued in the reverse of the order the topics were
+ * created restore so the first queued job is still the first one claimed.
+ */
+async function previewJobsRestoreInGlobalInsertionOrder(open) {
+  const { target, seeded, records } = await roundTrip(open, async (store) => {
+    const older = await previewSeed(store, { title: "Older preview topic" });
+    const newer = await previewSeed(store, { title: "Newer preview topic" });
+    // The topic created second queues its job first, so topic order and
+    // insertion order disagree.
+    const newerJob = await store.queuePreview(
+      newer.subject.id,
+      newer.revisionId,
+      queueBody(newer, { kind: "silent" }),
+    );
+    const olderJob = await store.queuePreview(
+      older.subject.id,
+      older.revisionId,
+      queueBody(older, { kind: "silent" }),
+    );
+    assert.equal(newerJob.state, "queued");
+    assert.equal(olderJob.state, "queued");
+    return { older, newer, newerJob, olderJob };
+  });
+  const { older, newer, newerJob, olderJob } = seeded;
+
+  assert.deepEqual(
+    recordsOf(records, "previewJob").map((record) => record.row.id),
+    [newerJob.id, olderJob.id],
+    "the archive carries the jobs in the order they were queued, not by topic",
+  );
+
+  const first = await target.claimPreview();
+  assert.equal(first?.id, newerJob.id, "the first queued job is claimed first after a restore");
+  const second = await target.claimPreview();
+  assert.equal(second?.id, olderJob.id, "the job queued second is claimed second");
+  assert.equal(await target.claimPreview(), null, "no other preview job is claimable");
+  assert.deepEqual(
+    (await target.readPreview(newer.subject.id, newer.revisionId)).latest?.id,
+    newerJob.id,
+  );
+  assert.deepEqual(
+    (await target.readPreview(older.subject.id, older.revisionId)).latest?.id,
+    olderJob.id,
+  );
+}
+
+/**
+ * Motion jobs keep the same global insertion order: a job queued before
+ * another, whatever their topics, is the claim the worker receives first.
+ */
+async function motionJobsRestoreInGlobalInsertionOrder(open) {
+  const { target, seeded, records } = await roundTrip(open, async (store) => {
+    const older = await motionSeed(store, { title: "Older motion topic" });
+    const newer = await motionSeed(store, { title: "Newer motion topic" });
+    const newerJob = await store.queueMotion(
+      newer.subject.id,
+      newer.revisionId,
+      motionBody(newer, "Hook"),
+    );
+    const olderJob = await store.queueMotion(
+      older.subject.id,
+      older.revisionId,
+      motionBody(older, "Hook"),
+    );
+    assert.equal(newerJob.state, "queued");
+    assert.equal(olderJob.state, "queued");
+    return { older, newer, newerJob, olderJob };
+  });
+  const { newer, older, newerJob, olderJob } = seeded;
+
+  assert.deepEqual(
+    recordsOf(records, "motionJob").map((record) => record.row.id),
+    [newerJob.id, olderJob.id],
+    "the archive carries the motion jobs in the order they were queued",
+  );
+
+  const first = await target.claimMotion();
+  assert.equal(first?.id, newerJob.id, "the first queued motion job is claimed first");
+  const second = await target.claimMotion();
+  assert.equal(second?.id, olderJob.id, "the job queued second is claimed second");
+  assert.equal(await target.claimMotion(), null, "no other motion job is claimable");
+  // The restored view of each topic reads its own job.
+  assert.deepEqual(
+    (await target.readMotion(newer.subject.id, newer.revisionId)).jobs.map((job) => job.id),
+    [newerJob.id],
+  );
+  assert.deepEqual(
+    (await target.readMotion(older.subject.id, older.revisionId)).jobs.map((job) => job.id),
+    [olderJob.id],
+  );
+}
+
+/**
  * Restoring a whole archive and then archiving again yields the same records,
  * so no restored row loses or reshapes a field on the way through.
  */
@@ -881,6 +975,8 @@ export const sharedBackupJobCases = [
   ["supporting", "a ready motion candidate restores its clip bytes", readyMotionCandidateRestoresItsBytes],
   ["supporting", "a ready preview job restores both artifact bytes", readyPreviewArtifactsRestoreTheirBytes],
   ["supporting", "a job admitted after a restore sorts after every restored row", newRowsSortAfterRestoredRows],
+  ["supporting", "preview jobs restore in one insertion order across topics", previewJobsRestoreInGlobalInsertionOrder],
+  ["supporting", "motion jobs restore in one insertion order across topics", motionJobsRestoreInGlobalInsertionOrder],
   ["supporting", "a restored store exports the same records again", restoredStoreExportsTheSameRecords],
   ["supporting", "the exported records of a rich installation form a valid archive", exportedRecordsFormAValidArchive],
   ["supporting", "an import or job admitted after iteration starts is absent from that export", snapshotCoversMediaAndJobsWhenIterationStarts],

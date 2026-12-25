@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { constants as zlibConstants, createGzip, gunzipSync, gzipSync } from "node:zlib";
 import {
   BACKUP_RECORD_TYPES,
   BackupInvalidError,
@@ -18,6 +18,8 @@ import {
 } from "../dist/modules/backup/backup-archive.js";
 
 const CREATED_AT = new Date("2026-12-25T08:00:00.000Z");
+/** One archive line's bytes, line feed included. */
+const LINE_LIMIT = 100663296;
 
 const ID = {
   topic: "11111111-1111-4111-8111-111111111111",
@@ -492,6 +494,41 @@ test("AC-14 records iterable throws checksum for a line after the trailer", asyn
   assert.equal(error.reason, "checksum");
 });
 
+test("a corrupt gzip trailer fails as checksum after the records, whatever the chunk layout", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const full = gzipSync(Buffer.from(archiveContent(records), "utf8"));
+  // Only the CRC32 that closes the gzip member is damaged, so the compressed
+  // content itself decodes whole and the member ends in a trailer failure.
+  const corrupted = Buffer.from(full);
+  corrupted[corrupted.length - 8] ^= 0xff;
+  const layouts = [
+    ["one chunk", [corrupted]],
+    [
+      "the trailer in its own chunk",
+      [corrupted.subarray(0, corrupted.length - 8), corrupted.subarray(corrupted.length - 8)],
+    ],
+    [
+      "the trailer split across chunks",
+      [corrupted.subarray(0, corrupted.length - 4), corrupted.subarray(corrupted.length - 4)],
+    ],
+  ];
+  for (const [name, chunks] of layouts) {
+    const decoded = await decodeBackup(Readable.from(chunks));
+    assert.equal(decoded.header.format, "VeyraBackup/1", `${name}: the valid header is exposed`);
+    const seen = [];
+    let error = null;
+    try {
+      for await (const record of decoded.records) seen.push(record);
+    } catch (caught) {
+      error = caught;
+    }
+    assert.deepEqual(seen, records, `${name}: every valid record is exposed before the failure`);
+    assert.ok(error instanceof BackupInvalidError, `${name}: expected a BackupInvalidError`);
+    assert.equal(error.reason, "checksum", name);
+    assert.equal(error.message, "Backup archive is invalid: checksum", name);
+  }
+});
+
 test("AC-15 a wrong trailer's BackupInvalidError message names checksum only", async () => {
   const records = fixtureRecords().slice(0, 2);
   const content = archiveContent(records, { sha256: "f".repeat(64) });
@@ -516,3 +553,91 @@ test("encodeBackup ends the stream with the error its record iteration throws", 
   const error = await catchError(collect(encodeBackup(records, CREATED_AT)));
   assert.equal(error, failure);
 });
+
+test("a header line past the byte limit fails as record without being parsed", async () => {
+  const line = JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+    pad: "x".repeat(LINE_LIMIT + 1),
+  });
+  assert.ok(Buffer.byteLength(line, "utf8") > LINE_LIMIT, "the fixture header must be over the limit");
+  const error = await catchError(
+    decodeBackup(gzipped(`${line}\n`)),
+  );
+  assert.ok(error instanceof BackupInvalidError, `expected a BackupInvalidError, got ${error}`);
+  assert.equal(error.reason, "record");
+  assert.equal(error.message, "Backup archive is invalid: record");
+});
+
+test("a line growing past the byte limit fails while the source still owes input", async () => {
+  const pieces = await unterminatedLinePieces();
+  let next = 0;
+  // The source stops answering once its pieces are spent, so a codec that kept
+  // pulling for the rest of the line would never answer at all.
+  const archive = new Readable({
+    read() {
+      if (next < pieces.length) this.push(pieces[next]);
+      next += 1;
+    },
+  });
+  const decoded = await decodeBackup(archive);
+  const timedOut = Symbol("timed out");
+  let timer;
+  const outcome = await Promise.race([
+    drainRecords(decoded.records),
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve(timedOut), 10_000);
+    }),
+  ]);
+  clearTimeout(timer);
+  assert.notEqual(
+    outcome,
+    timedOut,
+    "an oversized unterminated line must be refused, not awaited",
+  );
+  assert.ok(
+    outcome.error instanceof BackupInvalidError,
+    `expected a BackupInvalidError, got ${outcome.error}`,
+  );
+  assert.equal(outcome.error.reason, "record");
+  assert.equal(outcome.error.message, "Backup archive is invalid: record");
+});
+
+/**
+ * Compressed pieces of an archive whose one record line is never terminated
+ * and grows past the line limit: a header line, then the same block over and
+ * over, flushed so each piece stands on its own.
+ */
+async function unterminatedLinePieces() {
+  const encoder = createGzip({ level: 9 });
+  const pieces = [];
+  encoder.on("data", (chunk) => pieces.push(chunk));
+  const flush = () =>
+    new Promise((resolve) => encoder.flush(zlibConstants.Z_SYNC_FLUSH, resolve));
+  const header = `${JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+  })}\n`;
+  const block = "x".repeat(1 << 20);
+  encoder.write(`${header}${block}`, "utf8");
+  await flush();
+  let written = header.length + block.length;
+  const target = LINE_LIMIT + (1 << 20);
+  while (written < target) {
+    encoder.write(block, "utf8");
+    await flush();
+    written += block.length;
+  }
+  return pieces;
+}
+
+/** Drains a decoded record iterable, reporting what it yielded or threw. */
+async function drainRecords(records) {
+  const seen = [];
+  try {
+    for await (const record of records) seen.push(record);
+    return { seen, error: null };
+  } catch (error) {
+    return { seen, error };
+  }
+}
