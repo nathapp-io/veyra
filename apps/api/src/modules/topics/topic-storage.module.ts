@@ -43,6 +43,9 @@ import type {
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
+import type { BackupRecord } from "../backup/backup-records";
+import type { BackupStore, RestoreResult } from "../backup/backup-store";
+import { exportMemoryBackup, restoreMemoryBackup } from "../backup/memory-backup";
 import {
   evidenceNeedsReview,
   planDecision,
@@ -184,18 +187,18 @@ import {
 } from "./topic-store";
 
 /** A stored claim with the private counter its snapshot copies share. */
-interface MemoryClaim extends Claim {
+export interface MemoryClaim extends Claim {
   verificationLosses: number;
 }
 
 /** One narration take in memory: the stored row plus its private recording. */
-interface MemoryNarrationTake extends StoredNarrationTake {
+export interface MemoryNarrationTake extends StoredNarrationTake {
   /** The recording bytes of a ready take; null in every other state. */
   audio: Buffer | null;
 }
 
 /** One admitted preview job in memory: the stored row plus its input key. */
-interface MemoryPreviewJob extends StoredPreviewJob {
+export interface MemoryPreviewJob extends StoredPreviewJob {
   /** The canonical effective-inputs key the admission froze. */
   key: string;
   /** Insertion sequence, as PostgreSQL's serial column orders claims. */
@@ -203,13 +206,13 @@ interface MemoryPreviewJob extends StoredPreviewJob {
 }
 
 /** The private artifacts of one ready preview job, apart from its status. */
-interface MemoryPreviewArtifacts {
+export interface MemoryPreviewArtifacts {
   video?: Buffer;
   captions?: Buffer;
 }
 
 /** One accepted preview request: the body it answered and the job it maps to. */
-interface MemoryPreviewRequest {
+export interface MemoryPreviewRequest {
   topicId: string;
   revisionId: string;
   requestId: string;
@@ -219,7 +222,7 @@ interface MemoryPreviewRequest {
 }
 
 /** One admitted render job in memory: the stored row plus its dedupe key. */
-interface MemoryRenderJob extends StoredRenderJob {
+export interface MemoryRenderJob extends StoredRenderJob {
   dedupeKey: string;
   /** Creation ordering, as PostgreSQL's transaction timestamp orders rows. */
   createdAt: string;
@@ -239,7 +242,7 @@ function takePrecedes(take: StoredNarrationTake, other: StoredNarrationTake): bo
 }
 
 /** One stored topic with everything its public views are projected from. */
-interface MemoryTopic {
+export interface MemoryTopic {
   topic: Topic;
   archived: boolean;
   sources: ResearchSource[];
@@ -282,7 +285,7 @@ function publicClaim({ id, sourceId, text, status }: MemoryClaim): Claim {
  * In-memory backlog for an installation without a database URL. One instance
  * belongs to one application, so two applications never share topics.
  */
-class MemoryTopicStore implements TopicStore {
+class MemoryTopicStore implements TopicStore, BackupStore {
   private readonly topics: MemoryTopic[] = [];
   private readonly byId = new Map<string, MemoryTopic>();
   private readonly clock: TopicClock;
@@ -1704,6 +1707,14 @@ class MemoryTopicStore implements TopicStore {
       snapshots: record.snapshots,
       liveLosses: new Map(record.claims.map((claim) => [claim.id, claim.verificationLosses])),
     };
+  }
+
+  exportBackup(): AsyncIterable<BackupRecord> {
+    return exportMemoryBackup({ topics: this.topics, byId: this.byId });
+  }
+
+  async restoreBackup(records: AsyncIterable<BackupRecord>): Promise<RestoreResult> {
+    return restoreMemoryBackup(records, { topics: this.topics, byId: this.byId });
   }
 }
 
