@@ -1719,6 +1719,47 @@ test("AC-14: the built player loads matching video and default caption URLs for 
   );
 });
 
+test("the ready player fits a 390 px viewport whatever the video's own width", async (t) => {
+  const ready = job({ id: jobId(82), state: "ready", error: null });
+  const h = await openStudio(t, {
+    previewView: view({ latest: ready, lastReady: ready }),
+  });
+  await h.page.setViewportSize({ width: 390, height: 844 });
+  await h.openPreview();
+  const video = h.player();
+  await video.waitFor();
+  // A 720 x 1280 poster gives the element the intrinsic size of a real cut
+  // without needing a decodable video fixture.
+  const box = await video.evaluate(async (el) => {
+    const poster =
+      "data:image/svg+xml," +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280"><rect width="720" height="1280" fill="#223"/></svg>',
+      );
+    await new Promise((resolve, reject) => {
+      const probe = new Image();
+      probe.onload = resolve;
+      probe.onerror = reject;
+      probe.src = poster;
+    });
+    el.poster = poster;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const rect = el.getBoundingClientRect();
+    return {
+      left: Math.round(rect.left),
+      right: Math.round(rect.right),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      limit: document.documentElement.clientWidth,
+      viewportHeight: window.innerHeight,
+    };
+  });
+  assert.ok(box.width > 0, "the player is laid out");
+  assert.ok(box.left >= 0, `player left edge ${box.left} is inside the viewport`);
+  assert.ok(box.right <= box.limit, `player right edge ${box.right} is inside ${box.limit}`);
+  assert.ok(box.height <= box.viewportHeight, `player height ${box.height} fits ${box.viewportHeight}`);
+});
+
 // --- AC-15 ----------------------------------------------------------------
 
 test("AC-15: the rewrite allowlist forwards only the six creator preview routes", async () => {
