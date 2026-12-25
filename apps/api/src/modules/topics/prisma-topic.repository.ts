@@ -171,6 +171,9 @@ import {
   type StoredRenderJob,
   type StoredRenderState,
 } from "./render-view";
+import type { BackupRecord } from "../backup/backup-records";
+import { exportPrismaBackup, restorePrismaBackup } from "../backup/prisma-backup";
+import type { BackupStore, RestoreResult } from "../backup/backup-store";
 import {
   TopicConflictError,
   TOPIC_CLOCK,
@@ -223,7 +226,7 @@ export { TopicConflictError };
 @Injectable()
 export class PrismaTopicRepository
   extends AbstractPrismaRepository<Topic, TopicRow>
-  implements TopicStore, OnModuleInit
+  implements TopicStore, BackupStore, OnModuleInit
 {
   constructor(
     @Inject(TRANSACTION_MANAGER) tx: ITransactionManager,
@@ -2724,6 +2727,25 @@ export class PrismaTopicRepository
       // no second live read can mix later evidence into the returned view.
       return projectBriefView({ ...projection, snapshots: [...projection.snapshots, snapshot] });
     });
+  }
+
+  /**
+   * Yields the records of one consistent view of the installation, grouped by
+   * type in table order and in insertion order inside one type. The snapshot
+   * is read when iteration starts; a storage failure rejects the iteration.
+   */
+  exportBackup(): AsyncIterable<BackupRecord> {
+    return exportPrismaBackup(this.tx);
+  }
+
+  /**
+   * Applies one archive in one transaction: every record or none. Resolves to
+   * the count of applied records of every type, or to a conflict without
+   * pulling a record when the installation holds any topic or another restore
+   * already runs.
+   */
+  async restoreBackup(records: AsyncIterable<BackupRecord>): Promise<RestoreResult> {
+    return restorePrismaBackup(records, this.tx);
   }
 
   private async readBriefProjection(db: PrismaClient, topicId: string): Promise<BriefProjection | null> {
