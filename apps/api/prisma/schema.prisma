@@ -24,6 +24,7 @@ model Topic {
   narrationSelections NarrationSelection[]
   previewJobs         PreviewJob[]
   previewRequests     PreviewRequest[]
+  motionJobs          MotionJob[]
   id                  String           @id @db.Uuid
   title               String
   format              String
@@ -94,6 +95,7 @@ model OutputRevision {
   previewJobs         PreviewJob[]
   narrationTakes      NarrationTake[]
   narrationSelections NarrationSelection[]
+  motionJobs          MotionJob[]
 
   @@unique([topicId, kind, version])
   // The composite reference target for media slots.
@@ -122,6 +124,9 @@ model MediaAsset {
   bytes   Bytes
   seq     Int    @unique @default(autoincrement())
   slots   MediaSlot[]
+  // The still this asset animated and, once used, the clip it became.
+  motionSources  MotionJob[] @relation("MotionSource")
+  motionPromoted MotionJob?  @relation("MotionPromoted")
 
   // The composite reference target for per-revision slots.
   @@unique([topicId, id])
@@ -310,4 +315,65 @@ model PreviewDecision {
   positionMs Int?
 
   @@map("preview_decisions")
+}
+
+/// One private motion clip attempt: the confirmed still of a saved Video beat,
+/// the exact trimmed direction, the seed, the pinned workflow and the consent
+/// frozen at admission, never rebuilt from later edits. The lifecycle columns
+/// exist for claim, finish and choice; the lease stays private to storage, the
+/// candidate bytes are stored apart from this status row and the promoted asset
+/// reference is null until the creator first uses the clip.
+model MotionJob {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  topicId        String           @db.Uuid
+  topic          Topic            @relation(fields: [topicId], references: [id])
+  revisionId     String           @db.Uuid
+  revision       OutputRevision   @relation(fields: [topicId, revisionId], references: [topicId, id])
+  beat           String
+  sourceAssetId  String           @db.Uuid
+  source         MediaAsset       @relation("MotionSource", fields: [topicId, sourceAssetId], references: [topicId, id])
+  direction      String
+  seed           Int
+  workflow       String           @default("wan22-i2v-v1")
+  // The explicit permission to animate this still; never inferred from an import.
+  allowTransfer  Boolean
+  // The creator's request identity, unique within one revision, and the
+  // canonical key of the body it answered, so a changed body conflicts.
+  requestId      String           @db.Uuid
+  requestKey     String
+  state          String           @default("queued")
+  // The promoted generated asset: null until first use, kept after a restore,
+  // and unique so one clip never belongs to two revisions or beats.
+  assetId        String?          @db.Uuid
+  asset          MediaAsset?      @relation("MotionPromoted", fields: [topicId, assetId], references: [topicId, id])
+  lease          String?          @db.Uuid
+  leaseExpiresAt DateTime?        @db.Timestamptz
+  // Insertion sequence: the jobs of a revision read oldest first.
+  seq            Int              @unique @default(autoincrement())
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  candidates     MotionCandidate[]
+
+  @@unique([topicId, id])
+  // One promoted clip belongs to one job, and the composite key keeps it on
+  // its own topic; an unpublished job's null asset is unconstrained.
+  @@unique([topicId, assetId])
+  @@unique([topicId, revisionId, requestId])
+  // One live job per revision and beat: only a terminal or interrupted job
+  // releases its beat to a fresh deliberate request.
+  @@unique([topicId, revisionId, beat], where: raw("state IN ('queued', 'running')"))
+  @@index([state, seq])
+  @@map("motion_jobs")
+}
+
+/// The private candidate clip of one motion job, kept apart from its status
+/// row so no metadata read ever carries the bytes. The documented decoded limit
+/// is enforced here, and the bytes move to the promoted asset on first use.
+model MotionCandidate {
+  topicId   String    @db.Uuid
+  jobId     String    @id @db.Uuid
+  job       MotionJob @relation(fields: [topicId, jobId], references: [topicId, id])
+  bytes     Bytes
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@map("motion_candidates")
 }

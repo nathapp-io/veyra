@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  MediaAsset,
   MediaImport,
   MediaView,
   RenderJob,
   RenderSlots,
+  Style,
 } from "@veyra/contracts";
+import {
+  generatedOf,
+  isRecord,
+  sameKeys,
+  validAsset,
+  validMediaView,
+} from "./media-view";
+import { Motion, type MediaGuard } from "./motion";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MIMES: ReadonlyArray<MediaImport["mime"]> = [
@@ -61,51 +69,8 @@ function noteError(note: string): string {
     : "";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function sameKeys(value: Record<string, unknown>, keys: string[]): boolean {
-  const actual = Object.keys(value).sort().join(",");
-  return actual === [...keys].sort().join(",");
-}
-
 function isMime(value: unknown): value is MediaImport["mime"] {
   return MIMES.some((mime) => mime === value);
-}
-
-function validAsset(value: unknown): value is MediaAsset {
-  return (
-    isRecord(value) &&
-    sameKeys(value, ["id", "name", "mime", "size", "rights"]) &&
-    typeof value.id === "string" &&
-    value.id !== "" &&
-    typeof value.name === "string" &&
-    isMime(value.mime) &&
-    typeof value.size === "number" &&
-    Number.isInteger(value.size) &&
-    value.size >= 0 &&
-    typeof value.rights === "string"
-  );
-}
-
-/** A complete MediaView for exactly the requested saved revision. */
-function validMediaView(value: unknown, revisionId: string): value is MediaView {
-  if (!isRecord(value) || !sameKeys(value, ["revisionId", "assets", "slots"])) {
-    return false;
-  }
-  if (value.revisionId !== revisionId) return false;
-  if (!Array.isArray(value.assets) || !value.assets.every(validAsset)) {
-    return false;
-  }
-  const ids = value.assets.map((asset) => (asset as MediaAsset).id);
-  if (new Set(ids).size !== ids.length) return false;
-  const slots = value.slots;
-  return (
-    isRecord(slots) &&
-    sameKeys(slots, SLOT_NAMES) &&
-    SLOT_NAMES.every((name) => slots[name] === null || typeof slots[name] === "string")
-  );
 }
 
 /** Parse a response as exactly `{ret: 0, data}` at the expected status. */
@@ -214,7 +179,7 @@ type RenderView =
 const RENDER_IDLE: RenderView = { kind: "idle" };
 
 type Phase = "closed" | "ready" | "unknown";
-type Pending = "" | "load" | "import" | "assign";
+type Pending = "" | "load" | "import" | "assign" | "choice";
 type RenderPending = "" | "queue" | "refresh";
 const VISUAL_MIMES = ["image/png", "image/jpeg", "video/mp4"];
 
@@ -240,10 +205,19 @@ function missingSlots(view: MediaView): string[] {
 export function MediaLibrary({
   topicId,
   revisionId,
+  style,
+  needsReview = false,
+  archived = false,
   onInputsChanged,
 }: {
   topicId: string;
   revisionId: string;
+  /** The saved board's treatment; motion is offered on Color and Simple. */
+  style: Style;
+  /** Whether the saved brief behind this revision is flagged for review. */
+  needsReview?: boolean;
+  /** Whether the topic is archived; an archived topic admits no motion. */
+  archived?: boolean;
   /** Notify a sibling preview after a confirmed assignment change. */
   onInputsChanged?: () => void;
 }) {
@@ -260,6 +234,12 @@ export function MediaLibrary({
   const [renderView, setRenderView] = useState<RenderView>(RENDER_IDLE);
   const [renderBlocked, setRenderBlocked] = useState(false);
   const [renderPending, setRenderPending] = useState<RenderPending>("");
+  // Bumped by a manual Refresh so the motion panel beside the assignments
+  // re-reads its own saved attempts without mounting a second time.
+  const [motionRefresh, setMotionRefresh] = useState(0);
+  // True while a motion choice holds the shared mutation guard: the ordinary
+  // assignment controls are withheld for exactly that write.
+  const [motionBusy, setMotionBusy] = useState(false);
   // One synchronous guard for every mutation control; the generation ties any
   // response to the identity that issued it. Preparation requests use their own
   // guard so a lookup cannot freeze the library while it is in flight.
@@ -268,6 +248,31 @@ export function MediaLibrary({
   const renderBusyRef = useRef(false);
   const renderGenerationRef = useRef(0);
   const selectionRef = useRef("");
+  // The confirmed saved view the library displays and the generation every
+  // view replacement advances. A response based on an older generation never
+  // replaces a newer confirmed selection.
+  const savedGenerationRef = useRef(0);
+  const savedViewRef = useRef<MediaView | null>(null);
+  const motionBusyRef = useRef(false);
+  const guardRef = useRef<MediaGuard | null>(null);
+  if (guardRef.current === null) {
+    guardRef.current = {
+      view: () => savedViewRef.current,
+      generation: () => savedGenerationRef.current,
+      mediaBusy: () => busyRef.current,
+      beginChoice: () => {
+        if (busyRef.current) return false;
+        motionBusyRef.current = true;
+        setMotionBusy(true);
+        return true;
+      },
+      endChoice: () => {
+        motionBusyRef.current = false;
+        setMotionBusy(false);
+      },
+    };
+  }
+  const guard = guardRef.current;
 
   useEffect(() => {
     generationRef.current += 1;
@@ -275,6 +280,10 @@ export function MediaLibrary({
     renderGenerationRef.current += 1;
     renderBusyRef.current = false;
     selectionRef.current = "";
+    savedGenerationRef.current += 1;
+    savedViewRef.current = null;
+    motionBusyRef.current = false;
+    setMotionBusy(false);
     setRenderView(RENDER_IDLE);
     setRenderBlocked(false);
     setRenderPending("");
@@ -283,6 +292,7 @@ export function MediaLibrary({
       busyRef.current = false;
       renderGenerationRef.current += 1;
       renderBusyRef.current = false;
+      motionBusyRef.current = false;
     };
   }, [topicId, revisionId]);
 
@@ -321,11 +331,19 @@ export function MediaLibrary({
     setInputKey((key) => key + 1);
   }
 
+  /** Replace the confirmed saved view and advance its shared generation. */
+  function replaceSavedView(next: MediaView | null) {
+    savedGenerationRef.current += 1;
+    savedViewRef.current = next;
+    setView(next);
+  }
+
   /** Fetch the saved revision's library; true only for a confirmed one. */
   async function fetchLibrary(
     generation: number,
     init: RequestInit = {},
   ): Promise<boolean> {
+    const viewGeneration = savedGenerationRef.current;
     try {
       const response = await fetch(libraryUrl, { cache: "no-store", ...init });
       if (generationRef.current !== generation) return false;
@@ -334,14 +352,18 @@ export function MediaLibrary({
       if (!validMediaView(data, revisionId)) {
         throw Error("Invalid media response");
       }
+      // A newer confirmed view replaced the one this read started from, so
+      // this answer describes an older state and must not overwrite it.
+      if (savedGenerationRef.current !== viewGeneration) return false;
       adoptSelection(data);
-      setView(data);
+      replaceSavedView(data);
       setPhase("ready");
       setMessage("");
       return true;
     } catch {
       if (generationRef.current !== generation) return false;
-      setView(null);
+      if (savedGenerationRef.current !== viewGeneration) return false;
+      replaceSavedView(null);
       setPhase("unknown");
       setMessage(UNKNOWN_MESSAGE);
       return false;
@@ -352,10 +374,14 @@ export function MediaLibrary({
     if (busyRef.current) return;
     busyRef.current = true;
     const generation = generationRef.current;
+    // A refresh of an already open library is also a refresh of the saved
+    // motion attempts beside it; the first read mounts the panel instead.
+    const opened = phase === "ready";
     setPending("load");
     try {
       if (await fetchLibrary(generation) && generationRef.current === generation) {
         setProposed({});
+        if (opened) setMotionRefresh((key) => key + 1);
       }
     } finally {
       if (generationRef.current === generation) {
@@ -366,7 +392,7 @@ export function MediaLibrary({
   }
 
   async function assign(slot: string, assetId: string | null) {
-    if (busyRef.current) return;
+    if (busyRef.current || motionBusyRef.current) return;
     busyRef.current = true;
     const generation = generationRef.current;
     setPending("assign");
@@ -417,6 +443,7 @@ export function MediaLibrary({
   const canImport =
     phase === "ready" &&
     pending === "" &&
+    !motionBusy &&
     file !== null &&
     rightsError === "" &&
     approved &&
@@ -426,6 +453,7 @@ export function MediaLibrary({
     phase === "ready" &&
     frozen !== null &&
     pending === "" &&
+    !motionBusy &&
     renderPending === "";
   // Queue also needs a complete confirmed selection and no unresolved result.
   const canQueue =
@@ -490,17 +518,30 @@ export function MediaLibrary({
   }
 
   async function queueRender() {
-    if (busyRef.current || renderBusyRef.current || !canQueue) return;
+    if (
+      busyRef.current ||
+      motionBusyRef.current ||
+      renderBusyRef.current ||
+      !canQueue
+    )
+      return;
     await prepare("POST");
   }
 
   async function refreshRender() {
-    if (busyRef.current || renderBusyRef.current || !canPrepare) return;
+    if (
+      busyRef.current ||
+      motionBusyRef.current ||
+      renderBusyRef.current ||
+      !canPrepare
+    )
+      return;
     await prepare("GET");
   }
 
   async function importMedia() {
-    if (busyRef.current || !canImport || file === null) return;
+    if (busyRef.current || motionBusyRef.current || !canImport || file === null)
+      return;
     const mime = file.type;
     if (!isMime(mime)) return;
     busyRef.current = true;
@@ -544,7 +585,7 @@ export function MediaLibrary({
         if (generationRef.current !== generation) return;
       }
       if (!confirmed) {
-        setView(null);
+        replaceSavedView(null);
         resetForm();
         setPhase("unknown");
         setMessage(UNKNOWN_MESSAGE);
@@ -559,6 +600,12 @@ export function MediaLibrary({
       }
     }
   }
+
+  // Assignment controls are withheld while a motion choice holds the shared
+  // mutation guard; a manual refresh stays available and is generation-
+  // guarded so its older answer can never replace a newer confirmed view.
+  const controlPending: Pending =
+    pending !== "" ? pending : motionBusy ? "choice" : "";
 
   return (
     <section
@@ -618,18 +665,43 @@ export function MediaLibrary({
                   <span data-part="mime">{asset.mime}</span> ·{" "}
                   <span data-part="size">{asset.size}</span> bytes ·{" "}
                   <span data-part="rights">{asset.rights}</span>
+                  {generatedOf(asset) !== null && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <span data-part="generated-label">Generated motion</span>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
           )}
           <MediaChecklist
             view={view}
-            pending={pending}
+            pending={controlPending}
             proposed={proposed}
             onPropose={(slot, id) =>
               setProposed((current) => ({ ...current, [slot]: id }))
             }
             onAssign={(slot, id) => void assign(slot, id)}
+          />
+          <Motion
+            topicId={topicId}
+            revisionId={revisionId}
+            view={view}
+            style={style}
+            needsReview={needsReview}
+            active={!archived}
+            refreshKey={motionRefresh}
+            guard={guard}
+            mediaPending={pending !== ""}
+            onAdoptView={(next, baseline) => {
+              if (savedGenerationRef.current !== baseline) return false;
+              adoptSelection(next);
+              replaceSavedView(next);
+              return true;
+            }}
+            onReloadView={() => fetchLibrary(generationRef.current)}
           />
           <div className="render-job" data-role="render-job">
             <h6>Preparation</h6>
@@ -724,7 +796,7 @@ export function MediaLibrary({
               type="file"
               data-role="media-file"
               accept={MIMES.join(",")}
-              disabled={pending !== ""}
+              disabled={pending !== "" || motionBusy}
               onChange={(event) =>
                 chooseFile(event.target.files?.[0] ?? null)
               }
@@ -740,7 +812,7 @@ export function MediaLibrary({
             <textarea
               data-role="media-rights"
               value={rights}
-              disabled={pending !== ""}
+              disabled={controlPending !== ""}
               onChange={(event) => setRights(event.target.value)}
             />
           </label>
@@ -754,7 +826,7 @@ export function MediaLibrary({
               type="checkbox"
               data-role="media-approve"
               checked={approved}
-              disabled={pending !== ""}
+              disabled={controlPending !== ""}
               onChange={(event) => setApproved(event.target.checked)}
             />
             I have permission to use this file
@@ -804,9 +876,11 @@ function MediaChecklist({
   const slots: Record<string, string | null> = { ...view.slots };
   return (
     <div className="media-slots" data-role="media-slots">
-      {pending === "assign" ? (
+      {pending === "assign" || pending === "choice" ? (
         <p className="info" data-role="media-readiness-pending">
-          Media readiness is withheld while the choice is saved.
+          {pending === "choice"
+            ? "Media readiness is withheld while the motion choice is saved."
+            : "Media readiness is withheld while the choice is saved."}
         </p>
       ) : missing.length === 0 ? (
         <p className="info" role="status" data-role="media-ready">
@@ -826,13 +900,18 @@ function MediaChecklist({
       )}
       {SLOT_NAMES.map((slot) => {
         const audio = slot === "Audio";
-        const options = view.assets.filter((asset) =>
+        const candidates = view.assets.filter((asset) =>
           audio ? asset.mime === "audio/wav" : VISUAL_MIMES.includes(asset.mime),
         );
         const confirmed = slots[slot] ?? "";
         const value =
           proposed[slot] ??
-          (options.some((asset) => asset.id === confirmed) ? confirmed : "");
+          (candidates.some((asset) => asset.id === confirmed) ? confirmed : "");
+        // A generated clip is never a generic choice for another beat; the
+        // slot that already displays one keeps it as its own option.
+        const options = candidates.filter(
+          (asset) => generatedOf(asset) === null || asset.id === value,
+        );
         return (
           <div className="media-slot" data-role="media-slot" data-slot={slot} key={slot}>
             <label>

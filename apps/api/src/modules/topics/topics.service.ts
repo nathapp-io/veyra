@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, CutDecision, CutReview, DecisionInput, FinishTake, FreezeBriefInput, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
+import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, CutDecision, CutReview, DecisionInput, FinishTake, FreezeBriefInput, MotionChoice, MotionClaim, MotionFinish, MotionJob, MotionView, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueueMotion, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type PreviewArtifactKind,
+  type MotionBytesKind,
   type TopicStore,
   type MediaConflict,
   TopicStorageUnavailableError,
@@ -276,6 +277,77 @@ export class TopicsService {
   /** The recorded bytes of one ready take this revision's view shows. */
   readTakeAudio(topicId: string, revisionId: string, takeId: string): Promise<Buffer> {
     return this.existing(() => this.store.readTakeAudio(topicId, revisionId, takeId));
+  }
+
+  /**
+   * One saved Video revision's private motion attempts, oldest first. A
+   * missing, foreign or Post revision is a 404; a historical revision still
+   * reads its own saved attempts.
+   */
+  readMotion(topicId: string, revisionId: string): Promise<MotionView> {
+    return this.existing(() => this.store.readMotion(topicId, revisionId));
+  }
+
+  /** Admits one deliberate motion attempt of the current saved board. */
+  async queueMotion(
+    topicId: string,
+    revisionId: string,
+    request: QueueMotion,
+  ): Promise<MotionJob> {
+    const result = await this.callStore(() => this.store.queueMotion(topicId, revisionId, request));
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The oldest queued motion job with its fresh lease, or null when idle. */
+  claimMotion(): Promise<MotionClaim | null> {
+    return this.callStore(() => this.store.claimMotion());
+  }
+
+  /**
+   * Records one attempt's terminal outcome. A clip no job may store is a 400,
+   * one past the decoded limit a 413, a lease that is not the attempt's live
+   * one a 409 and a job that is not stored a 404.
+   */
+  async finishMotion(jobId: string, finish: MotionFinish): Promise<MotionJob> {
+    const result = await this.callStore(() => this.store.finishMotion(jobId, finish));
+    if (result === null) throw new NotFoundException();
+    if ("invalid" in result) throw new BadRequestException();
+    if ("tooLarge" in result) throw new PayloadTooLargeException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
+  }
+
+  /** The stored bytes of one private still or clip of a motion job. */
+  readMotionBytes(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: MotionBytesKind,
+  ): Promise<Buffer> {
+    return this.existing(() =>
+      this.store.readMotionBytes(topicId, revisionId, jobId, kind),
+    );
+  }
+
+  /**
+   * Moves one saved visual slot to the clip of a ready motion job or back to
+   * the still it animated. A missing or mismatched resource is a 404 and a
+   * stale or ineligible choice a 409.
+   */
+  async chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MediaView> {
+    const result = await this.callStore(() =>
+      this.store.chooseMotion(topicId, revisionId, jobId, choice),
+    );
+    if (result === null) throw new NotFoundException();
+    if ("conflict" in result) throw new ConflictException();
+    return result;
   }
 
   async setMedia(id: string, revisionId: string, input: MediaSelection): Promise<MediaView> {

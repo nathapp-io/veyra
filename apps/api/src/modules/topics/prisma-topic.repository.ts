@@ -23,6 +23,14 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  MotionBeat,
+  MotionChoice,
+  MotionClaim,
+  MotionClaimImage,
+  MotionFinish,
+  MotionProvenance,
+  MotionState,
+  MotionView,
   NarrationBeat,
   NarrationTake,
   NarrationView,
@@ -37,6 +45,7 @@ import type {
   PreviewNarrationTakeIds,
   PreviewSoundtrack,
   PreviewView,
+  QueueMotion,
   QueuePreview,
   QueueTake,
   RenderClaim,
@@ -126,6 +135,30 @@ import {
 } from "./cut-review-view";
 import { decodeNarrationAudio } from "./narration-audio";
 import {
+  MOTION_LEASE_MS,
+  motionRequestInput,
+  planMotionQueue,
+  projectMotionJob,
+  projectMotionView,
+  sameMotionRequest,
+  type MotionAdmission,
+  type StoredMotionJob,
+} from "./motion-view";
+import {
+  claimableMotionJob,
+  motionClaimImage,
+  motionFinishPayload,
+  motionJobAdmissible,
+  planMotionFinish,
+  projectMotionClaim,
+} from "./motion-lease";
+import {
+  generatedMotionName,
+  motionProvenance,
+  planMotionChoice,
+  projectMediaAsset,
+} from "./motion-choice";
+import {
   RENDER_LEASE_MS,
   claimEligible,
   planRenderAdmission,
@@ -153,6 +186,10 @@ import {
   type NarrationResult,
   type PreviewArtifactKind,
   type PreviewArtifactSeed,
+  type FinishMotionResult,
+  type MotionBytesKind,
+  type MotionChoiceResult,
+  type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
   type ReadCutReviewResult,
@@ -468,7 +505,8 @@ export class PrismaTopicRepository
   }
 
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {
-    const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({
+    const db = this.tx.getClient<PrismaClient>();
+    const topic = await db.topic.findUnique({
       relationLoadStrategy: "join",
       where: { id: topicId },
       select: {
@@ -479,7 +517,49 @@ export class PrismaTopicRepository
       },
     });
     if (!topic) return null;
-    return topic.mediaAssets.map((row) => ({ ...row, mime: row.mime as MediaAsset["mime"] }));
+    // Only a video/mp4 can be a derived clip, so the motion relation is read
+    // for the assets that could be one and for nothing else: reading an
+    // imported still, WAV or footage never touches the motion tables.
+    const clips = topic.mediaAssets.filter((row) => row.mime === "video/mp4");
+    const promoted =
+      clips.length === 0
+        ? new Map<string, MotionProvenance>()
+        : await this.promotedProvenance(db, topicId, clips.map((row) => row.id));
+    return topic.mediaAssets.map((row) =>
+      projectMediaAsset(
+        { ...row, mime: row.mime as MediaAsset["mime"] },
+        promoted.get(row.id.toLowerCase()) ?? null,
+      ),
+    );
+  }
+
+  /**
+   * The derived provenance of the promoted clips among these asset ids. It is
+   * rebuilt from the motion job that owns each one, so no column on an asset
+   * ever stores a provenance of its own.
+   */
+  private async promotedProvenance(
+    db: PrismaClient,
+    topicId: string,
+    assetIds: readonly string[],
+  ): Promise<Map<string, MotionProvenance>> {
+    const jobs = await db.motionJob.findMany({
+      where: { topicId, assetId: { in: [...assetIds] } },
+      select: {
+        id: true,
+        assetId: true,
+        sourceAssetId: true,
+        revisionId: true,
+        beat: true,
+        workflow: true,
+      },
+    });
+    const promoted = new Map<string, MotionProvenance>();
+    for (const job of jobs) {
+      if (job.assetId === null) continue;
+      promoted.set(job.assetId.toLowerCase(), storedMotionProvenance(job));
+    }
+    return promoted;
   }
 
   async readMedia(topicId: string, revisionId: string): Promise<MediaView | null> {
@@ -528,11 +608,16 @@ export class PrismaTopicRepository
           select: { id: true, mime: true },
         });
         if (!asset || !slotAcceptsMime(input.slot, asset.mime)) return { conflict: true };
-        await db.mediaSlot.upsert({
-          where: { topicId_revisionId_slot: { topicId, revisionId: revision.id, slot: input.slot } },
-          create: { topicId, revisionId: revision.id, slot: input.slot, assetId: asset.id },
-          update: { assetId: asset.id },
-        });
+        // A derived clip belongs to the one revision and beat that chose it,
+        // so no generic assignment may select it, whatever the revision, slot
+        // or style is asking for. Only an MP4 is ever derived.
+        if (
+          asset.mime === "video/mp4" &&
+          (await this.promotedMotionClip(db, topicId, asset.id))
+        ) {
+          return { conflict: true };
+        }
+        await this.writeMediaSlot(db, topicId, revision.id, input.slot, asset.id);
       }
       const assets = await this.listMedia(topicId);
       const rows = await db.mediaSlot.findMany({
@@ -1269,6 +1354,531 @@ export class PrismaTopicRepository
         now: this.now(),
       });
     });
+  }
+
+  /**
+   * The motion attempts of one saved Video revision, oldest first by insertion
+   * sequence. One statement reads them, and it never selects the candidate
+   * bytes, so no metadata read can carry them. Null for an absent, foreign or
+   * Post revision; a superseded revision still reads its own attempts.
+   */
+  async readMotion(topicId: string, revisionId: string): Promise<MotionView | null> {
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    const db = this.tx.getClient<PrismaClient>();
+    const revision = await db.outputRevision.findFirst({
+      where: { topicId, id: revisionId, kind: "Video" },
+      select: { id: true },
+    });
+    if (revision === null) return null;
+    const jobs = await db.motionJob.findMany({
+      where: { topicId, revisionId: revision.id },
+      orderBy: { seq: "asc" },
+      select: MOTION_JOB_SELECT,
+    });
+    return projectMotionView(revision.id, jobs.map(toStoredMotionJob), this.now());
+  }
+
+  /**
+   * Admits one deliberate motion attempt for a confirmed still. The topic row
+   * serializes this admission with slot writes, revision saves and verification
+   * changes, so the replay lookup, the saved board, the still, the live attempt
+   * of the beat and the insert of one admission all describe one state of the
+   * database.
+   */
+  async queueMotion(
+    topicId: string,
+    revisionId: string,
+    request: QueueMotion,
+  ): Promise<QueueMotionResult> {
+    // A request the storage representation cannot hold is refused whatever the
+    // revision is doing; the wire rejects the rest before it reaches a store.
+    const input = motionRequestInput(request);
+    if (input === null) return { conflict: true };
+    if (!UUID_PATTERN.test(topicId) || !UUID_PATTERN.test(revisionId)) return null;
+    return this.tx.run(async (): Promise<QueueMotionResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const topic = await db.topic.findUnique({
+        where: { id: topicId },
+        select: { id: true, archived: true },
+      });
+      if (topic === null) return null;
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId: topic.id, id: revisionId, kind: "Video" },
+        select: { id: true, topicId: true, text: true, snapshotId: true },
+      });
+      if (revision === null) return null;
+      const now = this.now();
+      // Replay is answered before any current selection: the identical request
+      // returns its original job even after the assignment changed, and a
+      // changed body under that id conflicts.
+      const replay = await db.motionJob.findUnique({
+        where: {
+          topicId_revisionId_requestId: {
+            topicId: topic.id,
+            revisionId: revision.id,
+            requestId: input.requestId,
+          },
+        },
+        select: MOTION_JOB_SELECT,
+      });
+      if (replay !== null) {
+        const stored = toStoredMotionJob(replay);
+        if (!sameMotionRequest(stored, input)) return { conflict: true };
+        return projectMotionJob(stored, now);
+      }
+      const admission = await this.readMotionAdmission(db, topic, revision);
+      const plan = planMotionQueue(admission, input);
+      if (plan.conflict) return { conflict: true };
+      // A running attempt whose lease deadline has been reached is interrupted
+      // before the beat is admitted again, so expired work never holds a beat
+      // and is never treated as still running.
+      await db.motionJob.updateMany({
+        where: {
+          topicId: topic.id,
+          revisionId: revision.id,
+          beat: plan.frozen.beat,
+          state: "running",
+          leaseExpiresAt: { lte: now },
+        },
+        data: { state: "interrupted", lease: null, leaseExpiresAt: null },
+      });
+      const live = await db.motionJob.findFirst({
+        where: {
+          topicId: topic.id,
+          revisionId: revision.id,
+          beat: plan.frozen.beat,
+          state: { in: ["queued", "running"] },
+        },
+        select: { id: true },
+      });
+      if (live !== null) return { conflict: true };
+      try {
+        const row = await db.motionJob.create({
+          data: {
+            id: randomUUID(),
+            topicId: topic.id,
+            revisionId: revision.id,
+            beat: plan.frozen.beat,
+            sourceAssetId: plan.frozen.sourceAssetId,
+            direction: plan.frozen.direction,
+            seed: plan.frozen.seed,
+            workflow: plan.frozen.workflow,
+            allowTransfer: plan.frozen.allowTransfer,
+            requestId: input.requestId,
+            requestKey: input.key,
+            state: "queued",
+            createdAt: now,
+          },
+          select: MOTION_JOB_SELECT,
+        });
+        return projectMotionJob(toStoredMotionJob(row), now);
+      } catch (error) {
+        // The unique revision/request and live-beat constraints remain the
+        // storage backstop, so a racing admission leaves the stored job first.
+        if (isUniqueViolation(error)) return { conflict: true };
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Claims the oldest queued motion job with the topic row and the job row
+   * locked across the stale check and the lease replacement, so independent
+   * connections lease one job once. One claim selects at a time under its own
+   * advisory lock, which is taken before any row; when both a topic and a job
+   * are locked the topic comes first, as every writer that needs both does.
+   * Every running attempt whose lease deadline was reached is stored as
+   * interrupted first, and a queued job whose frozen still no longer describes
+   * the saved board is failed before its bytes are ever exposed. The clock is
+   * sampled after each lock wait, so a claim that waited still issues a full
+   * twenty-minute lease.
+   */
+  async claimMotion(): Promise<MotionClaim | null> {
+    return this.tx.run(async (): Promise<MotionClaim | null> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      // One claim selects at a time: the advisory lock is taken before any
+      // row and is released with this transaction, rollback included.
+      await this.advisoryLock(db, MOTION_CLAIM_SELECTION_KEY);
+      const start = this.now();
+      // Expired work is reconciled before anything is selected, without any
+      // metadata read having to happen first. Each expired row is reached
+      // through its topic row, taken before any of its jobs in ascending
+      // topic order: every writer that needs both locks takes the topic
+      // first, so reconciliation cannot hold a job an admission is waiting
+      // for while waiting on the topic that admission holds.
+      const expired = await db.motionJob.findMany({
+        where: { state: "running", leaseExpiresAt: { lte: start } },
+        select: { topicId: true },
+        orderBy: { topicId: "asc" },
+      });
+      const reconciled = new Set<string>();
+      for (const row of expired) {
+        const key = row.topicId.toLowerCase();
+        if (reconciled.has(key)) continue;
+        reconciled.add(key);
+        await this.lockTopic(db, row.topicId);
+        await db.motionJob.updateMany({
+          where: { topicId: row.topicId, state: "running", leaseExpiresAt: { lte: start } },
+          data: { state: "interrupted", lease: null, leaseExpiresAt: null },
+        });
+      }
+      for (;;) {
+        const candidate = await db.motionJob.findFirst({
+          where: { state: "queued" },
+          orderBy: { seq: "asc" },
+          select: { id: true, topicId: true },
+        });
+        if (candidate === null) return null;
+        await this.lockTopic(db, candidate.topicId);
+        const job = await this.lockedMotionJob(db, candidate.id);
+        // The row may have left the queue while this claim waited: only the
+        // work still queued under the lock is considered at all.
+        if (job === null || !claimableMotionJob(job)) continue;
+        // Sampled after the lock waits: this is the instant the claim issues.
+        const now = this.now();
+        const image = await this.motionClaimStill(db, job);
+        if (image === null) {
+          // Stale queued work is failed before its bytes are exposed, and the
+          // beat is released to a fresh deliberate request.
+          await db.motionJob.update({
+            where: { id: job.id },
+            data: { state: "failed", lease: null, leaseExpiresAt: null },
+            select: { id: true },
+          });
+          continue;
+        }
+        const lease = randomUUID();
+        await db.motionJob.update({
+          where: { id: job.id },
+          data: {
+            state: "running",
+            lease,
+            leaseExpiresAt: new Date(now.getTime() + MOTION_LEASE_MS),
+          },
+          select: { id: true },
+        });
+        return projectMotionClaim(job, lease, image);
+      }
+    });
+  }
+
+  /** One motion job row locked until this transaction ends, or null when absent. */
+  private async lockedMotionJob(
+    db: PrismaClient,
+    jobId: string,
+  ): Promise<StoredMotionJob | null> {
+    const id = jobId.toLowerCase();
+    const locked = await db.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT "id" FROM ${this.table("motion_jobs")} WHERE "id" = $1::uuid FOR UPDATE`,
+      id,
+    );
+    if (locked.length === 0) return null;
+    const row = await db.motionJob.findUnique({ where: { id }, select: MOTION_JOB_SELECT });
+    return row === null ? null : toStoredMotionJob(row);
+  }
+
+  /**
+   * The frozen still of one queued job, or null when the job is stale: its
+   * revision, archived topic, saved board, flagged brief, beat assignment or
+   * still type no longer match the admission the job was given. The topic row
+   * is held by the caller, so this reads one state of the saved board.
+   */
+  private async motionClaimStill(
+    db: PrismaClient,
+    job: StoredMotionJob,
+  ): Promise<MotionClaimImage | null> {
+    const topic = await db.topic.findUnique({
+      where: { id: job.topicId },
+      select: { id: true, archived: true },
+    });
+    if (topic === null) return null;
+    const revision = await db.outputRevision.findFirst({
+      where: { topicId: job.topicId, id: job.revisionId, kind: "Video" },
+      select: { id: true, topicId: true, text: true, snapshotId: true },
+    });
+    if (revision === null) return null;
+    const admission = await this.readMotionAdmission(db, topic, revision);
+    if (!motionJobAdmissible(admission, job)) return null;
+    const asset = await db.mediaAsset.findFirst({
+      where: { topicId: job.topicId, id: job.sourceAssetId },
+      select: { mime: true, bytes: true },
+    });
+    if (asset === null) return null;
+    return motionClaimImage(asset.mime, Buffer.from(asset.bytes));
+  }
+
+  /**
+   * Records the terminal outcome of one running motion attempt. The payload is
+   * checked before the row is located, so a clip no job may store is refused
+   * without touching an attempt. The job row is then locked and read again:
+   * only the running attempt of this exact live lease may finish, and the
+   * ready state and the private candidate bytes commit together. No saved
+   * slot, asset or preview is written by a finish.
+   */
+  async finishMotion(jobId: string, finish: MotionFinish): Promise<FinishMotionResult> {
+    const payload = motionFinishPayload(finish);
+    if (payload.kind === "invalid") return { invalid: true };
+    if (payload.kind === "tooLarge") return { tooLarge: true };
+    if (!UUID_PATTERN.test(jobId)) return null;
+    const id = jobId.toLowerCase();
+    return this.tx.run(async (): Promise<FinishMotionResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await this.lockedMotionJob(db, id);
+      if (job === null) return null;
+      // Sampled after the lock wait: a lease that reached its deadline while
+      // this finish waited is no longer live and stores nothing.
+      const now = this.now();
+      const plan = planMotionFinish(job, finish.lease, payload, now);
+      if ("conflict" in plan) return plan;
+      if (plan.state === "ready") {
+        // The clip is stored apart from the status row, in this attempt's own
+        // transaction: a commit makes the state and the bytes visible together.
+        await db.motionCandidate.create({
+          data: { topicId: job.topicId, jobId: job.id, bytes: plan.clip, createdAt: now },
+        });
+      }
+      const updated = await db.motionJob.update({
+        where: { id: job.id },
+        data: { state: plan.state, lease: null, leaseExpiresAt: null },
+        select: MOTION_JOB_SELECT,
+      });
+      return projectMotionJob(toStoredMotionJob(updated), now);
+    });
+  }
+
+  /**
+   * The stored bytes of one private kind of a motion job of this topic and
+   * revision. The job row is read without ever selecting its candidate bytes,
+   * and the bytes are then fetched by their own key: a metadata read carries
+   * nothing private and a candidate clip never leaves the tables otherwise.
+   */
+  async readMotionBytes(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: MotionBytesKind,
+  ): Promise<Buffer | null> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<Buffer | null> => {
+      const db = this.tx.getClient<PrismaClient>();
+      const job = await db.motionJob.findFirst({
+        where: { topicId, revisionId, id: jobId.toLowerCase() },
+        select: { id: true, topicId: true, sourceAssetId: true, assetId: true, state: true },
+      });
+      if (job === null) return null;
+      if (kind === "source") {
+        // The still the job froze stays readable in every state, so a creator
+        // can compare it with a clip that has not arrived yet.
+        const asset = await db.mediaAsset.findFirst({
+          where: { topicId: job.topicId, id: job.sourceAssetId },
+          select: { bytes: true },
+        });
+        // A detached copy: the caller's bytes and the stored row never share memory.
+        return asset === null ? null : Buffer.from(asset.bytes);
+      }
+      // A queued, running, interrupted or failed attempt holds no clip at all.
+      if (job.state !== "ready") return null;
+      const candidate = await db.motionCandidate.findUnique({
+        where: { jobId: job.id },
+        select: { bytes: true },
+      });
+      if (candidate !== null) return Buffer.from(candidate.bytes);
+      // A miss can be the promotion committing between this read and the job
+      // read above: promotion deletes the candidate and points the job at the
+      // promoted asset in one commit. Re-read that reference before concluding
+      // nothing is stored, so playback never transiently answers 404.
+      let promotedId = job.assetId;
+      const latest = await db.motionJob.findUnique({
+        where: { id: job.id },
+        select: { assetId: true },
+      });
+      if (latest !== null) promotedId = latest.assetId;
+      // Once the creator uses the clip the bytes live in the promoted asset,
+      // and the job keeps serving its own clip from there.
+      if (promotedId === null) return null;
+      const promoted = await db.mediaAsset.findFirst({
+        where: { topicId: job.topicId, id: promotedId },
+        select: { bytes: true },
+      });
+      return promoted === null ? null : Buffer.from(promoted.bytes);
+    });
+  }
+
+  /**
+   * Moves one saved slot to a ready clip or back to the still it animated. The
+   * topic row is locked across the reloaded head, job and slot, the eligibility
+   * recheck and the write, so two racing choices serialize: one promotes and
+   * the other conflicts on the slot its expected value no longer matches. No
+   * other slot, asset, preview, cut or revision is written.
+   */
+  async chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MotionChoiceResult> {
+    if (
+      !UUID_PATTERN.test(topicId) ||
+      !UUID_PATTERN.test(revisionId) ||
+      !UUID_PATTERN.test(jobId)
+    ) {
+      return null;
+    }
+    return this.tx.run(async (): Promise<MotionChoiceResult> => {
+      // Join the active Nathapp transaction (including an outer rollback).
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, topicId);
+      const topic = await db.topic.findUnique({
+        where: { id: topicId },
+        select: { id: true, archived: true },
+      });
+      if (topic === null) return null;
+      const revision = await db.outputRevision.findFirst({
+        where: { topicId: topic.id, id: revisionId, kind: "Video" },
+        select: { id: true, topicId: true, text: true, snapshotId: true },
+      });
+      if (revision === null) return null;
+      const row = await db.motionJob.findFirst({
+        where: { topicId: topic.id, revisionId: revision.id, id: jobId.toLowerCase() },
+        select: MOTION_JOB_SELECT,
+      });
+      // A job of another topic, another revision or no job at all is not here.
+      if (row === null) return null;
+      const job = toStoredMotionJob(row);
+      const plan = planMotionChoice(
+        await this.readMotionAdmission(db, topic, revision),
+        job,
+        choice,
+      );
+      if ("conflict" in plan) return plan;
+      if (plan.outcome === "promote") {
+        // Everything the promotion reads is resolved before anything is
+        // written, so a damaged row leaves the slot and the library untouched.
+        const source = await db.mediaAsset.findFirst({
+          where: { topicId: topic.id, id: job.sourceAssetId },
+          select: { name: true, rights: true },
+        });
+        const candidate = await db.motionCandidate.findUnique({
+          where: { jobId: job.id },
+          select: { bytes: true },
+        });
+        if (source === null || candidate === null) return { conflict: true };
+        const bytes = Buffer.from(candidate.bytes);
+        const promoted = await db.mediaAsset.create({
+          data: {
+            topicId: topic.id,
+            name: generatedMotionName(source.name),
+            mime: "video/mp4",
+            size: bytes.length,
+            // The still's own rights record is carried over, never inferred.
+            rights: source.rights,
+            bytes,
+          },
+          select: { id: true },
+        });
+        await db.motionJob.update({
+          where: { id: job.id },
+          data: { assetId: promoted.id },
+          select: { id: true },
+        });
+        // The clip moves: one copy of the bytes remains, on the promoted asset.
+        await db.motionCandidate.delete({ where: { jobId: job.id } });
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, promoted.id);
+      } else if (plan.outcome === "adopt") {
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, plan.assetId);
+      } else {
+        await this.writeMediaSlot(db, topic.id, revision.id, job.beat, plan.sourceAssetId);
+      }
+      // The saved view is read back under the same lock, so the creator sees
+      // exactly the slot and library this choice committed.
+      return this.readMedia(topic.id, revision.id);
+    });
+  }
+
+  /** Whether one stored asset of this topic is the clip a motion job promoted. */
+  private async promotedMotionClip(
+    db: PrismaClient,
+    topicId: string,
+    assetId: string,
+  ): Promise<boolean> {
+    const job = await db.motionJob.findUnique({
+      where: { topicId_assetId: { topicId, assetId } },
+      select: { id: true },
+    });
+    return job !== null;
+  }
+
+  /** Writes or replaces the one slot row of a revision. */
+  private async writeMediaSlot(
+    db: PrismaClient,
+    topicId: string,
+    revisionId: string,
+    slot: string,
+    assetId: string,
+  ): Promise<void> {
+    await db.mediaSlot.upsert({
+      where: { topicId_revisionId_slot: { topicId, revisionId, slot } },
+      create: { topicId, revisionId, slot, assetId },
+      update: { assetId },
+    });
+  }
+
+  /**
+   * The current Video head, the saved board, the saved slots with their asset
+   * MIME types and whether the brief behind the revision is flagged, read under
+   * the same topic lock as the admission that checks them.
+   */
+  private async readMotionAdmission(
+    db: PrismaClient,
+    topic: { id: string; archived: boolean },
+    revision: { id: string; topicId: string; text: string; snapshotId: string },
+  ): Promise<MotionAdmission> {
+    const head = await db.outputRevision.findFirst({
+      where: { topicId: revision.topicId, kind: "Video" },
+      orderBy: { version: "desc" },
+      select: { id: true },
+    });
+    const slots = await db.mediaSlot.findMany({
+      where: { topicId: revision.topicId, revisionId: revision.id },
+      select: { slot: true, assetId: true },
+    });
+    const assets = await db.mediaAsset.findMany({
+      where: { topicId: revision.topicId },
+      select: { id: true, mime: true },
+    });
+    const snapshot = await db.briefSnapshot.findUnique({
+      where: { topicId_id: { topicId: revision.topicId, id: revision.snapshotId } },
+      select: { evidence: true },
+    });
+    const claims = await db.claim.findMany({
+      where: { topicId: revision.topicId },
+      select: { id: true, verificationLosses: true },
+    });
+    return {
+      topicId: revision.topicId,
+      revisionId: revision.id,
+      headRevisionId: head === null ? null : head.id,
+      archived: topic.archived,
+      board: decodeNarrationBoard(revision.text),
+      needsReview:
+        snapshot === null ||
+        evidenceNeedsReview(
+          storedEvidence(snapshot.evidence),
+          new Map(claims.map((claim) => [claim.id, claim.verificationLosses])),
+        ),
+      savedSlots: savedSlotsFrom(slotRows(slots)),
+      assetMimes: new Map(assets.map((asset) => [asset.id.toLowerCase(), asset.mime])),
+    };
   }
 
   /**
@@ -2264,6 +2874,13 @@ export const NARRATION_CLAIM_SELECTION_KEY = 0x76657973;
  */
 export const PREVIEW_CLAIM_SELECTION_KEY = 0x76657974;
 
+/**
+ * The advisory lock key every motion claim takes for its selection. It is a
+ * different key from the render, narration and preview ones, so a motion claim
+ * never waits for their selections, and it is exported so tests can hold it.
+ */
+export const MOTION_CLAIM_SELECTION_KEY = 0x76657975;
+
 /** The columns every render job projection reads; the lease never leaves storage. */
 const RENDER_JOB_SELECT = {
   id: true,
@@ -2392,6 +3009,116 @@ const PREVIEW_JOB_SELECT = {
   lease: true,
   leaseExpiresAt: true,
 } as const;
+
+/**
+ * The columns every motion job projection reads; the lease, the request key
+ * and the candidate bytes stay private, so no metadata read can carry them.
+ */
+const MOTION_JOB_SELECT = {
+  id: true,
+  topicId: true,
+  revisionId: true,
+  beat: true,
+  sourceAssetId: true,
+  direction: true,
+  seed: true,
+  workflow: true,
+  state: true,
+  assetId: true,
+  lease: true,
+  leaseExpiresAt: true,
+  requestId: true,
+  requestKey: true,
+  seq: true,
+} as const;
+
+/** One selected motion job row as the projection takes it. */
+interface MotionJobRow {
+  id: string;
+  topicId: string;
+  revisionId: string;
+  beat: string;
+  sourceAssetId: string;
+  direction: string;
+  seed: number;
+  workflow: string;
+  state: string;
+  assetId: string | null;
+  lease: string | null;
+  leaseExpiresAt: Date | null;
+  requestId: string;
+  requestKey: string;
+  seq: number;
+}
+
+/** The stored row with its frozen inputs, request identity and lease. */
+function toStoredMotionJob(row: MotionJobRow): StoredMotionJob {
+  return {
+    id: row.id,
+    topicId: row.topicId,
+    revisionId: row.revisionId,
+    beat: storedMotionBeat(row.beat),
+    sourceAssetId: row.sourceAssetId,
+    direction: row.direction,
+    seed: row.seed,
+    workflow: storedMotionWorkflow(row.workflow),
+    state: storedMotionState(row.state),
+    assetId: row.assetId,
+    lease: row.lease,
+    leaseExpiresAt: row.leaseExpiresAt,
+    requestId: row.requestId,
+    requestKey: row.requestKey,
+    seq: row.seq,
+  };
+}
+
+/** One stored beat name as the union the schema allows. */
+function storedMotionBeat(value: string): MotionBeat {
+  if (value === "Hook" || value === "Setup" || value === "Change" || value === "Result" || value === "Takeaway") {
+    return value;
+  }
+  throw new TypeError(`Stored motion beat is unknown: ${value}`);
+}
+
+/** One stored workflow name as the pinned version the schema allows. */
+function storedMotionWorkflow(value: string): "wan22-i2v-v1" {
+  if (value === "wan22-i2v-v1") return value;
+  throw new TypeError(`Stored motion workflow is unknown: ${value}`);
+}
+
+/** One stored motion lifecycle state as the union the schema allows. */
+function storedMotionState(value: string): MotionState {
+  if (
+    value === "queued" ||
+    value === "running" ||
+    value === "interrupted" ||
+    value === "ready" ||
+    value === "failed"
+  ) {
+    return value;
+  }
+  throw new TypeError(`Stored motion state is unknown: ${value}`);
+}
+
+/**
+ * One promoted clip's provenance as the motion job owning it reports it. The
+ * stored row is the only authority; no column of the asset itself is read.
+ */
+function storedMotionProvenance(row: {
+  id: string;
+  sourceAssetId: string;
+  revisionId: string;
+  beat: string;
+  workflow: string;
+}): MotionProvenance {
+  return motionProvenance({
+    id: row.id,
+    sourceAssetId: row.sourceAssetId,
+    revisionId: row.revisionId,
+    beat: storedMotionBeat(row.beat),
+    workflow: storedMotionWorkflow(row.workflow),
+  });
+}
 
 /** One selected preview job row as the projection takes it. */
 interface PreviewJobRow {

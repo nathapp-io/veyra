@@ -48,6 +48,13 @@ export default {
         // Approved cut exports: the whole original MP4 or WebVTT attachment.
         "outputs/Video/revisions/:revisionId/previews/:jobId/export/video",
         "outputs/Video/revisions/:revisionId/previews/:jobId/export/captions",
+        // Private motion attempts of one saved revision. The worker's
+        // /api/motion-jobs routes are deliberately absent: only the browser's
+        // creator routes are proxied.
+        "outputs/Video/revisions/:revisionId/motion",
+        "outputs/Video/revisions/:revisionId/motion/:jobId/source",
+        "outputs/Video/revisions/:revisionId/motion/:jobId/clip",
+        "outputs/Video/revisions/:revisionId/motion/:jobId/choice",
       ].map((path) => ({
         source: `/api/topics/:id/${path}`,
         destination: `${API}/topics/:id/${path}`,
