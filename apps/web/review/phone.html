@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private review</title>
+<link rel="stylesheet" href="/phone.css">
+<script type="module" src="/phone.mjs"></script>
+</head>
+<body>
+<main class="review">
+  <section data-view="pairing" class="pairing" aria-labelledby="pairing-title">
+    <h1 id="pairing-title">Private review</h1>
+    <p>Pair this phone with the private review session started on the creator's computer.</p>
+    <form data-role="pair-form" novalidate>
+      <label for="pair-code">Pairing code</label>
+      <input id="pair-code" name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <button type="submit" data-role="pair-submit">Pair</button>
+    </form>
+    <p data-role="pair-status" role="status" aria-live="polite"></p>
+    <p class="hint">Enter the single-use code shown once in the terminal that started the review. This session ends automatically.</p>
+  </section>
+
+  <section data-view="session" class="session" hidden aria-labelledby="session-title">
+    <header class="session-head">
+      <div class="session-title-row">
+        <h1 id="session-title">Private review</h1>
+        <button type="button" data-role="reload" class="secondary">Reload</button>
+      </div>
+      <p data-role="session-status" role="status" aria-live="polite"></p>
+    </header>
+
+    <div data-role="target" class="target" hidden>
+      <p data-role="revision" class="revision"></p>
+      <p class="ids"><span data-role="topic-id"></span></p>
+      <p class="ids"><span data-role="revision-id"></span></p>
+      <p data-role="blocker" class="blocker"></p>
+
+      <section data-role="post-section" class="post-section" hidden>
+        <p data-role="editorial" class="state"></p>
+        <pre data-role="post-text" class="post-text"></pre>
+      </section>
+
+      <section data-role="video-section" class="video-section" hidden>
+        <p class="ids"><span data-role="job-id"></span></p>
+        <p data-role="script-status" class="state"></p>
+        <p data-role="cut-status" class="state"></p>
+        <div data-role="player" class="player" data-state="idle">
+          <video data-role="video" playsinline preload="auto">
+            <track data-role="captions" kind="captions" srclang="en" label="English captions" default>
+          </video>
+        </div>
+        <div class="controls">
+          <button type="button" data-role="play" aria-label="Play video">Play</button>
+          <button type="button" data-role="mute" aria-label="Mute audio" aria-pressed="false">Mute</button>
+          <button type="button" data-role="captions-toggle" aria-label="Captions" aria-pressed="true">Captions</button>
+        </div>
+        <div class="seek-row">
+          <label for="seek">Seek</label>
+          <input id="seek" data-role="seek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek playback position" disabled>
+          <output data-role="position" for="seek">00:00.000</output>
+        </div>
+        <p data-role="media-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <p data-role="recorded-feedback" class="recorded-feedback" hidden></p>
+
+      <section data-role="decision-area" class="decision-area" data-eligible="false" data-readonly="true">
+        <p data-role="decision-outcome" class="outcome" aria-live="polite"></p>
+        <div class="actions">
+          <button type="button" data-role="approve" disabled>Approve</button>
+          <button type="button" data-role="request-changes" class="secondary" disabled>Request changes</button>
+        </div>
+        <section data-role="confirm" class="confirm" hidden aria-labelledby="confirm-title">
+          <h2 id="confirm-title">Confirm decision</h2>
+          <p data-role="confirm-target" class="confirm-target"></p>
+          <div data-role="changes-fields" hidden>
+            <label for="feedback-note">Explain the changes needed</label>
+            <textarea id="feedback-note" data-role="note" rows="4"></textarea>
+            <div data-role="capture" class="capture" hidden>
+              <p>Feedback position <output data-role="captured-position">00:00.000</output></p>
+              <button type="button" data-role="recapture" class="secondary">Recapture position</button>
+            </div>
+          </div>
+          <p data-role="confirm-error" role="alert"></p>
+          <div class="confirm-buttons">
+            <button type="button" data-role="confirm-submit" disabled>Confirm decision</button>
+            <button type="button" data-role="cancel" class="secondary">Cancel</button>
+          </div>
+        </section>
+        <p data-role="decision-status" role="status" aria-live="polite"></p>
+      </section>
+    </div>
+  </section>
+</main>
+</body>
+</html>
