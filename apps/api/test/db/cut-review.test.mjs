@@ -115,7 +115,10 @@ for (const [acceptance, name, scenario] of sharedCutReviewCases) {
  * be decided once the table is applied.
  */
 databaseCase("0012 preview decisions is additive and existing jobs start undecided", async (t) => {
-  const fixture = await createTopicFixture({ migrate: migrateThrough(MIGRATIONS_THROUGH_0011) });
+  // Today's store also reads the attempt count 0014 adds to the job rows.
+  const fixture = await createTopicFixture({
+    migrate: migrateThrough([...MIGRATIONS_THROUGH_0011, "0014_preview_attempts"]),
+  });
   t.after(() => fixture.close());
   const { store } = await context(t, fixture);
   const seed = await previewSeed(store, { title: "Existing ready cut" });

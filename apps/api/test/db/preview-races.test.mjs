@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { TRANSACTION_MANAGER } from "@nathapp/nestjs-data";
@@ -349,6 +350,38 @@ databaseCase("AC-11 rolling back an outer finish transaction leaves neither arti
     ),
     true,
   );
+});
+
+/**
+ * 0014 is additive: a job a worker had claimed before the column existed keeps
+ * its row, starts uncounted and still gets its full number of attempts.
+ */
+databaseCase("0014 a running preview job survives adding the attempt count", async (t) => {
+  const { fixture, clock, store } = await singleConnection(t);
+  const { job } = await queuedPreview(store, { title: "Before the count" });
+  assert.equal((await store.claimPreview())?.id, job.id);
+  await fixture.query('ALTER TABLE preview_jobs DROP COLUMN "attempts"');
+  const before = await jobRow(fixture, job.id);
+  await fixture.query(
+    await readFile(
+      new URL("../../prisma/migrations/0014_preview_attempts/migration.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(await jobRow(fixture, job.id), before);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    clock.advance(PREVIEW_LEASE_MS);
+    assert.equal((await store.claimPreview())?.id, job.id, `attempt ${attempt}`);
+  }
+  clock.advance(PREVIEW_LEASE_MS);
+  assert.equal(await store.claimPreview(), null);
+  assert.deepEqual(await jobRow(fixture, job.id), {
+    id: job.id,
+    state: "failed",
+    error: "worker",
+    lease: null,
+    leaseExpiresAt: null,
+  });
 });
 
 /**

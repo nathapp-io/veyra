@@ -403,7 +403,9 @@ databaseCase("AC-15 an existing revision and its preparation receipt survive app
   );
   assert.deepEqual(stored.rows, [{ state: "prepared", receiptVersion: 1 }]);
 
-  // The preserved snapshot queues a preview with its own frozen inputs.
+  // The preserved snapshot queues a preview with its own frozen inputs, once
+  // the job rows also hold the attempt count today's store reads.
+  await fixture.query(await migrationSql("0014_preview_attempts"));
   const body = {
     requestId: randomUUID(),
     visuals: BEATS.map(() => visual.id),

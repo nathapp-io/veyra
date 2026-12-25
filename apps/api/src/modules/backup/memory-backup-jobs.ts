@@ -481,6 +481,7 @@ export function applyMediaAndJobRecord(
         error: row.error,
         lease: null,
         leaseExpiresAt: null,
+        attempts: 0,
         key: row.dedupeKey,
         seq: staging.previewSeq,
       };

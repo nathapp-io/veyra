@@ -79,7 +79,7 @@ Pad a tiny valid MP4 with a final free box, including its eight-byte header in t
 
 From apps/worker run uv run --locked python -m veyra_worker.composition once per job. Require local ffmpeg and ffprobe with H.264 and AAC encoding. Print idle or ready and the job ID on success. Exit zero for idle or ready and nonzero with a sanitized reason on failure. Use a bounded local temporary directory, generated names and argument arrays. Restrict demuxers to supported media, disable network and external references, bound decode dimensions, execution time and output bytes, and clean up on every exit. Use synthetic fixtures only. Draw fixed beat names with a local font or a small built-in bitmap alphabet so builds without drawtext work. Pass caption text solely through WebVTT. Keep subprocess tests deterministic with fakes and run a separate real FFmpeg fixture when tools are installed.
 
-Use the same API base as narration with redirects and environment proxies disabled. Validate UUIDs, tuples, board, descriptor order, MIME, length and response identity before trusting them. Cap each imported input at 10 MiB and each FLAC at 4 MiB. Use bounded probe and decode processes with a 15-minute overall job deadline, maximum 4096 pixels per input dimension and 512 MiB temporary file budget. Keep renewals independent of encoding and transfers. For disposition of a lost finish response, exit nonzero without overwriting a possible success.
+Use the same API base as narration with redirects and environment proxies disabled. Validate UUIDs, tuples, board, descriptor order, MIME, length and response identity before trusting them. Cap each imported input at 10 MiB and each FLAC at 4 MiB. Use bounded probe and decode processes with a 15-minute overall job deadline, maximum 4096 pixels per clip dimension, maximum 12000 pixels per still dimension with 50 million in total and 512 MiB temporary file budget. Keep renewals independent of encoding and transfers. Repeat a renewal that got no usable answer while the lease is still live, and give up at once when one is refused. Report a refused manifest as a worker failure when its job ID and lease are valid. For disposition of a lost finish response, exit nonzero without overwriting a possible success.
 
 ### Failure handling (US-002, US-003, US-004, US-005, US-006, US-007)
 
@@ -243,7 +243,7 @@ US-001 supplies erased types. US-004 spies on US-002 and US-003 store methods th
 - [integration] An expired lease cannot retrieve inputs.
 - [integration] renewPreview extends a live lease to 60 seconds from renewal.
 - [integration] At exactly expiry readPreview projects interrupted.
-- [integration] Reclaim rotates the lease and preserves the manifest inputs.
+- [integration] Reclaim rotates the lease and preserves the manifest inputs. A job whose third claim also ends without a finish fails with worker, and the next job is claimed.
 - [integration] The replaced lease cannot renew or finish.
 - [integration] A valid completion makes both artifacts visible together.
 - [integration] A failed storage transaction leaves neither artifact visible.

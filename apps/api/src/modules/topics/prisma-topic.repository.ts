@@ -113,8 +113,10 @@ import {
   type StoredPreviewState,
 } from "./preview-view";
 import {
+  ABANDONED_PREVIEW,
   PREVIEW_LEASE_MS,
   planPreviewFinish,
+  previewAttemptsSpent,
   previewClaimEligible,
   previewFinishPayload,
   previewInputManifest,
@@ -1982,6 +1984,15 @@ export class PrismaTopicRepository
             continue;
           }
           const job = toStoredPreviewJob(eligible);
+          if (previewAttemptsSpent(job)) {
+            // Terminal from here on, so the next pass reads past this row.
+            await db.previewJob.update({
+              where: { id: job.id },
+              data: ABANDONED_PREVIEW,
+              select: { id: true },
+            });
+            continue;
+          }
           // The manifest is resolved before the claim is published, so a
           // damaged reference fails the whole claim instead of half of it.
           const inputs = await this.readPreviewInputManifest(db, job);
@@ -1993,6 +2004,7 @@ export class PrismaTopicRepository
               error: null,
               lease,
               leaseExpiresAt: new Date(now.getTime() + PREVIEW_LEASE_MS),
+              attempts: { increment: 1 },
             },
             select: { id: true },
           });
@@ -3030,6 +3042,7 @@ const PREVIEW_JOB_SELECT = {
   error: true,
   lease: true,
   leaseExpiresAt: true,
+  attempts: true,
 } as const;
 
 /**
@@ -3165,6 +3178,7 @@ interface PreviewJobRow {
   error: string | null;
   lease: string | null;
   leaseExpiresAt: Date | null;
+  attempts: number;
 }
 
 /** The stored row with its frozen board, visuals, soundtrack and lease. */
@@ -3187,6 +3201,7 @@ function toStoredPreviewJob(row: PreviewJobRow): StoredPreviewJob {
     error: storedPreviewError(row.error),
     lease: row.lease,
     leaseExpiresAt: row.leaseExpiresAt,
+    attempts: row.attempts,
   };
 }
 
