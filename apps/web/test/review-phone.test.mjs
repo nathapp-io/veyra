@@ -279,6 +279,7 @@ function createApi(options = {}) {
     failReadStatus: 500,
     failWrites: 0,
     failVideoStatus: 0,
+    failCaptionsStatus: 0,
     writeAttempts: [],
     writes: [],
     mediaCalls: [],
@@ -375,6 +376,7 @@ function createApi(options = {}) {
       const range = headers.range ?? headers.Range;
       state.mediaCalls.push({ url, kind: mediaKind, range });
       if (mediaKind === "captions") {
+        if (state.failCaptionsStatus) return jsonError(state.failCaptionsStatus);
         return answer(
           200,
           {
@@ -1193,6 +1195,108 @@ test("AC-6: Video actions stay disabled on playback failure and on a blocked rev
     );
   } finally {
     await blocked.close();
+  }
+});
+
+test("AC-6: a failed playback recovers on an explicit same-target Reload and keeps unsent feedback", async () => {
+  const api = createApi({ kind: "Video" });
+  const ctx = await openPaired({ target: cutTarget(), api });
+  try {
+    const { page } = ctx;
+    await waitForMediaReady(ctx);
+    await page.locator('[data-role="request-changes"]').click();
+    await page.getByLabel("Explain the changes needed").fill("Keep the pause");
+    await page.evaluate(() => {
+      const video = document.querySelector('[data-role="video"]');
+      video.src = "/session/missing/video";
+    });
+    await page.locator('[data-role="player"][data-state="failed"]').waitFor();
+    assert.equal(await page.locator('[data-role="approve"]').isDisabled(), true);
+    assert.equal(
+      await page.locator('[data-role="request-changes"]').isDisabled(),
+      true,
+    );
+    const videoCallsBefore = api.state.mediaCalls.filter(
+      (call) => call.kind === "video",
+    ).length;
+
+    await page.locator('[data-role="reload"]').click();
+    await waitForMediaReady(ctx);
+    const videoCallsAfter = api.state.mediaCalls.filter(
+      (call) => call.kind === "video",
+    ).length;
+    assert.ok(
+      videoCallsAfter > videoCallsBefore,
+      "Reload should retry the failed media for the same launch",
+    );
+    assert.equal(
+      await page.getByLabel("Explain the changes needed").inputValue(),
+      "Keep the pause",
+    );
+    assert.equal(await page.locator('[data-role="approve"]').isDisabled(), false);
+    assert.equal(
+      await page.locator('[data-role="request-changes"]').isDisabled(),
+      false,
+    );
+    assert.equal(
+      await page.locator('[data-role="media-status"]').textContent(),
+      "Video ready.",
+    );
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("AC-6: a captions failure disables Video decisions until an explicit same-target Reload", async () => {
+  const api = createApi({ kind: "Video" });
+  api.state.failCaptionsStatus = 500;
+  const ctx = await openPaired({ target: cutTarget(), api });
+  try {
+    const { page } = ctx;
+    await page.locator('[data-role="player"][data-state="failed"]').waitFor();
+    const status = await page.locator('[data-role="media-status"]').textContent();
+    assert.match(status, /captions failed/i);
+    assert.equal(await page.locator('[data-role="approve"]').isDisabled(), true);
+    assert.equal(
+      await page.locator('[data-role="request-changes"]').isDisabled(),
+      true,
+    );
+    assert.equal(
+      await page.locator('[data-role="decision-area"]').getAttribute("data-eligible"),
+      "false",
+    );
+    await page.waitForFunction(() => {
+      const video = document.querySelector('[data-role="video"]');
+      return video && video.readyState >= 2;
+    });
+    assert.equal(await page.locator('[data-role="approve"]').isDisabled(), true);
+    const captionsBefore = api.state.mediaCalls.filter(
+      (call) => call.kind === "captions",
+    ).length;
+
+    api.state.failCaptionsStatus = 0;
+    await page.locator('[data-role="reload"]').click();
+    await waitForMediaReady(ctx);
+    const captionsAfter = api.state.mediaCalls.filter(
+      (call) => call.kind === "captions",
+    ).length;
+    assert.ok(captionsAfter > captionsBefore, "Reload should retry the captions");
+    assert.equal(
+      await page.locator('[data-role="media-status"]').textContent(),
+      "Video ready.",
+    );
+    assert.equal(await page.locator('[data-role="approve"]').isDisabled(), false);
+    assert.equal(
+      await page.locator('[data-role="request-changes"]').isDisabled(),
+      false,
+    );
+    const cues = await page.evaluate(() => {
+      const track = document.querySelector('[data-role="captions"]');
+      return Array.from(track.track?.cues ?? []).map((cue) => cue.text);
+    });
+    assert.ok(cues.includes("Saved cut cue."), `cues ${JSON.stringify(cues)}`);
+  } finally {
+    await ctx.close();
   }
 });
 

@@ -795,60 +795,64 @@ async function handleMedia(req, res, state, route) {
 
   const controller = new AbortController();
   state.streams.add(controller);
-  const drop = (media) => {
-    state.streams.delete(controller);
+  let media = null;
+  let finished = false;
+  const cancelUpstream = (current = media) => {
     if (!controller.signal.aborted) controller.abort();
-    if (media) {
+    if (current) {
       try {
-        media.cancel();
+        current.cancel();
       } catch {
         // Ignore a stream that already ended.
       }
     }
   };
-
-  let media;
-  try {
-    media = await state.playback.openMedia(
-      state.target,
-      route.kind,
-      req.headers.range,
-      { signal: controller.signal },
-    );
-  } catch (error) {
-    const gone = controller.signal.aborted || res.destroyed;
-    state.streams.delete(controller);
-    if (gone) return;
-    return sendError(res, errorStatus(error));
-  }
-
-  if (controller.signal.aborted || res.destroyed) return drop(media);
-  // Recheck the fixed deadline before a single byte of private media leaves.
-  if (isExpired(state)) {
-    drop(media);
-    return sendError(res, 401);
-  }
-  if (media.status === 416) {
-    // The range cannot be satisfied: keep its own meaning and the upstream
-    // length, and answer with the listener's sanitized body, never the API's.
-    state.streams.delete(controller);
-    return sendError(res, 416, media.headers);
-  }
-  await sendMedia(res, state, media, controller);
-}
-
-async function sendMedia(res, state, media, controller) {
-  let completed = false;
+  // Installed before the upstream call so a phone that disconnects while the
+  // upstream headers are still pending cancels that read as well.
   const onClose = () => {
-    if (completed) return;
-    controller.abort();
-    try {
-      media.cancel();
-    } catch {
-      // Ignore a stream that already ended.
-    }
+    if (finished) return;
+    finished = true;
+    cancelUpstream();
   };
   res.on("close", onClose);
+
+  try {
+    try {
+      media = await state.playback.openMedia(
+        state.target,
+        route.kind,
+        req.headers.range,
+        { signal: controller.signal },
+      );
+    } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
+      return sendError(res, errorStatus(error));
+    }
+
+    if (controller.signal.aborted || res.destroyed) {
+      cancelUpstream(media);
+      return;
+    }
+    // Recheck the fixed deadline before a single byte of private media leaves.
+    if (isExpired(state)) {
+      cancelUpstream(media);
+      return sendError(res, 401);
+    }
+    if (media.status === 416) {
+      cancelUpstream(media);
+      // The range cannot be satisfied: keep its own meaning and the upstream
+      // length, and answer with the listener's sanitized body, never the API's.
+      return sendError(res, 416, media.headers);
+    }
+    await sendMedia(res, media);
+  } finally {
+    finished = true;
+    res.removeListener("close", onClose);
+    state.streams.delete(controller);
+  }
+}
+
+async function sendMedia(res, media) {
   try {
     writeHead(res, media.status, media.headers);
     while (true) {
@@ -860,16 +864,10 @@ async function sendMedia(res, state, media, controller) {
         if (res.destroyed) break;
       }
     }
-    if (!res.destroyed) {
-      completed = true;
-      res.end();
-    }
+    if (!res.destroyed) res.end();
   } catch {
     // A failed read terminates playback: no error text, no second request.
     if (!res.destroyed) res.destroy();
-  } finally {
-    res.removeListener("close", onClose);
-    state.streams.delete(controller);
   }
 }
 

@@ -254,7 +254,7 @@ function init() {
   const cutStatusEl = document.querySelector('[data-role="cut-status"]');
   const playerEl = document.querySelector('[data-role="player"]');
   const video = document.querySelector('[data-role="video"]');
-  const trackEl = document.querySelector('[data-role="captions"]');
+  let trackEl = document.querySelector('[data-role="captions"]');
   const playButton = document.querySelector('[data-role="play"]');
   const muteButton = document.querySelector('[data-role="mute"]');
   const captionsButton = document.querySelector('[data-role="captions-toggle"]');
@@ -306,7 +306,13 @@ function init() {
     confirmation: null,
     capturedMs: null,
     draftNote: "",
-    media: { loaded: false, failed: false, attachedLaunch: null },
+    media: {
+      loaded: false,
+      failed: false,
+      captionsLoaded: false,
+      captionsFailed: false,
+      attachedLaunch: null,
+    },
     captionsOn: true,
     savedSeekMs: null,
     seq: 0,
@@ -332,7 +338,13 @@ function init() {
   }
 
   function resetMedia() {
-    state.media = { loaded: false, failed: false, attachedLaunch: null };
+    state.media = {
+      loaded: false,
+      failed: false,
+      captionsLoaded: false,
+      captionsFailed: false,
+      attachedLaunch: null,
+    };
     state.savedSeekMs = null;
     playerEl.dataset.state = "idle";
     mediaStatusEl.textContent = "";
@@ -362,6 +374,16 @@ function init() {
     setCaptions(true);
   }
 
+  /** A Video decision requires both loaded playback and matching captions. */
+  function mediaReady() {
+    return (
+      state.media.loaded &&
+      !state.media.failed &&
+      state.media.captionsLoaded &&
+      !state.media.captionsFailed
+    );
+  }
+
   function baseEligible() {
     const projection = state.projection;
     if (!projection || !state.paired) return false;
@@ -369,10 +391,7 @@ function init() {
     if (projection.canDecide !== true || projection.blockedBy !== null) {
       return false;
     }
-    if (
-      projection.kind === "Video" &&
-      !(state.media.loaded && !state.media.failed)
-    ) {
+    if (projection.kind === "Video" && !mediaReady()) {
       return false;
     }
     return true;
@@ -391,8 +410,7 @@ function init() {
     recaptureButton.disabled = !(
       state.confirmation === "Changes requested" &&
       state.projection?.kind === "Video" &&
-      state.media.loaded &&
-      !state.media.failed &&
+      mediaReady() &&
       !state.locked &&
       !state.submitting
     );
@@ -592,7 +610,13 @@ function init() {
   }
 
   function attachMedia(launch) {
-    state.media = { loaded: false, failed: false, attachedLaunch: launch };
+    state.media = {
+      loaded: false,
+      failed: false,
+      captionsLoaded: false,
+      captionsFailed: false,
+      attachedLaunch: launch,
+    };
     playerEl.dataset.state = "loading";
     mediaStatusEl.textContent = "Loading video…";
     seekEl.disabled = true;
@@ -600,8 +624,25 @@ function init() {
     seekEl.value = "0";
     positionEl.textContent = "00:00.000";
     setPlayButton(false);
-    trackEl.default = true;
-    trackEl.src = `/session/${launch}/captions`;
+    // A fresh track element every time makes an explicit same-target Reload
+    // reload captions that previously failed or were already loaded.
+    const nextTrack = document.createElement("track");
+    nextTrack.dataset.role = "captions";
+    nextTrack.setAttribute("kind", "captions");
+    nextTrack.setAttribute("srclang", "en");
+    nextTrack.setAttribute("label", "English captions");
+    nextTrack.default = true;
+    nextTrack.addEventListener("load", onCaptionsLoad);
+    nextTrack.addEventListener("error", onCaptionsError);
+    nextTrack.src = `/session/${launch}/captions`;
+    if (trackEl && trackEl.parentNode) {
+      trackEl.removeEventListener("load", onCaptionsLoad);
+      trackEl.removeEventListener("error", onCaptionsError);
+      trackEl.replaceWith(nextTrack);
+    } else {
+      video.appendChild(nextTrack);
+    }
+    trackEl = nextTrack;
     video.src = `/session/${launch}/video`;
     try {
       video.load();
@@ -739,6 +780,15 @@ function init() {
     sessionStatus.textContent = "";
     decisionStatus.textContent = "";
     confirmError.textContent = "";
+    if (
+      state.launch !== null &&
+      envelope.target.kind === "Video" &&
+      (state.media.failed || state.media.captionsFailed)
+    ) {
+      // An explicit same-target Reload retries media that failed to load,
+      // keeping unsent feedback and the pinned launch intact.
+      resetMedia();
+    }
     const decided = isDecided(envelope.target);
     renderProjection(envelope.target);
     if (state.confirmation && decided) {
@@ -1042,6 +1092,25 @@ function init() {
 
   // --- media wiring --------------------------------------------------------
 
+  function setMediaStatus() {
+    if (state.media.failed || state.media.captionsFailed) {
+      playerEl.dataset.state = "failed";
+      mediaStatusEl.textContent = state.media.failed
+        ? "Playback failed. Reload to try again."
+        : "Captions failed. Reload to try again.";
+      return;
+    }
+    if (state.media.loaded && state.media.captionsLoaded) {
+      playerEl.dataset.state = "ready";
+      mediaStatusEl.textContent = "Video ready.";
+      return;
+    }
+    playerEl.dataset.state = "loading";
+    mediaStatusEl.textContent = state.media.loaded
+      ? "Loading captions…"
+      : "Loading video…";
+  }
+
   video.addEventListener("loadedmetadata", () => {
     if (state.media.attachedLaunch !== state.launch || state.media.failed) {
       return;
@@ -1061,8 +1130,6 @@ function init() {
     if (video.readyState < 2) return;
     if (!state.media.loaded) {
       state.media.loaded = true;
-      playerEl.dataset.state = "ready";
-      mediaStatusEl.textContent = "Video ready.";
       if (Number.isFinite(video.duration) && video.duration > 0) {
         seekEl.max = String(Math.max(0, Math.floor(video.duration * 1000)));
         seekEl.disabled = false;
@@ -1074,6 +1141,7 @@ function init() {
         updatePositionFromVideo();
       }
     }
+    setMediaStatus();
     updateEligibility();
   };
   video.addEventListener("loadeddata", onReady);
@@ -1089,12 +1157,38 @@ function init() {
     }
     state.media.failed = true;
     state.media.loaded = false;
-    playerEl.dataset.state = "failed";
-    mediaStatusEl.textContent = "Playback failed. Reload to try again.";
     seekEl.disabled = true;
     setPlayButton(false);
+    setMediaStatus();
     updateEligibility();
   });
+
+  const onCaptionsLoad = () => {
+    if (
+      state.media.attachedLaunch === null ||
+      state.media.attachedLaunch !== state.launch ||
+      state.media.captionsFailed ||
+      state.expired
+    ) {
+      return;
+    }
+    state.media.captionsLoaded = true;
+    setMediaStatus();
+    updateEligibility();
+  };
+  const onCaptionsError = () => {
+    if (
+      state.media.attachedLaunch === null ||
+      state.media.attachedLaunch !== state.launch ||
+      state.expired
+    ) {
+      return;
+    }
+    state.media.captionsFailed = true;
+    state.media.captionsLoaded = false;
+    setMediaStatus();
+    updateEligibility();
+  };
 
   video.addEventListener("play", () => setPlayButton(true));
   video.addEventListener("pause", () => setPlayButton(false));

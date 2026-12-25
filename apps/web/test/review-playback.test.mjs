@@ -1166,6 +1166,56 @@ test("AC-11: a client disconnect cancels the upstream media read", async () => {
   }
 });
 
+test("AC-11: a client disconnect before upstream headers cancels the pending media read", async () => {
+  let upstreamSignal;
+  let release;
+  const api = createApi({
+    media: (kind, init) => {
+      upstreamSignal = init.signal;
+      return new Promise((resolve) => {
+        release = () => resolve(videoOf(streamOf([VIDEO_BYTES])));
+      });
+    },
+  });
+  const ctx = await startPaired({ api });
+  const req = http.request({
+    host: "127.0.0.1",
+    port: ctx.port,
+    path: `/session/${ctx.launch}/video`,
+    method: "GET",
+    headers: { host: HOST, cookie: ctx.cookie },
+    agent: false,
+  });
+  req.on("error", () => {});
+  try {
+    req.end();
+    await waitFor(
+      () => upstreamSignal !== undefined,
+      3000,
+      "the upstream media call",
+    );
+    assert.equal(api.mediaCalls.length, 1);
+    assert.equal(upstreamSignal.aborted, false);
+
+    // The phone leaves while the upstream answer is still pending.
+    req.destroy();
+    await waitFor(
+      () => upstreamSignal.aborted === true,
+      3000,
+      "the pending upstream signal to abort",
+    );
+  } finally {
+    req.destroy();
+    if (release) release();
+    await waitFor(
+      () => ctx.state.streams.size === 0,
+      3000,
+      "the media stream cleanup",
+    );
+    await ctx.close();
+  }
+});
+
 test("AC-11: listener shutdown closes live streams and cancels upstream reads", async () => {
   let upstreamSignal;
   const stalled = stalledBody();

@@ -366,6 +366,9 @@ function launchCli(options = {}) {
     listenCalls.push({ server, port, host });
     serverRef.value = server;
     if (options.listen) return options.listen(server, port, host);
+    // The production default is observed through the spy alone: never reserve
+    // port 8090. Only a test-injected port (0 or a conflict port) really binds.
+    if (options.port === undefined) return;
     return listenOn(server, port, host);
   };
   const promise = runReview({
@@ -428,7 +431,6 @@ test("AC-1: a Post launch reads the pinned target once before observing 127.0.0.
     },
     listen: async (server, port, host) => {
       events.push(`listen:${host}:${port}`);
-      return listenOn(server, port, host);
     },
   });
   await harness.printed;
@@ -450,13 +452,13 @@ test("AC-1: a cut launch reads the pinned Video target once before observing 127
     },
     listen: async (server, port, host) => {
       events.push(`listen:${host}:${port}`);
-      return listenOn(server, port, host);
     },
   });
   await harness.printed;
   assert.deepEqual(events, ["read", "listen:127.0.0.1:8090"]);
   assert.equal(harness.readCalls.length, 1);
   assert.deepEqual(harness.readCalls[0], cutTarget());
+  assert.equal(harness.listenCalls[0].port, REVIEW_PORT);
   assert.equal(await stopCli(harness), 0);
 });
 
@@ -622,7 +624,7 @@ test("AC-3: a real loopback port conflict exits 1", async () => {
 
 test("AC-4: success prints the origin and fixed expiry to stdout and the code once only to the terminal", async () => {
   const clock = fakeClock(T0);
-  const harness = launchCli({ clock });
+  const harness = launchCli({ clock, port: 0 });
   await harness.printed;
   const output = harness.stdout.text();
   assert.ok(output.includes(`Review ${ORIGIN} until ${EXPIRES_AT}`), output);
@@ -1815,6 +1817,7 @@ test("AC-13: determined upstream failures other than 409 do not lock writes", as
 test("AC-14: the launcher schedules a 30 minute expiry that closes sockets and exits 0", async () => {
   const harness = launchCli({
     clock: fakeClock(T0),
+    port: 0,
     readTarget: async () => postProjection(),
   });
   await harness.printed;
@@ -1838,7 +1841,7 @@ test("AC-14: the launcher schedules a 30 minute expiry that closes sockets and e
 });
 
 test("AC-14: an interrupt closes sockets and exits 0", async () => {
-  const harness = launchCli({ clock: fakeClock(T0) });
+  const harness = launchCli({ clock: fakeClock(T0), port: 0 });
   await harness.printed;
   const port = harness.serverRef.value.address().port;
   const socket = net.connect(port, "127.0.0.1");
@@ -1857,7 +1860,7 @@ test("AC-14: an interrupt closes sockets and exits 0", async () => {
 
 test("AC-14: no request at or after expiry dispatches even if the timer is delayed", async () => {
   const clock = fakeClock(T0);
-  const harness = launchCli({ clock });
+  const harness = launchCli({ clock, port: 0 });
   await harness.printed;
   const port = harness.serverRef.value.address().port;
   const code = codeFromTerminal(harness.terminal);
@@ -1908,7 +1911,7 @@ test("AC-15: launch and restart draw independent 128-bit code, cookie and launch
     return bytes;
   };
 
-  const firstRun = launchCli({ randomBytes });
+  const firstRun = launchCli({ randomBytes, port: 0 });
   await firstRun.printed;
   const firstPort = firstRun.serverRef.value.address().port;
   assert.equal(draws.length, 3);
@@ -1933,7 +1936,7 @@ test("AC-15: launch and restart draw independent 128-bit code, cookie and launch
   assert.equal(new Set(draws.map((draw) => draw.value)).size, 3);
   assert.equal(await stopCli(firstRun), 0);
 
-  const restart = launchCli({ randomBytes });
+  const restart = launchCli({ randomBytes, port: 0 });
   await restart.printed;
   const restartPort = restart.serverRef.value.address().port;
   assert.equal(draws.length, 6);
