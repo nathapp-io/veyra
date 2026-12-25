@@ -356,17 +356,90 @@ test("US-008 AC-14 a bad invocation prints the usage line without touching a fil
   assert.deepEqual(await readdir(directory), [], "no invocation may touch a file");
 });
 
-test("US-008 supporting create replaces a leftover .partial file with a private one", async (t) => {
+test("US-008 supporting a leftover .partial never blocks a create nor gets overwritten", async (t) => {
   const { origin } = await seededApp(t);
   const directory = await workdir(t);
   const target = join(directory, "veyra.veyra-backup");
+  // What an interrupted earlier run left behind: a file some process may
+  // still be writing, so this run must not write into it either.
   await writeFile(`${target}.partial`, "stale bytes", { mode: 0o644 });
 
   const result = await runCli(["create", target], { origin });
   assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(await readdir(directory), ["veyra.veyra-backup"]);
   assert.equal((await stat(target)).mode & 0o777, 0o600);
   assert.equal((await summarizeBackup(createReadStream(target))).records, 2);
+  assert.equal(await readFile(`${target}.partial`, "utf8"), "stale bytes");
+  assert.deepEqual((await readdir(directory)).sort(), [
+    "veyra.veyra-backup",
+    "veyra.veyra-backup.partial",
+  ]);
+});
+
+test("US-008 follow-up F1 create refuses a target that appears while the archive downloads", async (t) => {
+  const archive = await archiveBytes(seededRecords());
+  const gate = deferred();
+  const { origin } = await listen(t, (_req, res) => {
+    res.writeHead(200, { "content-type": MEDIA_TYPE });
+    res.write(archive.subarray(0, 40));
+    gate.promise.then(() => res.end(archive.subarray(40)));
+  });
+  const directory = await workdir(t);
+  const target = join(directory, "veyra.veyra-backup");
+
+  const running = runCli(["create", target], { origin });
+  await waitFor(() => present(`${target}.partial`));
+  // Someone else creates the requested path while the archive is in flight.
+  await writeFile(target, "another process wrote this");
+
+  gate.resolve();
+  const result = await running;
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr, "File already exists\n");
+  assert.equal(result.stdout, "");
+  assert.equal(
+    await readFile(target, "utf8"),
+    "another process wrote this",
+    "the file that appeared meanwhile must not be replaced",
+  );
+  assert.deepEqual(await readdir(directory), ["veyra.veyra-backup"]);
+});
+
+test("US-008 follow-up F1 concurrent creates never share a partial and one wins", async (t) => {
+  const winner = await archiveBytes([topicRecord(T_A.id, "Winner")]);
+  const loser = await archiveBytes([topicRecord(T_A.id, "Loser")]);
+  const archives = [winner, loser];
+  const gates = [deferred(), deferred()];
+  const listener = await listen(t, (_req, res, count) => {
+    const index = count - 1;
+    res.writeHead(200, { "content-type": MEDIA_TYPE });
+    res.write(archives[index].subarray(0, 40));
+    gates[index].promise.then(() => res.end(archives[index].subarray(40)));
+  });
+  const directory = await workdir(t);
+  const target = join(directory, "veyra.veyra-backup");
+
+  const first = runCli(["create", target], { origin: listener.origin });
+  await waitFor(() => present(`${target}.partial`));
+  const second = runCli(["create", target], { origin: listener.origin });
+  await waitFor(() => listener.requests.length === 2);
+  // Both runs are mid-download over the same requested path; the first one to
+  // finish wins and the other must refuse instead of overwriting its archive.
+  gates[0].resolve();
+  const firstResult = await first;
+  gates[1].resolve();
+  const secondResult = await second;
+
+  assert.equal(firstResult.code, 0, firstResult.stderr);
+  assert.equal(secondResult.code, 1);
+  assert.equal(secondResult.stderr, "File already exists\n");
+  assert.equal(secondResult.stdout, "");
+  assert.deepEqual(
+    await readFile(target),
+    winner,
+    "the requested path must hold the winner's archive, whole and unmixed",
+  );
+  assert.equal((await stat(target)).mode & 0o777, 0o600);
+  assert.deepEqual(await readdir(directory), ["veyra.veyra-backup"]);
 });
 
 /** One archive whose trailer names a wrong SHA-256: only the checksum fails. */

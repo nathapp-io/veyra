@@ -1,4 +1,5 @@
-import { lstat, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { link, lstat, open, unlink, type FileHandle } from "node:fs/promises";
 import {
   request as httpRequest,
   type IncomingMessage,
@@ -139,8 +140,9 @@ function failureLine(error: unknown): string {
 
 /**
  * Downloads one archive into a sibling `.partial` file of the requested path
- * and renames it into place only once the whole archive, trailer included,
- * has arrived and validated, so the requested path never holds half a backup.
+ * and links it onto that path only once the whole archive, trailer included,
+ * has arrived and validated, so the requested path never holds half a backup
+ * and never replaces something that appeared while the archive was on its way.
  * A path that already holds something is refused before the API is asked, and
  * a failure at any point removes the partial file again.
  */
@@ -150,14 +152,13 @@ async function createBackup(
   stdout: CliStream,
 ): Promise<number> {
   if (await pathExists(path)) throw new FixedMessage(MESSAGE_EXISTS);
-  const partial = `${path}.partial`;
-  const handle = await openPartial(partial);
+  const { partial, handle } = await openPartial(path);
   let closed = false;
   try {
     const summary = await download(origin, handle);
     await closeFile(handle);
     closed = true;
-    await renameIntoPlace(partial, path);
+    await finalize(partial, path);
     stdout.write(
       `Backup written to ${path} (${summary.records} records, ${summary.counts.topic} topics)\n`,
     );
@@ -186,16 +187,57 @@ function isMissing(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** Creates the private partial file, replacing any leftover one. */
-async function openPartial(partial: string): Promise<FileHandle> {
+/** Whether a file system error says another party holds that name. */
+function isTaken(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "EEXIST";
+}
+
+/** One partial file this run alone holds, with the handle it writes through. */
+interface PartialFile {
+  partial: string;
+  handle: FileHandle;
+}
+
+/** How many private partial names this run tries before giving up. */
+const PARTIAL_NAME_ATTEMPTS = 8;
+
+/**
+ * Claims a private sibling `.partial` file for this run alone. The plain name
+ * is tried first; when it is already taken, by a leftover of an interrupted
+ * run or by another create in flight, this run takes a name of its own rather
+ * than writing into a file somebody else may still be writing.
+ */
+async function openPartial(target: string): Promise<PartialFile> {
+  const preferred = await claimPartial(`${target}.partial`);
+  if (preferred !== null) return preferred;
+  for (let attempt = 0; attempt < PARTIAL_NAME_ATTEMPTS; attempt += 1) {
+    const unique = `${target}.${randomBytes(8).toString("hex")}.partial`;
+    const claimed = await claimPartial(unique);
+    if (claimed !== null) return claimed;
+  }
+  throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+}
+
+/** Creates one partial file exclusively, or answers null when its name is held. */
+async function claimPartial(partial: string): Promise<PartialFile | null> {
+  let handle: FileHandle;
   try {
-    const handle = await open(partial, "w", 0o600);
-    // A leftover file keeps its old permissions, so set the mode once more.
-    await handle.chmod(0o600);
-    return handle;
-  } catch {
+    // Exclusive creation: a file another run holds is never truncated.
+    handle = await open(partial, "wx", 0o600);
+  } catch (error) {
+    if (isTaken(error)) return null;
     throw new FixedMessage(MESSAGE_NOT_WRITTEN);
   }
+  try {
+    // The process umask can only narrow the mode, so the owner's bits are set
+    // once more to keep the partial private to the operator.
+    await handle.chmod(0o600);
+  } catch {
+    await handle.close().catch(() => undefined);
+    await unlink(partial).catch(() => undefined);
+    throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+  }
+  return { partial, handle };
 }
 
 /** Closes the partial file, reporting a failure as the write's own line. */
@@ -207,13 +249,23 @@ async function closeFile(handle: FileHandle): Promise<void> {
   }
 }
 
-/** Moves the finished archive onto the requested path. */
-async function renameIntoPlace(partial: string, path: string): Promise<void> {
+/**
+ * Puts the finished archive on the requested path without ever replacing a
+ * file that is already there: a hard link is created, which the file system
+ * refuses when the name has been taken meanwhile, and the partial name is then
+ * dropped. A target that appeared during the download is therefore reported
+ * as existing rather than silently overwritten.
+ */
+async function finalize(partial: string, path: string): Promise<void> {
   try {
-    await rename(partial, path);
-  } catch {
+    await link(partial, path);
+  } catch (error) {
+    if (isTaken(error)) throw new FixedMessage(MESSAGE_EXISTS);
     throw new FixedMessage(MESSAGE_NOT_WRITTEN);
   }
+  // The archive is now on the requested path under both names; dropping the
+  // partial name cannot lose it, so a failure here is not the operator's.
+  await unlink(partial).catch(() => undefined);
 }
 
 /** Writes the archive into the file as it validates every byte it wrote. */
