@@ -41,7 +41,7 @@ Every row owns one spec, one PRD, one nax workflow and one reviewable branch. ID
 | V17 | [Video composition](specs/SPEC-017-video-composition.md) | V14, V12 | 5–7 | FFmpeg renders a vertical preview with supplied media, timed captions and a complete audio ending. User-supplied audio works without V15 or V16. |
 | V18 | Video approval and export | V17, V07 | 4–6 | Inspect sound and picture at a timestamp, request a revision or download the approved MP4 with the matching captions. |
 | V19 | [Private mobile review](specs/SPEC-019-private-mobile-review.md) | V18, V08 | 4–6 | Review a specific revision over a user-managed private tunnel with responsive playback and explicit decisions. |
-| V20 | Backup and restore | V18, V08 | 4–6 | Restore a synthetic project into an empty installation and verify its source links, media references and approval history. |
+| V20 | [Backup and restore](specs/SPEC-020-backup-restore.md) | V18, V08 | 10 | Restore a synthetic project into an empty installation and verify its source links, media references and approval history. |
 
 ## Creative decisions to preserve
 
