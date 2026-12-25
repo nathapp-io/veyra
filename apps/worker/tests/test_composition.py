@@ -16,6 +16,7 @@ import importlib
 import io
 import json
 import os
+import queue
 import re
 import socket
 import tempfile
@@ -501,6 +502,22 @@ def _scene(index: int, **changes: object) -> list[dict[str, object]]:
     return scenes
 
 
+def _refusal_calls(manifest: object) -> list[tuple[str, str]]:
+    """What a refused manifest may call: its claim, then one leased failure.
+
+    A manifest that names a usable job and lease is failed at once, so the job
+    is not handed out again; anything else leaves nothing to report with.
+    """
+    calls = [("POST", "/preview-jobs/claim")]
+    if (
+        isinstance(manifest, dict)
+        and manifest.get("id") == JOB
+        and manifest.get("lease") == LEASE
+    ):
+        calls.append(("POST", f"/preview-jobs/{JOB}/finish"))
+    return calls
+
+
 BAD_MANIFESTS: list[object] = [
     [],
     "claim",
@@ -602,7 +619,9 @@ def test_malformed_manifest_is_refused_before_downloading_inputs(
     ):
         code, out, err = run_composition(api)
     assert (code, out, err) == (1, "", "composition failed\n")
-    assert paths_of(api) == [("POST", "/preview-jobs/claim")]
+    assert paths_of(api) == _refusal_calls(manifest)
+    for finish in finish_requests(api):
+        assert body_json(finish) == {"lease": LEASE, "error": "worker"}
     assert calls == []
 
 
@@ -696,7 +715,9 @@ def test_an_unsupported_media_type_prevents_encoding(
     ):
         code, out, err = run_composition(api)
     assert (code, out, err) == (1, "", "composition failed\n")
-    assert paths_of(api) == [("POST", "/preview-jobs/claim")]
+    assert paths_of(api) == _refusal_calls(manifest)
+    for finish in finish_requests(api):
+        assert body_json(finish) == {"lease": LEASE, "error": "worker"}
     assert calls == []
 
 
@@ -1251,6 +1272,110 @@ def test_an_unusable_renewal_answer_also_gives_up_ownership() -> None:
     assert (code, out, err) == (1, "", "composition failed\n")
     assert observed["cancelled"] is True
     assert finish_requests(api) == []
+
+
+@pytest.mark.parametrize(
+    "blip", [raw_reply(0, b""), raw_reply(503, b"busy"), raw_reply(200, b"not json")]
+)
+def test_one_failed_renewal_is_retried_while_the_lease_is_live(blip: Reply) -> None:
+    """AC-6: a dropped or unreadable renewal answer does not lose the render."""
+    manifest = make_manifest()
+    clock = FakeClock()
+    calls: list[RenderCall] = []
+    base = api_responder(manifest)
+    renews = 0
+
+    def respond(method: str, path: str, body: bytes) -> Reply:
+        nonlocal renews
+        if path == f"/preview-jobs/{JOB}/renew":
+            renews += 1
+            if renews == 1:
+                return blip
+        return base(method, path, body)
+
+    with serve(respond) as api:
+
+        def during(call: RenderCall) -> None:
+            clock.now = clock.start + 20
+            assert wait_until(lambda: len(renew_requests(api)) == 1)
+            time.sleep(0.2)
+            assert len(renew_requests(api)) == 1, "a retry waits before asking again"
+            clock.now = clock.start + 25
+            assert wait_until(lambda: len(renew_requests(api)) == 2)
+            # The answered retry starts a new twenty second interval.
+            clock.now = clock.start + 44
+            time.sleep(0.2)
+            assert len(renew_requests(api)) == 2
+            assert not cast(threading.Event, call.cancel).is_set()
+
+        with patch.object(renderer, "render", fake_render(calls, during=during)):
+            code, out, err = run_composition(api, clock)
+    assert (code, out, err) == (0, f"ready {JOB}\n", "")
+    assert len(finish_requests(api)) == 1
+
+
+def test_renewals_that_keep_failing_give_up_when_the_lease_ends() -> None:
+    """AC-7: sixty seconds without one renewal means the lease is gone."""
+    manifest = make_manifest()
+    clock = FakeClock()
+    calls: list[RenderCall] = []
+    observed: dict[str, object] = {}
+
+    with serve(api_responder(manifest, renew_reply=raw_reply(503, b"busy"))) as api:
+
+        def during(call: RenderCall) -> None:
+            cancel = cast(threading.Event, call.cancel)
+            clock.now = clock.start + 20
+            assert wait_until(lambda: len(renew_requests(api)) == 1)
+            clock.now = clock.start + 25
+            assert wait_until(lambda: len(renew_requests(api)) == 2)
+            observed["early"] = cancel.is_set()
+            clock.now = clock.start + 60
+            observed["cancelled"] = cancel.wait(5)
+            raise renderer.RenderError("worker", "render cancelled")
+
+        with patch.object(renderer, "render", fake_render(calls, during=during)):
+            code, out, err = run_composition(api, clock)
+    assert (code, out, err) == (1, "", "composition failed\n")
+    assert observed == {"early": False, "cancelled": True}
+    assert finish_requests(api) == []
+
+
+def test_a_render_that_ends_after_the_lease_submits_nothing() -> None:
+    """AC-7: work finished between the last retry and now is no longer ours."""
+    manifest = make_manifest()
+    clock = FakeClock()
+    calls: list[RenderCall] = []
+
+    with serve(api_responder(manifest, renew_reply=raw_reply(503, b"busy"))) as api:
+
+        def during(call: RenderCall) -> None:
+            clock.now = clock.start + 58
+            assert wait_until(lambda: len(renew_requests(api)) == 1)
+            time.sleep(0.2)
+            # The lease ends at sixty seconds, before a full retry interval.
+            clock.now = clock.start + 60
+            assert cast(threading.Event, call.cancel).wait(5)
+
+        with patch.object(renderer, "render", fake_render(calls, during=during)):
+            code, out, err = run_composition(api, clock)
+    assert (code, out, err) == (1, "", "composition failed\n")
+    assert finish_requests(api) == []
+
+
+def test_an_outcome_is_refused_once_the_lease_has_ended() -> None:
+    """AC-7: an outcome waiting in the queue does not outlive the lease."""
+    module = importlib.import_module("veyra_worker.composition")
+    clock = FakeClock()
+    outcomes: queue.Queue[object] = queue.Queue()
+    outcomes.put(object())
+    started = clock.start
+    clock.now = clock.start + 60
+    with (
+        patch.object(module, "_monotonic", clock.monotonic),
+        pytest.raises(module._LostOwnership),
+    ):
+        module._supervise(None, started, started + 900, outcomes)
 
 
 # ---------------------------------------------------------------------------
