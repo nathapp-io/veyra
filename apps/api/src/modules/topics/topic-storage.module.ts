@@ -97,8 +97,10 @@ import {
   type StoredPreviewJob,
 } from "./preview-view";
 import {
+  ABANDONED_PREVIEW,
   PREVIEW_LEASE_MS,
   planPreviewFinish,
+  previewAttemptsSpent,
   previewClaimEligible,
   previewFinishPayload,
   previewInputManifest,
@@ -1243,6 +1245,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
         error: null,
         lease: null,
         leaseExpiresAt: null,
+        attempts: 0,
         key: plan.frozen.key,
         seq: (this.sequences.preview += 1),
       };
@@ -1326,26 +1329,28 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   async claimPreview(): Promise<PreviewClaim | null> {
     // Sample the server clock here, at the serialized transition.
     const now = this.clock();
-    let oldest: MemoryPreviewJob | undefined;
-    let owner: MemoryTopic | undefined;
-    for (const record of this.topics) {
-      for (const job of record.previewJobs) {
-        if (!previewClaimEligible(job, now)) continue;
-        // Insertion order decides: the oldest claimable job is awarded first.
-        if (oldest !== undefined && job.seq >= oldest.seq) continue;
-        oldest = job;
-        owner = record;
-      }
-    }
-    if (oldest === undefined || owner === undefined) return null;
+    // Insertion order decides: the oldest claimable job is looked at first.
+    const eligible = this.topics
+      .flatMap((owner) => owner.previewJobs.map((job) => ({ owner, job })))
+      .filter(({ job }) => previewClaimEligible(job, now))
+      .sort((left, right) => left.job.seq - right.job.seq);
+    const next = eligible.findIndex(({ job }) => !previewAttemptsSpent(job));
+    const awarded = next === -1 ? undefined : eligible[next];
     // The manifest is resolved before anything changes: a damaged row throws
-    // here and leaves the job exactly as it was.
-    const inputs = this.previewInputs(owner, oldest);
+    // here and leaves every job exactly as it was.
+    const inputs = awarded && this.previewInputs(awarded.owner, awarded.job);
+    // Only the abandoned jobs this claim had to pass are failed by it.
+    for (const { job } of next === -1 ? eligible : eligible.slice(0, next)) {
+      Object.assign(job, ABANDONED_PREVIEW);
+    }
+    if (awarded === undefined || inputs === undefined) return null;
+    const oldest = awarded.job;
     const lease = randomUUID();
     oldest.state = "running";
     oldest.error = null;
     oldest.lease = lease;
     oldest.leaseExpiresAt = new Date(now.getTime() + PREVIEW_LEASE_MS);
+    oldest.attempts += 1;
     return projectPreviewClaim(oldest, lease, inputs);
   }
 

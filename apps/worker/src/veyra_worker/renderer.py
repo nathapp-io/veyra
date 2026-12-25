@@ -26,6 +26,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import BinaryIO, Literal, cast
 
+from .still_limits import MAX_STILL_DIMENSION, MAX_STILL_PIXELS, still_within_limits
+
 _WIDTH = 720
 _HEIGHT = 1280
 _FPS = 30
@@ -33,7 +35,7 @@ _SAMPLE_RATE = 48000
 _SAMPLES_PER_FRAME = 1600
 _MP4_PIXEL_FORMAT = "yuv420p"
 
-_MAX_INPUT_DIMENSION = 4096
+_MAX_CLIP_DIMENSION = 4096
 _MAX_DURATION_SECONDS = 450
 _MAX_DECODE_SECONDS = _MAX_DURATION_SECONDS + 1
 _MAX_MP4_BYTES = 64 * 1024 * 1024
@@ -619,12 +621,12 @@ def _probe_media(
     if token_set <= _IMAGE_FORMATS:
         if width is None or height is None:
             raise RenderError("media", "invalid or unsupported input media")
-        _check_dimensions(width, height)
+        _check_still_dimensions(width, height)
         return _MediaInfo(kind="image", width=width, height=height)
     if token_set <= _MP4_FORMATS and bool(token_set & {"mov", "mp4"}):
         if width is None or height is None:
             raise RenderError("media", "invalid or unsupported input media")
-        _check_dimensions(width, height)
+        _check_clip_dimensions(width, height)
         return _MediaInfo(kind="clip", width=width, height=height)
     if token_set == {"wav"}:
         if not has_audio:
@@ -637,11 +639,22 @@ def _probe_media(
     raise RenderError("media", "invalid or unsupported input media")
 
 
-def _check_dimensions(width: int, height: int) -> None:
+def _check_still_dimensions(width: int, height: int) -> None:
     if width <= 0 or height <= 0:
-        raise RenderError("media", "invalid or unsupported input media")
-    if width > _MAX_INPUT_DIMENSION or height > _MAX_INPUT_DIMENSION:
-        raise RenderError("limit", "input dimensions exceed 4096 pixels")
+        raise _invalid_media()
+    if not still_within_limits(width, height):
+        raise RenderError(
+            "limit",
+            f"image exceeds {MAX_STILL_DIMENSION} pixels on a side"
+            f" or {MAX_STILL_PIXELS} in total",
+        )
+
+
+def _check_clip_dimensions(width: int, height: int) -> None:
+    if width <= 0 or height <= 0:
+        raise _invalid_media()
+    if width > _MAX_CLIP_DIMENSION or height > _MAX_CLIP_DIMENSION:
+        raise RenderError("limit", f"clip dimensions exceed {_MAX_CLIP_DIMENSION} pixels")
 
 
 def _invalid_media() -> RenderError:
@@ -1195,34 +1208,21 @@ def _encode_video(
                 f"color=c=0x{field}:s={_WIDTH}x{_HEIGHT}:r={_FPS}:d={duration + 0.5:.3f},"
                 f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
             )
-        elif not visual.is_clip:
-            visual_input = add_input(
-                [
-                    "-protocol_whitelist",
-                    "file",
-                    "-format_whitelist",
-                    _DEMUXER_WHITELIST,
-                    "-loop",
-                    "1",
-                    "-framerate",
-                    str(_FPS),
-                    "-t",
-                    f"{duration + 0.2:.3f}",
-                    "-i",
-                    visual.path,
-                ]
-            )
-            parts.append(
-                f"[{visual_input}:v]{scale_pad},fps={_FPS},"
-                f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
-            )
         else:
+            # A still is a clip of one frame: it is decoded and scaled once,
+            # then held, instead of being decoded again for every video frame.
+            # Phones append further images to a JPEG, such as a gain map of
+            # another size: only the first may be shown, and a later one must
+            # not rebuild the filter graph and start the trim over.
+            still_input = ["-reinit_filter", "0", "-framerate", str(_FPS)]
+            first_only = "" if visual.is_clip else "trim=end_frame=1,"
             visual_input = add_input(
                 [
                     "-protocol_whitelist",
                     "file",
                     "-format_whitelist",
                     _DEMUXER_WHITELIST,
+                    *([] if visual.is_clip else still_input),
                     "-t",
                     f"{duration + 0.2:.3f}",
                     "-i",
@@ -1230,7 +1230,7 @@ def _encode_video(
                 ]
             )
             parts.append(
-                f"[{visual_input}:v]{scale_pad},fps={_FPS},setpts=PTS-STARTPTS,"
+                f"[{visual_input}:v]{first_only}{scale_pad},fps={_FPS},setpts=PTS-STARTPTS,"
                 f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},"
                 f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
             )

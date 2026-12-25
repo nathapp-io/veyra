@@ -428,6 +428,81 @@ async function reclaimRotatesLeaseAndKeepsInputs(store, clock) {
   assert.equal((await store.readPreview(seed.subject.id, seed.revisionId)).latest.state, "interrupted");
 }
 
+/** AC-8 */
+async function abandonedJobStopsBeingReclaimed(store, clock) {
+  clock.set(Date.UTC(2024, 6, 5, 12));
+  const abandoned = await queuedPreview(store, { title: "Abandoned preview" });
+  const waiting = await queuedPreview(store, { title: "Waiting preview" });
+  const leases = new Set();
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const claim = await store.claimPreview();
+    assert.equal(claim?.id, abandoned.job.id, `attempt ${attempt} must take the oldest job`);
+    leases.add(claim.lease);
+    // A renewal belongs to the same attempt and does not use another one up.
+    assert.equal(await store.renewPreview(claim.id, claim.lease), true);
+    clock.advance(PREVIEW_LEASE_MS);
+  }
+  assert.equal(leases.size, 3);
+  // The third lease ended without a finish, so the job behind it gets its turn.
+  const next = await store.claimPreview();
+  assert.equal(next?.id, waiting.job.id, "an abandoned job must not block the queue");
+  const view = await store.readPreview(abandoned.seed.subject.id, abandoned.seed.revisionId);
+  assert.deepEqual(view.latest, { ...abandoned.job, state: "failed", error: "worker" });
+  // The failure is terminal: the last lease finishes nothing, no later claim
+  // takes the job, and it stays failed.
+  for (const lease of leases) {
+    assert.deepEqual(
+      await store.finishPreview(abandoned.job.id, { lease, error: "media" }),
+      conflict,
+    );
+  }
+  assert.equal(await store.claimPreview(), null);
+  clock.advance(PREVIEW_LEASE_MS);
+  assert.equal((await store.claimPreview())?.id, waiting.job.id);
+  assert.deepEqual(
+    (await store.readPreview(abandoned.seed.subject.id, abandoned.seed.revisionId)).latest,
+    view.latest,
+  );
+}
+
+/** AC-8 */
+async function lastAbandonedJobLeavesTheQueueEmpty(store, clock) {
+  clock.set(Date.UTC(2024, 6, 5, 15));
+  const { seed, job } = await queuedPreview(store, { title: "Only preview" });
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    assert.equal((await store.claimPreview())?.id, job.id);
+    clock.advance(PREVIEW_LEASE_MS);
+  }
+  assert.equal(await store.claimPreview(), null);
+  assert.equal((await store.readPreview(seed.subject.id, seed.revisionId)).latest.state, "failed");
+}
+
+/** AC-8 */
+async function abandonedJobsAreFailedInQueueOrder(store, clock) {
+  clock.set(Date.UTC(2024, 6, 5, 18));
+  const older = await queuedPreview(store, { title: "Older preview" });
+  const newer = await queuedPreview(store, { title: "Newer preview" });
+  const held = await store.claimPreview();
+  assert.equal(held?.id, older.job.id);
+  // The older attempt stays live while the newer job is abandoned three times.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    assert.equal((await store.claimPreview())?.id, newer.job.id);
+    for (let half = 0; half < 2; half += 1) {
+      clock.advance(PREVIEW_LEASE_MS / 2);
+      assert.equal(await store.renewPreview(held.id, held.lease), true);
+    }
+  }
+  clock.advance(PREVIEW_LEASE_MS);
+  // Both are claimable now: the older one is awarded, and the newer one is
+  // only looked at once a claim reaches it.
+  assert.equal((await store.claimPreview())?.id, older.job.id);
+  const state = async () =>
+    (await store.readPreview(newer.seed.subject.id, newer.seed.revisionId)).latest.state;
+  assert.equal(await state(), "interrupted");
+  assert.equal(await store.claimPreview(), null);
+  assert.equal(await state(), "failed");
+}
+
 /** AC-9 */
 async function replacedLeaseIsRefused(store, clock) {
   clock.set(Date.UTC(2024, 6, 6, 9));
@@ -789,6 +864,9 @@ export const sharedPreviewLeaseCases = [
   ["AC-6", "renewPreview extends a live lease to 60 seconds from renewal", renewExtendsSixtySecondsFromRenewal],
   ["AC-7", "At exactly expiry readPreview projects interrupted", expiryProjectsInterrupted],
   ["AC-8", "Reclaim rotates the lease and preserves the manifest inputs", reclaimRotatesLeaseAndKeepsInputs],
+  ["AC-8", "A job abandoned three times fails and the next job is claimed", abandonedJobStopsBeingReclaimed],
+  ["AC-8", "Abandoned jobs are failed only when a claim reaches them", abandonedJobsAreFailedInQueueOrder],
+  ["AC-8", "The last abandoned job fails and leaves nothing to claim", lastAbandonedJobLeavesTheQueueEmpty],
   ["AC-8", "a returned claim is detached from stored state", claimIsDetachedFromStoredState],
   ["AC-9", "The replaced lease cannot renew or finish", replacedLeaseIsRefused],
   ["AC-10", "A valid completion makes both artifacts visible together", completionMakesBothArtifactsVisible],

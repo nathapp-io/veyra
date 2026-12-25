@@ -45,6 +45,8 @@ export interface StoredPreviewJob {
   lease: string | null;
   /** When the running attempt's lease stops being live; null unless running. */
   leaseExpiresAt: Date | null;
+  /** How many times a worker has claimed the job. */
+  attempts: number;
 }
 
 /** The saved narration choice of one beat, as a preview admission reads it. */

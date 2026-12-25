@@ -236,7 +236,7 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
     wide_yellow_png = base / "wide-yellow.png"
     _write_png_rgb(wide_yellow_png, 360, 180, (255, 255, 0))
     oversized_png = base / "oversized.png"
-    _write_png_rgb(oversized_png, 4097, 8, (255, 0, 0))
+    _write_png_rgb(oversized_png, 12_001, 8, (255, 0, 0))
 
     tall_blue_jpg = base / "tall-blue.jpg"
     _ffmpeg(
@@ -1197,8 +1197,79 @@ def test_ac15_cancellation_during_encoding_stops_the_subprocess(tmp_path: Path) 
     assert _remaining_files(tmp_path) == []
 
 
+def test_ac15_a_24_megapixel_photo_renders(media: Media, tmp_path: Path) -> None:
+    """AC-15: a phone photo larger than 4096 pixels is an ordinary still."""
+    photo = tmp_path / "photo.input"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "color=c=red:s=4284x5712",
+        "-frames:v", "1", "-q:v", "8", "-f", "image2", "-c:v", "mjpeg", str(photo),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    board = _board("Color", [1, 1, 1, 1, 1])
+    assets = _assets((str(photo),) * 5)
+    mp4, _ = renderer.render(board, _silent(), assets, work, None)
+    assert os.path.getsize(mp4) > 0
+
+
+@pytest.mark.parametrize("second", ["600x800", "1200x1600"])
+def test_ac15_only_the_first_image_of_a_photo_is_shown(
+    second: str, tmp_path: Path
+) -> None:
+    """AC-15: a gain map a phone appends to its JPEG never replaces the photo."""
+    data = b""
+    for name, colour, size in (("a", "red", "1200x1600"), ("b", "gray", second)):
+        part = tmp_path / f"{name}.jpg"
+        _ffmpeg(
+            "-f", "lavfi", "-i", f"color=c={colour}:s={size}",
+            "-frames:v", "1", "-q:v", "2", str(part),
+        )
+        data += part.read_bytes()
+    # Named as the worker names its inputs: a .jpg suffix would make FFmpeg
+    # choose a reader that never sees the second image.
+    photo = tmp_path / "photo.input"
+    photo.write_bytes(data)
+    work = tmp_path / "work"
+    work.mkdir()
+    board = _board("Color", [1, 1, 1, 1, 1])
+    mp4, _ = renderer.render(board, _silent(), _assets((str(photo),) * 5), work, None)
+    frames = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-i", mp4,
+            "-vf", "crop=8:8:356:700,scale=1:1", "-pix_fmt", "rgb24",
+            "-f", "rawvideo", "-",
+        ],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    assert len(frames) == 150 * 3
+    for index in range(150):
+        red, green, blue = frames[index * 3 : index * 3 + 3]
+        assert red > 200 and green < 60 and blue < 60, f"frame {index}"
+
+
+def test_ac15_a_clip_past_4096_pixels_still_fails_closed(
+    media: Media, tmp_path: Path
+) -> None:
+    """AC-15: only stills are decoded once, so clips keep the smaller limit."""
+    clip = tmp_path / "wide.mp4"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "color=c=red:s=4098x16:r=1:d=1",
+        "-c:v", "mpeg4", str(clip),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    board = _board("Color", [1, 1, 1, 1, 1])
+    with pytest.raises(renderer.RenderError) as caught:
+        renderer.render(board, _silent(), _assets((str(clip),) * 5), work, None)
+    assert caught.value.code == "limit"
+    assert "4096" in str(caught.value)
+    assert _remaining_files(work) == []
+
+
 def test_ac15_oversized_dimensions_fail_closed(media: Media, tmp_path: Path) -> None:
-    """AC-15: an input dimension past 4096 pixels stops the render."""
+    """AC-15: a still dimension past 12000 pixels stops the render."""
     board = _board("Color", [1, 1, 1, 1, 1])
     assets = _assets(
         (
@@ -1212,7 +1283,7 @@ def test_ac15_oversized_dimensions_fail_closed(media: Media, tmp_path: Path) -> 
     with pytest.raises(renderer.RenderError) as caught:
         renderer.render(board, _silent(), assets, tmp_path, None)
     assert caught.value.code == "limit"
-    assert "4096" in str(caught.value)
+    assert "12000" in str(caught.value)
     assert _remaining_files(tmp_path) == []
 
 
