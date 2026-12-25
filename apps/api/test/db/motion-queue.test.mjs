@@ -251,7 +251,8 @@ databaseCase("AC-12 two connections queue different beats of one revision", asyn
   const rows = await motionRows(fixture, seed.subject.id);
   assert.deepEqual(rows.map((row) => row.beat).sort(), ["Hook", "Setup"]);
   assert.deepEqual(
-    (await second.readMotion(seed.subject.id, seed.revisionId)).jobs.map((job) => job.beat),
+    // Either connection may be admitted first, so only the pair is fixed.
+    (await second.readMotion(seed.subject.id, seed.revisionId)).jobs.map((job) => job.beat).sort(),
     ["Hook", "Setup"],
   );
 });

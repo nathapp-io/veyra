@@ -9,7 +9,7 @@
     "review": "node review/cli.mjs",
     "type-check": "next typegen && tsc --noEmit",
     "test": "node --test test/*.test.mjs",
-    "lint": "oxlint -c ../../packages/oxlint-config/config.json app"
+    "lint": "oxlint -c ../../packages/oxlint-config/config.json app proxy.ts"
   },
   "dependencies": {
     "next": "16.5.3",

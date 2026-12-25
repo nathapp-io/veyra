@@ -221,6 +221,61 @@ test("US-006 AC-8 a failure after the first record ends the connection with unus
   );
 });
 
+test("GET /backup started by another page answers 403 and never reads the store", async (t) => {
+  const { store, backup } = await withBackupApp(t, { topics: [T_A] });
+  // An image or a link carries no Origin header, but a browser names its site.
+  for (const site of ["cross-site", "same-site", "same-origin"]) {
+    const calls = stubExport(store, () => {
+      throw new Error("exportBackup must not be called");
+    });
+    const response = await backup({ "sec-fetch-site": site });
+    assert.equal(response.statusCode, 403, site);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("a client that leaves before the first record releases the export", async (t) => {
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const store = app.get(TOPIC_STORE);
+  const pulled = Promise.withResolvers();
+  const gone = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  stubExport(store, () => ({
+    async *[Symbol.asyncIterator]() {
+      try {
+        pulled.resolve();
+        await gone.promise;
+        yield ONE_TOPIC_RECORD;
+        yield ONE_TOPIC_RECORD;
+      } finally {
+        released.resolve("released");
+      }
+    },
+  }));
+  const server = app.getHttpAdapter().getInstance();
+  const port = Number(new URL(await server.listen({ port: 0, host: "127.0.0.1" })).port);
+  const closed = Promise.withResolvers();
+  server.server.on("connection", (socket) => socket.once("close", closed.resolve));
+  const request = httpRequest({ host: "127.0.0.1", port, path: BACKUP_URL });
+  request.on("error", () => undefined);
+  request.end();
+  await pulled.promise;
+  request.destroy();
+  await closed.promise;
+  gone.resolve();
+  let timer;
+  const outcome = await Promise.race([
+    released.promise,
+    new Promise((resolve) => {
+      timer = setTimeout(() => resolve("still held"), 3000);
+    }),
+  ]);
+  clearTimeout(timer);
+  assert.equal(outcome, "released");
+});
+
 /**
  * One GET over a real loopback socket, collecting the bytes that arrived
  * before the connection ended and whether the response completed. The promise

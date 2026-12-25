@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -14,6 +15,21 @@ function freePort() {
       const { port } = probe.address();
       probe.close(() => resolve(port));
     });
+  });
+}
+
+/** One request that names its own Host, which fetch does not allow. */
+function statusFor(port, path, host) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      { host: "127.0.0.1", port, path, headers: { host } },
+      (response) => {
+        response.resume();
+        response.on("end", () => resolve(response.statusCode));
+      },
+    );
+    request.on("error", reject);
+    request.end();
   });
 }
 
@@ -31,7 +47,7 @@ test("AC-13: a built Next proxy forwards an approved 10 MiB PNG to a real API", 
   // Build a private copy rather than changing the working studio's types.
   const project = mkdtempSync(join(webRoot, ".next-media-smoke-"));
   t.after(() => rmSync(project, { recursive: true, force: true }));
-  for (const entry of ["app", "next.config.mjs", "package.json", "tsconfig.json"]) {
+  for (const entry of ["app", "proxy.ts", "next.config.mjs", "package.json", "tsconfig.json"]) {
     cpSync(join(webRoot, entry), join(project, entry), { recursive: true });
   }
   const env = {
@@ -109,4 +125,12 @@ test("AC-13: a built Next proxy forwards an approved 10 MiB PNG to a real API", 
   const body = await response.json();
   assert.equal(body.ret, 0);
   assert.equal(body.data.size, 10 * 1024 * 1024);
+
+  // A name that is not this machine reaches neither a page nor the API behind
+  // the studio's own rewrites, while both loopback names keep working.
+  for (const path of ["/", "/api/topics", "/icon.svg"]) {
+    assert.equal(await statusFor(webPort, path, "attacker.example"), 403, path);
+    assert.equal(await statusFor(webPort, path, `127.0.0.1:${webPort}`), 200, path);
+    assert.equal(await statusFor(webPort, path, `localhost:${webPort}`), 200, path);
+  }
 });

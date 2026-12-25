@@ -49,6 +49,7 @@ import {
   type BackupRevisionRow,
   type BackupSourceRow,
 } from "./backup-records";
+import { readStoredFile, streamTransaction } from "./backup-stream";
 import { emptyBackupCounts, type RestoreResult } from "./backup-store";
 
 /**
@@ -102,33 +103,46 @@ const RESTORE_TX_OPTIONS = {
  */
 const PLACEHOLDER_LEASE_DEADLINE = new Date(0);
 
+/** Names one table for a raw statement, qualified by the configured schema. */
+export type TableName = (name: string) => string;
+
+/**
+ * One entry of an archive: a record, or the read that completes a record whose
+ * file is still in the database.
+ */
+type ArchiveEntry = BackupRecord | (() => Promise<BackupRecord>);
+
 /**
  * Yields the records of one consistent view of the PostgreSQL store, grouped by
  * type in table order and in insertion order inside one type. The snapshot is
- * read when iteration starts, so a write that lands after the first record was
- * pulled is absent from the rest of the export. A storage failure rejects the
+ * taken when iteration starts, so a write that lands after the first record was
+ * pulled is absent from the rest of the export.
+ *
+ * Every row is read before the first record is yielded, but files are not:
+ * each one is read when its record is due, so an export holds one file at a
+ * time however large the installation is. A storage failure rejects the
  * iteration with the public unavailability error.
  */
-export function exportPrismaBackup(tx: ITransactionManager): AsyncIterable<BackupRecord> {
+export function exportPrismaBackup(
+  tx: ITransactionManager,
+  table: TableName,
+): AsyncIterable<BackupRecord> {
   return {
     async *[Symbol.asyncIterator](): AsyncGenerator<BackupRecord> {
-      const records = await readSnapshot(tx);
-      for (const record of records) yield record;
+      const records = streamTransaction<BackupRecord>(tx, EXPORT_TX_OPTIONS, async (emit) => {
+        const db = tx.getClient<PrismaClient>();
+        for (const entry of await archiveEntries(db, table)) {
+          await emit(typeof entry === "function" ? await entry() : entry);
+        }
+      });
+      try {
+        yield* records;
+      } catch {
+        // The driver error is discarded: only the fixed public message remains.
+        throw new TopicStorageUnavailableError();
+      }
     },
   };
-}
-
-/** The whole installation as records, read from one snapshot. */
-async function readSnapshot(tx: ITransactionManager): Promise<BackupRecord[]> {
-  try {
-    return await tx.run(async () => {
-      const db = tx.getClient<PrismaClient>();
-      return await archiveRecords(db);
-    }, EXPORT_TX_OPTIONS);
-  } catch {
-    // The driver error is discarded: only the fixed public message remains.
-    throw new TopicStorageUnavailableError();
-  }
 }
 
 /**
@@ -202,12 +216,12 @@ export async function restorePrismaBackup(
 }
 
 /**
- * The records of one installation, in table order and in insertion order
- * inside one type. Every row is copied into fresh plain values, bytes
- * included, so a record never aliases a result row.
+ * The entries of one installation, in table order and in insertion order
+ * inside one type. Every row is copied into fresh plain values, and a row with
+ * a file becomes the read that completes it.
  */
-async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
-  const records: BackupRecord[] = [];
+async function archiveEntries(db: PrismaClient, table: TableName): Promise<ArchiveEntry[]> {
+  const records: ArchiveEntry[] = [];
 
   for (const row of await db.topic.findMany({
     orderBy: { seq: "asc" },
@@ -300,9 +314,9 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
 
   for (const row of await db.mediaAsset.findMany({
     orderBy: { seq: "asc" },
-    select: { id: true, topicId: true, name: true, mime: true, size: true, rights: true, bytes: true },
+    select: { id: true, topicId: true, name: true, mime: true, size: true, rights: true },
   })) {
-    records.push({
+    records.push(async () => ({
       type: "media",
       row: {
         id: row.id,
@@ -311,9 +325,14 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
         mime: row.mime,
         size: row.size,
         rights: row.rights,
-        bytesBase64: Buffer.from(row.bytes).toString("base64"),
+        bytesBase64: await readStoredFile(db, {
+          table: table("media_assets"),
+          column: "bytes",
+          key: "id",
+          id: row.id,
+        }),
       },
-    });
+    }));
   }
 
   for (const row of await db.mediaSlot.findMany({
@@ -387,10 +406,9 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
       seed: true,
       state: true,
       queuedAt: true,
-      audio: true,
     },
   })) {
-    records.push({
+    records.push(async () => ({
       type: "narrationTake",
       row: {
         id: row.id,
@@ -402,9 +420,17 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
         seed: row.seed,
         state: archiveNarrationState(row.state),
         queuedAt: row.queuedAt.toISOString(),
-        audioBase64: row.audio === null ? null : Buffer.from(row.audio).toString("base64"),
+        // Only a ready take stores a recording, as its table requires.
+        audioBase64: row.state !== "ready"
+          ? null
+          : await readStoredFile(db, {
+              table: table("narration_takes"),
+              column: "audio",
+              key: "id",
+              id: row.id,
+            }),
       },
-    });
+    }));
   }
 
   for (const row of await db.narrationSelection.findMany({
@@ -489,29 +515,30 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
 
   // The artifacts of one job travel beside the job itself: its video first,
   // then its captions, as the store wrote them.
-  const artifactsByJob = new Map<string, Map<string, Uint8Array>>();
-  for (const row of await db.previewArtifact.findMany({
-    select: { jobId: true, kind: true, bytes: true },
-  })) {
-    const byKind = artifactsByJob.get(row.jobId.toLowerCase()) ?? new Map<string, Uint8Array>();
-    byKind.set(row.kind, row.bytes);
-    artifactsByJob.set(row.jobId.toLowerCase(), byKind);
+  const artifactKinds = new Map<string, Set<string>>();
+  for (const row of await db.previewArtifact.findMany({ select: { jobId: true, kind: true } })) {
+    const kinds = artifactKinds.get(row.jobId.toLowerCase()) ?? new Set<string>();
+    kinds.add(row.kind);
+    artifactKinds.set(row.jobId.toLowerCase(), kinds);
   }
   for (const job of previewJobs) {
-    const byKind = artifactsByJob.get(job.id.toLowerCase());
-    if (byKind === undefined) continue;
     for (const kind of ["video", "captions"] as const) {
-      const bytes = byKind.get(kind);
-      if (bytes === undefined) continue;
-      records.push({
+      if (artifactKinds.get(job.id.toLowerCase())?.has(kind) !== true) continue;
+      records.push(async () => ({
         type: "previewArtifact",
         row: {
           topicId: job.topicId,
           jobId: job.id,
           kind,
-          bytesBase64: Buffer.from(bytes).toString("base64"),
+          bytesBase64: await readStoredFile(db, {
+            table: table("preview_artifacts"),
+            column: "bytes",
+            key: "jobId",
+            id: job.id,
+            kind,
+          }),
         },
-      });
+      }));
     }
   }
 
@@ -569,16 +596,21 @@ async function archiveRecords(db: PrismaClient): Promise<BackupRecord[]> {
 
   for (const row of await db.motionCandidate.findMany({
     orderBy: { jobId: "asc" },
-    select: { topicId: true, jobId: true, bytes: true },
+    select: { topicId: true, jobId: true },
   })) {
-    records.push({
+    records.push(async () => ({
       type: "motionCandidate",
       row: {
         topicId: row.topicId,
         jobId: row.jobId,
-        bytesBase64: Buffer.from(row.bytes).toString("base64"),
+        bytesBase64: await readStoredFile(db, {
+          table: table("motion_candidates"),
+          column: "bytes",
+          key: "jobId",
+          id: row.jobId,
+        }),
       },
-    });
+    }));
   }
 
   return records;

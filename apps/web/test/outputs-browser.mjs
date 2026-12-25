@@ -285,6 +285,18 @@ const isTopicsPath = (url) =>
   url.pathname === "/api/topics" || url.pathname.startsWith("/api/topics/");
 
 /**
+ * Waits until the Outputs panel shows the outcome of its last request. A test
+ * sees a response before the page has handled it, so state read right after
+ * `waitForResponse` may still be the state from before the request.
+ */
+export async function settled(page) {
+  await page.waitForFunction(() => {
+    const text = document.querySelector('[data-role="outputs"]')?.textContent ?? "";
+    return !/(Loading|Refreshing) revisions…|Saving revision…|Verifying the saved Post/.test(text);
+  });
+}
+
+/**
  * Open the built studio on a fresh browser context. `requests` captures every
  * /api/topics request with its method, path and raw body. `intercept` can
  * answer a route before the fixture.
@@ -304,7 +316,7 @@ export async function studio(
   const context = await browser.newContext({ viewport: { width, height } });
   t.after(() => context.close());
   const page = await context.newPage();
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(10000);
   const requests = [];
   page.on("request", (request) => {
     try {

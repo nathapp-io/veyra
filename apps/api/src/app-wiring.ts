@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { AppFactory } from "@nathapp/nestjs-app";
 import { Logger } from "@nathapp/nestjs-logging";
 import { AppModule } from "./app.module";
+import { refuseForeignHost } from "./config/host-guard";
 import { BACKUP_MEDIA_TYPE } from "./modules/backup/backup-media-type";
 import { refuseBackupMediaType, refuseBackupOrigin } from "./modules/backup/backup-origin";
 
@@ -36,6 +37,8 @@ export async function createApp() {
   });
   app.useLogger(app.get(Logger));
   const fastify = app.getHttpAdapter().getInstance();
+  // First of all hooks: nothing answers a request that names another host.
+  refuseForeignHost(fastify);
   // A browser origin is refused on the backup routes before Fastify parses
   // the content type or the body, so no 415 or 400 can answer in its place.
   refuseBackupOrigin(fastify);

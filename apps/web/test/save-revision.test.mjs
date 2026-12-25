@@ -15,6 +15,7 @@ import {
   choice,
   revisionEntry,
   revisionView,
+  settled,
 } from "./outputs-browser.mjs";
 
 const pathOf = (topicId, kind) =>
@@ -204,6 +205,7 @@ test("AC-2: with Video head V1 and Post head P2, saving Video sends {snapshotId:
   const saved = waitForResponse(page, topic.id, "Video", "POST");
   await save.click();
   assert.equal((await saved).status(), 201);
+  await settled(page);
 
   const issued = saves(requests);
   assert.equal(issued.length, 1, "only the Video save is issued");
@@ -279,6 +281,7 @@ test("AC-3: while Save revision is pending the draft form is disabled", async (t
 
     gate.resolve();
     await posted;
+    await settled(page);
     assert.equal(await draft.isDisabled(), false, "draft is enabled again");
     assert.equal(await brief.isDisabled(), false, "brief selector is enabled");
     assert.equal(await save.isDisabled(), false, "save is enabled again");
@@ -1344,6 +1347,7 @@ test("AC-13: a delayed POST response cannot change the other kind's editor", asy
     const postLoaded = waitForResponse(page, topic.id, "Post", "GET");
     await kindButton(outputs(), "Post").click();
     await postLoaded;
+    await settled(page);
     await page.waitForFunction(
       () =>
         document
