@@ -66,7 +66,8 @@ test("AC-6: clean Post draft follows the latest reloaded head", async (t) => {
   h.fixture.setView(topic.id, "Post", revisionView(topic.id, "Post", { history: [entry(topic, 3, "r3"), entry(topic, 2, "r2")], choices: [choice(2)] }));
   const refreshed = wait(h.page, endpoint(topic));
   await h.outputs().getByRole("button", { name: "Reload outputs" }).click(); await refreshed;
-  assert.equal(await h.outputs().locator('[data-role="outputs-draft"]').inputValue(), "r3");
+  // The reply arrives before the page commits it, so wait for the new draft.
+  await h.page.waitForFunction(() => document.querySelector('[data-role="outputs-draft"]')?.value === "r3");
 });
 
 test("AC-7/8: first delayed response preserves typed text and Reload preserves held edits", async (t) => {
