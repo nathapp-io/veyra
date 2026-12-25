@@ -16,6 +16,7 @@ import type {
   Style,
 } from "@veyra/contracts";
 import { STORYBOARD_SCENE_NAMES, type Storyboard } from "./storyboard";
+import { ReviewLaunch, type ReviewLaunchTarget } from "./review-launch";
 
 /** The five beats a preview submission tuples from Hook through Takeaway. */
 const BEATS = STORYBOARD_SCENE_NAMES;
@@ -1756,6 +1757,28 @@ export function VideoPreview({
     !reviewWriting &&
     !busy &&
     mediaReady;
+  // The cut launch is offered only for the displayed ready cut's current,
+  // matching, actionable and undecided review. A changed target or a pending
+  // review read clears it without waiting for any older answer.
+  const cutLaunchTarget: ReviewLaunchTarget | null =
+    phase === "ready" &&
+    displayedJob !== null &&
+    visibleReview !== null &&
+    visibleReview.blockedBy === null &&
+    visibleReview.decision === null &&
+    visibleReview.canDecide &&
+    snapshotConfirmed &&
+    !reviewLocked &&
+    !reviewWriting &&
+    !busy
+      ? {
+          kind: "Video",
+          topicId,
+          revisionId,
+          revisionNumber,
+          jobId: displayedJob,
+        }
+      : null;
   const visibleFeedback =
     feedback !== null && displayedJob !== null && feedback.jobId === displayedJob
       ? feedback
@@ -2129,6 +2152,8 @@ export function VideoPreview({
                     <p>{BLOCKED_MESSAGES[visibleReview.blockedBy]}</p>
                   </div>
                 )}
+
+                <ReviewLaunch target={cutLaunchTarget} />
 
                 <div className="outputs-actions" data-role="video-preview-actions">
                   <button

@@ -1,0 +1,383 @@
+/* US-005 — the phone review surface. Midnight navy panels, a 9:16 inline
+   player, wrapped long text and IDs, 44 px touch targets and visible focus. */
+
+:root {
+  color-scheme: dark;
+  --canvas: #101126;
+  --nav: #15162e;
+  --panel: #1b1c37;
+  --border: #30314c;
+  --text: #faf9ff;
+  --muted: #a3a6c3;
+  --select: #8866ff;
+  --primary: #7853ed;
+  --focus: #c7bbff;
+  --review: #ff998b;
+  --approve: #62d7b2;
+  --recheck: #ffcc81;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  background: var(--canvas);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+body {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.review {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.25;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+p {
+  margin: 0 0 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+input,
+textarea,
+button {
+  font: inherit;
+  color: var(--text);
+  max-width: 100%;
+}
+
+input[type="text"],
+textarea {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--nav);
+  color: var(--text);
+}
+
+textarea {
+  resize: vertical;
+}
+
+button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.secondary {
+  background: var(--panel);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.pairing form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.session-head {
+  margin-bottom: 16px;
+}
+
+.session-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.target {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.revision {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.ids {
+  margin: 0;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.blocker {
+  margin: 0;
+  color: var(--recheck);
+  font-weight: 600;
+}
+
+.blocker[data-blocked="false"] {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.state {
+  margin: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.post-section,
+.video-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.post-text {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.video-section {
+  padding-top: 12px;
+}
+
+.player {
+  width: min(100%, 320px);
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #000000;
+  overflow: hidden;
+}
+
+.player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000000;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.controls button {
+  flex: 1 1 auto;
+}
+
+.controls button[aria-pressed="true"] {
+  border-color: var(--select);
+  box-shadow: inset 0 0 0 1px var(--select);
+}
+
+.seek-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.seek-row label {
+  margin: 0;
+}
+
+.seek-row input[type="range"] {
+  flex: 1 1 140px;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--select);
+}
+
+.seek-row output {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.recorded-feedback {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--review);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.decision-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.outcome {
+  margin: 0;
+  font-weight: 700;
+}
+
+.outcome:empty {
+  display: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.actions button {
+  flex: 1 1 140px;
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.confirm-target {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.confirm-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.confirm-buttons button {
+  flex: 1 1 120px;
+}
+
+.capture p {
+  margin: 8px 0;
+}
+
+.capture output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.confirm-error {
+  margin: 0;
+  color: var(--recheck);
+  font-weight: 600;
+}
+
+.confirm-error:empty {
+  display: none;
+}
+
+[data-role="decision-status"]:empty,
+[data-role="session-status"]:empty,
+[data-role="pair-status"]:empty,
+[data-role="media-status"]:empty {
+  display: none;
+}
+
+[data-role="decision-status"],
+[data-role="session-status"],
+[data-role="pair-status"],
+[data-role="media-status"] {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
