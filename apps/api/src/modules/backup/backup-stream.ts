@@ -44,7 +44,13 @@ export async function readStoredFile(db: PrismaClient, file: StoredFile): Promis
   }
 }
 
-/** Ends a producer whose consumer stopped, so its transaction rolls back. */
+/**
+ * How long a transaction waits for its consumer to ask for another value. A
+ * reader that stalls would otherwise keep a pooled connection and a snapshot.
+ */
+const CONSUMER_IDLE_MS = 60_000;
+
+/** Ends a producer whose consumer stopped or stalled: its transaction rolls back. */
 class ConsumerStopped extends Error {}
 
 /** One waiting side of the handoff below. */
@@ -73,29 +79,36 @@ type TransactionOptions = Parameters<ITransactionManager["run"]>[1];
  * time: `emit` resolves only once the consumer took the value and asked for
  * another, so nothing piles up in memory. The transaction starts with the first
  * pull, commits after the last value and rolls back when the consumer stops
- * early. A failure of the transaction rejects the pull that is waiting.
+ * early or asks for nothing within `idleMs`. A failure of the transaction
+ * rejects the pull that is waiting, or the next one.
  */
 export async function* streamTransaction<T>(
   tx: ITransactionManager,
   options: TransactionOptions,
   produce: (emit: (value: T) => Promise<void>) => Promise<void>,
+  idleMs: number = CONSUMER_IDLE_MS,
 ): AsyncGenerator<T> {
   let demand = waiter<void>();
   let supply = waiter<IteratorResult<T, void>>();
   const emit = async (value: T): Promise<void> => {
-    demand = waiter<void>();
+    const taken = waiter<void>();
+    demand = taken;
     supply.resolve({ done: false, value });
-    await demand.promise;
+    const idle = setTimeout(() => taken.reject(new ConsumerStopped()), idleMs);
+    try {
+      await taken.promise;
+    } finally {
+      clearTimeout(idle);
+    }
   };
-  const running = tx
+  /** Settles with the transaction: the end of the values, or its failure. */
+  const finished = tx
     .run(() => produce(emit), options)
-    .then(
-      () => supply.resolve({ done: true, value: undefined }),
-      (error: unknown) => supply.reject(error),
-    );
+    .then((): IteratorResult<T, void> => ({ done: true, value: undefined }));
+  finished.catch(() => undefined);
   try {
     for (;;) {
-      const next = await supply.promise;
+      const next = await Promise.race([supply.promise, finished]);
       if (next.done) return;
       yield next.value;
       supply = waiter<IteratorResult<T, void>>();
@@ -103,6 +116,6 @@ export async function* streamTransaction<T>(
     }
   } finally {
     demand.reject(new ConsumerStopped());
-    await running;
+    await finished.catch(() => undefined);
   }
 }

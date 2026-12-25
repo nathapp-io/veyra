@@ -25,6 +25,7 @@ export interface OriginRequest {
   method?: string;
   headers: {
     origin?: string | string[];
+    "sec-fetch-site"?: string | string[];
     "content-type"?: string | string[];
   };
   routeOptions?: { url?: string };
@@ -50,13 +51,24 @@ export interface OriginHookInstance {
  * malformed JSON body answers 400 before any handler is reached, so the Origin
  * header has to be refused on the way in. The hook is async and returns the
  * reply, which is how a Fastify hook answers without calling `done`.
+ *
+ * A page can also start a download with an image or a link, which carries no
+ * Origin header. A browser names the site that started such a request, and
+ * `none` is the only value of one the operator typed, so the rest are refused.
  */
 export function refuseBackupOrigin(instance: OriginHookInstance): void {
   instance.addHook("onRequest", async (request, reply) => {
-    if (request.headers.origin === undefined) return undefined;
+    if (!startedByPage(request)) return undefined;
     if (!isBackupRoute(request.routeOptions?.url)) return undefined;
     return reply.code(403).send(ORIGIN_REFUSAL);
   });
+}
+
+/** Whether a page, rather than a command or an address bar, sent the request. */
+function startedByPage(request: OriginRequest): boolean {
+  if (request.headers.origin !== undefined) return true;
+  const site = request.headers["sec-fetch-site"];
+  return site !== undefined && site !== "none";
 }
 
 /**
