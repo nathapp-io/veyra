@@ -1317,13 +1317,25 @@ test("AC-7: opening feedback at 12.340 seconds pauses playback and recapture upd
       if (playing && typeof playing.catch === "function") playing.catch(() => {});
       const wasPlaying = !video.paused;
       button.click();
-      return { wasPlaying, nowPaused: video.paused };
+      // Playback is real, so it may advance a few milliseconds between
+      // play() and the click. The position it paused at is the one that
+      // must be captured.
+      return {
+        wasPlaying,
+        nowPaused: video.paused,
+        pausedMs: Math.floor(video.currentTime * 1000),
+      };
     });
     assert.equal(before.wasPlaying, true, "playback should have been running");
     assert.equal(before.nowPaused, true, "opening feedback should pause playback");
+    assert.ok(
+      before.pausedMs >= 12340 && before.pausedMs < 12840,
+      `paused at ${before.pausedMs} ms, at or just after 12.340 seconds`,
+    );
+    const capturedText = `00:12.${String(before.pausedMs - 12000).padStart(3, "0")}`;
     assert.equal(
       await page.locator('[data-role="captured-position"]').textContent(),
-      "00:12.340",
+      capturedText,
     );
     assert.equal(await page.locator('[data-role="note"]').isVisible(), true);
     assert.equal(decisionPosts(proxy).length, 0);
@@ -1332,7 +1344,7 @@ test("AC-7: opening feedback at 12.340 seconds pauses playback and recapture upd
     await setVideoTime(ctx, 3.5019);
     assert.equal(
       await page.locator('[data-role="captured-position"]').textContent(),
-      "00:12.340",
+      capturedText,
     );
     await page.locator('[data-role="recapture"]').click();
     assert.equal(

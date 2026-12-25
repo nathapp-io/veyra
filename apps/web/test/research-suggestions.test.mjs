@@ -51,6 +51,9 @@ test("AC-1–6, 11: manual citation assistance previews/sends only the canonical
   const panel = panelFor(page, "source");
   await panel.getByText("Provider: alpha", { exact: true }).waitFor();
   await send(page, "source");
+  // The click resolves before the request reaches the route handler, so wait
+  // for the rendered reply before reading what was sent.
+  await panel.getByRole("button", { name: "Review https://example.org/lead" }).waitFor();
   assert.deepEqual(calls, [{ provider: "alpha", modelId: "one", kind: "source", query: "Lens", prompt: "Suggest source ideas as a JSON array of strings. Input: Lens" }]);
   await panel.getByRole("button", { name: "Review https://example.org/lead" }).click();
   await panel.getByLabel("Review suggestion").fill("https://example.org/final");
@@ -61,7 +64,8 @@ test("AC-1–6, 11: manual citation assistance previews/sends only the canonical
   assert.equal(writes.length, 0);
   await citation.fill("Final citation");
   await button("Add source").click();
-  await page.getByText("Final citation", { exact: true }).waitFor();
+  // The typed value is already on the page; wait for the saved list entry.
+  await page.locator("li").filter({ hasText: "Final citation" }).waitFor();
   assert.deepEqual(writes, [["POST", "/api/topics/1/sources", { kind: "citation", value: "Final citation" }]]);
 });
 
@@ -117,8 +121,11 @@ test("AC-4, 8–10: claim suggestions bind to selected evidence and explicit sav
   await open();
   const calls = await assistance(page, "claim", ["Suggested claim"]);
   await send(page, "claim");
-  assert.deepEqual(calls, [{ provider: "alpha", modelId: "one", kind: "claim", query: "Lens", prompt: "Suggest claim ideas as a JSON array of strings. Input: Lens" }]);
   const panel = panelFor(page, "claim");
+  // The click resolves before the request reaches the route handler, so wait
+  // for the rendered reply before reading what was sent.
+  await panel.getByRole("button", { name: "Review Suggested claim" }).waitFor();
+  assert.deepEqual(calls, [{ provider: "alpha", modelId: "one", kind: "claim", query: "Lens", prompt: "Suggest claim ideas as a JSON array of strings. Input: Lens" }]);
   await panel.getByRole("button", { name: "Review Suggested claim" }).click();
   const review = panel.getByLabel("Review suggestion");
   const apply = panel.getByRole("button", { name: "Use idea" });
@@ -302,8 +309,11 @@ for (const outcome of ["success", "failure"]) {
     await leaveResearch(page, button);
     await open();
     gate.resolve();
-    await page.waitForTimeout(100);
     const freshPending = panelFor(page, "claim");
+    // Reopening Research loads it again; wait for the fresh panel before
+    // giving the stale reply time to (wrongly) land.
+    await freshPending.getByRole("button", { name: NAMES.claim }).waitFor();
+    await page.waitForTimeout(100);
     assert.equal(await freshPending.getByRole("button", { name: NAMES.claim }).count(), 1);
     assert.equal(await freshPending.getByText("Stale topic idea", { exact: true }).count(), 0);
     assert.equal(await freshPending.getByRole("alert").count(), 0);
