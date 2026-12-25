@@ -2,6 +2,8 @@ import "reflect-metadata";
 import { AppFactory } from "@nathapp/nestjs-app";
 import { Logger } from "@nathapp/nestjs-logging";
 import { AppModule } from "./app.module";
+import { BACKUP_MEDIA_TYPE } from "./modules/backup/backup-media-type";
+import { refuseBackupMediaType, refuseBackupOrigin } from "./modules/backup/backup-origin";
 
 const MEDIA_WIRE_LIMIT = 16777216;
 /** Six mebibytes: a 4 MiB recording as canonical base64 plus its JSON envelope. */
@@ -33,11 +35,28 @@ export async function createApp() {
     bufferLogs: true,
   });
   app.useLogger(app.get(Logger));
-  app.getHttpAdapter().getInstance().addHook("onRoute", (route: { method: string | string[]; url: string; bodyLimit?: number }) => {
+  const fastify = app.getHttpAdapter().getInstance();
+  // A browser origin is refused on the backup routes before Fastify parses
+  // the content type or the body, so no 415 or 400 can answer in its place.
+  refuseBackupOrigin(fastify);
+  // A restore of any other media type is refused just as early, so a body
+  // Fastify would refuse as malformed JSON (400) or as too large (413)
+  // answers 415 in its place.
+  refuseBackupMediaType(fastify);
+  fastify.addHook("onRoute", (route: { method: string | string[]; url: string; bodyLimit?: number }) => {
     if (route.method !== "POST") return;
     const limit = WIRE_LIMITS[route.url];
     if (limit !== undefined) route.bodyLimit = limit;
   });
+  // A backup archive reaches its controller as the request's own stream: the
+  // route pipes it and never collects it, so no body limit applies. WIRE_LIMITS
+  // stays the table of JSON bodies it is.
+  fastify.addContentTypeParser(
+    BACKUP_MEDIA_TYPE,
+    (_request: unknown, payload: unknown, done: (error: null, body: unknown) => void) => {
+      done(null, payload);
+    },
+  );
   app
     .useAppGlobalPrefix()
     .configureTrustProxy({ enabled: false })
