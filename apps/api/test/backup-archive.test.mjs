@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import { constants as zlibConstants, createGzip, gunzipSync, gzipSync } from "node:zlib";
+import { constants as zlibConstants, crc32, createGzip, gunzipSync, gzipSync } from "node:zlib";
 import {
   BACKUP_RECORD_TYPES,
   BackupInvalidError,
@@ -810,6 +810,117 @@ async function unterminatedLinePieces() {
   }
   return pieces;
 }
+
+/** Adds every optional gzip header field, with FHCRC covering them all. */
+function withHeaderCrc(content) {
+  const member = gzipSync(content);
+  const fixed = Buffer.from(member.subarray(0, 10));
+  fixed[3] = 0x02 | 0x04 | 0x08 | 0x10;
+  const header = Buffer.concat([
+    fixed,
+    Buffer.from([3, 0, 11, 22, 33]), // XLEN and extra bytes
+    Buffer.from("fixture-name\0fixture-comment\0"),
+  ]);
+  const checksum = Buffer.alloc(2);
+  checksum.writeUInt16LE(crc32(header) & 0xffff);
+  return { bytes: Buffer.concat([header, checksum, member.subarray(10)]), header };
+}
+
+for (const layout of ["one chunk", "byte chunks"]) {
+  const chunks = (bytes) => layout === "one chunk"
+    ? [bytes]
+    : Array.from(bytes, (byte) => Buffer.from([byte]));
+
+  test(`FHCRC validates fixed and optional fields on every member (${layout})`, async () => {
+    const first = withHeaderCrc(archiveContent([]));
+    const empty = withHeaderCrc("");
+    const bytes = Buffer.concat([first.bytes, empty.bytes]);
+    assert.equal(gunzipSync(bytes).toString(), archiveContent([]));
+    assert.equal((await summarizeBackup(Readable.from(chunks(bytes)))).records, 0);
+
+    for (const member of ["first", "subsequent"]) {
+      const fixture = member === "first" ? first : empty;
+      // Mutate each covered field without changing its structure, then the
+      // CRC itself. The body/trailer and archive SHA-256 remain unchanged.
+      for (const offset of [4, 12, 15, 28, fixture.header.length]) {
+        const corrupt = Buffer.from(fixture.bytes);
+        corrupt[offset] ^= 1;
+        const archive = member === "first"
+          ? corrupt
+          : Buffer.concat([first.bytes, corrupt]);
+        assert.throws(() => gunzipSync(archive), /header crc mismatch/);
+        const error = await catchError(summarizeBackup(Readable.from(chunks(archive))));
+        assert.ok(error instanceof BackupInvalidError, `${member}, byte ${offset}`);
+        assert.equal(error.reason, member === "first" ? "format" : "checksum");
+      }
+    }
+  });
+}
+
+for (const flag of [0x08, 0x10]) {
+  for (const terminated of [false, true]) {
+    test(`gzip header field ${flag} is discarded incrementally (terminated: ${terminated})`, async () => {
+      const member = gzipSync(archiveContent([]));
+      const header = Buffer.from(member.subarray(0, 10));
+      header[3] = flag;
+      const block = Buffer.alloc(4096, 0x61);
+      const concat = Buffer.concat;
+      let largestConcat = 0;
+      // Observe copying, not memory or wall-clock timing: consumed header
+      // bytes must never rejoin later source chunks.
+      Buffer.concat = function (list, ...args) {
+        largestConcat = Math.max(largestConcat, list.reduce((sum, part) => sum + part.length, 0));
+        return Reflect.apply(concat, this, [list, ...args]);
+      };
+      let error;
+      try {
+        const archive = Readable.from((async function* () {
+          yield header;
+          for (let i = 0; i < 128; i += 1) yield block;
+          if (terminated) {
+            yield Buffer.from([0]);
+            yield member.subarray(10);
+          }
+        })());
+        error = await catchError(summarizeBackup(archive));
+      } finally {
+        Buffer.concat = concat;
+      }
+      if (terminated) assert.equal(error, null);
+      else {
+        assert.ok(error instanceof BackupInvalidError);
+        assert.equal(error.reason, "format");
+      }
+      assert.ok(largestConcat < block.length * 2, `rescanned/copied ${largestConcat} bytes`);
+    });
+  }
+}
+
+test("decoded lines are materialized only when requested, even with dense line feeds", async () => {
+  const header = archiveContent([]).split("\n")[0];
+  const archive = Readable.from([gzipSync(`${header}\n${"\n".repeat(100_000)}`)]);
+  const toString = Buffer.prototype.toString;
+  let materialized = 0;
+  Buffer.prototype.toString = function (encoding, ...args) {
+    if (encoding === "utf8") materialized += 1;
+    return Reflect.apply(toString, this, [encoding, ...args]);
+  };
+  let decoded;
+  let afterHeader;
+  let outcome;
+  try {
+    decoded = await decodeBackup(archive);
+    afterHeader = materialized;
+    outcome = await drainRecords(decoded.records);
+  } finally {
+    Buffer.prototype.toString = toString;
+    archive.destroy();
+  }
+  assert.equal(afterHeader, 1, "only the requested header line is materialized");
+  assert.equal(materialized, 2, "stop at the first invalid record line");
+  assert.ok(outcome.error instanceof BackupInvalidError);
+  assert.equal(outcome.error.reason, "record");
+});
 
 /** Drains a decoded record iterable, reporting what it yielded or threw. */
 async function drainRecords(records) {

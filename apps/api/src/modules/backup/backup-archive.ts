@@ -327,15 +327,19 @@ interface ArchiveLine {
  * stream reports its failure after the lines it decoded, whatever chunks the
  * archive arrives in.
  *
- * Decoded bytes are split into lines as they arrive, so the line limit stops
- * a line while the compressed write that carries it is still being inflated
- * and an archive cannot make the decoder buffer past one line.
+ * Decoded bytes are retained as compact chunks for at most one bounded
+ * inflate write of read-ahead. Lines are materialized only on request, not
+ * once per line feed in highly compressible input. The line limit is still
+ * checked as chunks arrive, stopping inflation of an oversized open line.
  */
 class ArchiveLines {
   private readonly archive: Readable;
   private readonly source: AsyncIterator<unknown>;
-  /** Complete lines decoded and not yet served, oldest first. */
-  private readonly ready: ArchiveLine[] = [];
+  /** Compact decoded chunks not yet served, oldest first. */
+  private readonly chunks: Buffer[] = [];
+  private chunkOffset = 0;
+  /** Bytes since the last line feed scanned by acceptDecoded. */
+  private scannedLineBytes = 0;
   /** The chunks of the one line being assembled, none holding a line feed. */
   private readonly line: Buffer[] = [];
   /** The bytes of the line being assembled so far. */
@@ -363,8 +367,8 @@ class ArchiveLines {
    */
   async nextLine(): Promise<ArchiveLine | null> {
     for (;;) {
-      const line = this.ready.shift();
-      if (line !== undefined) return line;
+      const line = this.takeDecodedLine();
+      if (line !== null) return line;
       if (this.overLimit) throw new BackupInvalidError("record");
       if (this.broken) throw new BackupInvalidError(this.failureReason);
       if (this.finished) return this.takeUnterminatedLine();
@@ -375,6 +379,36 @@ class ArchiveLines {
   close(): void {
     void this.decoded?.return(undefined).catch(() => undefined);
     if (!this.archive.destroyed) this.archive.destroy();
+  }
+
+  /** Materializes only the next requested line, retaining a compact suffix. */
+  private takeDecodedLine(): ArchiveLine | null {
+    while (this.chunks.length > 0) {
+      const chunk = this.chunks[0];
+      const start = this.chunkOffset;
+      const feed = chunk.indexOf(LINE_FEED, start);
+      if (feed < 0) {
+        this.line.push(chunk.subarray(start));
+        this.lineBytes += chunk.length - start;
+        this.chunks.shift();
+        this.chunkOffset = 0;
+        continue;
+      }
+      const raw = Buffer.concat([...this.line, chunk.subarray(start, feed + 1)]);
+      this.line.length = 0;
+      this.lineBytes = 0;
+      this.chunkOffset = feed + 1;
+      if (this.chunkOffset === chunk.length) {
+        this.chunks.shift();
+        this.chunkOffset = 0;
+      }
+      return {
+        text: raw.subarray(0, raw.length - 1).toString("utf8"),
+        raw,
+        terminated: true,
+      };
+    }
+    return null;
   }
 
   /** The bytes of a stream that ended without a final line feed. */
@@ -400,52 +434,36 @@ class ArchiveLines {
         this.finished = true;
         return;
       }
-      // The step handed decoded bytes over: a line may be complete, the
-      // pending line may be past its limit, or neither yet.
-      if (this.ready.length > 0 || this.overLimit) return;
+      // Let nextLine consume compact bytes before inflating another write.
+      if (this.chunks.length > 0 || this.overLimit) return;
     }
   }
 
   /**
-   * Splits one decoded chunk into lines. A completed line waits in `ready`;
-   * the bytes of an open line join the pending line, and the limit refuses
-   * them before they are kept, so the pending line never passes the limit.
+   * Checks line lengths without allocating per-line buffers, strings or
+   * objects. Only chunks are queued; nextLine does the actual splitting.
+   * A limit failure preserves preceding complete lines for stream ordering.
    */
   private acceptDecoded(chunk: Buffer): void {
     if (this.overLimit) return;
-    let rest = chunk;
-    while (rest.length > 0) {
-      const feed = rest.indexOf(LINE_FEED);
-      if (feed < 0) {
-        // The whole chunk continues the line being assembled.
-        if (this.lineBytes + rest.length > MAX_LINE_BYTES) {
-          this.overLimit = true;
-          return;
-        }
-        this.line.push(rest);
-        this.lineBytes += rest.length;
-        return;
-      }
-      if (this.lineBytes + feed + 1 > MAX_LINE_BYTES) {
+    let start = 0;
+    while (start < chunk.length) {
+      const feed = chunk.indexOf(LINE_FEED, start);
+      const end = feed < 0 ? chunk.length : feed + 1;
+      if (this.scannedLineBytes + end - start > MAX_LINE_BYTES) {
         this.overLimit = true;
+        if (start > 0) this.chunks.push(chunk.subarray(0, start));
         return;
       }
-      const raw = Buffer.concat([...this.line, rest.subarray(0, feed + 1)]);
-      this.line.length = 0;
-      this.lineBytes = 0;
-      this.ready.push({
-        text: raw.subarray(0, raw.length - 1).toString("utf8"),
-        raw,
-        terminated: true,
-      });
-      rest = rest.subarray(feed + 1);
+      this.scannedLineBytes = feed < 0 ? this.scannedLineBytes + end - start : 0;
+      start = end;
     }
+    this.chunks.push(chunk);
   }
 
   /**
-   * Decodes the compressed stream into the lines `acceptDecoded` assembles,
-   * one inflate write per step: every step yields, so the caller serves the
-   * lines that step completed and stops asking once a line is past its limit.
+   * Decodes into compact chunks, one bounded inflate write per step. The
+   * caller drains those chunks lazily before requesting the next step.
    */
   private async *decodeCompressed(): AsyncGenerator<void, void, undefined> {
     /** Compressed bytes read from the archive and not yet consumed. */
@@ -472,14 +490,23 @@ class ArchiveLines {
       }
       return true;
     };
-    /** Drops one zero-terminated header field from `pending`. */
+    /** CRC32 of the current member header, excluding its FHCRC bytes. */
+    let headerCrc = 0;
+    const consumeHeader = (count: number): void => {
+      headerCrc = crc32(pending.subarray(0, count), headerCrc);
+      pending = pending.subarray(count);
+    };
+    /** Hashes and discards a header field incrementally, including its NUL. */
     const skipZeroTerminated = async (): Promise<boolean> => {
       for (;;) {
         const end = pending.indexOf(0);
         if (end >= 0) {
-          pending = pending.subarray(end + 1);
+          consumeHeader(end + 1);
           return true;
         }
+        // No byte scanned here is needed again. In particular, an unbounded
+        // FNAME/FCOMMENT must not be retained, concatenated or rescanned.
+        consumeHeader(pending.length);
         if (!(await more())) return false;
       }
     };
@@ -503,12 +530,13 @@ class ArchiveLines {
         throw failure();
       }
       const flags = pending[3];
-      pending = pending.subarray(GZIP_HEADER_BYTES);
+      headerCrc = 0;
+      consumeHeader(GZIP_HEADER_BYTES);
       if ((flags & GZIP_FLAG_EXTRA) !== 0) {
         if (!(await need(2))) throw failure();
         const extra = pending.readUInt16LE(0);
         if (!(await need(2 + extra))) throw failure();
-        pending = pending.subarray(2 + extra);
+        consumeHeader(2 + extra);
       }
       if ((flags & GZIP_FLAG_NAME) !== 0 && !(await skipZeroTerminated())) {
         throw failure();
@@ -518,6 +546,7 @@ class ArchiveLines {
       }
       if ((flags & GZIP_FLAG_HCRC) !== 0) {
         if (!(await need(2))) throw failure();
+        if (pending.readUInt16LE(0) !== (headerCrc & 0xffff)) throw failure();
         pending = pending.subarray(2);
       }
 
