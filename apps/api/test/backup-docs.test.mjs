@@ -11,11 +11,12 @@ test("README documents operator backup and restore workflow", () => {
   const backup = readme.indexOf("## Backup and restore");
   const workspace = readme.indexOf("## Workspace");
   assert.ok(runLocally < backup && backup < workspace, "section is between Run locally and Workspace");
-  assert.match(section, /cd apps\/api/);
-  assert.match(section, /bun run build/);
-  for (const command of ["create", "verify", "restore"]) {
-    assert.match(section, new RegExp(`bun run backup ${command}\\b`));
-  }
+  const example = section.match(/```sh\n([\s\S]*?)\n```/)?.[1];
+  assert.ok(example, "backup commands are in a shell example");
+  const commands = ["cd apps/api", "bun run build", "bun run backup create", "bun run backup verify", "bun run backup restore"];
+  const positions = commands.map((command) => example.indexOf(command));
+  assert.ok(positions.every((position) => position >= 0), "example includes setup and all backup commands");
+  assert.ok(positions.every((position, index) => index === 0 || positions[index - 1] < position), "commands follow the build in the apps/api example");
   assert.match(section, /running API/i);
   assert.match(section, /no topic/i);
   assert.match(section, /apply the versioned migrations/i);
