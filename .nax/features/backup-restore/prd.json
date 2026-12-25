@@ -3,7 +3,7 @@
   "feature": "backup-restore",
   "branchName": "feat/backup-restore",
   "createdAt": "2026-12-25T05:51:35.624Z",
-  "updatedAt": "2026-12-25T07:38:10.743Z",
+  "updatedAt": "2026-12-25T07:47:59.260Z",
   "userStories": [
     {
       "id": "US-001",
@@ -522,14 +522,20 @@
         "US-001",
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 8 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 8 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/api/src/modules/topics/topics.module.ts",
@@ -588,7 +594,8 @@
         },
         "costUsd": 0.000042693000000000006,
         "decidedAt": "2026-12-25T06:10:38.264Z"
-      }
+      },
+      "storyGitRef": "55dc0dbf9c86f8f86df07620af2a48bec92bbce26b8ecea01e8e5b98638d6d4e"
     },
     {
       "id": "US-007",
