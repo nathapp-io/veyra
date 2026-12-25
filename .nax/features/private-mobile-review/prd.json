@@ -3,7 +3,7 @@
   "feature": "private-mobile-review",
   "branchName": "feat/private-mobile-review",
   "createdAt": "2026-12-25T02:28:48.200Z",
-  "updatedAt": "2026-12-25T03:50:28.964Z",
+  "updatedAt": "2026-12-25T04:15:40.142Z",
   "userStories": [
     {
       "id": "US-001",
@@ -396,14 +396,17 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 15 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "initialModelTier": "balanced"
       },
       "contextFiles": [
         "apps/web/test/studio-browser.test.mjs",
@@ -460,7 +463,8 @@
         },
         "costUsd": 0.000065058,
         "decidedAt": "2026-12-25T02:31:20.799Z"
-      }
+      },
+      "storyGitRef": "d6f741eaf70ec626c4643743e2d7a4b052e38f5642bf2cb3b1766b47e7331ea8"
     },
     {
       "id": "US-006",
