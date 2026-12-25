@@ -25,6 +25,14 @@ import { previewLeaseExpired, type StoredPreviewJob } from "./preview-view";
 /** How long one claimed preview attempt holds its lease without renewal. */
 export const PREVIEW_LEASE_MS = 60_000;
 
+/**
+ * How many claims one job may use up. A worker that dies or loses its
+ * connection leaves its job running until the lease ends, and the next claim
+ * takes it over; a job that keeps ending that way is failed instead, so it
+ * cannot keep every job behind it waiting.
+ */
+export const MAX_PREVIEW_ATTEMPTS = 3;
+
 /** One frozen input reference: its namespace and its stored id. */
 export interface PreviewInputRef {
   source: "media" | "take";
@@ -152,6 +160,22 @@ export function previewClaimEligible(job: StoredPreviewJob, now: Date): boolean 
     job.state === "queued" ||
     (job.state === "running" && previewLeaseExpired(job.leaseExpiresAt, now))
   );
+}
+
+/** What a claim stores for a job whose every attempt was abandoned. */
+export const ABANDONED_PREVIEW = {
+  state: "failed",
+  error: "worker",
+  lease: null,
+  leaseExpiresAt: null,
+} as const;
+
+/**
+ * Whether a claimable job has already used up its attempts. The claim that
+ * finds it stores `ABANDONED_PREVIEW` and looks for the next job.
+ */
+export function previewAttemptsSpent(job: StoredPreviewJob): boolean {
+  return job.state === "running" && job.attempts >= MAX_PREVIEW_ATTEMPTS;
 }
 
 /**

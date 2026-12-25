@@ -546,8 +546,8 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> Media:
     return Media(
         png=png,
         jpeg=jpeg_path.read_bytes(),
-        wide_png=_png_bytes(4097, 8),
-        tall_png=_png_bytes(8, 4097),
+        wide_png=_png_bytes(12_001, 2),
+        tall_png=_png_bytes(2, 12_001),
         clip=clip,
         corrupt_clip=_zeroed_mdat(clip),
         wrong_codec_clip=_make_clip(
@@ -1122,7 +1122,7 @@ def test_a_jpeg_claim_with_png_bytes_never_uploads(media: Media) -> None:
 
 @pytest.mark.parametrize("which", ["wide", "tall"])
 def test_a_still_beyond_the_pixel_limit_never_uploads(which: str, media: Media) -> None:
-    """AC-6: a still past 4096 pixels on either axis is refused before upload."""
+    """AC-6: a still past 12000 pixels on either axis is refused before upload."""
     still = media.wide_png if which == "wide" else media.tall_png
     claim = make_claim(still_b64=base64.b64encode(still).decode("ascii"))
     with services(
@@ -1135,8 +1135,8 @@ def test_a_still_beyond_the_pixel_limit_never_uploads(which: str, media: Media) 
 
 
 def test_a_still_at_the_pixel_limit_is_still_animated(media: Media) -> None:
-    """AC-6: exactly 4096 pixels on an axis is inside the limit."""
-    still = _png_bytes(4096, 2, text=None)
+    """AC-6: exactly 12000 pixels on an axis is inside the limit."""
+    still = _png_bytes(12_000, 2, text=None)
     claim = make_claim(still_b64=base64.b64encode(still).decode("ascii"))
     with services(
         api_responder(api_envelope(claim)), comfy_responder(media.clip)
@@ -1144,6 +1144,68 @@ def test_a_still_at_the_pixel_limit_is_still_animated(media: Media) -> None:
         code, out, err = run_motion(api, comfy)
     assert (code, out, err) == (0, "ready\n", "")
     assert paths_of(comfy)[0] == ("POST", "/upload/image")
+
+
+def _detailed_photo(directory: Path, width: int, height: int) -> bytes:
+    """One noisy JPEG whose full-size PNG would be far past ten mebibytes."""
+    path = directory / "photo.jpg"
+    _ffmpeg(
+        "-f", "lavfi",
+        "-i", f"color=c=gray:s={width}x{height},noise=alls=14:allf=t",
+        "-frames:v", "1", "-q:v", "8", str(path),
+    )
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("width", "height"), [(3024, 4032), (4284, 5712), (8064, 6048)]
+)
+def test_a_detailed_phone_photo_is_scaled_to_fit_the_upload(
+    width: int, height: int, media: Media, tmp_path: Path
+) -> None:
+    """AC-6/AC-7: a 12, 24 or 48 megapixel photo uploads as one bounded PNG."""
+    photo = _detailed_photo(tmp_path, width, height)
+    assert len(photo) < 10 * 1024 * 1024
+    claim = make_claim(
+        mime="image/jpeg", still_b64=base64.b64encode(photo).decode("ascii")
+    )
+    with services(
+        api_responder(api_envelope(claim)), comfy_responder(media.clip)
+    ) as (api, comfy):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (0, "ready\n", "")
+    upload = next(
+        request for request in comfy.requests if request.path == "/upload/image"
+    )
+    uploaded = upload_parts(upload)["image"][1]
+    assert len(uploaded) <= 10 * 1024 * 1024
+    codec, sent_width, sent_height = _probe_still(uploaded)
+    assert codec == "png"
+    # Still larger than the 480 x 832 clip, and the same shape as the source.
+    assert sent_width >= 480 and sent_height >= 832
+    assert sent_width / sent_height == pytest.approx(width / height, rel=0.002)
+
+
+def test_a_still_past_the_total_pixel_limit_never_uploads(
+    media: Media, tmp_path: Path
+) -> None:
+    """AC-6: both axes may be allowed while the whole picture is not."""
+    path = tmp_path / "huge.jpg"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "color=c=gray:s=8000x6400",
+        "-frames:v", "1", "-q:v", "31", str(path),
+    )
+    claim = make_claim(
+        mime="image/jpeg",
+        still_b64=base64.b64encode(path.read_bytes()).decode("ascii"),
+    )
+    with services(
+        api_responder(api_envelope(claim)), comfy_responder(media.clip)
+    ) as (api, comfy):
+        code, out, err = run_motion(api, comfy)
+    assert (code, out, err) == (1, "", "motion failed\n")
+    assert comfy.requests == []
+    assert_one_null_finish(api)
 
 
 def test_an_oversized_still_never_uploads(media: Media) -> None:

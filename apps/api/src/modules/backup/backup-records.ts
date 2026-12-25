@@ -172,10 +172,10 @@ export type BackupNarrationSelectionRow = StoredNarrationSelection;
 /** The lifecycle states a preview job carries in an archive. */
 export type BackupPreviewState = "queued" | "interrupted" | "ready" | "failed";
 
-/** One preview job row without its lease, plus its effective-input key. */
+/** One preview job row without its lease or claim count, plus its input key. */
 export type BackupPreviewJobRow = Omit<
   StoredPreviewJob,
-  "lease" | "leaseExpiresAt" | "state"
+  "lease" | "leaseExpiresAt" | "attempts" | "state"
 > & {
   state: BackupPreviewState;
   dedupeKey: string;

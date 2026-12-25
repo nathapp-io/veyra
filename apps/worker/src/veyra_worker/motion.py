@@ -33,6 +33,7 @@ from fractions import Fraction
 from typing import Any, cast
 
 from . import motion_graph
+from .still_limits import still_within_limits
 
 _API_URL = "http://127.0.0.1:8080"
 _COMFY_URL = "http://127.0.0.1:8188"
@@ -49,7 +50,15 @@ _MAX_MEDIA_BYTES = 10 * 1024 * 1024
 
 # Bounds of the local still and clip checks.
 _MAX_STILL_BYTES = 10 * 1024 * 1024
-_MAX_STILL_DIMENSION = 4096
+
+# The uploaded frame is RGBA, four bytes a pixel, and noise barely compresses.
+# This many pixels fit the byte limit however detailed the photo is, and leave
+# far more than the 480 x 832 the clip needs.
+_MAX_UPLOAD_PIXELS = 2_400_000
+_UPLOAD_SCALE = f"min(1,sqrt({_MAX_UPLOAD_PIXELS}/(iw*ih)))"
+_UPLOAD_FILTER = (
+    f"scale=w='max(1,trunc(iw*{_UPLOAD_SCALE}))':h='max(1,trunc(ih*{_UPLOAD_SCALE}))'"
+)
 
 # The local media tools one job may run, and how long each may take.
 _PROBE_TIMEOUT_SECONDS = 30.0
@@ -558,7 +567,7 @@ def _check_still(source: str, demuxer: str, tools: _Tools, deadline: float) -> N
         raise _Failure("unreadable still")
     if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
         raise _Failure("unreadable still")
-    if width > _MAX_STILL_DIMENSION or height > _MAX_STILL_DIMENSION:
+    if not still_within_limits(width, height):
         raise _Failure("still dimensions exceed the limit")
 
 
@@ -569,7 +578,9 @@ def _transcode_still(
 
     The frame is always encoded as RGBA so transparency travels in the IDAT
     samples themselves: a palette or tRNS transparency chunk from the source
-    cannot be lost when the sanitizer rebuilds the chunk list.
+    cannot be lost when the sanitizer rebuilds the chunk list. A photo with
+    more pixels than an upload can always hold is scaled down in proportion;
+    a smaller still keeps its exact size and pixels.
     """
     argv = [
         tools.ffmpeg,
@@ -588,6 +599,8 @@ def _transcode_still(
         "-1",
         "-frames:v",
         "1",
+        "-vf",
+        _UPLOAD_FILTER,
         "-pix_fmt",
         "rgba",
         "-c:v",

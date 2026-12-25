@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -39,6 +40,10 @@ _JOB_DEADLINE_SECONDS = 15 * 60.0
 # The lease the claim granted lasts sixty seconds unrenewed, so renewing every
 # twenty seconds keeps it live with a wide margin.
 _RENEW_INTERVAL_SECONDS = 20.0
+_LEASE_SECONDS = 60.0
+
+# How soon a renewal that got no usable answer is asked for again.
+_RENEW_RETRY_SECONDS = 5.0
 
 # How often the supervisor looks for a posted outcome, and how long it waits
 # for a cancelled attempt to unwind before the process ends.
@@ -717,18 +722,45 @@ def _compose(
     outcomes.put(_Outcome(mp4=mp4, vtt=vtt))
 
 
-def _renew(claim: _Claim) -> None:
-    """Renew the claimed lease; anything but true means ownership is gone."""
+def _refuse_claim(value: object) -> None:
+    """Fail a claimed job whose manifest is refused, when it can be named.
+
+    Without this the job would only be handed out again once its lease ends,
+    and refused again. The refusal itself is what the process reports, so a
+    report that does not get through changes nothing.
+    """
+    if not isinstance(value, Mapping):
+        return
+    claim = cast(Mapping[object, object], value)
+    ident, lease = claim.get("id"), claim.get("lease")
+    if not _is_uuid(ident) or not _is_uuid(lease):
+        return
+    with suppress(Exception):
+        _api_request(
+            "POST", f"/preview-jobs/{ident}/finish", {"lease": lease, "error": "worker"}
+        )
+
+
+def _renew(claim: _Claim) -> bool:
+    """Renew the claimed lease, or say that no usable answer came back.
+
+    An answer that refuses or redirects the renewal means ownership is gone.
+    A dropped connection, a server error or an unreadable body says nothing
+    about the lease, so the caller may ask again while it is still live.
+    """
     try:
         data = _api_request(
             "POST", f"/preview-jobs/{claim.id}/renew", {"lease": claim.lease}
         )
     except urllib.error.HTTPError as error:
-        if error.code == 409:
+        if error.code < 500:
             raise _LostOwnership() from error
-        raise
+        return False
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
     if data is not True:
         raise _LostOwnership()
+    return True
 
 
 def _supervise(
@@ -741,28 +773,43 @@ def _supervise(
 
     Renewals are scheduled from the moment the job was claimed, not from the
     moment an encoding or a transfer finishes, so ownership stays live however
-    long one import or one encode takes.
+    long one import or one encode takes. The lease is counted from before the
+    request that granted it, so it is never believed to last too long.
     """
     next_renew = started + _RENEW_INTERVAL_SECONDS
+    lease_ends = started + _LEASE_SECONDS
     while True:
         try:
-            return outcomes.get(timeout=_SUPERVISE_INTERVAL_SECONDS)
+            outcome = outcomes.get(timeout=_SUPERVISE_INTERVAL_SECONDS)
         except queue.Empty:
             pass
+        else:
+            if _monotonic() >= lease_ends:
+                raise _LostOwnership()
+            return outcome
         now = _monotonic()
         if now >= deadline:
             raise _JobFailure("worker")
         if now >= next_renew:
-            next_renew = now + _RENEW_INTERVAL_SECONDS
-            _renew(claim)
+            if _renew(claim):
+                next_renew = now + _RENEW_INTERVAL_SECONDS
+                lease_ends = now + _LEASE_SECONDS
+            elif _monotonic() >= lease_ends:
+                raise _LostOwnership()
+            else:
+                next_renew = min(now + _RENEW_RETRY_SECONDS, lease_ends)
 
 
 def _run() -> str:
+    started = _monotonic()
     claim_value = _api_request("POST", "/preview-jobs/claim", {})
     if claim_value is None:
         return "idle"
-    claim = _validate_claim(claim_value)
-    started = _monotonic()
+    try:
+        claim = _validate_claim(claim_value)
+    except (TypeError, ValueError):
+        _refuse_claim(claim_value)
+        raise
     deadline = started + _JOB_DEADLINE_SECONDS
     cancel = threading.Event()
     outcomes: queue.Queue[_Outcome] = queue.Queue()

@@ -252,6 +252,8 @@ model PreviewJob {
   error            String?
   lease            String?              @db.Uuid
   leaseExpiresAt   DateTime?            @db.Timestamptz
+  // How many times a worker claimed the job; see MAX_PREVIEW_ATTEMPTS.
+  attempts         Int                  @default(0)
   // Insertion sequence: the latest job of a revision is its highest seq.
   seq              Int                  @unique @default(autoincrement())
   createdAt        DateTime             @default(now()) @db.Timestamptz
