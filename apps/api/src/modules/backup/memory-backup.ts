@@ -240,10 +240,25 @@ export async function restoreMemoryBackup(
       }
     }
     // Everything is published at once, so no partial installation is visible.
-    state.topics.length = 0;
-    state.topics.push(...[...order].reverse());
-    state.byId.clear();
-    for (const record of order) state.byId.set(record.topic.id, record);
+    // The replacement is installed with indexed loops: no call receives the
+    // whole topic list as arguments, so a large archive cannot hit the
+    // runtime's argument limit, and a failed publication restores the store's
+    // previous contents so the list and its lookup map never disagree.
+    const newestFirst = [...order].reverse();
+    const previousTopics = [...state.topics];
+    const previousById = new Map(state.byId);
+    try {
+      state.topics.length = 0;
+      for (const record of newestFirst) state.topics.push(record);
+      state.byId.clear();
+      for (const record of order) state.byId.set(record.topic.id, record);
+    } catch (error) {
+      state.topics.length = 0;
+      for (const record of previousTopics) state.topics.push(record);
+      state.byId.clear();
+      for (const [id, record] of previousById) state.byId.set(id, record);
+      throw error;
+    }
     return counts;
   } finally {
     restoring.delete(state.topics);
