@@ -1,8 +1,10 @@
 // US-003 — the private review listener for one immutable pinned target.
 // It is a dedicated, opt-in Node HTTP server on 127.0.0.1 that serves only a
-// generic pairing page, one pinned projection and one exact decision write.
-// Every upstream call goes through the US-001 reader and US-002 writer, so
-// browser credentials, paths, queries and headers never leave the listener.
+// generic pairing page, one pinned projection, one exact decision write and,
+// since US-004, the pinned cut's own playback and captions.
+// Every upstream call goes through the US-001 reader, the US-002 writer or the
+// US-004 media opener, so browser credentials, paths, queries and headers
+// never leave the listener.
 import http from "node:http";
 import { randomBytes as nodeRandomBytes, timingSafeEqual } from "node:crypto";
 
@@ -17,6 +19,7 @@ import {
   createSubmitter,
   submitDecision as defaultSubmitDecision,
 } from "./decision.mjs";
+import { createPlayback } from "./playback.mjs";
 
 /** The one loopback host and port the listener binds by default. */
 export const REVIEW_HOST = "127.0.0.1";
@@ -50,6 +53,7 @@ const ERROR_MESSAGES = Object.freeze({
   409: "The review state does not allow this request.",
   413: "The review request body is too large.",
   415: "The review request must be JSON.",
+  416: "The requested range is not satisfiable.",
   503: "The review service is unavailable.",
 });
 
@@ -287,6 +291,12 @@ export function createReviewServer(options = {}) {
   if (typeof readTarget !== "function" || typeof submitDecision !== "function") {
     throw new Error("Invalid review transport");
   }
+  const playback =
+    options.playback ??
+    createPlayback({ transport: options.transport, timeoutMs: options.timeoutMs });
+  if (!playback || typeof playback.openMedia !== "function") {
+    throw new Error("Invalid review transport");
+  }
 
   const startedAt = Number.isSafeInteger(options.startedAt)
     ? options.startedAt
@@ -314,12 +324,15 @@ export function createReviewServer(options = {}) {
     clock,
     readTarget,
     submitDecision,
+    playback,
     paired: false,
     pairLocked: false,
     wrongAttempts: 0,
     writing: false,
     readSeq: 0,
     lockSeq: -1,
+    /** Every media response still streaming, so shutdown can stop them. */
+    streams: new Set(),
   };
 
   const sockets = new Set();
@@ -355,6 +368,15 @@ export function createReviewServer(options = {}) {
   });
 
   function close() {
+    // Stop every live media stream before its socket disappears.
+    for (const controller of state.streams) {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore a stream that already ended.
+      }
+    }
+    state.streams.clear();
     for (const socket of sockets) socket.destroy();
     if (typeof server.closeAllConnections === "function") {
       server.closeAllConnections();
@@ -403,6 +425,7 @@ function fetchMetadataAllowed(req) {
 }
 
 const DECISION_PATH = /^\/session\/([A-Za-z0-9_-]+)\/decision$/;
+const MEDIA_PATH = /^\/session\/([A-Za-z0-9_-]+)\/(video|captions)$/;
 
 function matchRoute(req) {
   const raw = req.url;
@@ -420,6 +443,10 @@ function matchRoute(req) {
   const match = DECISION_PATH.exec(raw);
   if (match && req.method === "POST") {
     return { name: "decision", private: true, launch: match[1] };
+  }
+  const media = MEDIA_PATH.exec(raw);
+  if (media && req.method === "GET") {
+    return { name: "media", private: true, launch: media[1], kind: media[2] };
   }
   return null;
 }
@@ -455,11 +482,12 @@ function writeHead(res, status, extra = {}) {
   res.writeHead(status, { ...PRIVACY_HEADERS, ...extra });
 }
 
-function sendError(res, status) {
+function sendError(res, status, extra = {}) {
   if (res.headersSent || res.destroyed) return;
   const message = ERROR_MESSAGES[status] ?? ERROR_MESSAGES[503];
   const body = JSON.stringify({ error: message });
   writeHead(res, status, {
+    ...extra,
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(body),
   });
@@ -666,6 +694,7 @@ async function handleRequest(req, res, state) {
   if (route.name === "page") return sendPage(res);
   if (route.name === "pair") return handlePair(req, res, state);
   if (route.name === "session") return handleSession(req, res, state);
+  if (route.name === "media") return handleMedia(req, res, state, route);
   return handleDecision(req, res, state);
 }
 
@@ -742,4 +771,110 @@ async function handleDecision(req, res, state) {
     return sendError(res, 503);
   }
   sendJson(res, 200, sessionEnvelope(state, projection));
+}
+
+/**
+ * Serves the one pinned artifact of this launch. The response is written only
+ * after the upstream answer has been checked, and the body is streamed chunk
+ * by chunk so a disconnect or shutdown stops the upstream read at once.
+ */
+async function handleMedia(req, res, state, route) {
+  // A Post launch pins no cut, so it has no media to serve at all.
+  if (state.target.kind !== "Video") return sendError(res, 404);
+  if (isExpired(state)) return sendError(res, 401);
+
+  const controller = new AbortController();
+  state.streams.add(controller);
+  const drop = (media) => {
+    state.streams.delete(controller);
+    if (!controller.signal.aborted) controller.abort();
+    if (media) {
+      try {
+        media.cancel();
+      } catch {
+        // Ignore a stream that already ended.
+      }
+    }
+  };
+
+  let media;
+  try {
+    media = await state.playback.openMedia(
+      state.target,
+      route.kind,
+      req.headers.range,
+      { signal: controller.signal },
+    );
+  } catch (error) {
+    const gone = controller.signal.aborted || res.destroyed;
+    state.streams.delete(controller);
+    if (gone) return;
+    return sendError(res, errorStatus(error));
+  }
+
+  if (controller.signal.aborted || res.destroyed) return drop(media);
+  // Recheck the fixed deadline before a single byte of private media leaves.
+  if (isExpired(state)) {
+    drop(media);
+    return sendError(res, 401);
+  }
+  if (media.status === 416) {
+    // The range cannot be satisfied: keep its own meaning and the upstream
+    // length, and answer with the listener's sanitized body, never the API's.
+    state.streams.delete(controller);
+    return sendError(res, 416, media.headers);
+  }
+  await sendMedia(res, state, media, controller);
+}
+
+async function sendMedia(res, state, media, controller) {
+  let completed = false;
+  const onClose = () => {
+    if (completed) return;
+    controller.abort();
+    try {
+      media.cancel();
+    } catch {
+      // Ignore a stream that already ended.
+    }
+  };
+  res.on("close", onClose);
+  try {
+    writeHead(res, media.status, media.headers);
+    while (true) {
+      const next = await media.read();
+      if (next.done) break;
+      if (res.destroyed) break;
+      if (!res.write(next.value)) {
+        await drained(res);
+        if (res.destroyed) break;
+      }
+    }
+    if (!res.destroyed) {
+      completed = true;
+      res.end();
+    }
+  } catch {
+    // A failed read terminates playback: no error text, no second request.
+    if (!res.destroyed) res.destroy();
+  } finally {
+    res.removeListener("close", onClose);
+    state.streams.delete(controller);
+  }
+}
+
+/** Resolves when a paused response may take more bytes, or when it is gone. */
+function drained(res) {
+  if (res.destroyed) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      res.removeListener("drain", done);
+      res.removeListener("close", done);
+      res.removeListener("error", done);
+      resolve();
+    };
+    res.on("drain", done);
+    res.on("close", done);
+    res.on("error", done);
+  });
 }
