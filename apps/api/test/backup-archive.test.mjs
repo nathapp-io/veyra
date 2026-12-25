@@ -401,6 +401,21 @@ test("AC-9 decodeBackup rejects with format for a header whose format is VeyraBa
   assert.equal(error.reason, "format");
 });
 
+test("decodeBackup rejects with format for a header createdAt that is not a UTC ISO-8601 timestamp", async () => {
+  const cases = [
+    "December 25, 2026", // parseable by Date.parse, not ISO-8601
+    "2026-12-25T10:00:00+02:00", // ISO-8601 with a non-UTC offset
+    "2026-12-25T08:00:00", // ISO-8601 without a UTC designator
+    "2026-02-30T08:00:00.000Z", // parseable, but not a real calendar time
+  ];
+  for (const createdAt of cases) {
+    const content = `${JSON.stringify({ format: "VeyraBackup/1", createdAt })}\n`;
+    const error = await catchError(decodeBackup(gzipped(content)));
+    assert.ok(error instanceof BackupInvalidError, `expected invalid header for ${createdAt}`);
+    assert.equal(error.reason, "format", `expected format reason for ${createdAt}`);
+  }
+});
+
 test("AC-10 records iterable yields complete records then throws checksum without a trailer", async () => {
   const records = fixtureRecords().slice(0, 2);
   const header = JSON.stringify({

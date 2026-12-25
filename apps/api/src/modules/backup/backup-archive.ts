@@ -119,7 +119,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Validates the first line: a JSON object with the one format and a time. */
+/** Validates the first line: a JSON object with the one format and a UTC time. */
 function parseHeader(text: string): BackupHeader {
   let parsed: unknown;
   try {
@@ -129,10 +129,32 @@ function parseHeader(text: string): BackupHeader {
   }
   if (!isPlainObject(parsed)) throw new BackupInvalidError("format");
   if (parsed.format !== BACKUP_FORMAT) throw new BackupInvalidError("format");
-  if (typeof parsed.createdAt !== "string" || Number.isNaN(Date.parse(parsed.createdAt))) {
-    throw new BackupInvalidError("format");
-  }
+  if (!isUtcTimestamp(parsed.createdAt)) throw new BackupInvalidError("format");
   return { format: BACKUP_FORMAT, createdAt: parsed.createdAt };
+}
+
+const UTC_TIMESTAMP =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z$/;
+
+/**
+ * Whether a value is a UTC ISO-8601 timestamp in the extended form: a real
+ * calendar date and time followed by the UTC designator, fractions allowed.
+ */
+function isUtcTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = UTC_TIMESTAMP.exec(value);
+  if (match === null) return false;
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return false;
+  const date = new Date(time);
+  return (
+    date.getUTCFullYear() === Number(match[1]) &&
+    date.getUTCMonth() + 1 === Number(match[2]) &&
+    date.getUTCDate() === Number(match[3]) &&
+    date.getUTCHours() === Number(match[4]) &&
+    date.getUTCMinutes() === Number(match[5]) &&
+    date.getUTCSeconds() === Number(match[6])
+  );
 }
 
 /** Writes the header before pulling, one record per pull, and ends with error. */
