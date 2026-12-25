@@ -152,13 +152,13 @@ async function createBackup(
   stdout: CliStream,
 ): Promise<number> {
   if (await pathExists(path)) throw new FixedMessage(MESSAGE_EXISTS);
-  const { partial, handle } = await openPartial(path);
+  const { partial, handle, leftover } = await openPartial(path);
   let closed = false;
   try {
     const summary = await download(origin, handle);
     await closeFile(handle);
     closed = true;
-    await finalize(partial, path);
+    await finalize(partial, path, leftover);
     stdout.write(
       `Backup written to ${path} (${summary.records} records, ${summary.counts.topic} topics)\n`,
     );
@@ -196,30 +196,38 @@ function isTaken(error: unknown): boolean {
 interface PartialFile {
   partial: string;
   handle: FileHandle;
+  /**
+   * The plain `<path>.partial` this run found taken and therefore did not
+   * write through, to clear once the archive is safely on its way to the
+   * requested path. Null when this run itself holds the plain name.
+   */
+  leftover: string | null;
 }
 
 /** How many private partial names this run tries before giving up. */
 const PARTIAL_NAME_ATTEMPTS = 8;
 
 /**
- * Claims a private sibling `.partial` file for this run alone. The plain name
- * is tried first; when it is already taken, by a leftover of an interrupted
- * run or by another create in flight, this run takes a name of its own rather
- * than writing into a file somebody else may still be writing.
+ * Claims a partial file for this run alone. The plain sibling name is tried
+ * first; when it is already taken, by a leftover of an interrupted run or by
+ * another create in flight, this run writes through a name of its own rather
+ * than truncating a file somebody else may still be writing. The taken plain
+ * name is remembered so the finished create can clear it.
  */
 async function openPartial(target: string): Promise<PartialFile> {
-  const preferred = await claimPartial(`${target}.partial`);
-  if (preferred !== null) return preferred;
+  const plain = `${target}.partial`;
+  const preferred = await claimPartial(plain);
+  if (preferred !== null) return { partial: plain, handle: preferred, leftover: null };
   for (let attempt = 0; attempt < PARTIAL_NAME_ATTEMPTS; attempt += 1) {
     const unique = `${target}.${randomBytes(8).toString("hex")}.partial`;
     const claimed = await claimPartial(unique);
-    if (claimed !== null) return claimed;
+    if (claimed !== null) return { partial: unique, handle: claimed, leftover: plain };
   }
   throw new FixedMessage(MESSAGE_NOT_WRITTEN);
 }
 
 /** Creates one partial file exclusively, or answers null when its name is held. */
-async function claimPartial(partial: string): Promise<PartialFile | null> {
+async function claimPartial(partial: string): Promise<FileHandle | null> {
   let handle: FileHandle;
   try {
     // Exclusive creation: a file another run holds is never truncated.
@@ -237,7 +245,7 @@ async function claimPartial(partial: string): Promise<PartialFile | null> {
     await unlink(partial).catch(() => undefined);
     throw new FixedMessage(MESSAGE_NOT_WRITTEN);
   }
-  return { partial, handle };
+  return handle;
 }
 
 /** Closes the partial file, reporting a failure as the write's own line. */
@@ -255,17 +263,31 @@ async function closeFile(handle: FileHandle): Promise<void> {
  * refuses when the name has been taken meanwhile, and the partial name is then
  * dropped. A target that appeared during the download is therefore reported
  * as existing rather than silently overwritten.
+ *
+ * Once the archive is on the requested path, a plain partial this run found
+ * taken is cleared as well, so a leftover of an interrupted run never outlives
+ * the backup it belonged to. It is cleared only here, never while a run that
+ * may still hold it could succeed, and never on this run's own failure.
  */
-async function finalize(partial: string, path: string): Promise<void> {
+async function finalize(
+  partial: string,
+  path: string,
+  leftover: string | null,
+): Promise<void> {
   try {
     await link(partial, path);
   } catch (error) {
-    if (isTaken(error)) throw new FixedMessage(MESSAGE_EXISTS);
+    // A partial that is gone while the requested path is taken means another
+    // create won the name and already cleared this run's partial.
+    if (isTaken(error) || (await pathExists(path))) {
+      throw new FixedMessage(MESSAGE_EXISTS);
+    }
     throw new FixedMessage(MESSAGE_NOT_WRITTEN);
   }
   // The archive is now on the requested path under both names; dropping the
   // partial name cannot lose it, so a failure here is not the operator's.
   await unlink(partial).catch(() => undefined);
+  if (leftover !== null) await unlink(leftover).catch(() => undefined);
 }
 
 /** Writes the archive into the file as it validates every byte it wrote. */

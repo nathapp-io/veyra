@@ -7,7 +7,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -136,6 +144,11 @@ async function waitFor(check, { attempts = 300, delayMs = 10 } = {}) {
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
   throw new Error("the expected state never arrived");
+}
+
+/** The `.partial` names in a directory, sorted for a stable comparison. */
+async function partialsIn(directory) {
+  return (await readdir(directory)).filter((name) => name.endsWith(".partial")).sort();
 }
 
 /** Whether a path is present, following no symlink guesswork. */
@@ -356,23 +369,65 @@ test("US-008 AC-14 a bad invocation prints the usage line without touching a fil
   assert.deepEqual(await readdir(directory), [], "no invocation may touch a file");
 });
 
-test("US-008 supporting a leftover .partial never blocks a create nor gets overwritten", async (t) => {
-  const { origin } = await seededApp(t);
+test("US-008 follow-up F2 a leftover .partial is cleared once the create succeeds", async (t) => {
+  const archive = await archiveBytes(seededRecords());
+  const gate = deferred();
+  const { origin } = await listen(t, (_req, res) => {
+    res.writeHead(200, { "content-type": MEDIA_TYPE });
+    res.write(archive.subarray(0, 40));
+    gate.promise.then(() => res.end(archive.subarray(40)));
+  });
   const directory = await workdir(t);
   const target = join(directory, "veyra.veyra-backup");
-  // What an interrupted earlier run left behind: a file some process may
-  // still be writing, so this run must not write into it either.
-  await writeFile(`${target}.partial`, "stale bytes", { mode: 0o644 });
+  const leftover = `${target}.partial`;
+  // What an interrupted earlier run left behind, which this run must not
+  // truncate while somebody could still be writing it.
+  await writeFile(leftover, "stale bytes", { mode: 0o644 });
 
-  const result = await runCli(["create", target], { origin });
+  const running = runCli(["create", target], { origin });
+  await waitFor(async () =>
+    (await partialsIn(directory)).some((name) => name !== "veyra.veyra-backup.partial"),
+  );
+  assert.equal(await readFile(leftover, "utf8"), "stale bytes");
+
+  gate.resolve();
+  const result = await running;
   assert.equal(result.code, 0, result.stderr);
   assert.equal((await stat(target)).mode & 0o777, 0o600);
   assert.equal((await summarizeBackup(createReadStream(target))).records, 2);
-  assert.equal(await readFile(`${target}.partial`, "utf8"), "stale bytes");
-  assert.deepEqual((await readdir(directory)).sort(), [
-    "veyra.veyra-backup",
-    "veyra.veyra-backup.partial",
-  ]);
+  assert.deepEqual(
+    await readdir(directory),
+    ["veyra.veyra-backup"],
+    "the leftover partial must not survive a successful create",
+  );
+});
+
+test("US-008 follow-up F2 a create whose partial is gone reports the taken name", async (t) => {
+  const archive = await archiveBytes(seededRecords());
+  const gate = deferred();
+  const { origin } = await listen(t, (_req, res) => {
+    res.writeHead(200, { "content-type": MEDIA_TYPE });
+    res.write(archive.subarray(0, 40));
+    gate.promise.then(() => res.end(archive.subarray(40)));
+  });
+  const directory = await workdir(t);
+  const target = join(directory, "veyra.veyra-backup");
+  const partial = `${target}.partial`;
+
+  const running = runCli(["create", target], { origin });
+  await waitFor(() => present(partial));
+  // Another create took the requested path and cleared the partial this run
+  // was still writing through.
+  await unlink(partial);
+  await writeFile(target, "the winner's archive");
+
+  gate.resolve();
+  const result = await running;
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr, "File already exists\n");
+  assert.equal(result.stdout, "");
+  assert.equal(await readFile(target, "utf8"), "the winner's archive");
+  assert.deepEqual(await readdir(directory), ["veyra.veyra-backup"]);
 });
 
 test("US-008 follow-up F1 create refuses a target that appears while the archive downloads", async (t) => {
