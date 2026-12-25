@@ -25,6 +25,7 @@ import {
   revisionEntry,
   revisionView,
   approved,
+  settled,
 } from "./outputs-browser.mjs";
 import { STORYBOARD_PREFIX } from "../app/storyboard.ts";
 import nextConfig from "../next.config.mjs";
@@ -1301,9 +1302,11 @@ test("AC-14: a motion selection preserves unsaved work, Audio and an approved Po
   const downloads = [];
   h.page.on("download", (download) => downloads.push(download));
   const fresh = waitsForGet(h, "/outputs/Post/revisions");
+  const saved = h.page.waitForEvent("download");
   await h.outputs().getByRole("button", { name: "Markdown", exact: true }).click();
   await fresh;
-  await h.page.waitForTimeout(300);
+  await saved;
+  await settled(h.page);
   assert.equal(downloads.length, 1, "the approved Post is still downloadable");
   assert.equal(downloads[0].suggestedFilename(), `topic-${topic.id}-post-r1.md`);
 });
