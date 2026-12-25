@@ -529,6 +529,186 @@ test("a corrupt gzip trailer fails as checksum after the records, whatever the c
   }
 });
 
+test("a corrupt gzip member followed by zero padding fails as checksum after the records", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const full = gzipSync(Buffer.from(archiveContent(records), "utf8"));
+  // The member decodes whole and only its CRC32 is damaged. Four zero bytes
+  // follow it, as some writers pad a gzip stream with, so the trailer is not
+  // the last eight bytes of the archive.
+  const corrupted = Buffer.from(full);
+  corrupted[corrupted.length - 8] ^= 0xff;
+  const padded = Buffer.concat([corrupted, Buffer.alloc(4)]);
+  const layouts = [
+    ["one chunk", [padded]],
+    [
+      "the padding in its own chunk",
+      [padded.subarray(0, padded.length - 4), padded.subarray(padded.length - 4)],
+    ],
+    [
+      "the trailer and the padding apart",
+      [padded.subarray(0, padded.length - 8), padded.subarray(padded.length - 8)],
+    ],
+    [
+      "two bytes into the trailer",
+      [padded.subarray(0, padded.length - 10), padded.subarray(padded.length - 10)],
+    ],
+  ];
+  for (const [name, chunks] of layouts) {
+    const decoded = await decodeBackup(Readable.from(chunks));
+    assert.equal(decoded.header.format, "VeyraBackup/1", `${name}: the valid header is exposed`);
+    const { seen, error } = await drainRecords(decoded.records);
+    assert.deepEqual(seen, records, `${name}: every valid record is exposed before the failure`);
+    assert.ok(error instanceof BackupInvalidError, `${name}: expected a BackupInvalidError`);
+    assert.equal(error.reason, "checksum", name);
+    assert.equal(error.message, "Backup archive is invalid: checksum", name);
+  }
+});
+
+test("a valid gzip member followed by zero padding fails as checksum after the records", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const padded = Buffer.concat([
+    gzipSync(Buffer.from(archiveContent(records), "utf8")),
+    Buffer.alloc(4),
+  ]);
+  for (const [name, chunks] of [
+    ["one chunk", [padded]],
+    ["the padding in its own chunk", [padded.subarray(0, padded.length - 4), padded.subarray(padded.length - 4)]],
+  ]) {
+    const decoded = await decodeBackup(Readable.from(chunks));
+    assert.equal(decoded.header.format, "VeyraBackup/1", `${name}: the valid header is exposed`);
+    const { seen, error } = await drainRecords(decoded.records);
+    assert.deepEqual(seen, records, `${name}: every valid record is exposed before the failure`);
+    assert.ok(error instanceof BackupInvalidError, `${name}: expected a BackupInvalidError`);
+    assert.equal(error.reason, "checksum", name);
+  }
+});
+
+test("an archive written as two gzip members decodes whole", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const lines = archiveContent(records).split(/(?<=\n)/);
+  // The first member carries the header and the first record, the second the
+  // rest: gzip readers treat concatenated members as one stream.
+  const members = [
+    gzipSync(Buffer.from(lines.slice(0, 2).join(""), "utf8")),
+    gzipSync(Buffer.from(lines.slice(2).join(""), "utf8")),
+  ];
+  const archive = Buffer.concat(members);
+  for (const [name, chunks] of [
+    ["one chunk", [archive]],
+    ["one chunk per member", members],
+  ]) {
+    const decoded = await decodeBackup(Readable.from(chunks));
+    assert.equal(decoded.header.format, "VeyraBackup/1", name);
+    const { seen, error } = await drainRecords(decoded.records);
+    assert.equal(error, null, `${name}: expected the whole archive to decode`);
+    assert.deepEqual(seen, records, name);
+  }
+  assert.equal(
+    (await summarizeBackup(Readable.from([archive]))).records,
+    records.length,
+    "the whole two-member archive is valid",
+  );
+});
+
+test("a corrupt second gzip member fails as checksum after the records", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const lines = archiveContent(records).split(/(?<=\n)/);
+  const first = gzipSync(Buffer.from(lines.slice(0, 2).join(""), "utf8"));
+  const second = Buffer.from(gzipSync(Buffer.from(lines.slice(2).join(""), "utf8")));
+  // Only the CRC32 that closes the second member is damaged.
+  second[second.length - 8] ^= 0xff;
+  const archive = Buffer.concat([first, second]);
+  const layouts = [
+    ["one chunk", [archive]],
+    ["one chunk per member", [first, second]],
+    [
+      "the second trailer in its own chunk",
+      [Buffer.concat([first, second.subarray(0, second.length - 8)]), second.subarray(second.length - 8)],
+    ],
+  ];
+  for (const [name, chunks] of layouts) {
+    const decoded = await decodeBackup(Readable.from(chunks));
+    assert.equal(decoded.header.format, "VeyraBackup/1", `${name}: the valid header is exposed`);
+    const { seen, error } = await drainRecords(decoded.records);
+    assert.deepEqual(seen, records, `${name}: every valid record is exposed before the failure`);
+    assert.ok(error instanceof BackupInvalidError, `${name}: expected a BackupInvalidError`);
+    assert.equal(error.reason, "checksum", name);
+  }
+});
+
+test("a corrupt first gzip member fails as checksum before the second member is read", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const lines = archiveContent(records).split(/(?<=\n)/);
+  const first = Buffer.from(gzipSync(Buffer.from(lines.slice(0, 2).join(""), "utf8")));
+  first[first.length - 8] ^= 0xff;
+  const second = gzipSync(Buffer.from(lines.slice(2).join(""), "utf8"));
+  const decoded = await decodeBackup(Readable.from([Buffer.concat([first, second])]));
+  assert.equal(decoded.header.format, "VeyraBackup/1");
+  const { seen, error } = await drainRecords(decoded.records);
+  assert.deepEqual(
+    seen,
+    records.slice(0, 1),
+    "the record the first member carries is exposed before the failure",
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("a line past the limit wins over a corrupt gzip trailer in the same write", async () => {
+  // The line limit is a record failure that the stream reaches before the
+  // member's trailer, and the first failing check in stream order decides.
+  const header = `${JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+  })}\n`;
+  const chunk = await oneCompressedChunk([header, "x".repeat(LINE_LIMIT + (1 << 20))], {
+    level: 9,
+  });
+  const corrupted = Buffer.from(chunk);
+  corrupted[corrupted.length - 8] ^= 0xff;
+  const decoded = await decodeBackup(Readable.from([corrupted]));
+  assert.equal(decoded.header.format, "VeyraBackup/1", "the valid header is exposed");
+  const { error } = await drainRecords(decoded.records);
+  assert.ok(error instanceof BackupInvalidError, `expected a BackupInvalidError, got ${error}`);
+  assert.equal(error.reason, "record");
+  assert.equal(error.message, "Backup archive is invalid: record");
+});
+
+test("an oversized line inside one compressed write fails as record and keeps earlier lines", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const lines = records.map((record) => `${JSON.stringify(record)}\n`);
+  const header = `${JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+  })}\n`;
+  // One compressed write carries the header, two valid records and a line
+  // that never ends and grows past the limit.
+  const chunk = await oneCompressedChunk(
+    [header, ...lines, "x".repeat(LINE_LIMIT + (1 << 20))],
+    { level: 9 },
+  );
+  const decoded = await decodeBackup(Readable.from([chunk]));
+  assert.equal(decoded.header.format, "VeyraBackup/1");
+  const { seen, error } = await drainRecords(decoded.records);
+  assert.deepEqual(seen, records, "the lines before the failure are served");
+  assert.ok(error instanceof BackupInvalidError, `expected a BackupInvalidError, got ${error}`);
+  assert.equal(error.reason, "record");
+});
+
+/** One compressed chunk holding `parts` as one complete gzip member. */
+async function oneCompressedChunk(parts, options = {}) {
+  const encoder = createGzip(options);
+  const pieces = [];
+  encoder.on("data", (chunk) => pieces.push(chunk));
+  for (const part of parts) {
+    await new Promise((resolve, reject) => {
+      encoder.write(part, "utf8", (error) => (error ? reject(error) : resolve()));
+    });
+  }
+  await new Promise((resolve) => encoder.end(resolve));
+  return Buffer.concat(pieces);
+}
+
 test("AC-15 a wrong trailer's BackupInvalidError message names checksum only", async () => {
   const records = fixtureRecords().slice(0, 2);
   const content = archiveContent(records, { sha256: "f".repeat(64) });

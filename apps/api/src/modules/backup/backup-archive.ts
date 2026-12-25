@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import {
   constants as zlibConstants,
-  createGunzip,
+  crc32,
   createGzip,
-  type Gunzip,
+  createInflateRaw,
   type Gzip,
+  type InflateRaw,
 } from "node:zlib";
 import {
   BACKUP_RECORD_TYPES,
@@ -32,13 +33,27 @@ export type {
 
 /** The header value every archive of this codec carries. */
 const BACKUP_FORMAT = "VeyraBackup/1";
-const GZIP_MAGIC_FIRST = 0x1f;
-const GZIP_MAGIC_SECOND = 0x8b;
 const LINE_FEED = 0x0a;
 /** One record line's bytes, line feed included: fits the largest artifact. */
 const MAX_LINE_BYTES = 100663296;
+/**
+ * Compressed bytes handed to one inflate write. A write that fails discards
+ * what it decoded, so the writes stay small, and one write also bounds how
+ * much output a single step of the decoder produces.
+ */
+const INFLATE_WRITE_BYTES = 16384;
+/** The framing of a gzip member: a header, a deflate body and a trailer. */
+const GZIP_ID_FIRST = 0x1f;
+const GZIP_ID_SECOND = 0x8b;
+const GZIP_METHOD_DEFLATE = 8;
+const GZIP_HEADER_BYTES = 10;
 /** The CRC32 and ISIZE that close one gzip member. */
 const GZIP_TRAILER_BYTES = 8;
+const GZIP_FLAG_HCRC = 0x02;
+const GZIP_FLAG_EXTRA = 0x04;
+const GZIP_FLAG_NAME = 0x08;
+const GZIP_FLAG_COMMENT = 0x10;
+const GZIP_FLAG_RESERVED = 0xe0;
 
 /** A valid header and the lazy stream of its records. */
 export interface DecodedBackup {
@@ -301,208 +316,282 @@ interface ArchiveLine {
 }
 
 /**
- * Pulls uncompressed lines from a gzip archive one at a time. Nothing is
- * pulled from the archive until a line actually needs more input.
+ * Pulls the lines of one gzip archive out of its compressed stream, a line at
+ * a time. Nothing is read from the archive until a line needs more bytes.
  *
- * Decoded bytes wait as a queue of chunks: a line is assembled once, when it
- * is complete, so a line that grows towards the limit is neither copied nor
- * rescanned on every chunk and the limit is enforced while it grows.
+ * The gzip framing is read here rather than by a zlib gunzip stream: zlib
+ * judges a member's CRC32 as soon as it holds the eight trailer bytes and
+ * drops the output of the write that fails the check, so a corrupt trailer
+ * would take the lines decoded by the rest of that write with it. Reading the
+ * trailer here keeps every decoded byte, so a corrupt, padded or multi-member
+ * stream reports its failure after the lines it decoded, whatever chunks the
+ * archive arrives in.
+ *
+ * Decoded bytes are split into lines as they arrive, so the line limit stops
+ * a line while the compressed write that carries it is still being inflated
+ * and an archive cannot make the decoder buffer past one line.
  */
 class ArchiveLines {
   private readonly archive: Readable;
   private readonly source: AsyncIterator<unknown>;
-  private readonly gunzip: Gunzip = createGunzip();
-  private readonly received: Buffer[] = [];
-  /** Decoded bytes not yet split into lines, oldest chunk first. */
-  private input: Buffer[] = [];
+  /** Complete lines decoded and not yet served, oldest first. */
+  private readonly ready: ArchiveLine[] = [];
   /** The chunks of the one line being assembled, none holding a line feed. */
-  private line: Buffer[] = [];
+  private readonly line: Buffer[] = [];
   /** The bytes of the line being assembled so far. */
   private lineBytes = 0;
-  private head = Buffer.alloc(0);
-  private magicChecked = false;
-  private sourceDone = false;
-  private gunzipEnded = false;
-  private gunzipError: Error | null = null;
-  private done = false;
-  /** Reason reported for transport failures; format until the header is valid. */
+  private decoded: AsyncGenerator<void, void, undefined> | null = null;
+  /** The whole compressed stream was decoded. */
+  private finished = false;
+  /** The compressed stream is truncated or corrupt. */
+  private broken = false;
+  /** The pending line is past the limit and nothing more is buffered. */
+  private overLimit = false;
+  /** Reason reported for a failing stream; format until the header is valid. */
   failureReason: BackupReason = "format";
 
   constructor(archive: Readable) {
     this.archive = archive;
     this.source = archive[Symbol.asyncIterator]();
-    this.gunzip.on("data", (chunk: Buffer) => {
-      this.received.push(chunk);
-    });
-    this.gunzip.on("end", () => {
-      this.gunzipEnded = true;
-    });
-    this.gunzip.on("error", (error: Error) => {
-      this.gunzipError = error;
-    });
   }
 
+  /**
+   * The next line, or null once the stream ends between lines. Bytes the
+   * archive decoded but never terminated come back as one unterminated line,
+   * and a line past the limit or a stream that fails is reported only after
+   * every line decoded before it has been served.
+   */
   async nextLine(): Promise<ArchiveLine | null> {
     for (;;) {
-      const line = this.takeLine();
-      if (line !== null) return line;
-      if (this.done) {
-        if (this.lineBytes === 0) return null;
-        const raw = Buffer.concat(this.line.splice(0));
-        this.lineBytes = 0;
-        return { text: raw.toString("utf8"), raw, terminated: false };
-      }
+      const line = this.ready.shift();
+      if (line !== undefined) return line;
+      if (this.overLimit) throw new BackupInvalidError("record");
+      if (this.broken) throw new BackupInvalidError(this.failureReason);
+      if (this.finished) return this.takeUnterminatedLine();
       await this.pull();
     }
   }
 
   close(): void {
-    this.gunzip.destroy();
+    void this.decoded?.return(undefined).catch(() => undefined);
     if (!this.archive.destroyed) this.archive.destroy();
   }
 
+  /** The bytes of a stream that ended without a final line feed. */
+  private takeUnterminatedLine(): ArchiveLine | null {
+    if (this.lineBytes === 0) return null;
+    const raw = Buffer.concat(this.line.splice(0));
+    this.lineBytes = 0;
+    return { text: raw.toString("utf8"), raw, terminated: false };
+  }
+
+  /** Advances the decoder by one inflate write, or records its failure. */
+  private async pull(): Promise<void> {
+    for (;;) {
+      if (this.decoded === null) this.decoded = this.decodeCompressed();
+      let step: IteratorResult<void, void>;
+      try {
+        step = await this.decoded.next();
+      } catch {
+        this.broken = true;
+        return;
+      }
+      if (step.done) {
+        this.finished = true;
+        return;
+      }
+      // The step handed decoded bytes over: a line may be complete, the
+      // pending line may be past its limit, or neither yet.
+      if (this.ready.length > 0 || this.overLimit) return;
+    }
+  }
+
   /**
-   * Splits the first complete line out of the buffered bytes, or reports null
-   * when no line feed has arrived yet. The line limit holds on every line,
-   * the header and an unterminated line included, and it is checked before
-   * the line's text is decoded.
+   * Splits one decoded chunk into lines. A completed line waits in `ready`;
+   * the bytes of an open line join the pending line, and the limit refuses
+   * them before they are kept, so the pending line never passes the limit.
    */
-  private takeLine(): ArchiveLine | null {
-    while (this.input.length > 0) {
-      const chunk = this.input[0] as Buffer;
-      const feed = chunk.indexOf(LINE_FEED);
+  private acceptDecoded(chunk: Buffer): void {
+    if (this.overLimit) return;
+    let rest = chunk;
+    while (rest.length > 0) {
+      const feed = rest.indexOf(LINE_FEED);
       if (feed < 0) {
         // The whole chunk continues the line being assembled.
-        this.input.shift();
-        this.line.push(chunk);
-        this.lineBytes += chunk.length;
-        // More input would only make the line longer, so the archive is
-        // refused here instead of pulling or buffering another byte.
-        if (this.lineBytes > MAX_LINE_BYTES) throw new BackupInvalidError("record");
-        continue;
+        if (this.lineBytes + rest.length > MAX_LINE_BYTES) {
+          this.overLimit = true;
+          return;
+        }
+        this.line.push(rest);
+        this.lineBytes += rest.length;
+        return;
       }
-      const length = this.lineBytes + feed + 1;
-      if (length > MAX_LINE_BYTES) throw new BackupInvalidError("record");
-      const tail = chunk.subarray(feed + 1);
-      if (tail.length > 0) this.input[0] = tail;
-      else this.input.shift();
-      const pieces = this.line.splice(0);
+      if (this.lineBytes + feed + 1 > MAX_LINE_BYTES) {
+        this.overLimit = true;
+        return;
+      }
+      const raw = Buffer.concat([...this.line, rest.subarray(0, feed + 1)]);
+      this.line.length = 0;
       this.lineBytes = 0;
-      const raw = Buffer.concat([...pieces, chunk.subarray(0, feed + 1)]);
-      return {
+      this.ready.push({
         text: raw.subarray(0, raw.length - 1).toString("utf8"),
         raw,
         terminated: true,
-      };
-    }
-    return null;
-  }
-
-  /** Whether a buffered line feed is waiting to be split into a line. */
-  private hasBufferedLine(): boolean {
-    return this.input.some((chunk) => chunk.indexOf(LINE_FEED) >= 0);
-  }
-
-  private takeReceived(): void {
-    if (this.received.length === 0) return;
-    for (const produced of this.received.splice(0)) {
-      if (produced.length > 0) this.input.push(produced);
+      });
+      rest = rest.subarray(feed + 1);
     }
   }
 
-  private async pull(): Promise<void> {
-    // Bytes already decoded are taken first: everything they form is served
-    // before the gzip stream is asked for more or its failure is reported.
-    this.takeReceived();
-    if (this.hasBufferedLine()) return;
-    if (this.gunzipError !== null) throw new BackupInvalidError(this.failureReason);
-    if (this.gunzipEnded) {
-      this.done = true;
-      return;
-    }
-    if (this.sourceDone) {
-      await this.finishGunzip();
-      this.takeReceived();
-      return;
-    }
-    let next: IteratorResult<unknown>;
-    try {
-      next = await this.source.next();
-    } catch {
-      throw new BackupInvalidError(this.failureReason);
-    }
-    if (next.done) {
-      if (!this.magicChecked) throw new BackupInvalidError("format");
-      this.sourceDone = true;
-      return;
-    }
-    let chunk = toBuffer(next.value);
-    if (!this.magicChecked) {
-      this.head = Buffer.concat([this.head, chunk]);
-      if (this.head.length < 2) return;
-      if (this.head[0] !== GZIP_MAGIC_FIRST || this.head[1] !== GZIP_MAGIC_SECOND) {
-        throw new BackupInvalidError("format");
+  /**
+   * Decodes the compressed stream into the lines `acceptDecoded` assembles,
+   * one inflate write per step: every step yields, so the caller serves the
+   * lines that step completed and stops asking once a line is past its limit.
+   */
+  private async *decodeCompressed(): AsyncGenerator<void, void, undefined> {
+    /** Compressed bytes read from the archive and not yet consumed. */
+    let pending: Buffer = Buffer.alloc(0);
+    let sourceDone = false;
+    /** Reads the next compressed chunk into `pending`; false at the end. */
+    const more = async (): Promise<boolean> => {
+      if (sourceDone) return false;
+      const next = await this.source.next();
+      if (next.done) {
+        sourceDone = true;
+        return false;
       }
-      this.magicChecked = true;
-      chunk = this.head;
-      this.head = Buffer.alloc(0);
+      const chunk = toBuffer(next.value);
+      if (chunk.length > 0) {
+        pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      }
+      return true;
+    };
+    /** Waits until `pending` holds at least `count` bytes. */
+    const need = async (count: number): Promise<boolean> => {
+      while (pending.length < count) {
+        if (!(await more())) return false;
+      }
+      return true;
+    };
+    /** Drops one zero-terminated header field from `pending`. */
+    const skipZeroTerminated = async (): Promise<boolean> => {
+      for (;;) {
+        const end = pending.indexOf(0);
+        if (end >= 0) {
+          pending = pending.subarray(end + 1);
+          return true;
+        }
+        if (!(await more())) return false;
+      }
+    };
+    const failure = (): BackupInvalidError =>
+      new BackupInvalidError(this.failureReason);
+
+    for (;;) {
+      // One gzip member: its header, its deflate body and its trailer.
+      if (!(await need(GZIP_HEADER_BYTES))) {
+        // The stream ends on a member boundary, or leaves bytes that cannot
+        // start another member: the padding some writers append, for one.
+        if (pending.length === 0) return;
+        throw failure();
+      }
+      if (
+        pending[0] !== GZIP_ID_FIRST ||
+        pending[1] !== GZIP_ID_SECOND ||
+        pending[2] !== GZIP_METHOD_DEFLATE ||
+        (pending[3] & GZIP_FLAG_RESERVED) !== 0
+      ) {
+        throw failure();
+      }
+      const flags = pending[3];
+      pending = pending.subarray(GZIP_HEADER_BYTES);
+      if ((flags & GZIP_FLAG_EXTRA) !== 0) {
+        if (!(await need(2))) throw failure();
+        const extra = pending.readUInt16LE(0);
+        if (!(await need(2 + extra))) throw failure();
+        pending = pending.subarray(2 + extra);
+      }
+      if ((flags & GZIP_FLAG_NAME) !== 0 && !(await skipZeroTerminated())) {
+        throw failure();
+      }
+      if ((flags & GZIP_FLAG_COMMENT) !== 0 && !(await skipZeroTerminated())) {
+        throw failure();
+      }
+      if ((flags & GZIP_FLAG_HCRC) !== 0) {
+        if (!(await need(2))) throw failure();
+        pending = pending.subarray(2);
+      }
+
+      // The deflate body. A raw inflater reports how many of the bytes it was
+      // handed it consumed, so the trailer starts where that count stops.
+      const inflate = createInflateRaw();
+      let memberCrc = 0;
+      let memberBytes = 0;
+      let inflateFailed = false;
+      inflate.on("data", (chunk: Buffer) => {
+        memberCrc = crc32(chunk, memberCrc);
+        memberBytes += chunk.length;
+        this.acceptDecoded(chunk);
+      });
+      inflate.on("error", () => {
+        inflateFailed = true;
+      });
+      try {
+        /** Bytes handed to this member's inflater. */
+        let fed = 0;
+        /** Bytes of the deflate body consumed so far, dropped from `pending`. */
+        let consumed = 0;
+        for (;;) {
+          // Bytes the inflater did not take mean its stream ended inside the
+          // last piece, so what is left in `pending` starts with the trailer.
+          if (fed > consumed) break;
+          if (pending.length === 0 && !(await more())) throw failure();
+          const size = Math.min(pending.length, INFLATE_WRITE_BYTES);
+          const piece = pending.subarray(0, size);
+          fed += size;
+          await writeInflate(inflate, piece);
+          if (inflateFailed) throw failure();
+          const taken = inflate.bytesWritten;
+          if (taken > consumed) {
+            pending = pending.subarray(taken - consumed);
+            consumed = taken;
+          }
+          // Nothing more is read once a line is past its limit.
+          if (this.overLimit) return;
+          yield;
+        }
+
+        // The trailer closes the member: the CRC32 and ISIZE of its bytes.
+        if (!(await need(GZIP_TRAILER_BYTES))) throw failure();
+        const trailerCrc = pending.readUInt32LE(0);
+        const trailerSize = pending.readUInt32LE(4);
+        pending = pending.subarray(GZIP_TRAILER_BYTES);
+        if (trailerCrc !== memberCrc >>> 0 || trailerSize !== memberBytes >>> 0) {
+          throw failure();
+        }
+      } finally {
+        inflate.destroy();
+      }
     }
-    await this.feedCompressed(chunk);
-    this.takeReceived();
   }
+}
 
-  /**
-   * Hands compressed bytes to the decompressor. The last eight bytes of a fed
-   * chunk go in a write of their own: they are what closes a gzip member (its
-   * CRC32 and ISIZE), and a write that fails discards the output it produced,
-   * so the lines the archive decoded before its trailer are handed over
-   * before that trailer is judged, whichever chunks the archive arrived in.
-   */
-  private async feedCompressed(chunk: Buffer): Promise<void> {
-    if (chunk.length <= GZIP_TRAILER_BYTES) {
-      await this.writeGunzip(chunk);
-      return;
-    }
-    const body = chunk.subarray(0, chunk.length - GZIP_TRAILER_BYTES);
-    const tail = chunk.subarray(chunk.length - GZIP_TRAILER_BYTES);
-    await this.writeGunzip(body);
-    if (this.gunzipError !== null) return;
-    await this.writeGunzip(tail);
-  }
-
-  /**
-   * Hands one write's compressed bytes to the decompressor and waits for them
-   * to be consumed. A gzip failure is only recorded here, never thrown: `pull`
-   * reports it once every line the write decoded has been served.
-   */
-  private async writeGunzip(chunk: Buffer): Promise<void> {
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = (): void => {
-        if (settled) return;
-        settled = true;
-        this.gunzip.off("error", onError);
-        resolve();
-      };
-      const onError = (): void => finish();
-      this.gunzip.once("error", onError);
-      this.gunzip.write(chunk, finish);
-    });
-  }
-
-  private async finishGunzip(): Promise<void> {
-    if (this.gunzipEnded || this.gunzipError !== null) return;
-    await new Promise<void>((resolve) => {
-      const done = (): void => {
-        this.gunzip.off("end", done);
-        this.gunzip.off("error", done);
-        resolve();
-      };
-      this.gunzip.once("end", done);
-      this.gunzip.once("error", done);
-      this.gunzip.end();
-    });
-  }
+/**
+ * Hands one piece of a deflate body to its inflater and waits for the write.
+ * A write that fails the stream calls this promise back through the stream's
+ * error event instead of the write callback, so both settle it.
+ */
+function writeInflate(inflate: InflateRaw, chunk: Buffer): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      inflate.off("error", finish);
+      resolve();
+    };
+    inflate.once("error", finish);
+    inflate.write(chunk, finish);
+  });
 }
 
 function toBuffer(value: unknown): Buffer {
