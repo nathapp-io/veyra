@@ -3,7 +3,7 @@
   "feature": "backup-restore",
   "branchName": "feat/backup-restore",
   "createdAt": "2026-12-25T05:51:35.624Z",
-  "updatedAt": "2026-12-25T08:43:14.376Z",
+  "updatedAt": "2026-12-25T08:52:59.976Z",
   "userStories": [
     {
       "id": "US-001",
@@ -900,15 +900,21 @@
       "dependencies": [
         "US-009"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "no-test",
         "reasoning": "compiled from the spec: 5 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
-        "noTestJustification": "documentation only, no runtime behaviour."
+        "noTestJustification": "documentation only, no runtime behaviour.",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "fast",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "README.md",
@@ -959,7 +965,8 @@
         },
         "costUsd": 0.000019089,
         "decidedAt": "2026-12-25T06:10:38.264Z"
-      }
+      },
+      "storyGitRef": "8ca09ada7a7ea6c380d8c66daba7c236aff5ad114ca7ab3c6f57e2d3684cd29e"
     }
   ],
   "outOfScope": [
