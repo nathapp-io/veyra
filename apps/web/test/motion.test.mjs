@@ -424,6 +424,18 @@ const waitsForPost = (h, suffix) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith(suffix),
   );
+/** Polls a Node-side condition until it holds or the deadline passes. */
+async function waitUntil(predicate, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for a test condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 const waitsForPut = (h, suffix) =>
   h.page.waitForResponse(
     (response) =>
@@ -612,6 +624,8 @@ test("AC-4: Queue motion sends one exact request for repeated clicks while pendi
   });
   await h.outputs().locator('[data-role="motion-pending"]').waitFor();
   await queueButton(h).click({ force: true, timeout: 500 }).catch(() => {});
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => h.api.posts().length > 0);
   await h.page.waitForTimeout(250);
   const posts = h.api.posts();
   assert.equal(posts.length, 1);
@@ -1075,7 +1089,11 @@ test("AC-11: a late queue reply for a changed source is discarded", async (t) =>
   );
 
   release();
-  await h.page.waitForTimeout(400);
+  // The pending notice clears once the late reply has been handled.
+  await h.outputs()
+    .locator('[data-role="motion-pending"]')
+    .waitFor({ state: "detached" });
+  await h.page.waitForTimeout(100);
   assert.equal(await h.outputs().locator('[data-role="motion-job"]').count(), 0);
   assert.equal(await compare(h).count(), 0);
   assert.equal(await mediaSelect(h, "Hook").inputValue(), assetId(2));
@@ -1564,7 +1582,8 @@ test("B5: a delayed older choice reply never replaces a newer confirmed media vi
   await compare(h).waitFor();
   await useButton(h).click();
   await h.outputs().locator('[data-role="motion-pending"]').waitFor();
-  assert.equal(heldReply === null, false);
+  // The pending notice can show before the choice reaches the stub.
+  await waitUntil(() => heldReply !== null);
 
   // A newer confirmed media assignment lands while the older reply is delayed;
   // the manual refresh shows that newer view.
@@ -1771,11 +1790,10 @@ test("B12: refresh-only recovery holds the shared guard against an overlapping o
   await h.page.waitForFunction(
     () => document.querySelector('select[aria-label="Setup asset"]')?.disabled === true,
   );
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (h.api.mediaGets().length > mediaGetsBefore) break;
-    await h.page.waitForTimeout(25);
-  }
-  assert.equal(heldSnapshot !== null, true, "the recovery read is in flight");
+  // The recovery read is in flight once the stub holds its snapshot.
+  await waitUntil(
+    () => h.api.mediaGets().length > mediaGetsBefore && heldSnapshot !== null,
+  );
   assert.equal(
     await mediaSelect(h, "Setup").isDisabled(),
     true,
@@ -1856,11 +1874,11 @@ test("B12: refresh-only recovery is refused while an ordinary media assignment i
     .locator('[data-role="media-confirm"][aria-label="Confirm Setup selection"]')
     .click();
   await h.outputs().locator('[data-role="media-pending"]').waitFor();
-  assert.equal(
+  // The pending notice can show before the assignment reaches the stub.
+  await waitUntil(() =>
     h.api.mediaRequests.some(
       (entry) => entry.method === "PUT" && entry.path.endsWith("/media"),
     ),
-    true,
   );
   const mediaGets = h.api.mediaGets().length;
   const motionGets = h.api.motionGets().length;

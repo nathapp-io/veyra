@@ -349,6 +349,8 @@ test("AC-5: leaving Post for Video and back before the held read resolves starts
   assert.equal(await h.page.evaluate(() => window.__urls), 0, "no object URL was allocated");
   assert.equal(downloads.length, 0);
   assert.equal(await exportError(h).count(), 0);
+  // The panel's own reload must finish before its downloads are enabled.
+  await until(async () => (await enabledDownloads(h)).length === 2, "enabled downloads");
   assert.deepEqual(await enabledDownloads(h), ["Markdown", "Plain text"]);
 });
 
@@ -367,6 +369,8 @@ test("AC-6: closing Outputs and reopening it before the old read fails leaves a 
   await control.held[0].fulfill(httpError(503)).catch(() => {});
   await h.page.waitForTimeout(250);
   assert.equal(await exportError(h).count(), 0, "the stale failure never reaches the new panel");
+  // The panel's own reload must finish before its downloads are enabled.
+  await until(async () => (await enabledDownloads(h)).length === 2, "enabled downloads");
   assert.deepEqual(await enabledDownloads(h), ["Markdown", "Plain text"]);
   assert.equal(downloadsOf(h, topic.id).length, 0);
   // The new panel's own failed verification is reported, so the absence above

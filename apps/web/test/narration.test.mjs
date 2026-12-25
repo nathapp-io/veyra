@@ -289,6 +289,18 @@ const playingIs = (h, n) =>
     TAKE(n),
   );
 
+/** Polls a Node-side condition until it holds or the deadline passes. */
+async function waitUntil(predicate, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for a test condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 const waitingForResponse = (h, path, method) =>
   h.page.waitForResponse((response) => {
     try {
@@ -515,7 +527,8 @@ test("AC-4: a timeout with the take absent offers an explicit Retry of the ident
   });
   const h = await openBoard(t, narration);
   await h.page.evaluate(() => {
-    window.__veyraNarrationTimeoutMs = 150;
+    // Long enough for the request to arrive and for a Retry to be answered.
+    window.__veyraNarrationTimeoutMs = 1500;
   });
   await openNarration(h);
   await confirmButton(h).click();
@@ -560,7 +573,8 @@ test("AC-4: a definitive 409 on Retry clears the waiting request and restores a 
   });
   const h = await openBoard(t, narration);
   await h.page.evaluate(() => {
-    window.__veyraNarrationTimeoutMs = 150;
+    // Long enough for the request to arrive and for a Retry to be answered.
+    window.__veyraNarrationTimeoutMs = 1500;
   });
   await deterministicSeeds(h, [515151, 515151, 515152]);
   await openNarration(h);
@@ -619,7 +633,8 @@ test("AC-4: an absent uncertain request can be abandoned without leaving the pan
   });
   const h = await openBoard(t, narration);
   await h.page.evaluate(() => {
-    window.__veyraNarrationTimeoutMs = 150;
+    // Long enough for the request to arrive and for a Retry to be answered.
+    window.__veyraNarrationTimeoutMs = 1500;
   });
   await deterministicSeeds(h, [616161, 616161, 616162]);
   await openNarration(h);
@@ -669,6 +684,8 @@ test("AC-5: repeat submission is suppressed while a queue request is pending", a
     button?.click();
   });
   await confirmButton(h).click({ force: true, timeout: 500 }).catch(() => {});
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => narration.posts().length > 0);
   await h.page.waitForTimeout(200);
   assert.equal(narration.posts().length, 1);
   assert.equal(await h.outputs().locator('[data-role="narration-retry"]').count(), 0);
@@ -693,7 +710,8 @@ test("AC-5: a timeout refresh that already includes the take offers no Retry", a
   });
   const h = await openBoard(t, narration);
   await h.page.evaluate(() => {
-    window.__veyraNarrationTimeoutMs = 150;
+    // Long enough for the request to arrive and for a Retry to be answered.
+    window.__veyraNarrationTimeoutMs = 1500;
   });
   await openNarration(h);
   await confirmButton(h).click();
@@ -1089,7 +1107,8 @@ test("AC-13: a delayed response for the previous revision never alters the activ
   // A refresh whose answer is held back while the saved head moves on.
   await refreshButton(h).click();
   await h.outputs().locator('[data-role="narration-pending"]').waitFor();
-  assert.equal(narration.gets().length, 2);
+  // The pending notice can show before the refresh reaches the stub.
+  await waitUntil(() => narration.gets().length === 2);
 
   await h.outputs().locator('[data-role="storyboard-scene-tab"][data-scene="Hook"]').click();
   await h.outputs().locator('[data-role="scene-line"]').fill("A newly saved hook");
