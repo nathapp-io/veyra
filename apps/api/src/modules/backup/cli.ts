@@ -1,0 +1,335 @@
+import { lstat, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import {
+  request as httpRequest,
+  type IncomingMessage,
+  type RequestOptions,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
+import { summarizeBackup, type BackupSummary } from "./backup-archive";
+import { BackupInvalidError } from "./backup-records";
+
+/** The loopback API origin the command talks to when none is configured. */
+export const DEFAULT_API_ORIGIN = "http://127.0.0.1:8080";
+
+/** The one media type of a Veyra backup archive. */
+const BACKUP_MEDIA_TYPE = "application/vnd.veyra.backup";
+
+const USAGE_MESSAGE = "Usage: bun run backup create|verify|restore <file>";
+
+/** The one line each failure answers with: never content, never a driver. */
+const MESSAGE_EXISTS = "File already exists";
+const MESSAGE_NOT_READABLE = "File could not be read";
+const MESSAGE_NOT_WRITTEN = "File could not be written";
+const MESSAGE_NOT_EMPTY = "Installation is not empty";
+const MESSAGE_REQUEST_FAILED = "Backup request failed";
+/**
+ * The unreachable line names the default loopback API, not whatever origin a
+ * caller configured, so the operator always reads the same fixed sentence.
+ */
+const MESSAGE_UNREACHABLE = `API is not reachable on ${
+  new URL(DEFAULT_API_ORIGIN).host
+}`;
+
+/** A failure the command reports as one of its fixed lines. */
+class FixedMessage extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FixedMessage";
+  }
+}
+
+/** One output stream the command writes a line into. */
+export interface CliStream {
+  write(text: string): unknown;
+}
+
+/** Where the command talks and where its two lines go. */
+export interface CliOptions {
+  origin?: string;
+  stdout?: CliStream;
+  stderr?: CliStream;
+}
+
+/** One accepted invocation: a subcommand and the file it acts on. */
+interface Command {
+  name: "create" | "verify";
+  path: string;
+}
+
+/**
+ * Runs the command once and resolves its process exit code: 0 for a finished
+ * action, 2 for an argument the usage line refuses, 1 for every failure. Each
+ * failure prints one fixed line to stderr and never archive or store content.
+ */
+export async function run(
+  args: readonly string[],
+  options: CliOptions = {},
+): Promise<number> {
+  const stdout = options.stdout ?? process.stdout;
+  const stderr = options.stderr ?? process.stderr;
+  const origin = options.origin ?? DEFAULT_API_ORIGIN;
+
+  const command = parseCommand(args);
+  if (command === null) {
+    stderr.write(`${USAGE_MESSAGE}\n`);
+    return 2;
+  }
+  try {
+    if (command.name === "verify") return await verifyBackup(command.path, stdout);
+    return await createBackup(command.path, origin, stdout);
+  } catch (error) {
+    stderr.write(`${failureLine(error)}\n`);
+    return 1;
+  }
+}
+
+/** Accepts exactly a known subcommand and one non-empty path. */
+function parseCommand(args: readonly string[]): Command | null {
+  if (!Array.isArray(args) || args.length !== 2) return null;
+  const [name, path] = args;
+  if (name !== "create" && name !== "verify") return null;
+  if (typeof path !== "string" || path.length === 0) return null;
+  return { name, path };
+}
+
+/**
+ * Reads one archive file offline, touching neither a socket nor the file it
+ * came from, and prints the summary its header and trailer carry.
+ */
+async function verifyBackup(path: string, stdout: CliStream): Promise<number> {
+  const handle = await openReadable(path);
+  let summary: BackupSummary;
+  try {
+    summary = await summarizeBackup(handle.createReadStream({ autoClose: false }));
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+  stdout.write(
+    `Backup is valid (${summary.records} records, ${summary.counts.topic} topics, ` +
+      `created ${summary.createdAt})\n`,
+  );
+  return 0;
+}
+
+/** Opens one regular file for reading, or reports it as unreadable. */
+async function openReadable(path: string): Promise<FileHandle> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, "r");
+  } catch {
+    throw new FixedMessage(MESSAGE_NOT_READABLE);
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error("not a regular file");
+    return handle;
+  } catch {
+    await handle.close().catch(() => undefined);
+    throw new FixedMessage(MESSAGE_NOT_READABLE);
+  }
+}
+
+/** The one fixed line a failure prints, whatever went wrong. */
+function failureLine(error: unknown): string {
+  if (error instanceof FixedMessage) return error.message;
+  if (error instanceof BackupInvalidError) return error.message;
+  return MESSAGE_REQUEST_FAILED;
+}
+
+/**
+ * Downloads one archive into a sibling `.partial` file of the requested path
+ * and renames it into place only once the whole archive, trailer included,
+ * has arrived and validated, so the requested path never holds half a backup.
+ * A path that already holds something is refused before the API is asked, and
+ * a failure at any point removes the partial file again.
+ */
+async function createBackup(
+  path: string,
+  origin: string,
+  stdout: CliStream,
+): Promise<number> {
+  if (await pathExists(path)) throw new FixedMessage(MESSAGE_EXISTS);
+  const partial = `${path}.partial`;
+  const handle = await openPartial(partial);
+  let closed = false;
+  try {
+    const summary = await download(origin, handle);
+    await closeFile(handle);
+    closed = true;
+    await renameIntoPlace(partial, path);
+    stdout.write(
+      `Backup written to ${path} (${summary.records} records, ${summary.counts.topic} topics)\n`,
+    );
+    return 0;
+  } catch (error) {
+    if (!closed) await handle.close().catch(() => undefined);
+    await unlink(partial).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Whether the requested path already holds anything at all. */
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+  }
+}
+
+/** Whether a file system error only says the path is not there. */
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/** Creates the private partial file, replacing any leftover one. */
+async function openPartial(partial: string): Promise<FileHandle> {
+  try {
+    const handle = await open(partial, "w", 0o600);
+    // A leftover file keeps its old permissions, so set the mode once more.
+    await handle.chmod(0o600);
+    return handle;
+  } catch {
+    throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+  }
+}
+
+/** Closes the partial file, reporting a failure as the write's own line. */
+async function closeFile(handle: FileHandle): Promise<void> {
+  try {
+    await handle.close();
+  } catch {
+    throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+  }
+}
+
+/** Moves the finished archive onto the requested path. */
+async function renameIntoPlace(partial: string, path: string): Promise<void> {
+  try {
+    await rename(partial, path);
+  } catch {
+    throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+  }
+}
+
+/** Writes the archive into the file as it validates every byte it wrote. */
+async function download(origin: string, handle: FileHandle): Promise<BackupSummary> {
+  const response = await archiveResponse(origin);
+  if (response.statusCode !== 200) {
+    response.destroy();
+    throw statusFailure(response.statusCode);
+  }
+  const written = { failed: false };
+  try {
+    return await summarizeBackup(
+      Readable.from(teeIntoFile(response, handle, written)),
+    );
+  } catch (error) {
+    // The decoder wraps a failed write into its own refusal; the operator is
+    // told the write failed, because that is the part they can act on.
+    if (written.failed) throw new FixedMessage(MESSAGE_NOT_WRITTEN);
+    throw error;
+  } finally {
+    response.destroy();
+  }
+}
+
+/** The fixed line an API answer that is no archive maps to. */
+function statusFailure(status: number | undefined): FixedMessage {
+  if (status === 409) return new FixedMessage(MESSAGE_NOT_EMPTY);
+  if (status !== undefined && status >= 300 && status < 400) {
+    // A redirect is never followed: the archive may only come from the origin
+    // the command was pointed at.
+    return new FixedMessage(MESSAGE_UNREACHABLE);
+  }
+  return new FixedMessage(MESSAGE_REQUEST_FAILED);
+}
+
+/** Asks the API for the installation's archive over one fresh connection. */
+function archiveResponse(origin: string): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    let url: URL;
+    try {
+      url = new URL("/backup", origin);
+    } catch {
+      reject(new FixedMessage(MESSAGE_UNREACHABLE));
+      return;
+    }
+    const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const options: RequestOptions = {
+      method: "GET",
+      // A fresh connection per request: no pooled socket outlives the command.
+      agent: false,
+      headers: { accept: BACKUP_MEDIA_TYPE },
+    };
+    const request = send(url, options, (response) => resolve(response));
+    request.on("error", () => reject(new FixedMessage(MESSAGE_UNREACHABLE)));
+    request.end();
+  });
+}
+
+/**
+ * Yields the downloaded bytes for the decoder while writing each of them into
+ * the file. A connection that dies mid-download ends the iterable: the decoder
+ * then refuses the archive because its trailer never arrived. A failed write,
+ * in contrast, is recorded and rethrown, because it is the file's own failure.
+ */
+async function* teeIntoFile(
+  source: Readable,
+  handle: FileHandle,
+  written: { failed: boolean },
+): AsyncGenerator<Buffer> {
+  const chunks = source[Symbol.asyncIterator]();
+  for (;;) {
+    let next: IteratorResult<unknown>;
+    try {
+      next = await chunks.next();
+    } catch {
+      return;
+    }
+    if (next.done) return;
+    const bytes = Buffer.isBuffer(next.value)
+      ? next.value
+      : Buffer.from(String(next.value), "utf8");
+    try {
+      await writeAll(handle, bytes);
+    } catch (error) {
+      written.failed = true;
+      throw error;
+    }
+    yield bytes;
+  }
+}
+
+/** Writes every byte of one chunk into the file. */
+async function writeAll(handle: FileHandle, bytes: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < bytes.length) {
+    const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset);
+    if (bytesWritten === 0) throw new Error("the file accepted no more bytes");
+    offset += bytesWritten;
+  }
+}
+
+/**
+ * Whether this module is the process entry point: importing it must start
+ * nothing, while running the compiled file as the command does the work.
+ */
+function isMainModule(): boolean {
+  return typeof require === "function" && require.main === module;
+}
+
+if (isMainModule()) {
+  void run(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    () => {
+      process.exitCode = 1;
+    },
+  );
+}
