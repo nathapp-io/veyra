@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { link, lstat, open, unlink, type FileHandle } from "node:fs/promises";
 import {
   request as httpRequest,
@@ -54,7 +55,7 @@ export interface CliOptions {
 
 /** One accepted invocation: a subcommand and the file it acts on. */
 interface Command {
-  name: "create" | "verify";
+  name: "create" | "verify" | "restore";
   path: string;
 }
 
@@ -78,6 +79,9 @@ export async function run(
   }
   try {
     if (command.name === "verify") return await verifyBackup(command.path, stdout);
+    if (command.name === "restore") {
+      return await restoreBackup(command.path, origin, stdout);
+    }
     return await createBackup(command.path, origin, stdout);
   } catch (error) {
     stderr.write(`${failureLine(error)}\n`);
@@ -89,7 +93,7 @@ export async function run(
 function parseCommand(args: readonly string[]): Command | null {
   if (!Array.isArray(args) || args.length !== 2) return null;
   const [name, path] = args;
-  if (name !== "create" && name !== "verify") return null;
+  if (name !== "create" && name !== "verify" && name !== "restore") return null;
   if (typeof path !== "string" || path.length === 0) return null;
   return { name, path };
 }
@@ -111,6 +115,37 @@ async function verifyBackup(path: string, stdout: CliStream): Promise<number> {
       `created ${summary.createdAt})\n`,
   );
   return 0;
+}
+
+/**
+ * Restores one archive file into the API: the whole file is validated offline
+ * first, so a file that fails any archive check never reaches the network,
+ * and only then is the archive streamed to POST /restore. On a created
+ * restore the counts the validation read are printed.
+ */
+async function restoreBackup(
+  path: string,
+  origin: string,
+  stdout: CliStream,
+): Promise<number> {
+  const size = await archivableSize(path);
+  const summary = await summarizeBackup(createReadStream(path));
+  const status = await uploadArchive(origin, createReadStream(path), size);
+  if (status !== 201) throw statusFailure(status);
+  stdout.write(
+    `Restored ${summary.records} records, ${summary.counts.topic} topics\n`,
+  );
+  return 0;
+}
+
+/** The byte size of one readable regular file, or the unreadable line. */
+async function archivableSize(path: string): Promise<number> {
+  const handle = await openReadable(path);
+  try {
+    return (await handle.stat()).size;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
 }
 
 /** Opens one regular file for reading, or reports it as unreadable. */
@@ -343,6 +378,63 @@ function archiveResponse(origin: string): Promise<IncomingMessage> {
     const request = send(url, options, (response) => resolve(response));
     request.on("error", () => reject(new FixedMessage(MESSAGE_UNREACHABLE)));
     request.end();
+  });
+}
+
+/**
+ * Streams one validated archive file to POST /restore over a fresh connection
+ * and answers the status the API replied with. A connection that is refused,
+ * redirected or reset while the archive is on its way is reported as
+ * unreachable, and a reply that never completes as a failed request.
+ */
+function uploadArchive(
+  origin: string,
+  archive: Readable,
+  size: number,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    let url: URL;
+    try {
+      url = new URL("/restore", origin);
+    } catch {
+      archive.destroy();
+      reject(new FixedMessage(MESSAGE_UNREACHABLE));
+      return;
+    }
+    const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+    let settled = false;
+    const settle = (status: number | null, message?: string): void => {
+      if (settled) return;
+      settled = true;
+      archive.destroy();
+      if (status !== null) resolve(status);
+      else reject(new FixedMessage(message ?? MESSAGE_REQUEST_FAILED));
+    };
+    const request = send(
+      url,
+      {
+        method: "POST",
+        // A fresh connection per request: no pooled socket outlives the command.
+        agent: false,
+        headers: {
+          "content-type": BACKUP_MEDIA_TYPE,
+          "content-length": String(size),
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        response.on("end", () => settle(status));
+        response.on("error", () => settle(null, MESSAGE_REQUEST_FAILED));
+        response.on("close", () => {
+          if (!response.complete) settle(null, MESSAGE_REQUEST_FAILED);
+        });
+        // Drain the reply so the single connection can end cleanly.
+        response.resume();
+      },
+    );
+    request.on("error", () => settle(null, MESSAGE_UNREACHABLE));
+    archive.on("error", () => settle(null, MESSAGE_NOT_READABLE));
+    archive.pipe(request);
   });
 }
 
