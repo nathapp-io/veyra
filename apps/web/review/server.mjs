@@ -6,6 +6,7 @@
 // US-004 media opener, so browser credentials, paths, queries and headers
 // never leave the listener.
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import { randomBytes as nodeRandomBytes, timingSafeEqual } from "node:crypto";
 
 import {
@@ -73,27 +74,24 @@ const CUT_BLOCKERS = new Set([
   "artifacts",
 ]);
 
-const PAIRING_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Private review</title>
-</head>
-<body>
-<main>
-<h1>Private review</h1>
-<p>Pair this phone with the private review session started on the creator's computer.</p>
-<form method="post" action="/pair">
-<label for="code">Pairing code</label>
-<input id="code" name="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
-<button type="submit">Pair</button>
-</form>
-<p>Enter the single-use code shown once in the terminal that started the review. This session ends automatically.</p>
-</main>
-</body>
-</html>
-`;
+const ASSET_TYPES = Object.freeze({
+  html: "text/html; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+});
+
+/** The fixed local assets one listener serves, read once per process. */
+let phoneAssets = null;
+function loadPhoneAssets() {
+  if (phoneAssets === null) {
+    phoneAssets = Object.freeze({
+      html: readFileSync(new URL("./phone.html", import.meta.url), "utf8"),
+      mjs: readFileSync(new URL("./phone.mjs", import.meta.url), "utf8"),
+      css: readFileSync(new URL("./phone.css", import.meta.url), "utf8"),
+    });
+  }
+  return phoneAssets;
+}
 
 const isRecord = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -313,6 +311,7 @@ export function createReviewServer(options = {}) {
 
   const state = {
     target,
+    assets: loadPhoneAssets(),
     origin,
     expectedHost: url.host.toLowerCase(),
     expectedOrigin: url.origin,
@@ -434,6 +433,12 @@ function matchRoute(req) {
   if (raw === "/" && req.method === "GET") {
     return { name: "page", private: false };
   }
+  if (raw === "/phone.mjs" && req.method === "GET") {
+    return { name: "asset", asset: "mjs", private: false };
+  }
+  if (raw === "/phone.css" && req.method === "GET") {
+    return { name: "asset", asset: "css", private: false };
+  }
   if (raw === "/pair" && req.method === "POST") {
     return { name: "pair", private: false };
   }
@@ -504,13 +509,13 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function sendPage(res) {
+function sendAsset(res, asset, body) {
   if (res.headersSent || res.destroyed) return;
   writeHead(res, 200, {
-    "content-type": "text/html; charset=utf-8",
-    "content-length": Buffer.byteLength(PAIRING_PAGE),
+    "content-type": ASSET_TYPES[asset],
+    "content-length": Buffer.byteLength(body),
   });
-  res.end(PAIRING_PAGE);
+  res.end(body);
 }
 
 function isJsonContentType(req) {
@@ -691,7 +696,12 @@ async function handleRequest(req, res, state) {
     return sendError(res, 409);
   }
 
-  if (route.name === "page") return sendPage(res);
+  if (route.name === "page") {
+    return sendAsset(res, "html", state.assets.html);
+  }
+  if (route.name === "asset") {
+    return sendAsset(res, route.asset, state.assets[route.asset]);
+  }
   if (route.name === "pair") return handlePair(req, res, state);
   if (route.name === "session") return handleSession(req, res, state);
   if (route.name === "media") return handleMedia(req, res, state, route);
