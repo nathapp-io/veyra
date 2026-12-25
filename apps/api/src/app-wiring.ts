@@ -8,6 +8,8 @@ const MEDIA_WIRE_LIMIT = 16777216;
 const NARRATION_FINISH_WIRE_LIMIT = 6291456;
 /** Ninety mebibytes: a 64 MiB MP4 and 64 KiB captions as canonical base64 JSON. */
 const PREVIEW_FINISH_WIRE_LIMIT = 94371840;
+/** Sixteen mebibytes: a 10 MiB clip as canonical base64 plus its JSON envelope. */
+const MOTION_FINISH_WIRE_LIMIT = 16777216;
 
 /** The one route of each kind that may carry a wire body over the default limit. */
 const WIRE_LIMITS: Readonly<Record<string, number>> = {
@@ -21,6 +23,9 @@ const WIRE_LIMITS: Readonly<Record<string, number>> = {
   // where the worker reports the preview's MP4 and captions, up to 64 MiB and
   // 64 KiB decoded.
   "/preview-jobs/:jobId/finish": PREVIEW_FINISH_WIRE_LIMIT,
+  // Only the motion finish POST may carry a 16 MiB JSON wire body: it is
+  // where a worker reports a clip of up to 10 MiB decoded.
+  "/motion-jobs/:jobId/finish": MOTION_FINISH_WIRE_LIMIT,
 };
 
 export async function createApp() {

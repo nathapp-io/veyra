@@ -3,12 +3,13 @@ import { TopicsController } from "./topics.controller";
 import { RenderWorkerController } from "./render-worker.controller";
 import { NarrationController, NarrationJobsController } from "./narration.controller";
 import { PreviewController, PreviewJobsController } from "./preview.controller";
+import { MotionController, MotionJobsController } from "./motion.controller";
 import { TopicsService } from "./topics.service";
 import topicsConfig from "../../config/topics";
 import { TopicStorageModule } from "./topic-storage.module";
 
 @Module({
-  controllers: [TopicsController, RenderWorkerController, NarrationController, NarrationJobsController, PreviewController, PreviewJobsController],
+  controllers: [TopicsController, RenderWorkerController, NarrationController, NarrationJobsController, PreviewController, PreviewJobsController, MotionController, MotionJobsController],
   providers: [TopicsService],
   exports: [TopicsService],
 })

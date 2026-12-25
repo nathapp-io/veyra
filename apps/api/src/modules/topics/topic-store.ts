@@ -10,6 +10,11 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  MotionChoice,
+  MotionClaim,
+  MotionFinish,
+  MotionJob,
+  MotionView,
   NarrationBeat,
   NarrationTake,
   NarrationView,
@@ -20,6 +25,7 @@ import type {
   PreviewFinish,
   PreviewJob,
   PreviewView,
+  QueueMotion,
   QueuePreview,
   QueueTake,
   RenderClaim,
@@ -250,6 +256,54 @@ export type DecideCutResult = CutReview | CutConflict | CutInvalidPosition | nul
  */
 export type ExportCutResult = Buffer | CutConflict | null;
 
+/** A domain conflict on motion admission (HTTP mapping is external). */
+export interface MotionConflict {
+  readonly conflict: true;
+}
+
+/**
+ * The outcome of one motion admission: the public job, which is the stored job
+ * an already-used request id answered, a conflict for a request the storage
+ * cannot hold or an ineligible revision, or null for an absent, foreign or Post
+ * revision.
+ */
+export type QueueMotionResult = MotionJob | MotionConflict | null;
+
+/**
+ * The outcome of one choice: the full saved view of the revision after the
+ * slot moved, a conflict for a stale expected slot, a different source, a
+ * nonready job or an ineligible revision, or null for an absent, foreign or
+ * Post revision, a job of another topic or revision, or an unreadable path.
+ */
+export type MotionChoiceResult = MediaView | MotionConflict | null;
+
+/** The two private byte kinds one motion job serves. */
+export type MotionBytesKind = "source" | "clip";
+
+/** A finish whose clip is not one complete MP4 inside the decoded limit. */
+export interface MotionClipInvalid {
+  readonly invalid: true;
+}
+
+/** A finish whose decoded clip is past the documented 10 MiB limit. */
+export interface MotionClipTooLarge {
+  readonly tooLarge: true;
+}
+
+/**
+ * One finish's outcome: the terminal public job, a domain conflict for a lease
+ * that is not the attempt's live one, `{invalid:true}` for a clip that is not
+ * canonical base64 of one complete MP4, `{tooLarge:true}` for a clip past the
+ * decoded limit, or null for a job that is not stored. A refusal of any kind
+ * leaves the attempt untouched.
+ */
+export type FinishMotionResult =
+  | MotionJob
+  | MotionConflict
+  | MotionClipInvalid
+  | MotionClipTooLarge
+  | null;
+
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore {
   /** Additional limits of the storage representation, if any. */
@@ -297,14 +351,23 @@ export interface TopicStore {
    * creates an independent asset; resolves to null for a missing topic.
    */
   importMedia(topicId: string, input: MediaImport): Promise<MediaAsset | null>;
-  /** Metadata only, in insertion order; null for an unknown topic. */
+  /**
+   * Metadata only, in insertion order; null for an unknown topic. A derived
+   * MP4 reports the provenance of the motion job that promoted it; every
+   * import reports exactly the fields it was stored with.
+   */
   listMedia(topicId: string): Promise<MediaAsset[] | null>;
-  /** The topic library and six slots of a saved Video revision, else null. */
+  /**
+   * The topic library and six slots of a saved Video revision, else null.
+   * Metadata comes from listMedia, so a derived clip keeps its provenance.
+   */
   readMedia(topicId: string, revisionId: string): Promise<MediaView | null>;
   /**
    * Atomically replaces or (null assetId) clears one slot. Null for an absent,
-   * foreign or non-Video revision; a conflict for a missing/foreign asset or
-   * an incompatible MIME type, leaving selections unchanged.
+   * foreign or non-Video revision; a conflict for a missing/foreign asset, an
+   * incompatible MIME type or a derived asset — a generated clip is only ever
+   * selected by a motion choice, whichever revision or beat is asking, leaving
+   * selections unchanged.
    */
   setMedia(
     topicId: string,
@@ -532,6 +595,86 @@ export interface TopicStore {
     revisionId: string,
     seed: ReadyTakeSeed,
   ): Promise<NarrationTake | NarrationConflict | null>;
+  /**
+   * The motion attempts of one saved Video revision, oldest first by insertion
+   * sequence. Null for an absent, foreign or Post revision; a superseded
+   * revision still reads its own attempts. A running attempt whose lease
+   * deadline has been reached projects as interrupted, and the lease, the
+   * request identity and the candidate bytes never leave storage.
+   */
+  readMotion(topicId: string, revisionId: string): Promise<MotionView | null>;
+  /**
+   * Atomically admits one deliberate motion attempt for the confirmed still of
+   * one saved Color or Simple beat, freezing the exact trimmed direction, the
+   * source asset, the beat, the seed and the pinned workflow with its consent.
+   * Null for an absent, foreign or Post revision; a conflict for a request the
+   * storage cannot hold, an archived topic, a superseded head, an undecodable
+   * board, Documentary, a flagged brief, an empty slot, a source that is not
+   * the still the beat holds, footage, or another live attempt of that beat. A
+   * repeated request id of this revision answers its original job even after
+   * the assignment changed, and a changed body under that id conflicts.
+   */
+  queueMotion(topicId: string, revisionId: string, request: QueueMotion): Promise<QueueMotionResult>;
+  /**
+   * Atomically claims the oldest queued motion job, ordered by insertion
+   * sequence, and leases it for twenty minutes from the server time sampled
+   * after any lock wait. A queued job that no longer describes the saved board
+   * — an archived topic, a superseded head, an undecodable board, Documentary,
+   * a flagged brief, a beat that no longer holds the frozen still or a source
+   * that is not a still — is failed instead of leased, and every running
+   * attempt whose lease deadline has been reached is stored as interrupted
+   * first. The claim serves the frozen direction, seed and workflow beside the
+   * exact bytes of the still the job froze. Only queued work is claimed, so an
+   * interrupted attempt is never resubmitted. Null when nothing is claimable.
+   */
+  claimMotion(): Promise<MotionClaim | null>;
+  /**
+   * Records the terminal outcome of one running motion attempt under its live
+   * lease. A validated clip is stored privately with the ready state, apart
+   * from every metadata read, and a null clip stores a failure with no bytes
+   * at all; neither touches a saved slot, an asset or a preview. Null for a
+   * job that is not stored; a conflict for a job that is not running under
+   * this exact live lease, including one whose deadline has been reached;
+   * `{invalid:true}` for a clip that is not canonical base64 of one complete
+   * MP4 and `{tooLarge:true}` for one past the decoded limit, neither of which
+   * touches the attempt.
+   */
+  finishMotion(jobId: string, finish: MotionFinish): Promise<FinishMotionResult>;
+  /**
+   * The stored bytes of one private kind of a motion job of this topic and
+   * revision: the exact still the job froze for `source`, or, once the job is
+   * ready, the candidate clip it stored or the promoted bytes it moved to a
+   * generated asset. Null for an absent, foreign or Post revision, for a job
+   * that belongs to another topic or revision, for a clip of a job that has
+   * not finished, and for a stored clip that is no longer there.
+   */
+  readMotionBytes(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: MotionBytesKind,
+  ): Promise<Buffer | null>;
+  /**
+   * Atomically moves one saved visual slot of a Video revision to the clip of
+   * one ready motion job, or back to the still it animated, under the slot
+   * value the creator was looking at. The whole admission is rechecked — the
+   * active topic, the current head of a decodable Color or Simple board and an
+   * unflagged brief — beside the action's own compare: a use takes a beat that
+   * still holds the frozen still and promotes the candidate bytes into one
+   * generated MP4 of inherited rights, or reuses the asset it already promoted,
+   * and a restore takes a beat that holds the promoted clip and returns to the
+   * source still, keeping that clip. Resolves to the full saved view of the
+   * revision, a conflict for a stale expected slot, a different source, a
+   * nonready job or an ineligible revision, and null for an absent, foreign or
+   * Post revision or a job of another topic or revision. No other slot, asset,
+   * preview, cut or revision changes.
+   */
+  chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MotionChoiceResult>;
 }
 
 /**

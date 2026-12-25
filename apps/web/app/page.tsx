@@ -1015,6 +1015,7 @@ export default function Studio() {
                 topicId={detail.id}
                 format={detail.format}
                 style={detail.style}
+                archived={collection === "archived"}
                 onBack={() => setDetailMode("view")}
                 onDirtyChange={setOutputsDirty}
               />

@@ -12,6 +12,12 @@ import type {
   MediaImport,
   MediaSelection,
   MediaView,
+  MotionClaim,
+  MotionClaimImage,
+  MotionChoice,
+  MotionFinish,
+  MotionProvenance,
+  MotionView,
   NarrationTake,
   NarrationView,
   OutputKind,
@@ -22,6 +28,7 @@ import type {
   PreviewJob,
   PreviewView,
   PreviewVisualIds,
+  QueueMotion,
   QueuePreview,
   QueueTake,
   RenderClaim,
@@ -119,6 +126,31 @@ import {
   type StoredRenderJob,
 } from "./render-view";
 import {
+  MOTION_LEASE_MS,
+  motionLeaseExpired,
+  motionRequestInput,
+  planMotionQueue,
+  projectMotionJob,
+  projectMotionView,
+  sameMotionRequest,
+  type MotionAdmission,
+  type StoredMotionJob,
+} from "./motion-view";
+import {
+  claimableMotionJob,
+  motionClaimImage,
+  motionFinishPayload,
+  motionJobAdmissible,
+  planMotionFinish,
+  projectMotionClaim,
+} from "./motion-lease";
+import {
+  generatedMotionName,
+  motionProvenance,
+  planMotionChoice,
+  projectMediaAsset,
+} from "./motion-choice";
+import {
   TOPIC_CLOCK,
   TOPIC_STORE,
   TopicConflictError,
@@ -134,6 +166,10 @@ import {
   type ExportCutResult,
   type PreviewArtifactKind,
   type PreviewArtifactSeed,
+  type FinishMotionResult,
+  type MotionBytesKind,
+  type MotionChoiceResult,
+  type QueueMotionResult,
   type QueuePreviewResult,
   type QueueRenderResult,
   type ReadCutReviewResult,
@@ -233,6 +269,8 @@ interface MemoryTopic {
   narrationTakes: MemoryNarrationTake[];
   /** One chosen take per revision and beat; a missing row means unselected. */
   narrationSelections: StoredNarrationSelection[];
+  /** Admission-ordered motion jobs of this topic, one per request id. */
+  motionJobs: StoredMotionJob[];
 }
 
 /** The public claim projection: the counter never leaves storage. */
@@ -250,8 +288,12 @@ class MemoryTopicStore implements TopicStore {
   private readonly clock: TopicClock;
   /** The next preview insertion sequence, as the serial column counts rows. */
   private previewSeq = 0;
+  /** The next motion insertion sequence, as its serial column counts rows. */
+  private motionSeq = 0;
   /** The private artifact pairs of ready preview jobs, keyed canonically. */
   private readonly previewArtifacts = new Map<string, MemoryPreviewArtifacts>();
+  /** The private candidate clip of every ready motion job, keyed canonically. */
+  private readonly motionCandidates = new Map<string, Buffer>();
 
   constructor(@Optional() @Inject(TOPIC_CLOCK) clock?: TopicClock) {
     this.clock = clock ?? (() => new Date());
@@ -279,6 +321,7 @@ class MemoryTopicStore implements TopicStore {
       previewDecisions: new Map(),
       narrationTakes: [],
       narrationSelections: [],
+      motionJobs: [],
     };
     this.byId.set(topic.id, record);
     this.topics.unshift(record);
@@ -412,7 +455,30 @@ class MemoryTopicStore implements TopicStore {
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {
     const record = this.find(topicId);
     if (!record) return null;
-    return record.media.map(({ meta }) => ({ ...meta }));
+    // The provenance of a derived clip is rebuilt from the job that promoted
+    // it, so no import ever reports one and nothing is stored on the asset.
+    const promoted = this.promotedProvenance(record);
+    return record.media.map(({ meta }) =>
+      projectMediaAsset(meta, promoted.get(meta.id.toLowerCase()) ?? null),
+    );
+  }
+
+  /** The derived provenance of every promoted clip of one topic, by asset id. */
+  private promotedProvenance(record: MemoryTopic): Map<string, MotionProvenance> {
+    const promoted = new Map<string, MotionProvenance>();
+    for (const job of record.motionJobs) {
+      if (job.assetId === null) continue;
+      promoted.set(job.assetId.toLowerCase(), motionProvenance(job));
+    }
+    return promoted;
+  }
+
+  /** Whether one stored asset of this topic is the clip a motion job promoted. */
+  private promotedMotionClip(record: MemoryTopic, assetId: string): boolean {
+    const wanted = assetId.toLowerCase();
+    return record.motionJobs.some(
+      (job) => job.assetId !== null && job.assetId.toLowerCase() === wanted,
+    );
   }
 
   private videoRevision(record: MemoryTopic, revisionId: string): StoredRevision | undefined {
@@ -447,6 +513,9 @@ class MemoryTopicStore implements TopicStore {
       const wanted = input.assetId.toLowerCase();
       const asset = record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
       if (!asset || !slotAcceptsMime(input.slot, asset.meta.mime)) return { conflict: true };
+      // A derived clip belongs to the one revision and beat that chose it, so
+      // no generic assignment may select it, whatever the slot or the style.
+      if (this.promotedMotionClip(record, wanted)) return { conflict: true };
       chosen.set(input.slot, asset.meta.id);
     }
     record.slots.set(revision.id, chosen);
@@ -797,6 +866,322 @@ class MemoryTopicStore implements TopicStore {
   }
 
   /**
+   * The motion attempts of one saved Video revision, oldest first. Nothing
+   * here yields, so the revision, its jobs and their states are one state of
+   * the store.
+   */
+  async readMotion(topicId: string, revisionId: string): Promise<MotionView | null> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const wanted = revision.id.toLowerCase();
+    return projectMotionView(
+      revision.id,
+      record.motionJobs.filter((job) => job.revisionId.toLowerCase() === wanted),
+      this.clock(),
+    );
+  }
+
+  /**
+   * Admits one deliberate motion attempt for a confirmed still. Read, check and
+   * publish without yielding: the replay mapping, the saved board, the still,
+   * the live attempt of the beat and the insert are one critical section, so a
+   * competing queue or an assignment write runs entirely before or after it.
+   */
+  async queueMotion(
+    topicId: string,
+    revisionId: string,
+    request: QueueMotion,
+  ): Promise<QueueMotionResult> {
+    // A request the storage representation cannot hold is refused whatever the
+    // revision is doing; the wire rejects the rest before it reaches a store.
+    const input = motionRequestInput(request);
+    if (input === null) return { conflict: true };
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const now = this.clock();
+    const wanted = revision.id.toLowerCase();
+    // Replay is answered before any current selection: the identical request
+    // returns its original job even after the assignment changed, and a
+    // changed body under that id conflicts.
+    const replay = record.motionJobs.find(
+      (job) => job.requestId === input.requestId && job.revisionId.toLowerCase() === wanted,
+    );
+    if (replay !== undefined) {
+      if (!sameMotionRequest(replay, input)) return { conflict: true };
+      return projectMotionJob(replay, now);
+    }
+    const plan = planMotionQueue(this.motionAdmission(record, revision), input);
+    if (plan.conflict) return { conflict: true };
+    // A running attempt whose lease ran out is interrupted before the beat is
+    // admitted again: expired work is never silently treated as still running.
+    this.interruptExpiredMotion(record, revision, plan.frozen.beat, now);
+    const live = record.motionJobs.find(
+      (job) =>
+        job.revisionId.toLowerCase() === wanted &&
+        job.beat === plan.frozen.beat &&
+        (job.state === "queued" || job.state === "running"),
+    );
+    if (live !== undefined) return { conflict: true };
+    const job: StoredMotionJob = {
+      id: randomUUID(),
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      beat: plan.frozen.beat,
+      sourceAssetId: plan.frozen.sourceAssetId,
+      direction: plan.frozen.direction,
+      seed: plan.frozen.seed,
+      workflow: plan.frozen.workflow,
+      state: "queued",
+      assetId: null,
+      lease: null,
+      leaseExpiresAt: null,
+      requestId: input.requestId,
+      requestKey: input.key,
+      seq: (this.motionSeq += 1),
+    };
+    record.motionJobs.push(job);
+    return projectMotionJob(job, now);
+  }
+
+  /**
+   * Ends every running attempt of one beat whose lease deadline has been
+   * reached, keeping the frozen inputs and any promoted asset it already has.
+   */
+  private interruptExpiredMotion(
+    record: MemoryTopic,
+    revision: StoredRevision,
+    beat: StoredMotionJob["beat"],
+    now: Date,
+  ): void {
+    const wanted = revision.id.toLowerCase();
+    for (const job of record.motionJobs) {
+      if (job.revisionId.toLowerCase() !== wanted || job.beat !== beat) continue;
+      if (job.state !== "running" || !motionLeaseExpired(job.leaseExpiresAt, now)) continue;
+      job.state = "interrupted";
+      job.lease = null;
+      job.leaseExpiresAt = null;
+    }
+  }
+
+  /**
+   * Claims the oldest queued motion job. Nothing here yields: the
+   * reconciliation of expired attempts, the stale check and the new lease are
+   * one critical section, so no two claims start the same attempt and no stale
+   * job's bytes are ever served.
+   */
+  async claimMotion(): Promise<MotionClaim | null> {
+    const now = this.clock();
+    // A running attempt whose lease deadline has been reached is stored as
+    // interrupted before anything is selected, and is never claimed again.
+    for (const record of this.topics) {
+      for (const job of record.motionJobs) {
+        if (job.state !== "running" || !motionLeaseExpired(job.leaseExpiresAt, now)) continue;
+        job.state = "interrupted";
+        job.lease = null;
+        job.leaseExpiresAt = null;
+      }
+    }
+    const queued: Array<{ record: MemoryTopic; job: StoredMotionJob }> = [];
+    for (const record of this.topics) {
+      for (const job of record.motionJobs) {
+        // Only queued work is claimed: an interrupted attempt is never
+        // resubmitted, and a ready or failed one is terminal.
+        if (claimableMotionJob(job)) queued.push({ record, job });
+      }
+    }
+    queued.sort((left, right) => left.job.seq - right.job.seq);
+    for (const { record, job } of queued) {
+      const revision = this.videoRevision(record, job.revisionId);
+      const image = this.motionClaimStill(record, job, revision);
+      if (image === null) {
+        // Stale queued work is failed before its bytes are exposed.
+        job.state = "failed";
+        job.lease = null;
+        job.leaseExpiresAt = null;
+        continue;
+      }
+      const lease = randomUUID();
+      job.state = "running";
+      job.lease = lease;
+      job.leaseExpiresAt = new Date(now.getTime() + MOTION_LEASE_MS);
+      return projectMotionClaim(job, lease, image);
+    }
+    return null;
+  }
+
+  /**
+   * The frozen still of one queued job, or null when the job is stale: its
+   * revision, archived topic, saved board, flagged brief, beat assignment or
+   * still type no longer match the admission the job was given.
+   */
+  private motionClaimStill(
+    record: MemoryTopic,
+    job: StoredMotionJob,
+    revision: StoredRevision | undefined,
+  ): MotionClaimImage | null {
+    if (revision === undefined) return null;
+    if (!motionJobAdmissible(this.motionAdmission(record, revision), job)) return null;
+    const wanted = job.sourceAssetId.toLowerCase();
+    const asset = record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
+    if (asset === undefined) return null;
+    return motionClaimImage(asset.meta.mime, asset.bytes);
+  }
+
+  /**
+   * Records the terminal outcome of one running motion attempt. The payload is
+   * checked before anything is located, so a clip no job may store is refused
+   * whatever the attempt is doing and no lease is consumed. Nothing here
+   * yields: the lease check, the state and the private bytes change together,
+   * so only one terminal transition is ever stored.
+   */
+  async finishMotion(jobId: string, finish: MotionFinish): Promise<FinishMotionResult> {
+    const payload = motionFinishPayload(finish);
+    if (payload.kind === "invalid") return { invalid: true };
+    if (payload.kind === "tooLarge") return { tooLarge: true };
+    const owner = this.motionJobOwner(jobId);
+    if (owner === undefined) return null;
+    const now = this.clock();
+    const plan = planMotionFinish(owner.job, finish.lease, payload, now);
+    if ("conflict" in plan) return plan;
+    // The state, the private clip and the released lease change together; no
+    // saved slot, asset or preview is touched by a finish.
+    owner.job.state = plan.state;
+    owner.job.lease = null;
+    owner.job.leaseExpiresAt = null;
+    if (plan.state === "ready") {
+      this.motionCandidates.set(owner.job.id.toLowerCase(), plan.clip);
+    }
+    return projectMotionJob(owner.job, now);
+  }
+
+  /** One stored motion job and the topic record that holds it. */
+  private motionJobOwner(
+    jobId: string,
+  ): { record: MemoryTopic; job: StoredMotionJob } | undefined {
+    const wanted = jobId.toLowerCase();
+    for (const record of this.topics) {
+      const job = record.motionJobs.find((row) => row.id.toLowerCase() === wanted);
+      if (job !== undefined) return { record, job };
+    }
+    return undefined;
+  }
+
+  /**
+   * The stored bytes of one private kind of a motion job of this topic and
+   * revision. Nothing here yields, so the ownership, the state and the bytes
+   * it serves describe one state of the store.
+   */
+  async readMotionBytes(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    kind: MotionBytesKind,
+  ): Promise<Buffer | null> {
+    const owner = this.motionJobOwner(jobId);
+    if (owner === undefined) return null;
+    // Only the job of this topic and revision serves its own bytes.
+    if (owner.record.topic.id.toLowerCase() !== topicId.toLowerCase()) return null;
+    if (owner.job.revisionId.toLowerCase() !== revisionId.toLowerCase()) return null;
+    if (kind === "source") {
+      // The still the job froze stays readable in every state, so a creator
+      // can compare it with a clip that has not arrived yet.
+      const wanted = owner.job.sourceAssetId.toLowerCase();
+      const asset = owner.record.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
+      // A detached copy: the caller's bytes and the stored row share no memory.
+      return asset === undefined ? null : Buffer.from(asset.bytes);
+    }
+    // A queued, running, interrupted or failed attempt holds no clip at all.
+    if (owner.job.state !== "ready") return null;
+    const candidate = this.motionCandidates.get(owner.job.id.toLowerCase());
+    if (candidate !== undefined) return Buffer.from(candidate);
+    // Once the creator uses the clip the bytes live in the promoted asset, and
+    // the job keeps serving its own clip from there.
+    const promotedId = owner.job.assetId;
+    if (promotedId === null) return null;
+    const promoted = owner.record.media.find(
+      ({ meta }) => meta.id.toLowerCase() === promotedId.toLowerCase(),
+    );
+    return promoted === undefined ? null : Buffer.from(promoted.bytes);
+  }
+
+  /**
+   * Moves one saved slot to a ready clip or back to the still it animated. The
+   * check and the write happen without yielding, so a competing choice, a
+   * reassignment or a queue admission runs entirely before or entirely after
+   * this: one original slot yields exactly one promotion, and every other slot,
+   * asset and revision is left as it was.
+   */
+  async chooseMotion(
+    topicId: string,
+    revisionId: string,
+    jobId: string,
+    choice: MotionChoice,
+  ): Promise<MotionChoiceResult> {
+    const record = this.find(topicId);
+    const revision = record && this.videoRevision(record, revisionId);
+    if (!record || !revision) return null;
+    const wanted = jobId.toLowerCase();
+    const job = record.motionJobs.find(
+      (row) =>
+        row.id.toLowerCase() === wanted && row.revisionId.toLowerCase() === revision.id.toLowerCase(),
+    );
+    // A job of another topic, another revision or no job at all is not here.
+    if (job === undefined) return null;
+    const plan = planMotionChoice(this.motionAdmission(record, revision), job, choice);
+    if ("conflict" in plan) return plan;
+    const chosen = new Map(record.slots.get(revision.id) ?? []);
+    if (plan.outcome === "promote") {
+      // Everything the promotion needs is resolved before anything changes, so
+      // a damaged row leaves the slot, the library and the job untouched.
+      const source = record.media.find(
+        ({ meta }) => meta.id.toLowerCase() === job.sourceAssetId.toLowerCase(),
+      );
+      const clip = this.motionCandidates.get(job.id.toLowerCase());
+      if (source === undefined || clip === undefined) return { conflict: true };
+      const promoted: MediaAsset = {
+        id: randomUUID(),
+        name: generatedMotionName(source.meta.name),
+        mime: "video/mp4",
+        size: clip.length,
+        rights: source.meta.rights,
+      };
+      // The one copy of the clip moves from the private candidate to the
+      // promoted asset; the job then refers to it for every later use.
+      record.media.push({ meta: promoted, bytes: clip });
+      this.motionCandidates.delete(job.id.toLowerCase());
+      job.assetId = promoted.id;
+      chosen.set(job.beat, promoted.id);
+    } else if (plan.outcome === "adopt") {
+      chosen.set(job.beat, plan.assetId);
+    } else {
+      chosen.set(job.beat, plan.sourceAssetId);
+    }
+    record.slots.set(revision.id, chosen);
+    const assets = await this.listMedia(topicId);
+    return projectMediaView(revision.id, assets ?? [], chosen);
+  }
+
+  /** Everything one motion admission reads of the topic and its Video revision. */
+  private motionAdmission(record: MemoryTopic, revision: StoredRevision): MotionAdmission {
+    const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
+    const liveLosses = new Map(
+      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+    );
+    return {
+      topicId: record.topic.id,
+      revisionId: revision.id,
+      headRevisionId: this.head(record, "Video")?.id ?? null,
+      archived: record.archived,
+      board: decodeNarrationBoard(revision.text),
+      needsReview: snapshot === undefined || evidenceNeedsReview(snapshot.evidence, liveLosses),
+      savedSlots: savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>()),
+      assetMimes: this.assetMimes(record),
+    };
+  }
+
+  /**
    * Admits one private preview job for a saved Video revision. Read, check and
    * publish without yielding: the replay mapping, the saved inputs, the active
    * equivalent job and the insert are one critical section, so a competing
@@ -876,7 +1261,7 @@ class MemoryTopicStore implements TopicStore {
     const savedSlots = savedSlotsFrom(record.slots.get(revision.id) ?? new Map<string, string>());
     return projectPreviewView({
       savedSlots,
-      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      visualMimes: previewVisualMimes(savedSlots, this.assetMimes(record)),
       selections: this.revisionSelections(record, revision),
       jobs: record.previewJobs.filter(
         (job) => job.revisionId.toLowerCase() === revision.id.toLowerCase(),
@@ -1214,7 +1599,7 @@ class MemoryTopicStore implements TopicStore {
       archived: record.archived,
       board: decodeNarrationBoard(revision.text),
       savedSlots,
-      visualMimes: previewVisualMimes(savedSlots, this.previewAssetMimes(record)),
+      visualMimes: previewVisualMimes(savedSlots, this.assetMimes(record)),
       selections: previewSelectionsFrom(
         this.revisionSelections(record, revision).map((row) => ({
           beat: row.beat,
@@ -1229,7 +1614,7 @@ class MemoryTopicStore implements TopicStore {
   }
 
   /** The MIME type of each imported asset, keyed by its canonical id. */
-  private previewAssetMimes(record: MemoryTopic): Map<string, string> {
+  private assetMimes(record: MemoryTopic): Map<string, string> {
     return new Map(record.media.map(({ meta }) => [meta.id.toLowerCase(), meta.mime]));
   }
 
