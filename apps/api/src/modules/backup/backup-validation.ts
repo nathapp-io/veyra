@@ -18,10 +18,6 @@ type JsonObject = Record<string, unknown>;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Groups of four base64 characters, with padding allowed only at the end. */
-const BASE64_PATTERN =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-
 /** A real calendar date and time ending in the UTC designator. */
 const UTC_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z$/;
@@ -221,14 +217,37 @@ function stateField(value: unknown, allowed: readonly string[]): string {
 }
 
 /**
+ * Whether a code unit is one of the standard base64 alphabet characters. A
+ * media value runs to millions of characters, so the alphabet is checked one
+ * code unit at a time: a regular expression over a whole value of that size
+ * runs the engine's own recursion out of stack.
+ */
+function isBase64Code(code: number): boolean {
+  return (
+    (code >= 0x41 && code <= 0x5a) || // A-Z
+    (code >= 0x61 && code <= 0x7a) || // a-z
+    (code >= 0x30 && code <= 0x39) || // 0-9
+    code === 0x2b || // +
+    code === 0x2f // /
+  );
+}
+
+/**
  * Whether a value is canonical padded base64: the standard alphabet, complete
  * four-character groups, padding only at the end and zero unused trailing
- * bits, so exactly one string encodes any byte sequence.
+ * bits, so exactly one string encodes any byte sequence. The alphabet check is
+ * one linear pass, so a value of many megabytes costs its length and no stack.
  */
 function isCanonicalBase64(value: unknown): value is string {
   if (typeof value !== "string") return false;
-  if (!BASE64_PATTERN.test(value) || value.length % 4 !== 0) return false;
+  if (value.length % 4 !== 0) return false;
   if (value.length === 0) return true;
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  for (let index = 0; index < value.length - padding; index += 1) {
+    if (!isBase64Code(value.charCodeAt(index))) return false;
+  }
+  // The last group's unused trailing bits must be zero, so the tail is the
+  // exact encoding of what it decodes to.
   const tail = value.slice(-4);
   return Buffer.from(tail, "base64").toString("base64") === tail;
 }

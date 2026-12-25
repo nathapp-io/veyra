@@ -105,7 +105,12 @@ export class BackupController {
   }
 }
 
-/** Refuses a request that carries an Origin header before anything else. */
+/**
+ * Refuses a request that carries an Origin header before any check or storage
+ * call. The instance also refuses it in an onRequest hook, before Fastify
+ * parses a content type or a body; this keeps the guarantee for a handler the
+ * hook was never installed on.
+ */
 export function refuseOrigin(origin: string | undefined): void {
   if (origin !== undefined) throw new ForbiddenException();
 }

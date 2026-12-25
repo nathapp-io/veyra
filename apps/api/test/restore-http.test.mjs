@@ -215,28 +215,30 @@ function wrongChecksumArchive(records) {
   return gzipSync(Buffer.from(`${lines.join("\n")}\n`, "utf8"));
 }
 
-/** One topic and five mebibyte-sized media records of random bytes. */
+/**
+ * One topic and one media record of several mebibytes: a single import of the
+ * size a real capture has, carried by the one record type that holds bytes.
+ */
 async function oversizedArchive() {
   const topicId = randomUUID();
-  const records = [topicRecord(topicId)];
-  for (let index = 0; index < 5; index += 1) {
-    const bytes = randomBytes(1024 * 1024);
-    records.push({
+  const bytes = randomBytes(4_400_000);
+  // The bytes are random, so gzip cannot shrink the archive below the record
+  // itself: the upload is over four mebibytes whichever way it is sent.
+  return archiveBytes([
+    topicRecord(topicId),
+    {
       type: "media",
       row: {
         id: randomUUID(),
         topicId,
-        name: `capture-${index}.png`,
+        name: "capture.png",
         mime: "image/png",
         size: bytes.length,
         rights: "Original work",
         bytesBase64: bytes.toString("base64"),
       },
-    });
-  }
-  // The bytes are random, so gzip cannot shrink the archive below the records
-  // themselves: the upload is over four mebibytes whichever way it is sent.
-  return archiveBytes(records);
+    },
+  ]);
 }
 
 /** One installation holding at least one record of every record type. */
@@ -436,7 +438,7 @@ test("US-007 AC-4 POST /restore accepts a 4 MiB archive over a real socket", asy
   assert.equal(response.statusCode, 201, response.body);
   const body = JSON.parse(response.body);
   assert.equal(body.ret, 0);
-  assert.equal(body.data.counts.media, 5, "every oversized media record must be applied");
+  assert.equal(body.data.counts.media, 1, "the one oversized media record must be applied");
   assert.deepEqual(
     (await topicsOf(server)).map((each) => each.title),
     ["Restored topic"],
@@ -491,6 +493,70 @@ test("US-007 AC-7 POST /restore with an Origin header and a JSON content type an
   });
   assert.equal(response.statusCode, 403, response.body);
   assert.deepEqual(calls, []);
+});
+
+test("US-007 AC-6 an Origin header is refused before an unregistered media type is refused", async (t) => {
+  const { store, server } = await withApp(t);
+  const calls = stubRestore(store, () => {
+    throw new Error("restoreBackup must not be called");
+  });
+
+  // Neither media type has a parser: without the early refusal Fastify answers
+  // its own 415 before any handler sees the Origin header.
+  for (const contentType of ["application/octet-stream", "multipart/form-data"]) {
+    const refused = await postRestore(server, Buffer.from("ignored"), {
+      origin: "http://localhost:3000",
+      "content-type": contentType,
+    });
+    assert.equal(refused.statusCode, 403, `${contentType}: ${refused.body}`);
+    assert.deepEqual(refused.json(), { ret: 40003, message: "Forbidden" });
+  }
+  // The same upload without an Origin header still answers 415.
+  const refusedMediaType = await postRestore(server, Buffer.from("ignored"), {
+    "content-type": "application/octet-stream",
+  });
+  assert.equal(refusedMediaType.statusCode, 415, refusedMediaType.body);
+  assert.deepEqual(calls, []);
+});
+
+test("US-007 AC-6 an Origin header is refused before a malformed JSON body is refused", async (t) => {
+  const { store, server } = await withApp(t);
+  const calls = stubRestore(store, () => {
+    throw new Error("restoreBackup must not be called");
+  });
+
+  // Fastify's JSON parser rejects this body before any handler runs, so the
+  // Origin check has to happen on the way in.
+  const refused = await postRestore(server, '{"title":', {
+    origin: "http://localhost:3000",
+    "content-type": "application/json",
+  });
+  assert.equal(refused.statusCode, 403, refused.body);
+  assert.deepEqual(refused.json(), { ret: 40003, message: "Forbidden" });
+
+  const malformed = await postRestore(server, '{"title":', {
+    "content-type": "application/json",
+  });
+  assert.equal(malformed.statusCode, 400, malformed.body);
+  assert.deepEqual(calls, []);
+});
+
+test("US-007 supporting a studio route still accepts a request that carries an Origin header", async (t) => {
+  const { server } = await withApp(t);
+
+  // The browser sends Origin on its own same-origin writes, so the early
+  // refusal may only guard the two loopback backup routes.
+  const response = await server.inject({
+    method: "POST",
+    url: "/topics",
+    payload: JSON.stringify({ title: "Studio topic", format: "Post" }),
+    headers: {
+      origin: "http://localhost:3000",
+      "content-type": "application/json",
+    },
+  });
+  assert.equal(response.statusCode, 201, response.body);
+  assert.equal(response.json().data.title, "Studio topic");
 });
 
 test("US-007 AC-8 POST /restore into an installation holding a topic answers 409", async (t) => {

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { BackupInvalidError } from "../dist/modules/backup/backup-records.js";
@@ -517,4 +517,25 @@ test("AC-15 a claim lacking text and naming an unknown source fails as record", 
   assert.ok(error instanceof BackupInvalidError);
   assert.equal(error.reason, "record");
   assert.equal(error.message, "Backup archive is invalid: record");
+});
+
+test("a media row holding one multi-megabyte value decodes", async () => {
+  // One import of several mebibytes is one media row: its base64 value runs to
+  // millions of characters and must be checked without exhausting the stack.
+  const bytes = randomBytes(5 * 1024 * 1024);
+  const record = mediaRecord({ size: bytes.length, bytesBase64: bytes.toString("base64") });
+  const decoded = await decodeBackup(archiveOf([topicRecord(), record]));
+  const read = [];
+  for await (const each of decoded.records) read.push(each);
+  assert.deepEqual(read, [topicRecord(), record]);
+});
+
+test("a media row whose multi-megabyte value is not base64 fails as record", async () => {
+  // A valid base64 prefix of millions of characters with one bad character at
+  // its end: the reason is the record, never an engine error.
+  const bytesBase64 = `${"A".repeat(5 * 1024 * 1024 - 1)}!`;
+  await assertReason(
+    archiveOf([topicRecord(), mediaRecord({ size: (bytesBase64.length / 4) * 3, bytesBase64 })]),
+    "record",
+  );
 });

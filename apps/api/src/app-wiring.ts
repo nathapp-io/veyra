@@ -3,6 +3,7 @@ import { AppFactory } from "@nathapp/nestjs-app";
 import { Logger } from "@nathapp/nestjs-logging";
 import { AppModule } from "./app.module";
 import { BACKUP_MEDIA_TYPE } from "./modules/backup/backup.controller";
+import { refuseBackupOrigin } from "./modules/backup/backup-origin";
 
 const MEDIA_WIRE_LIMIT = 16777216;
 /** Six mebibytes: a 4 MiB recording as canonical base64 plus its JSON envelope. */
@@ -35,6 +36,9 @@ export async function createApp() {
   });
   app.useLogger(app.get(Logger));
   const fastify = app.getHttpAdapter().getInstance();
+  // A browser origin is refused on the backup routes before Fastify parses
+  // the content type or the body, so no 415 or 400 can answer in its place.
+  refuseBackupOrigin(fastify);
   fastify.addHook("onRoute", (route: { method: string | string[]; url: string; bodyLimit?: number }) => {
     if (route.method !== "POST") return;
     const limit = WIRE_LIMITS[route.url];
