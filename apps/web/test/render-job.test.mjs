@@ -411,6 +411,18 @@ async function openStudio(t, options = {}) {
   };
 }
 
+/** Polls a Node-side condition until it holds or the deadline passes. */
+async function waitUntil(predicate, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for a test condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 // --- AC-1 -----------------------------------------------------------------
 
 test("AC-1: the built Next proxy returns 404 for both worker routes", async () => {
@@ -520,6 +532,8 @@ test("AC-4: a second Queue click while the request is pending posts nothing more
   });
   await h.page.locator('[data-role="render-pending"]').waitFor();
   await h.queue().click({ force: true, timeout: 500 }).catch(() => {});
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => apiLog.length > 0);
   assert.equal(apiLog.length, 1);
   release();
   await h.status().waitFor();
