@@ -1,0 +1,503 @@
+/**
+ * Backup archive codec: encoding records into a gzip stream of JSON lines and
+ * reading them back with the header, trailer count and checksum checks.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
+import { gunzipSync, gzipSync } from "node:zlib";
+import {
+  BACKUP_RECORD_TYPES,
+  BackupInvalidError,
+} from "../dist/modules/backup/backup-records.js";
+import {
+  decodeBackup,
+  encodeBackup,
+  summarizeBackup,
+} from "../dist/modules/backup/backup-archive.js";
+
+const CREATED_AT = new Date("2026-12-25T08:00:00.000Z");
+
+const ID = {
+  topic: "11111111-1111-4111-8111-111111111111",
+  source: "22222222-2222-4222-8222-222222222222",
+  claim: "33333333-3333-4333-8333-333333333333",
+  brief: "44444444-4444-4444-8444-444444444444",
+  revision: "55555555-5555-4555-8555-555555555555",
+  media: "77777777-7777-4777-8777-777777777777",
+  renderJob: "88888888-8888-4888-8888-888888888888",
+  narrationTake: "99999999-9999-4999-8999-999999999999",
+  previewJob: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  previewRequest: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  motionJob: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+  motionRequest: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+};
+
+const IMAGE_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]);
+const AUDIO_BYTES = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0x00, 0x07]);
+const CLIP_BYTES = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+
+function fixtureRecords() {
+  const scenes = [0, 1, 2, 3, 4].map((index) => ({
+    seconds: index + 1,
+    line: `Line ${index}`,
+    caption: `Caption ${index}`,
+    note: "",
+  }));
+  return [
+    {
+      type: "topic",
+      row: {
+        id: ID.topic,
+        title: "Image conversion",
+        format: "Both",
+        style: "Color",
+        archived: false,
+      },
+    },
+    {
+      type: "source",
+      row: {
+        id: ID.source,
+        topicId: ID.topic,
+        kind: "url",
+        value: "https://example.test/a",
+      },
+    },
+    {
+      type: "claim",
+      row: {
+        id: ID.claim,
+        topicId: ID.topic,
+        sourceId: ID.source,
+        text: "Saved 400 KB",
+        status: "verified",
+        verificationLosses: 1,
+      },
+    },
+    {
+      type: "brief",
+      row: {
+        id: ID.brief,
+        topicId: ID.topic,
+        version: 1,
+        direction: "Compare the file sizes",
+        evidence: [
+          {
+            claimId: ID.claim,
+            text: "Saved 400 KB",
+            sourceId: ID.source,
+            kind: "url",
+            value: "https://example.test/a",
+            verificationLosses: 1,
+          },
+        ],
+      },
+    },
+    {
+      type: "revision",
+      row: {
+        id: ID.revision,
+        topicId: ID.topic,
+        snapshotId: ID.brief,
+        kind: "Post",
+        version: 1,
+        text: "Draft text",
+      },
+    },
+    {
+      type: "decision",
+      row: {
+        revisionId: ID.revision,
+        status: "Changes requested",
+        note: "Explain the sample size",
+      },
+    },
+    {
+      type: "media",
+      row: {
+        id: ID.media,
+        topicId: ID.topic,
+        name: "before.png",
+        mime: "image/png",
+        size: IMAGE_BYTES.length,
+        rights: "Owned",
+        bytesBase64: IMAGE_BYTES.toString("base64"),
+      },
+    },
+    {
+      type: "slot",
+      row: {
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        slot: "Hook",
+        assetId: ID.media,
+      },
+    },
+    {
+      type: "renderJob",
+      row: {
+        id: ID.renderJob,
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        slots: {
+          Hook: ID.media,
+          Setup: ID.media,
+          Change: ID.media,
+          Result: ID.media,
+          Takeaway: ID.media,
+          Audio: null,
+        },
+        state: "queued",
+        progress: 0,
+        receipt: null,
+        dedupeKey: "topic:revision:Hook:Setup:Change:Result:Takeaway",
+        createdAt: "2026-12-25T08:00:01.000Z",
+      },
+    },
+    {
+      type: "narrationTake",
+      row: {
+        id: ID.narrationTake,
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        beat: "Hook",
+        line: "Line 0",
+        voice: "River",
+        seed: 42,
+        state: "queued",
+        queuedAt: "2026-12-25T08:00:02.000Z",
+        audioBase64: AUDIO_BYTES.toString("base64"),
+      },
+    },
+    {
+      type: "narrationSelection",
+      row: {
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        beat: "Hook",
+        takeId: ID.narrationTake,
+      },
+    },
+    {
+      type: "previewJob",
+      row: {
+        id: ID.previewJob,
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        rendererVersion: 1,
+        board: { style: "Color", scenes },
+        visuals: [ID.media, ID.media, ID.media, ID.media, ID.media],
+        soundtrack: { kind: "silent" },
+        state: "queued",
+        error: null,
+        dedupeKey: "preview-key",
+      },
+    },
+    {
+      type: "previewRequest",
+      row: {
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        requestId: ID.previewRequest,
+        payloadKey: "request-key",
+        jobId: ID.previewJob,
+      },
+    },
+    {
+      type: "previewArtifact",
+      row: {
+        topicId: ID.topic,
+        jobId: ID.previewJob,
+        kind: "video",
+        bytesBase64: CLIP_BYTES.toString("base64"),
+      },
+    },
+    {
+      type: "previewDecision",
+      row: {
+        jobId: ID.previewJob,
+        status: "Approved",
+        note: null,
+        positionMs: null,
+      },
+    },
+    {
+      type: "motionJob",
+      row: {
+        id: ID.motionJob,
+        topicId: ID.topic,
+        revisionId: ID.revision,
+        beat: "Hook",
+        sourceAssetId: ID.media,
+        direction: "Push in slightly",
+        seed: 7,
+        workflow: "wan22-i2v-v1",
+        state: "queued",
+        assetId: null,
+        requestId: ID.motionRequest,
+        requestKey: "motion-key",
+      },
+    },
+    {
+      type: "motionCandidate",
+      row: {
+        topicId: ID.topic,
+        jobId: ID.motionJob,
+        bytesBase64: CLIP_BYTES.toString("base64"),
+      },
+    },
+  ];
+}
+
+async function* iterate(records) {
+  for (const record of records) yield record;
+}
+
+async function collect(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/** Valid uncompressed archive content for the given records. */
+function archiveContent(records, options = {}) {
+  const header = JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+  });
+  const recordLines = records.map((record) => `${JSON.stringify(record)}\n`);
+  const preceding = `${header}\n${recordLines.join("")}`;
+  const sha256 =
+    options.sha256 ?? createHash("sha256").update(preceding, "utf8").digest("hex");
+  const trailer = JSON.stringify({
+    type: "end",
+    records: options.records ?? records.length,
+    sha256,
+  });
+  return `${preceding}${trailer}\n`;
+}
+
+function gzipped(content) {
+  return Readable.from([gzipSync(Buffer.from(content, "utf8"))]);
+}
+
+async function catchError(promise) {
+  try {
+    await promise;
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+
+test("AC-1 decodeBackup yields encoded records deeply equal and in order", async () => {
+  const records = fixtureRecords();
+  assert.deepEqual(
+    records.map((record) => record.type),
+    [...BACKUP_RECORD_TYPES],
+    "the fixture holds one record of every type in table order",
+  );
+  const decoded = await decodeBackup(encodeBackup(iterate(records), CREATED_AT));
+  const out = [];
+  for await (const record of decoded.records) out.push(record);
+  assert.deepEqual(out, records);
+});
+
+test("AC-2 decodeBackup resolves the header format and UTC ISO createdAt", async () => {
+  const createdAt = new Date("2026-03-01T10:20:30.456+02:00");
+  const decoded = await decodeBackup(encodeBackup(iterate([]), createdAt));
+  assert.equal(decoded.header.format, "VeyraBackup/1");
+  assert.equal(decoded.header.createdAt, "2026-03-01T08:20:30.456Z");
+  for await (const record of decoded.records) {
+    assert.fail(`unexpected record ${record.type}`);
+  }
+});
+
+test("AC-3 encodeBackup trailer records equals the number of records written", async () => {
+  const records = fixtureRecords().slice(0, 3);
+  const archive = await collect(encodeBackup(iterate(records), CREATED_AT));
+  const lines = gunzipSync(archive).toString("utf8").split("\n");
+  const trailer = JSON.parse(lines[lines.length - 2]);
+  assert.equal(trailer.type, "end");
+  assert.equal(trailer.records, 3);
+});
+
+test("AC-4 encodeBackup trailer sha256 covers every preceding uncompressed byte", async () => {
+  const records = fixtureRecords().slice(0, 4);
+  const archive = await collect(encodeBackup(iterate(records), CREATED_AT));
+  const uncompressed = gunzipSync(archive);
+  const text = uncompressed.toString("utf8");
+  const lines = text.split("\n");
+  const trailerLine = lines[lines.length - 2];
+  const trailer = JSON.parse(trailerLine);
+  assert.match(trailer.sha256, /^[0-9a-f]{64}$/);
+  const trailerBytes = Buffer.byteLength(trailerLine, "utf8") + 1;
+  const preceding = uncompressed.subarray(0, uncompressed.length - trailerBytes);
+  assert.equal(
+    trailer.sha256,
+    createHash("sha256").update(preceding).digest("hex"),
+  );
+});
+
+test("AC-5 encodeBackup emits its header before pulling the record iterable", async () => {
+  let pulls = 0;
+  const records = {
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          pulls += 1;
+          return { done: true, value: undefined };
+        },
+      };
+    },
+  };
+  const decoded = await decodeBackup(encodeBackup(records, CREATED_AT));
+  assert.equal(pulls, 0);
+  assert.equal(decoded.header.format, "VeyraBackup/1");
+  for await (const record of decoded.records) {
+    assert.fail(`unexpected record ${record.type}`);
+  }
+  assert.equal(pulls, 1);
+});
+
+test("AC-6 summarizeBackup of a zero-record archive resolves records 0", async () => {
+  const summary = await summarizeBackup(encodeBackup(iterate([]), CREATED_AT));
+  assert.equal(summary.records, 0);
+  assert.equal(summary.format, "VeyraBackup/1");
+  assert.equal(summary.createdAt, CREATED_AT.toISOString());
+});
+
+test("AC-7 summarizeBackup counts every record type with zero for absent types", async () => {
+  const records = fixtureRecords().filter((record) =>
+    ["topic", "source", "claim"].includes(record.type),
+  );
+  const summary = await summarizeBackup(encodeBackup(iterate(records), CREATED_AT));
+  assert.deepEqual(Object.keys(summary.counts), [...BACKUP_RECORD_TYPES]);
+  assert.equal(summary.records, 3);
+  assert.equal(summary.counts.topic, 1);
+  assert.equal(summary.counts.source, 1);
+  assert.equal(summary.counts.claim, 1);
+  assert.equal(summary.counts.brief, 0);
+  assert.equal(summary.counts.motionCandidate, 0);
+});
+
+test("AC-8 decodeBackup rejects with format for a stream that is not gzip", async () => {
+  const error = await catchError(
+    decodeBackup(Readable.from([Buffer.from('{"format":"VeyraBackup/1"}\n')])),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "format");
+});
+
+test("AC-9 decodeBackup rejects with format for a header whose format is VeyraBackup/2", async () => {
+  const content = `${JSON.stringify({
+    format: "VeyraBackup/2",
+    createdAt: CREATED_AT.toISOString(),
+  })}\n{"type":"end","records":0,"sha256":"${"0".repeat(64)}"}\n`;
+  const error = await catchError(decodeBackup(gzipped(content)));
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "format");
+});
+
+test("AC-10 records iterable yields complete records then throws checksum without a trailer", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const header = JSON.stringify({
+    format: "VeyraBackup/1",
+    createdAt: CREATED_AT.toISOString(),
+  });
+  const content = `${header}\n${records.map((record) => `${JSON.stringify(record)}\n`).join("")}`;
+  const decoded = await decodeBackup(gzipped(content));
+  const seen = [];
+  let error = null;
+  try {
+    for await (const record of decoded.records) seen.push(record);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.deepEqual(seen, records);
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("AC-11 records iterable throws checksum for a gzip stream truncated after the header", async () => {
+  const records = fixtureRecords().slice(0, 3);
+  const full = gzipSync(Buffer.from(archiveContent(records), "utf8"));
+  // Drop the gzip trailer so the stream decompresses after the header and
+  // then ends without a complete gzip stream.
+  const truncated = full.subarray(0, full.length - 8);
+  const decoded = await decodeBackup(Readable.from([truncated]));
+  assert.equal(decoded.header.format, "VeyraBackup/1");
+  const error = await catchError(
+    (async () => {
+      for await (const record of decoded.records) void record;
+    })(),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("AC-12 records iterable throws checksum for a trailer whose sha256 is wrong", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const content = archiveContent(records, { sha256: "0".repeat(64) });
+  const decoded = await decodeBackup(gzipped(content));
+  const error = await catchError(
+    (async () => {
+      for await (const record of decoded.records) void record;
+    })(),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("AC-13 records iterable throws checksum for a trailer whose records value is wrong", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const content = archiveContent(records, { records: 3 });
+  const decoded = await decodeBackup(gzipped(content));
+  const error = await catchError(
+    (async () => {
+      for await (const record of decoded.records) void record;
+    })(),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("AC-14 records iterable throws checksum for a line after the trailer", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const content = `${archiveContent(records)}${JSON.stringify(records[0])}\n`;
+  const decoded = await decodeBackup(gzipped(content));
+  const error = await catchError(
+    (async () => {
+      for await (const record of decoded.records) void record;
+    })(),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.reason, "checksum");
+});
+
+test("AC-15 a wrong trailer's BackupInvalidError message names checksum only", async () => {
+  const records = fixtureRecords().slice(0, 2);
+  const content = archiveContent(records, { sha256: "f".repeat(64) });
+  const decoded = await decodeBackup(gzipped(content));
+  const error = await catchError(
+    (async () => {
+      for await (const record of decoded.records) void record;
+    })(),
+  );
+  assert.ok(error instanceof BackupInvalidError);
+  assert.equal(error.message, "Backup archive is invalid: checksum");
+});
+
+test("encodeBackup ends the stream with the error its record iteration throws", async () => {
+  const failure = new Error("record iteration failed");
+  const records = {
+    async *[Symbol.asyncIterator]() {
+      yield fixtureRecords()[0];
+      throw failure;
+    },
+  };
+  const error = await catchError(collect(encodeBackup(records, CREATED_AT)));
+  assert.equal(error, failure);
+});
