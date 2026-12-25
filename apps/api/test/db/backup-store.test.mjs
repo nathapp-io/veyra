@@ -7,7 +7,7 @@
  * failures.
  */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { NestFactory } from "@nestjs/core";
 import { TopicStorageModule } from "../../dist/modules/topics/topic-storage.module.js";
@@ -471,6 +471,77 @@ databaseCase("AC-13 a database failure during restore rejects with the storage e
   // The failed restore applied nothing at all.
   assert.equal(await topicRowCount(fixture), 0);
   assert.deepEqual(await store.list(), []);
+});
+
+/** Sessions of one fixture's store that hold a transaction open. */
+async function openTransactions(observer, fixture) {
+  const { rows } = await observer.query(
+    `SELECT count(*)::int AS open FROM pg_stat_activity
+      WHERE application_name = left($1, 63) AND xact_start IS NOT NULL`,
+    [`veyra-topic-store-${fixture.schema}`],
+  );
+  return rows[0].open;
+}
+
+/** Waits for the store to close every transaction it opened. */
+async function settledTransactions(observer, fixture) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if ((await openTransactions(observer, fixture)) === 0) return 0;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return openTransactions(observer, fixture);
+}
+
+databaseCase("an export reads files while it is consumed and releases its transaction when abandoned", async (t) => {
+  const { store, fixture } = await open(t);
+  await previewSeed(store, { title: "Streamed export" });
+  const observer = await fixture.connectObserver();
+  t.after(() => observer.end());
+
+  const iterator = store.exportBackup()[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  assert.equal(first.value.type, "topic");
+  // The files are still to be read, so the snapshot is still open: an export
+  // that had collected the installation would already have finished.
+  assert.equal(await openTransactions(observer, fixture), 1, "the snapshot stays open");
+
+  await iterator.return();
+  assert.equal(await settledTransactions(observer, fixture), 0, "an abandoned export ends");
+  // The store is still usable after an abandoned export.
+  assert.ok((await exportRecords(store)).length > 1);
+  assert.equal(await settledTransactions(observer, fixture), 0, "a finished export ends");
+});
+
+databaseCase("an export carries files larger than one read exactly", async (t) => {
+  const { store, fixture } = await open(t);
+  const { seed, job } = await eligibleCut(store, "Large files", { pair: markerPair("A") });
+  // 20 MiB crosses two read boundaries and ends inside a third read. The bytes
+  // are written by the database, which no route limit applies to.
+  await fixture.query(
+    `UPDATE "preview_artifacts" SET "bytes" = decode(
+       (SELECT string_agg(md5(n::text), '') FROM generate_series(1, 1310720) AS n), 'hex')
+      WHERE "jobId" = $1::uuid AND "kind" = 'video'`,
+    [job.id],
+  );
+  const { rows } = await fixture.query(
+    `SELECT md5("bytes") AS digest, octet_length("bytes") AS size
+       FROM "preview_artifacts" WHERE "jobId" = $1::uuid AND "kind" = 'video'`,
+    [job.id],
+  );
+  assert.equal(rows[0].size, 20 * 1024 * 1024);
+
+  const records = await exportRecords(store);
+  const video = records.find(
+    (record) => record.type === "previewArtifact" && record.row.kind === "video",
+  );
+  const bytes = Buffer.from(video.row.bytesBase64, "base64");
+  assert.equal(bytes.length, rows[0].size);
+  assert.equal(createHash("md5").update(bytes).digest("hex"), rows[0].digest);
+
+  const { store: target } = await open(t);
+  assert.equal(isConflict(await target.restoreBackup(iterate(records))), false);
+  const restored = await target.readPreviewMedia(seed.subject.id, seed.revisionId, job.id, "video");
+  assert.equal(createHash("md5").update(restored).digest("hex"), rows[0].digest);
 });
 
 /** The count of records of every type in one export, zeroes included. */

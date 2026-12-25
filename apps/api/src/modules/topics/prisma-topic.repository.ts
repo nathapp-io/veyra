@@ -2735,7 +2735,7 @@ export class PrismaTopicRepository
    * is read when iteration starts; a storage failure rejects the iteration.
    */
   exportBackup(): AsyncIterable<BackupRecord> {
-    return exportPrismaBackup(this.tx);
+    return exportPrismaBackup(this.tx, (name) => this.table(name));
   }
 
   /**
