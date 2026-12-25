@@ -53,6 +53,22 @@ Keep `VEYRA_DATABASE_URL` exported in the API terminal. The application does not
 
 In database mode, [TopicStorageModule](apps/api/src/modules/topics/topic-storage.module.ts) registers Nathapp Prisma. Its [repository](apps/api/src/modules/topics/prisma-topic.repository.ts) uses the shared transaction manager for inserts and ordered reads. The [driver configuration](apps/api/src/config/prisma.ts) validates the URL and removes error details before Prisma debug logging. Startup checks the migrated topics table and fails if it cannot be read. Only an absent URL selects the in-memory repository.
 
+## Backup and restore
+
+Build the API before using its backup command. From `apps/api`, create an archive, check an archive without contacting the API, or restore one through the loopback API:
+
+```sh
+cd apps/api
+bun run build
+bun run backup create ./veyra.veyra-backup
+bun run backup verify ./veyra.veyra-backup
+bun run backup restore ./veyra.veyra-backup
+```
+
+Create and restore require the API to be running. Restore requires a running API whose installation holds no topic; it never merges with or replaces existing data. For PostgreSQL, apply the versioned migrations before starting the API and restoring. The command sends the archive through the API; it does not access the database directly.
+
+The archive is not encrypted. It holds every private media byte in the installation, so protect the file as sensitive data and store it somewhere access-controlled. A job that was running at backup time comes back as interrupted (with its last progress); queued and finished work retain their state.
+
 ## Workspace
 
 | Path                       | Role                                                                                  |

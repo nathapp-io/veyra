@@ -10,6 +10,7 @@
     "build": "bun run db:generate && nest build",
     "dev": "bun run db:generate && nest start --watch",
     "start": "node dist/main.js",
+    "backup": "node dist/modules/backup/cli.js",
     "test": "node --test test/*.test.mjs",
     "test:db": "node test/db/suite-guard.mjs && node --test --test-concurrency=1 test/db/*.test.mjs"
   },
