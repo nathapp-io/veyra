@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MediaLibrary } from "./media-library";
 import { Narration } from "./narration";
 import { formatPostExport } from "./post-export";
+import {
+  ReviewInstructions,
+  ReviewLaunch,
+  type ReviewLaunchTarget,
+} from "./review-launch";
 import { SavedStoryboard } from "./saved-storyboard";
 import { StoryboardEditor } from "./storyboard-editor";
 import { VideoPreview } from "./video-preview";
@@ -1305,6 +1310,8 @@ export function OutputsPanel({
         </button>
       </div>
 
+      <ReviewInstructions />
+
       {slot.error !== "" && (
         <div className="alert panel" role="alert" data-role="outputs-error">
           <p>{slot.error}</p>
@@ -1488,6 +1495,27 @@ export function OutputsPanel({
                   // A saved Video storyboard shows its scenes read-only in
                   // both places; every other revision stays literal text.
                   const savedBoard = revisionStoryboard(kind, entry);
+                  // Only the confirmed, unflagged, undecided Post head ready
+                  // for review offers a phone launch; unsaved editor text and
+                  // any blocked, failed or flagged state exclude it.
+                  const launchTarget: ReviewLaunchTarget | null =
+                    kind === "Post" &&
+                    isHead &&
+                    !slot.pending &&
+                    !slot.saving &&
+                    !slot.blocked &&
+                    slot.error === "" &&
+                    recovery[kind] === "" &&
+                    !locked &&
+                    !entry.needsReview &&
+                    entry.editorial?.status === "In review"
+                      ? {
+                          kind: "Post",
+                          topicId,
+                          revisionId: entry.revision.id,
+                          revisionNumber: entry.revision.version,
+                        }
+                      : null;
                   return (
                     <li
                       key={entry.revision.id}
@@ -1597,6 +1625,7 @@ export function OutputsPanel({
                               Recorded outcome: {review.recorded}
                             </p>
                           )}
+                          <ReviewLaunch target={launchTarget} />
                           {kind === "Post" &&
                             isHead &&
                             entry.editorial?.status === "Approved" &&
