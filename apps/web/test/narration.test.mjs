@@ -1263,7 +1263,7 @@ test("AC-15: the proxy forwards narration creator routes and never worker routes
   const project = mkdtempSync(join(webRoot, ".next-narration-"));
   const studioProcess = { current: null };
   try {
-    for (const entry of ["app", "next.config.mjs", "package.json", "tsconfig.json"]) {
+    for (const entry of ["app", "proxy.ts", "next.config.mjs", "package.json", "tsconfig.json"]) {
       cpSync(join(webRoot, entry), join(project, entry), { recursive: true });
     }
     const env = { ...process.env, VEYRA_TEST_API_PORT: String(apiPort) };

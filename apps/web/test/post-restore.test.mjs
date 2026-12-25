@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { studio, post, choice, revisionEntry, revisionView, snapshotId, revisionId, ok, httpError } from "./outputs-browser.mjs";
+import { studio, post, choice, revisionEntry, revisionView, snapshotId, revisionId, ok, httpError, settled } from "./outputs-browser.mjs";
 
 const endpoint = (id) => `/api/topics/${id}/outputs/Post/revisions`;
 function fixture(topic, headText = "Current", { choices = [choice(2), choice(1)], flagged = true } = {}) {
@@ -99,6 +99,7 @@ test("AC-11: HTTP 201 history is rendered in returned order with original text",
   const saved = ui.page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === endpoint(ui.topic.id));
   await save(ui.root).click();
   assert.equal((await saved).status(), 201);
+  await settled(ui.page);
   await ui.root.locator('[data-role="outputs-history"] [data-part="revision-text"]').first().waitFor();
   assert.deepEqual(await ui.root.locator('[data-role="outputs-history"] [data-part="revision-text"]').allTextContents(), ["Restored copy", "Current", "Middle", "Earlier copy"]);
 });

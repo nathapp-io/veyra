@@ -127,27 +127,29 @@ function archiveStream(body: unknown): Readable {
 /**
  * The records of one export with the already pulled first record restored, so
  * the encoder sees the whole iterable while the controller inspected its head.
+ * This is a plain iterator on purpose: a generator that is closed before its
+ * first pull never runs its cleanup, and a client that leaves that early would
+ * keep the export's transaction open.
  */
-async function* prependFirst(
+function prependFirst(
   first: IteratorResult<BackupRecord>,
   rest: AsyncIterator<BackupRecord>,
 ): AsyncIterable<BackupRecord> {
-  try {
-    if (!first.done) yield first.value;
-    for (;;) {
-      const next = await rest.next();
-      if (next.done) return;
-      yield next.value;
-    }
-  } finally {
-    if (typeof rest.return === "function") {
-      try {
-        await rest.return();
-      } catch {
-        // An iterator's own teardown never replaces the export outcome.
-      }
-    }
-  }
+  let head: IteratorResult<BackupRecord> | null = first;
+  const records: AsyncIterator<BackupRecord> = {
+    next: () => {
+      if (head === null) return rest.next();
+      const pulled = head;
+      head = null;
+      return Promise.resolve(pulled);
+    },
+    return: async () => {
+      head = null;
+      await rest.return?.();
+      return { done: true, value: undefined };
+    },
+  };
+  return { [Symbol.asyncIterator]: () => records };
 }
 
 /** The attachment naming one archive after the instant it was taken. */
