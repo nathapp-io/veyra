@@ -1497,9 +1497,10 @@ test("AC-12: a 409, timeout, malformed acknowledgement or mismatch locks decisio
     {
       name: "timeout",
       action: "feedback",
-      timeoutMs: 60,
+      // Long enough for the decision to arrive, shorter than its answer.
+      timeoutMs: 1500,
       reply: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 350));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         return ok(
           reviewFixture(jobId(615), {
             decision: {
@@ -1609,7 +1610,7 @@ test("AC-12: a 409, timeout, malformed acknowledgement or mismatch locks decisio
     }
     // A manual reload of a valid projection clears the lock.
     if (entry.name === "timeout") {
-      await h.page.waitForTimeout(400);
+      await h.page.waitForTimeout(800);
     }
     const getsBefore = h.reviewGets().length;
     await h.refresh().click();

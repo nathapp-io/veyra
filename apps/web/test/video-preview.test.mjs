@@ -959,6 +959,8 @@ test("AC-6: a repeated click during submission sends no second request", async (
   });
   await h.panel.locator('[data-role="video-preview-pending"]').waitFor();
   await h.queue().click({ force: true, timeout: 500 }).catch(() => {});
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => h.previewPosts().length > 0);
   assert.equal(h.previewPosts().length, 1);
   release();
   await h.status().waitFor();

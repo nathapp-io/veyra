@@ -35,11 +35,24 @@ async function preview(page) {
   await page.getByTestId("suggestion-preview").waitFor(); await page.getByRole("button", { name: "Send" }).click();
 }
 const close = async (context) => context.close();
+/** Polls a Node-side condition until it holds or the deadline passes. */
+async function waitUntil(predicate, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await predicate()) return;
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for a test condition");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
 
 test("AC-1, AC-2: confirmed exact request and same-tick/pending duplicate guard", async () => {
   const gate = defer(); const { context, page, suggestions } = await setup({ results: [{ gate, body: ok({ items: ["Idea"] }) }] });
   await page.getByRole("button", { name: "Explore ideas" }).click(); await page.getByLabel("Suggestion provider").selectOption("alpha"); await page.getByLabel("Suggestion model").selectOption("one"); await page.getByLabel("Suggestion query").fill("Photography"); await page.getByRole("button", { name: "Preview request" }).click();
   await page.getByRole("button", { name: "Send" }).evaluate((node) => { node.click(); node.click(); });
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => suggestions.length > 0);
   await page.waitForTimeout(100); assert.equal(suggestions.length, 1);
   assert.deepEqual(suggestions[0], { provider: "alpha", modelId: "one", kind: "topic", query: "Photography", prompt: "Suggest topic ideas as a JSON array of strings. Input: Photography" });
   gate.resolve(); await page.getByRole("heading", { name: "Unverified" }).waitFor(); await close(context);
@@ -135,7 +148,9 @@ test("AC-9: only explicit Create topic saves the final applied and edited payloa
   await page.getByLabel("Review suggestion").fill("Final"); await page.getByRole("button", { name: "Use idea" }).click();
   await page.getByLabel("Format", { exact: false }).getByText("Both").click().catch(async () => page.getByRole("radio", { name: "Both" }).check());
   await page.getByLabel("Video style").selectOption("Color"); await page.getByRole("button", { name: "Create topic" }).click();
-  await page.waitForTimeout(100); assert.deepEqual(mutations, [{ title: "Final", format: "Both", style: "Color" }]); await close(context);
+  // A click resolves before its request reaches the stub, so wait for it.
+  await waitUntil(() => mutations.length > 0);
+  assert.deepEqual(mutations, [{ title: "Final", format: "Both", style: "Color" }]); await close(context);
 });
 
 for (const [label, fixture] of [
