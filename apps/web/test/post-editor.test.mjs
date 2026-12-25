@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   studio, post, both, choice, revisionEntry, revisionView, snapshotId,
-  revisionId, ok, httpError,
+  revisionId, ok, httpError, settled,
 } from "./outputs-browser.mjs";
 
 const endpoint = (topic, kind = "Post") => `/api/topics/${topic.id}/outputs/${kind}/revisions`;
@@ -86,7 +86,7 @@ test("AC-9: matching held text becomes clean when Reload confirms it as head", a
   const h=await open(t,topic,revisionView(topic.id,"Post",{history:[entry(topic,2,"old")],choices:[choice(1)]}));
   const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("confirmed held text");
   h.fixture.setView(topic.id,"Post",revisionView(topic.id,"Post",{history:[entry(topic,3,"confirmed held text")],choices:[choice(1)]}));
-  const refreshed=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await refreshed;
+  const refreshed=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await refreshed; await settled(h.page);
   const dialogs=[]; h.page.on("dialog",d=>{dialogs.push(d.message());void d.dismiss();});
   await h.outputs().getByRole("button",{name:"Back to topic"}).click(); assert.deepEqual(dialogs,[]);
 });
@@ -114,7 +114,7 @@ test("AC-13/14: rejected save reload retains clean prior head and prompts on exi
   const topic=post(10,"Conflict"); const r3=revisionView(topic.id,"Post",{history:[entry(topic,3,"r3")],choices:[choice(2),choice(1)]}); const r4=revisionView(topic.id,"Post",{history:[entry(topic,4,"r4"),entry(topic,3,"r3")],choices:[choice(2),choice(1)]});
   const h=await open(t,topic,r3,{intercept:async({route,request,url,fixture})=>{if(request.method()==="POST"&&url.pathname===endpoint(topic)){fixture.setView(topic.id,"Post",r4);await route.fulfill(httpError(409));return true;}return false;}});
   const draft=h.outputs().locator('[data-role="outputs-draft"]'); await h.page.waitForFunction(() => !document.querySelector('[data-role="outputs-save"]')?.disabled); await h.outputs().locator('[data-role="outputs-brief"]').selectOption(snapshotId(1)); await h.outputs().getByRole("button",{name:"Save revision"}).click(); await h.outputs().locator('[data-role="outputs-save-error"]').waitFor();
-  const reload=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await reload; assert.equal(await draft.inputValue(),"r3");
+  const reload=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await reload; await settled(h.page); assert.equal(await draft.inputValue(),"r3");
   const dialogs=[]; h.page.on("dialog",d=>{dialogs.push(d.message());void d.dismiss();}); await h.outputs().getByRole("button",{name:"Back to topic"}).click(); assert.equal(dialogs.length,1);
 });
 

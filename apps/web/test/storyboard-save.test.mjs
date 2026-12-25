@@ -16,6 +16,7 @@ import {
   revisionEntry,
   revisionView,
   snapshotId,
+  settled,
 } from "./outputs-browser.mjs";
 import { STORYBOARD_PREFIX } from "../app/storyboard.ts";
 
@@ -972,6 +973,7 @@ test("AC-9: a confirmed discard after a failed save hydrates the refreshed head 
   const videoLoaded = waitForResponse(h.page, topic.id, "Video", "GET");
   await kindButton(h, "Video").click();
   await videoLoaded;
+  await settled(h.page);
   await editor(h).waitFor();
   assert.equal(
     await treatment(h).inputValue(),
