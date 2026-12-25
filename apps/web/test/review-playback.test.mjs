@@ -400,7 +400,11 @@ async function startPaired({
   };
 }
 
-/** A client that exposes the bytes it already received before aborting. */
+/**
+ * A client that exposes the bytes it already received before aborting. A
+ * request the listener terminates before any response resolves with
+ * `status: null`, so a test fails on the assertion instead of hanging.
+ */
 function streamClient(port, path, headers) {
   return new Promise((resolve) => {
     const req = http.request(
@@ -429,7 +433,19 @@ function streamClient(port, path, headers) {
         resolve(client);
       },
     );
-    req.on("error", () => {});
+    req.on("error", (error) => {
+      resolve({
+        req,
+        res: null,
+        status: null,
+        headers: {},
+        chunks: [],
+        ended: false,
+        aborted: true,
+        error,
+        received: () => Buffer.alloc(0),
+      });
+    });
     req.end();
   });
 }
@@ -446,6 +462,32 @@ function stalledBody(chunks = [VIDEO_BYTES.subarray(0, 16)]) {
     },
   });
   return { stream, state };
+}
+
+/**
+ * An upstream body that sends its chunks and fails only when the test says so,
+ * so a midstream failure is never mistaken for one that beat the response head.
+ */
+function controllableBody(chunks = [VIDEO_BYTES.subarray(0, 16)]) {
+  const state = { cancelled: false, failed: false, controller: null };
+  const stream = new ReadableStream({
+    start(controller) {
+      state.controller = controller;
+      for (const chunk of chunks) controller.enqueue(new Uint8Array(chunk));
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  return {
+    stream,
+    state,
+    fail(error = new Error("upstream socket closed")) {
+      if (state.failed) return;
+      state.failed = true;
+      state.controller.error(error);
+    },
+  };
 }
 
 const videoOf = (answerBody, headers = {}) => ({
@@ -1159,28 +1201,33 @@ test("AC-11: listener shutdown closes live streams and cancels upstream reads", 
 
 test("AC-12: a midstream upstream failure terminates playback without error text or a replay", async () => {
   const first = VIDEO_BYTES.subarray(0, 16);
-  const failing = new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array(first));
-      setTimeout(() => controller.error(new Error("upstream socket closed")), 5);
-    },
-  });
-  const api = createApi({ media: () => videoOf(failing) });
+  const upstream = controllableBody([first]);
+  const api = createApi({ media: () => videoOf(upstream.stream) });
   const ctx = await startPaired({ api });
+  let client;
   try {
-    const response = await request(ctx.port, {
-      path: `/session/${ctx.launch}/video`,
-      headers: { cookie: ctx.cookie },
+    client = await streamClient(ctx.port, `/session/${ctx.launch}/video`, {
+      cookie: ctx.cookie,
     });
-    assert.equal(response.status, 200);
-    assert.equal(response.aborted, true);
-    assert.deepEqual(response.body, first);
-    const text = response.body.toString("utf8");
+    assert.equal(client.status, 200);
+    assert.equal(client.headers["content-length"], String(VIDEO_BYTES.length));
+    await waitFor(() => client.chunks.length > 0, 3000, "the first media chunk");
+    assert.equal(client.aborted, false);
+
+    // The upstream fails only once the phone holds the head and one chunk, so
+    // the failure is unambiguously mid-stream and never a lost head.
+    upstream.fail();
+    await waitFor(() => client.aborted, 3000, "the terminated response");
+
+    assert.equal(client.ended, false);
+    assert.deepEqual(client.received(), first);
+    const text = client.received().toString("utf8");
     assert.equal(text.includes("error"), false);
     assert.equal(text.includes("upstream"), false);
     assert.equal(api.mediaCalls.length, 1);
     assert.equal(api.calls.length, 1, "one exact media read and no replay");
   } finally {
+    client?.req.destroy();
     await ctx.close();
   }
 });
@@ -1194,19 +1241,22 @@ test("AC-12: a body that stalls past the per-call deadline is terminated without
       return videoOf(stalled.stream);
     },
   });
-  const ctx = await startPaired({ api, timeoutMs: 25 });
+  const ctx = await startPaired({ api, timeoutMs: 150 });
+  let client;
   try {
-    const response = await request(ctx.port, {
-      path: `/session/${ctx.launch}/video`,
-      headers: { cookie: ctx.cookie },
+    client = await streamClient(ctx.port, `/session/${ctx.launch}/video`, {
+      cookie: ctx.cookie,
     });
-    assert.equal(response.status, 200);
-    assert.equal(response.aborted, true);
-    assert.deepEqual(response.body, VIDEO_BYTES.subarray(0, 16));
+    assert.equal(client.status, 200);
+    await waitFor(() => client.chunks.length > 0, 3000, "the first media chunk");
+    await waitFor(() => client.aborted, 3000, "the terminated response");
+    assert.equal(client.ended, false);
+    assert.deepEqual(client.received(), VIDEO_BYTES.subarray(0, 16));
     assert.equal(upstreamSignal.aborted, true);
     assert.equal(stalled.state.cancelled, true);
     assert.equal(api.mediaCalls.length, 1);
   } finally {
+    client?.req.destroy();
     await ctx.close();
   }
 });
