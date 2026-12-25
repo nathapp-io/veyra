@@ -14,3 +14,6 @@ export function proxy(request: NextRequest): NextResponse {
   if (host !== null && LOOPBACK_HOST.test(host)) return NextResponse.next();
   return new NextResponse("Forbidden", { status: 403 });
 }
+
+/** Everything but the compiled scripts and styles, which hold no saved content. */
+export const config = { matcher: ["/((?!_next/static/).*)"] };
