@@ -2,14 +2,13 @@ import type { Topic } from "@veyra/contracts";
 import type { MemoryTopic } from "../topics/topic-storage.module";
 import { BackupInvalidError, type BackupRecord } from "./backup-records";
 import { emptyBackupCounts, type RestoreResult } from "./backup-store";
-
-/** The memory store state the editorial backup reads and replaces. */
-export interface MemoryBackupState {
-  /** Topics newest first, exactly as `list` reads them. */
-  topics: MemoryTopic[];
-  /** Lookups by the exact stored id, as every topic operation reads them. */
-  byId: Map<string, MemoryTopic>;
-}
+import {
+  applyMediaAndJobRecord,
+  emptyRestoreStaging,
+  mediaAndJobRecords,
+  type MemoryBackupState,
+  type MemoryRestoreStaging,
+} from "./memory-backup-jobs";
 
 /**
  * The stores with a restore in flight, keyed by the topics array whose
@@ -19,16 +18,20 @@ export interface MemoryBackupState {
 const restoring = new WeakSet<MemoryTopic[]>();
 
 /**
- * Yields the editorial records of one memory store: topics, sources, claims,
- * briefs, revisions and decisions, grouped in table order with insertion
- * order inside each type. The snapshot is taken when iteration starts, so a
- * write after the first record was pulled is absent from the rest.
+ * Yields the records of one memory store: the editorial records, then the
+ * media, slot and job records, grouped in table order with insertion order
+ * inside each type. The snapshot is taken when iteration starts, so a write
+ * after the first record was pulled is absent from the rest.
  */
 export function exportMemoryBackup(state: MemoryBackupState): AsyncIterable<BackupRecord> {
   return {
     async *[Symbol.asyncIterator](): AsyncGenerator<BackupRecord> {
-      const records = editorialRecords(state);
-      for (const record of records) yield record;
+      // Both halves are built before the first record is yielded, so the
+      // whole export describes the one state iteration started on.
+      const editorial = editorialRecords(state);
+      const mediaAndJobs = mediaAndJobRecords(state);
+      for (const record of editorial) yield record;
+      for (const record of mediaAndJobs) yield record;
     },
   };
 }
@@ -134,10 +137,10 @@ function editorialRecords(state: MemoryBackupState): BackupRecord[] {
 }
 
 /**
- * Applies the editorial records of one archive to an empty memory store: every
- * record or none. Resolves to the count of applied records, or to a conflict
- * without pulling a record when the store holds any topic or another restore
- * is already running. An error thrown by the record iterable rejects unchanged
+ * Applies the records of one archive to an empty memory store: every record
+ * or none. Resolves to the count of applied records, or to a conflict without
+ * pulling a record when the store holds any topic or another restore is
+ * already running. An error thrown by the record iterable rejects unchanged
  * and leaves the store holding no topic.
  */
 export async function restoreMemoryBackup(
@@ -149,10 +152,7 @@ export async function restoreMemoryBackup(
   if (state.topics.length > 0 || restoring.has(state.topics)) return { conflict: true };
   restoring.add(state.topics);
   try {
-    const staged = new Map<string, MemoryTopic>();
-    const order: MemoryTopic[] = [];
-    const revisionOwners = new Map<string, MemoryTopic>();
-    const counts = emptyBackupCounts();
+    const staging = emptyRestoreStaging(emptyBackupCounts());
     for await (const record of records) {
       switch (record.type) {
         case "topic": {
@@ -162,21 +162,21 @@ export async function restoreMemoryBackup(
               ? { id: row.id, title: row.title, format: row.format }
               : { id: row.id, title: row.title, format: row.format, style: row.style };
           const created = emptyMemoryTopic(topic, row.archived);
-          staged.set(row.id.toLowerCase(), created);
-          order.push(created);
-          counts.topic += 1;
+          staging.topics.set(row.id.toLowerCase(), created);
+          staging.order.push(created);
+          staging.counts.topic += 1;
           break;
         }
         case "source": {
           const row = record.row;
-          const owner = ownerOf(staged, row.topicId);
+          const owner = ownerOf(staging, row.topicId);
           owner.sources.push({ id: row.id, kind: row.kind, value: row.value });
-          counts.source += 1;
+          staging.counts.source += 1;
           break;
         }
         case "claim": {
           const row = record.row;
-          const owner = ownerOf(staged, row.topicId);
+          const owner = ownerOf(staging, row.topicId);
           owner.claims.push({
             id: row.id,
             sourceId: row.sourceId,
@@ -184,12 +184,12 @@ export async function restoreMemoryBackup(
             status: row.status,
             verificationLosses: row.verificationLosses,
           });
-          counts.claim += 1;
+          staging.counts.claim += 1;
           break;
         }
         case "brief": {
           const row = record.row;
-          const owner = ownerOf(staged, row.topicId);
+          const owner = ownerOf(staging, row.topicId);
           owner.snapshots.push({
             id: row.id,
             topicId: row.topicId,
@@ -204,70 +204,99 @@ export async function restoreMemoryBackup(
               verificationLosses: entry.verificationLosses,
             })),
           });
-          counts.brief += 1;
+          staging.counts.brief += 1;
           break;
         }
         case "revision": {
           const row = record.row;
-          const owner = ownerOf(staged, row.topicId);
-          owner.revisions.push({
+          const owner = ownerOf(staging, row.topicId);
+          const revision = {
             id: row.id,
             topicId: row.topicId,
             snapshotId: row.snapshotId,
             kind: row.kind,
             version: row.version,
             text: row.text,
-          });
-          revisionOwners.set(row.id.toLowerCase(), owner);
-          counts.revision += 1;
+          };
+          owner.revisions.push(revision);
+          staging.revisions.set(row.id.toLowerCase(), { owner, revision });
+          staging.counts.revision += 1;
           break;
         }
         case "decision": {
           const row = record.row;
-          const owner = revisionOwners.get(row.revisionId.toLowerCase());
-          if (owner === undefined) throw new BackupInvalidError("reference");
-          owner.decisions.push({
+          const staged = staging.revisions.get(row.revisionId.toLowerCase());
+          if (staged === undefined) throw new BackupInvalidError("reference");
+          staged.owner.decisions.push({
             revisionId: row.revisionId,
             status: row.status,
             note: row.note,
           });
-          counts.decision += 1;
+          staging.counts.decision += 1;
           break;
         }
         default:
-          // Media and jobs are applied by the story that owns them.
+          // Media, slots and jobs are applied by the job-record module.
+          applyMediaAndJobRecord(record, staging);
           break;
       }
     }
-    // Everything is published at once, so no partial installation is visible.
-    // The replacement is installed with indexed loops: no call receives the
-    // whole topic list as arguments, so a large archive cannot hit the
-    // runtime's argument limit, and a failed publication restores the store's
-    // previous contents so the list and its lookup map never disagree.
-    const newestFirst = [...order].reverse();
-    const previousTopics = [...state.topics];
-    const previousById = new Map(state.byId);
-    try {
-      state.topics.length = 0;
-      for (const record of newestFirst) state.topics.push(record);
-      state.byId.clear();
-      for (const record of order) state.byId.set(record.topic.id, record);
-    } catch (error) {
-      state.topics.length = 0;
-      for (const record of previousTopics) state.topics.push(record);
-      state.byId.clear();
-      for (const [id, record] of previousById) state.byId.set(id, record);
-      throw error;
-    }
-    return counts;
+    publishRestore(state, staging);
+    return staging.counts;
   } finally {
     restoring.delete(state.topics);
   }
 }
 
+/**
+ * Installs the staged installation at once, so no partially restored state is
+ * ever visible, and puts every previous row back if an assignment fails. The
+ * replacement uses indexed loops: no call receives the whole topic list as
+ * arguments, so a large archive cannot hit the runtime's argument limit, and
+ * the topic list, its lookup map, the private artifact maps and the insertion
+ * counters are published together.
+ */
+function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging): void {
+  const newestFirst = [...staging.order].reverse();
+  const previousTopics = [...state.topics];
+  const previousById = new Map(state.byId);
+  const previousArtifacts = new Map(state.previewArtifacts);
+  const previousCandidates = new Map(state.motionCandidates);
+  const previousSequences = { ...state.sequences };
+  try {
+    state.topics.length = 0;
+    for (const record of newestFirst) state.topics.push(record);
+    state.byId.clear();
+    for (const record of staging.order) state.byId.set(record.topic.id, record);
+    state.previewArtifacts.clear();
+    for (const [id, artifacts] of staging.previewArtifacts) {
+      state.previewArtifacts.set(id, artifacts);
+    }
+    state.motionCandidates.clear();
+    for (const [id, clip] of staging.motionCandidates) state.motionCandidates.set(id, clip);
+    // New rows sort after every restored row wherever insertion order shows.
+    state.sequences.preview = Math.max(state.sequences.preview, staging.previewSeq);
+    state.sequences.motion = Math.max(state.sequences.motion, staging.motionSeq);
+  } catch (error) {
+    state.topics.length = 0;
+    for (const record of previousTopics) state.topics.push(record);
+    state.byId.clear();
+    for (const [id, record] of previousById) state.byId.set(id, record);
+    state.previewArtifacts.clear();
+    for (const [id, artifacts] of previousArtifacts) {
+      state.previewArtifacts.set(id, artifacts);
+    }
+    state.motionCandidates.clear();
+    for (const [id, clip] of previousCandidates) state.motionCandidates.set(id, clip);
+    state.sequences.preview = previousSequences.preview;
+    state.sequences.motion = previousSequences.motion;
+    throw error;
+  }
+}
+
 /** The staged topic a record names, or a reference failure for none. */
-function ownerOf(staged: ReadonlyMap<string, MemoryTopic>, topicId: string): MemoryTopic {
-  const owner = staged.get(topicId.toLowerCase());
+function ownerOf(staging: MemoryRestoreStaging, topicId: string): MemoryTopic {
+  const owner = staging.topics.get(topicId.toLowerCase());
   if (owner === undefined) throw new BackupInvalidError("reference");
   return owner;
 }

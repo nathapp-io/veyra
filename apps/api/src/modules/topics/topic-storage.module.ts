@@ -46,6 +46,7 @@ import { prismaOptions } from "../../config/prisma";
 import type { BackupRecord } from "../backup/backup-records";
 import type { BackupStore, RestoreResult } from "../backup/backup-store";
 import { exportMemoryBackup, restoreMemoryBackup } from "../backup/memory-backup";
+import type { MemorySequences } from "../backup/memory-backup-jobs";
 import {
   evidenceNeedsReview,
   planDecision,
@@ -289,10 +290,12 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   private readonly topics: MemoryTopic[] = [];
   private readonly byId = new Map<string, MemoryTopic>();
   private readonly clock: TopicClock;
-  /** The next preview insertion sequence, as the serial column counts rows. */
-  private previewSeq = 0;
-  /** The next motion insertion sequence, as its serial column counts rows. */
-  private motionSeq = 0;
+  /**
+   * The insertion sequences the store handed out, as the serial columns count
+   * rows. A restore raises them past every row it restored, so new rows sort
+   * after restored ones.
+   */
+  private readonly sequences: MemorySequences = { preview: 0, motion: 0 };
   /** The private artifact pairs of ready preview jobs, keyed canonically. */
   private readonly previewArtifacts = new Map<string, MemoryPreviewArtifacts>();
   /** The private candidate clip of every ready motion job, keyed canonically. */
@@ -942,7 +945,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       leaseExpiresAt: null,
       requestId: input.requestId,
       requestKey: input.key,
-      seq: (this.motionSeq += 1),
+      seq: (this.sequences.motion += 1),
     };
     record.motionJobs.push(job);
     return projectMotionJob(job, now);
@@ -1241,7 +1244,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
         lease: null,
         leaseExpiresAt: null,
         key: plan.frozen.key,
-        seq: (this.previewSeq += 1),
+        seq: (this.sequences.preview += 1),
       };
     if (active === undefined) record.previewJobs.push(job);
     // Every accepted request keeps its own mapping to the job it answered.
@@ -1710,11 +1713,23 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   }
 
   exportBackup(): AsyncIterable<BackupRecord> {
-    return exportMemoryBackup({ topics: this.topics, byId: this.byId });
+    return exportMemoryBackup({
+      topics: this.topics,
+      byId: this.byId,
+      previewArtifacts: this.previewArtifacts,
+      motionCandidates: this.motionCandidates,
+      sequences: this.sequences,
+    });
   }
 
   async restoreBackup(records: AsyncIterable<BackupRecord>): Promise<RestoreResult> {
-    return restoreMemoryBackup(records, { topics: this.topics, byId: this.byId });
+    return restoreMemoryBackup(records, {
+      topics: this.topics,
+      byId: this.byId,
+      previewArtifacts: this.previewArtifacts,
+      motionCandidates: this.motionCandidates,
+      sequences: this.sequences,
+    });
   }
 }
 
