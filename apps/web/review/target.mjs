@@ -124,11 +124,11 @@ export function projectRevisionHead(target, view) {
   if (!isRecord(head) || !isRecord(head.revision)) fail();
   const revision = head.revision;
   if (!isUuid(revision.id)) fail();
-  if (!sameId(revision.id, pinned.revisionId)) fail(409);
   if (!isUuid(revision.topicId) || !sameId(revision.topicId, pinned.topicId)) {
     fail();
   }
   if (revision.kind !== pinned.kind) fail();
+  if (!sameId(revision.id, pinned.revisionId)) fail(409);
   if (!isUuid(revision.snapshotId)) fail();
   if (!Number.isSafeInteger(revision.version) || revision.version < 1) fail();
   if (!isRevisionText(revision.text)) fail();

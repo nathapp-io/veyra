@@ -541,6 +541,18 @@ test("AC-10: malformed IDs, mismatched identities and malformed fields fail clos
       viewOf("Post", [revisionEntry({ revisionId: "nope" })]),
     ],
     [
+      "different head with other topic",
+      viewOf("Post", [revisionEntry({ revisionId: OTHER_REV, topicId: OTHER_TOPIC })]),
+    ],
+    [
+      "different head with malformed topic",
+      viewOf("Post", [revisionEntry({ revisionId: OTHER_REV, topicId: "nope" })]),
+    ],
+    [
+      "different head with other kind",
+      viewOf("Post", [revisionEntry({ revisionId: OTHER_REV, kind: "Video" })]),
+    ],
+    [
       "head revision other topic",
       viewOf("Post", [revisionEntry({ topicId: OTHER_TOPIC })]),
     ],
@@ -596,6 +608,19 @@ test("AC-10: malformed IDs, mismatched identities and malformed fields fail clos
       await expectReviewError(readerWith(fake.transport)(cutTarget()), 503);
     });
   }
+
+  await t.test("Video different head with mismatched topic", async () => {
+    const head = revisionEntry({
+      kind: "Video",
+      revisionId: OTHER_REV,
+      topicId: OTHER_TOPIC,
+      editorial: { status: "Approved" },
+    });
+    const view = viewOf("Video", [head]);
+    const fake = fakeTransport(() => okResponse(view));
+    await expectReviewError(readerWith(fake.transport)(cutTarget()), 503);
+    assert.equal(fake.calls.length, 1);
+  });
 });
 
 // --- AC-11 ---------------------------------------------------------------
