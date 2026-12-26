@@ -44,7 +44,7 @@ async function fixture(t, format = 'Both') {
     calls.push(input);
     const evidence = { assertions: [{ kind: 'factual', text: 'Fixture fact.', citations: ['c1'] }], citations: [] };
     const base = { ...input.metadata, citations: [] };
-    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.' } : { ...base, output: 'Video', short: 'One two three four five.', storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) } };
+    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, shape: 2, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, shape: 2, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.', shortBlocks: evidence.assertions } : { ...base, shape: 2, output: 'Video', short: 'One two three four five.', shortBlocks: evidence.assertions, shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']], storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) } };
     return { state: 'done', evidence, candidate };
   };
   const drive = async (n = 5) => { for (let i = 0; i < n; i++) await runner.tick(); };

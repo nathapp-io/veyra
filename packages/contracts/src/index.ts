@@ -826,15 +826,28 @@ interface StudioCandidateBase {
  * One private candidate outside official history, per output. Typed citation
  * references travel with the copy they ground, so the review shows the exact
  * evidence behind every spoken scene and every short-copy assertion.
+ *
+ * `shape` versions that representation: a shape 1 candidate was written before
+ * per-block and per-scene references were recorded, so its assertions stay
+ * unmapped instead of borrowing evidence they never recorded.
  */
 export type StudioCandidate =
-  | (StudioCandidateBase & { output: "Brief"; brief: StudioBrief })
-  | (StudioCandidateBase & { output: "Post"; blocks: StudioBlock[]; short: string; shortBlocks: StudioBlock[] })
+  | (StudioCandidateBase & { shape: 2; output: "Brief"; brief: StudioBrief })
+  | (StudioCandidateBase & { shape: 1; output: "Post"; blocks: StudioBlock[]; short: string })
+  | (StudioCandidateBase & { shape: 2; output: "Post"; blocks: StudioBlock[]; short: string; shortBlocks: StudioBlock[] })
+  | (StudioCandidateBase & { shape: 1; output: "Video"; storyboard: PreviewBoard; short: string })
   | (StudioCandidateBase & {
+      shape: 2;
       output: "Video";
       storyboard: PreviewBoard;
       short: string;
       shortBlocks: StudioBlock[];
+      /**
+       * Completion whose citations `shortBlocks` reference. Both mode copies
+       * the Post short copy unchanged, so those references are Post-local and
+       * never Video-local ids that could name unrelated evidence.
+       */
+      shortCitationOwner: "Post" | "Video";
       /** Citation ids grounding each of the five spoken scenes, in order. */
       sceneCitations: StudioCitationRefs[];
     });

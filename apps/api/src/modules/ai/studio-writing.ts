@@ -212,7 +212,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       assertions = blocks(b.evidence, citations);
       if (![b.answer, b.example].every(t => assertions.some(a => a.text === t))) invalid("ungrounded");
       assertions.push(...comparison);
-      candidate = { ...metadata, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: b.answer, example: b.example, evidence: assertions } };
+      candidate = { ...metadata, shape: 2, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: b.answer, example: b.example, evidence: assertions } };
     } else if (stage === "post") {
       const standalone = blocks(parsed.blocks, citations);
       const short = blocks(parsed.short, citations);
@@ -220,7 +220,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       // them; the exact serialization must fit the 4000-code-point revision limit.
       if (Array.from(standalone.map(b => b.text).join("\n\n")).length > 4000) invalid("post-limit");
       assertions = [...standalone, ...short, ...comparison];
-      candidate = { ...metadata, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
+      candidate = { ...metadata, shape: 2, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
       if (comparison.some(b => !standalone.some(a => a.text.includes(b.text)))) invalid("comparison-example");
     } else {
       const serialized = STORYBOARD_PREFIX + JSON.stringify(parsed.storyboard);
@@ -231,16 +231,19 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       assertions = board.scenes.map((scene, index) => ({ kind: "factual", text: scene.line, citations: sceneCitations[index]! }));
       const shortCopy = p.topic.format === "Both" ? [] : blocks(parsed.short, citations);
       const short = p.topic.format === "Both" ? frozen.intermediate.post!.short : copy(shortCopy);
-      // Both shares the Post short copy; its typed references travel with it.
+      // Both shares the Post short copy, so its typed references stay Post-local:
+      // the candidate names that owner instead of reusing ids that mean nothing
+      // (or something unrelated) inside this Video completion.
       let shortBlocks: StudioBlock[];
       if (p.topic.format === "Both") {
         const shared = frozen.intermediate.post!;
-        shortBlocks = Array.isArray(shared.shortBlocks) && shared.shortBlocks.length ?
-          structuredClone(shared.shortBlocks) : [{ kind: "plain", text: shared.short }];
+        const mapped = shared.shape === 2 && Array.isArray(shared.shortBlocks) && shared.shortBlocks.length > 0;
+        shortBlocks = mapped ? structuredClone(shared.shortBlocks) : [{ kind: "plain", text: shared.short }];
       } else shortBlocks = shortCopy;
       if (board.scenes.map(s => s.line).join(" ") !== short) invalid("storyboard-ending");
       // decodeNarrationBoard has already enforced the five-element tuple.
-      candidate = { ...metadata, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks, sceneCitations };
+      candidate = { ...metadata, shape: 2, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks,
+        shortCitationOwner: p.topic.format === "Both" ? "Post" : "Video", sceneCitations };
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {

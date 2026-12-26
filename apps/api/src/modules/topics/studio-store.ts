@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Claim, ResearchSource, StudioCandidate, StudioCitation, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction, Topic, TopicInput,
+  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
+import { NARRATION_BEATS } from "./narration-view";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
 
 /** Private persistence types, not browser DTOs. Only preparation may admit consent. */
@@ -68,6 +69,18 @@ export interface StudioPromotion {
   approvedDigest?: string;
   cutApproved?: boolean;
 }
+/**
+ * One persisted, scene-specific footage binding. The library is fixed for the
+ * run at its first dispatch, so a later import never reshuffles the five scenes
+ * and a pinned asset that stops qualifying is replaced explicitly here.
+ */
+export interface StudioVisualSelection {
+  /** Generation that pinned the selection; a restyle re-pins a new one. */
+  generation: number;
+  style: Style;
+  /** Library asset id per scene beat, in scene order; null draws an original illustration. */
+  beats: (string | null)[];
+}
 export interface StudioRun {
   /** Reviewed selection bindings; older receipts retain earlier decisions. */
   promoted?: Partial<Record<"Post" | "Video", StudioPromotion>>;
@@ -87,6 +100,8 @@ export interface StudioRun {
   /** Append-only versions, never the official output histories. */
   candidates: StudioCandidate[];
   sceneSpeeds?: Record<string, number>;
+  /** Pinned library footage for the five visual beats, once a run has dispatched one. */
+  visualSelection?: StudioVisualSelection;
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
 }
@@ -105,10 +120,41 @@ export interface StudioActionInput {
 }
 /** Historical bytes stay available privately; scheduling and review use only live dependencies. */
 export const studioActiveSteps = (run: StudioRun): StudioStep[] => run.steps.filter(s => !s.invalidated);
+/** The style this run currently produces, including a run-local style change. */
+export const studioRunStyle = (run: StudioRun): Style | undefined => run.topic.style ?? run.preparation?.topic.style;
 export const studioCompletions = (run: StudioRun): number => run.steps.filter(s => s.billable &&
   s.consentDigest === run.consent.inputDigest).reduce((n, s) => n + s.attempts, 0);
 export const studioLatestCandidate = (run: StudioRun, output: StudioCandidate["output"]): StudioCandidate | null =>
   run.candidates.findLast(c => c.output === output && !c.dependencies.some(key => run.steps.some(s => s.key === key && s.invalidated))) ?? null;
+/**
+ * Projects one stored candidate for a read. A candidate written before typed
+ * assertion references existed is reported as shape 1 with its copy and
+ * recorded citations only: the review shows an explicit unmapped state instead
+ * of borrowing references it never recorded. Stored bytes are never rewritten.
+ */
+export function studioCandidateView(stored: StudioCandidate | null): StudioCandidate | null {
+  if (stored === null) return null;
+  const raw = stored as unknown as Record<string, unknown>;
+  const base = { id: stored.id, runId: stored.runId, version: stored.version, inputDigest: stored.inputDigest,
+    dependencies: stored.dependencies, citations: stored.citations };
+  if (raw.output === "Brief") return { ...base, shape: 2, output: "Brief", brief: raw.brief as StudioBrief };
+  const shortBlocks = Array.isArray(raw.shortBlocks) ? raw.shortBlocks as StudioBlock[] : [];
+  const short = raw.short as string;
+  if (raw.output === "Post") {
+    const blocks = raw.blocks as StudioBlock[];
+    return shortBlocks.length > 0
+      ? { ...base, shape: 2, output: "Post", blocks, short, shortBlocks }
+      : { ...base, shape: 1, output: "Post", blocks, short };
+  }
+  const storyboard = raw.storyboard as PreviewBoard;
+  const sceneCitations = raw.sceneCitations;
+  const mapped = shortBlocks.length > 0 && Array.isArray(sceneCitations) && sceneCitations.length === 5 &&
+    sceneCitations.every(list => Array.isArray(list) && list.length > 0 && list.every(id => typeof id === "string"));
+  return mapped
+    ? { ...base, shape: 2, output: "Video", storyboard, short, shortBlocks,
+        shortCitationOwner: raw.shortCitationOwner === "Post" ? "Post" : "Video", sceneCitations: sceneCitations as StudioCitationRefs[] }
+    : { ...base, shape: 1, output: "Video", storyboard, short };
+}
 export interface StudioFinish {
   leaseId: string;
   generation: number;
@@ -131,6 +177,14 @@ export interface StudioStore {
   readStudioScope(topicId: string): Promise<StudioScope | null>;
   startRun(input: StudioStartInput): Promise<StudioResult>;
   readRun(topicId: string, runId?: string): Promise<StudioRun | null>;
+  /** Scheduling metadata of one run (or the topic's current run); never a step body. */
+  readRunMeta(topicId: string, runId?: string): Promise<StudioRun | null>;
+  /** Only the named step bodies of one run, so one operation never loads the rest. */
+  readStudioBodies(topicId: string, runId: string, keys: readonly string[]): Promise<StudioStepBodyRecord[]>;
+  /** Indexed lookup of the run and step that own one dispatched worker job. */
+  readStudioJob(jobId: string): Promise<StudioJobOwner | null>;
+  /** Atomically pins the scene-specific footage selection of one run. */
+  selectStudioVisuals(topicId: string, runId: string, selection: StudioVisualSelection): Promise<StudioResult>;
   claimStep(topicId: string, runId: string, input: StudioClaim): Promise<StudioStep | null>;
   renewStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   finishStep(topicId: string, runId: string, key: string, finish: StudioFinish): Promise<StudioResult>;
@@ -150,6 +204,10 @@ export interface StudioRequest {
 }
 /** Immutable step bytes kept outside the scheduling aggregate. */
 export interface StudioStepBody { inputs: StudioJson; result: StudioJson }
+/** One stored step body addressed by its step key. */
+export interface StudioStepBodyRecord extends StudioStepBody { key: string }
+/** Where one dispatched worker job lives, found without scanning every run. */
+export interface StudioJobOwner { topicId: string; runId: string; stepKey: string }
 export interface StudioRunSummary { runId: string; generation: number; status: StudioRun["status"] }
 export interface StudioTransaction {
   scope: StudioScope | null;
@@ -164,12 +222,18 @@ export interface StudioTransaction {
   touch(run: StudioRun): void;
   /** Writes one step's immutable body bytes without rewriting its run. */
   writeBody(runId: string, key: string, patch: { inputs?: StudioJson; result?: StudioJson }): void;
+  /** Step bodies this transaction explicitly asked for; empty for every other load. */
+  stepBodies: Map<string, StudioStepBody>;
+  /** Indexed owner of the worker job this transaction asked for, when it asked. */
+  job: StudioJobOwner | null;
+  /** Records the worker job of one newly claimed step in the lookup index. */
+  indexJob(runId: string, stepKey: string, jobId: string): void;
 }
 /** What one transaction needs to read, so leases never load stored media. */
 export type StudioLoad =
-  | { runs: "none" }
+  | { runs: "none"; jobId?: string }
   | { runs: "summaries" }
-  | { runs: "meta"; runId?: string }
+  | { runs: "meta"; runId?: string; bodies?: readonly string[] }
   | { runs: "full"; runId?: string };
 /** Callback is synchronous: no external work or dispatch inside a storage transaction. */
 export type StudioTransact = <T>(topicId: string | null, requestId: string | null, load: StudioLoad,
@@ -196,16 +260,85 @@ export const studioDigest = (value: unknown): string =>
 export function studioStepMeta(run: StudioRun): StudioRun {
   return { ...run, steps: run.steps.map(step => ({ ...step, inputs: null, result: null })) };
 }
-/** Reattaches stored bodies to a metadata aggregate; completed results never change. */
+/**
+ * Reattaches stored bodies to a metadata aggregate; completed results never
+ * change. An invalidated step keeps its recorded digests but not its bytes, so
+ * one run reads the same on every path and a full read never carries a stale
+ * generation's media.
+ */
 export function studioHydrateRun(meta: StudioRun, bodies: Map<string, StudioStepBody>): StudioRun {
   return { ...meta, steps: meta.steps.map(step => {
+    if (step.invalidated) return { ...step, inputs: null, result: null };
     const body = bodies.get(step.key);
     if (!body) return step;
     return { ...step, inputs: body.inputs ?? null, result: step.state === "done" ? body.result ?? null : null };
   }) };
 }
+/** The same view every read returns: invalidated steps never carry their bytes. */
+export const studioLiveRun = (run: StudioRun): StudioRun => ({ ...run, steps: run.steps.map(step =>
+  step.invalidated ? { ...step, inputs: null, result: null } : step) });
 /** Replay receipts keep scheduling metadata only; bodies stay in one place. */
 export const studioReceipt = (run: StudioRun): StudioRun => studioStepMeta(run);
+
+/**
+ * The digest a claim compares to recognise a retry of the same frozen step. It
+ * covers the frozen inputs, so a retry never has to load stored media to decide.
+ */
+export const studioStepInputsDigest = (step: Pick<StudioStepInput, "stage" | "scene" | "inputDigest" | "dependencies" | "inputs" | "billable">): string =>
+  studioDigest({ stage: step.stage, scene: step.scene, inputDigest: step.inputDigest,
+    dependencies: step.dependencies, inputs: step.inputs, billable: step.billable });
+
+/** A stored run that still carries pre-blob inline bodies or no retry digest. */
+export function studioNeedsLift(run: StudioRun): boolean {
+  const raw = run as StudioRun & { steps?: unknown };
+  return !Array.isArray(raw.steps) || raw.steps.some(step => {
+    const item = step as StudioStep & { inputs?: StudioJson; result?: StudioJson };
+    return (item.inputs ?? null) !== null || (item.result ?? null) !== null ||
+      typeof item.inputsDigest !== "string" || item.inputsDigest === "" || typeof item.consentDigest !== "string";
+  });
+}
+
+/**
+ * Lifts one stored run to the current representation inside the caller's
+ * transaction: bodies written inline before `studio_step_blobs` existed move to
+ * their own rows, and a step stored before `inputsDigest` existed gets the
+ * digest of its frozen inputs, so nothing already completed is lost or
+ * unreachable from a later retry.
+ */
+export function studioLiftRun(run: StudioRun, stored: Map<string, StudioStepBody>): { run: StudioRun; bodies: Map<string, StudioStepBody>; lifted: boolean } {
+  const bodies = new Map(stored);
+  let lifted = false;
+  const steps = (run.steps ?? []).map(step => {
+    const inline = (step.inputs ?? null) !== null || (step.result ?? null) !== null;
+    let body = bodies.get(step.key);
+    if (inline) {
+      lifted = true;
+      body = { inputs: body?.inputs ?? step.inputs ?? null, result: body?.result ?? step.result ?? null };
+      bodies.set(step.key, body);
+    }
+    let inputsDigest = typeof step.inputsDigest === "string" ? step.inputsDigest : "";
+    if (inputsDigest === "") {
+      lifted = true;
+      inputsDigest = studioStepInputsDigest({ ...step, inputs: body?.inputs ?? null });
+    }
+    const consentDigest = typeof step.consentDigest === "string" ? step.consentDigest : run.consent.inputDigest;
+    if (consentDigest !== step.consentDigest) lifted = true;
+    return { ...step, inputs: null, result: null, inputsDigest, consentDigest };
+  });
+  return { run: { ...run, steps }, bodies, lifted };
+}
+
+/** The same five scene bindings for one style; the pinning generation may differ. */
+export const studioSameVisuals = (pinned: StudioVisualSelection | undefined, next: StudioVisualSelection): boolean =>
+  pinned !== undefined && pinned.style === next.style && studioCanonical(pinned.beats) === studioCanonical(next.beats);
+
+/** Bodies attach to live steps only; an invalidated generation stays archived. */
+export const studioActiveStepBodies = (run: StudioRun): string[] => studioActiveSteps(run).map(step => step.key);
+/** Keeps only the bodies of the named steps, so one read never carries another generation's media. */
+export function studioPickBodies(bodies: Map<string, StudioStepBody>, keys: readonly string[]): Map<string, StudioStepBody> {
+  const keep = new Set(keys);
+  return new Map([...bodies].filter(([key]) => keep.has(key)));
+}
 
 const topicInput = ({ title, format, style }: TopicInput): TopicInput =>
   format === "Post" ? { title, format } : { title, format, style };
@@ -256,6 +389,10 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         state.request = { requestId, payload, receipt: studioReceipt(run) };
         return structuredClone(run);
       });
+    },
+    async readStudioJob(jobId) {
+      if (!studioUuid(jobId)) return null;
+      return transact(null, null, { runs: "none", jobId: jobId.toLowerCase() }, state => state.job);
     },
     async readStudioAction(topicId, runId, requestId, payload) {
       return transact(topicId, requestId, { runs: "none" }, state => {
@@ -312,7 +449,8 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         run.version++;
         state.touch(run);
         state.request = { requestId: action.requestId, payload, receipt: studioReceipt(run) };
-        return structuredClone(run);
+        // The returned run matches a later read: invalidated steps lose their bytes here too.
+        return studioLiveRun(structuredClone(run));
       });
     },
     async setStudioState(topicId, runId, expectedVersion, status, reason, blocker) {
@@ -381,6 +519,37 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
       return transact(topicId.toLowerCase(), null, runId === undefined ? { runs: "full" } : { runs: "full", runId }, state =>
         structuredClone(owned(state, runId) ?? null));
     },
+    async readRunMeta(topicId, runId) {
+      if (!studioUuid(topicId) || (runId !== undefined && !studioUuid(runId))) return null;
+      return transact(topicId.toLowerCase(), null, runId === undefined ? { runs: "meta" } : { runs: "meta", runId }, state =>
+        structuredClone(owned(state, runId) ?? null));
+    },
+    async readStudioBodies(topicId, runId, keys) {
+      if (!studioUuid(topicId) || !studioUuid(runId) || keys.length === 0 || keys.length > 64) return [];
+      return transact(topicId.toLowerCase(), null, { runs: "meta", runId, bodies: keys }, state => {
+        if (!owned(state, runId)) return [];
+        return keys.flatMap(key => {
+          const body = state.stepBodies.get(key);
+          return body === undefined ? [] : [{ key, inputs: body.inputs ?? null, result: body.result ?? null }];
+        });
+      });
+    },
+    async selectStudioVisuals(topicId, runId, selection) {
+      if (!studioUuid(topicId) || !studioUuid(runId)) return null;
+      const frozen = structuredClone(selection);
+      return transact(topicId.toLowerCase(), null, { runs: "meta", runId }, state => {
+        const run = owned(state, runId);
+        if (!run) return null;
+        if (run.status === "stopped" || state.scope?.archived) return conflict;
+        // Only the run's own effective style may pin footage, and one binding
+        // covers the five beats of a storyboard.
+        if (frozen.style !== studioRunStyle(run) || frozen.beats.length !== NARRATION_BEATS.length) return conflict;
+        if (studioSameVisuals(run.visualSelection, frozen)) return structuredClone(run);
+        run.visualSelection = frozen;
+        state.touch(run);
+        return structuredClone(run);
+      });
+    },
     async claimStep(topicId, runId, input) {
       if (!studioUuid(topicId) || !studioUuid(runId)) return null;
       const frozen = structuredClone(input);
@@ -404,8 +573,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           state.touch(run);
           return null;
         }
-        const inputsDigest = studioDigest({ stage: frozen.stage, scene: frozen.scene, inputDigest: frozen.inputDigest,
-          dependencies: frozen.dependencies, inputs: frozen.inputs, billable: frozen.billable });
+        const inputsDigest = studioStepInputsDigest(frozen);
         if (step && inputsDigest !== step.inputsDigest) return null;
         if (active.some(item => item.state === "running" && item.leaseExpiresAt > state.now)) return null;
         if (frozen.dependencies.some(dependency => !active.some(item => item.key === dependency && item.state === "done"))) return null;
@@ -421,6 +589,8 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
             outputDigest: null, result: null };
           run.steps.push(step);
           state.writeBody(run.runId, key, { inputs: frozen.inputs });
+          // Indexed so a worker lease lookup never scans every schedulable run.
+          state.indexJob(run.runId, key, step.jobId);
         }
         step.attempts++; step.state = "running";
         step.leaseId = randomUUID(); step.leaseExpiresAt = state.now + STUDIO_LEASE_MS;

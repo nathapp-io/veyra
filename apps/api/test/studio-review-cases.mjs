@@ -37,8 +37,8 @@ export async function reviewFixture(store, competitor = store, options = {}) {
     steps.push(s); return s;
   };
   await step('brief', null, {}, {}, { output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: claim.text, example: 'Lab', evidence: [block] } });
-  await step('post', null, {}, {}, { output: 'Post', blocks: [block], short: 'Reviewed shared short.', shortBlocks: [block] });
-  await step('storyboard', null, {}, {}, { output: 'Video', storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
+  await step('post', null, {}, {}, { output: 'Post', shape: 2, blocks: [block], short: 'Reviewed shared short.', shortBlocks: [block] });
+  await step('storyboard', null, {}, {}, { output: 'Video', shape: 2, storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
   // An approved library clip the scenes are drawn from, when the case supplies footage.
   const footage = options.footage ? await store.importMedia(topic.id, { name: 'Synthetic footage.mp4', mime: 'video/mp4',
     base64: syntheticMp4().toString('base64'), approved: true, rights: 'Synthetic footage licence' }) : null;

@@ -214,9 +214,14 @@ import {
 import {
   archiveStudioRun,
   createStudioStore,
+  studioActiveStepBodies,
   studioHydrateRun,
+  studioLiftRun,
+  studioNeedsLift,
+  studioPickBodies,
   studioScope,
   studioStepMeta,
+  type StudioJobOwner,
   type StudioJson,
   type StudioRun,
   type StudioStepBody,
@@ -264,20 +269,38 @@ export class PrismaTopicRepository
   }
 
   /** Step bodies by step key for one run; never loaded by a scheduling transition. */
-  private async studioBodies(db: PrismaClient, runId: string): Promise<Map<string, StudioStepBody>> {
-    const rows = await db.studioStepBlob.findMany({ where: { runId } });
+  private async studioBodies(db: PrismaClient, runId: string, keys?: readonly string[]): Promise<Map<string, StudioStepBody>> {
+    const rows = await db.studioStepBlob.findMany({ where: { runId, ...(keys === undefined ? {} : { stepKey: { in: [...keys] } }) } });
     return new Map(rows.map(row => [row.stepKey, {
       inputs: row.inputs === null ? null : JSON.parse(row.inputs) as StudioJson,
       result: row.result === null ? null : JSON.parse(row.result) as StudioJson,
     }]));
   }
-  private async studioRunRow(db: PrismaClient, row: { id: string; data: Prisma.JsonValue }, bodies: boolean): Promise<StudioRun> {
+  /**
+   * Reads one stored run inside the caller's transaction. A run written before
+   * step bodies moved to their own rows, or before steps carried an inputs
+   * digest, is lifted and persisted here: its bodies are stored and its
+   * metadata rewritten atomically, so a later metadata write can never strip
+   * completed media or results. Only live steps attach their bodies.
+   */
+  private async studioRunRow(db: PrismaClient, row: { id: string; data: Prisma.JsonValue }, full: boolean,
+    persist: (body: { runId: string; stepKey: string; inputs: StudioJson; result: StudioJson }) => void,
+    touch: (run: StudioRun) => void): Promise<StudioRun> {
     const meta = row.data as unknown as StudioRun;
-    return bodies ? studioHydrateRun(meta, await this.studioBodies(db, row.id)) : meta;
+    const legacy = studioNeedsLift(meta);
+    if (!legacy && !full) return meta;
+    const stored = await this.studioBodies(db, row.id);
+    if (!legacy) return studioHydrateRun(meta, studioPickBodies(stored, studioActiveStepBodies(meta)));
+    const lifted = studioLiftRun(meta, stored);
+    for (const [stepKey, body] of lifted.bodies) {
+      if (!stored.has(stepKey)) persist({ runId: row.id, stepKey, inputs: body.inputs, result: body.result });
+    }
+    touch(lifted.run);
+    return full ? studioHydrateRun(lifted.run, studioPickBodies(lifted.bodies, studioActiveStepBodies(lifted.run))) : lifted.run;
   }
   private async studioReceiptRun(db: PrismaClient, receipt: StudioRun): Promise<StudioRun> {
     const bodies = await this.studioBodies(db, receipt.runId);
-    return studioHydrateRun(receipt, bodies);
+    return studioHydrateRun(receipt, studioPickBodies(bodies, studioActiveStepBodies(receipt)));
   }
 
   private readonly studioTransact: StudioTransact = (topicId, requestId, load, apply) => this.tx.run(async () => {
@@ -296,15 +319,33 @@ export class PrismaTopicRepository
     const summaries = topicId === null ? [] : (await db.studioRun.findMany({
       where: { topicId }, orderBy: { generation: "asc" }, select: { id: true, generation: true, status: true },
     })).map(row => ({ runId: row.id, generation: row.generation, status: row.status as StudioRun["status"] }));
+    const request = requestId === null ? null : await db.studioRequest.findUnique({ where: { requestId } });
+    const dirty = new Set<string>();
+    const bodies = new Map<string, { runId: string; stepKey: string; inputs?: StudioJson; result?: StudioJson }>();
+    const persist = (body: { runId: string; stepKey: string; inputs: StudioJson; result: StudioJson }) => {
+      const key = `${body.runId.toLowerCase()}:${body.stepKey}`;
+      bodies.set(key, { ...(bodies.get(key) ?? { runId: body.runId.toLowerCase(), stepKey: body.stepKey }), ...body });
+    };
+    const touch = (run: StudioRun) => { dirty.add(run.runId); };
     const runs: StudioRun[] = [];
     if (load.runs === "meta" || load.runs === "full") {
       const wanted = load.runId?.toLowerCase() ?? summaries.at(-1)?.runId;
       const row = wanted === undefined ? null : await db.studioRun.findUnique({ where: { id: wanted }, select: { id: true, topicId: true, data: true } });
-      if (row && row.topicId === topicId) runs.push(await this.studioRunRow(db, row, load.runs === "full"));
+      if (row && row.topicId === topicId) runs.push(await this.studioRunRow(db, row, load.runs === "full", persist, touch));
     }
-    const request = requestId === null ? null : await db.studioRequest.findUnique({ where: { requestId } });
-    const dirty = new Set<string>();
-    const bodies = new Map<string, { runId: string; stepKey: string; inputs?: StudioJson; result?: StudioJson }>();
+    // Only the step bodies this operation named are read with the transaction.
+    const stepBodies = new Map<string, StudioStepBody>();
+    if (load.runs === "meta" && load.bodies !== undefined && load.bodies.length > 0 && runs[0] !== undefined) {
+      for (const [key, body] of await this.studioBodies(db, runs[0].runId, load.bodies)) stepBodies.set(key, body);
+    }
+    // One indexed row names the run and step that own a worker job, never a scan.
+    let job: StudioJobOwner | null = null;
+    if (load.runs === "none" && load.jobId !== undefined) {
+      const owner = await db.studioJob.findUnique({ where: { jobId: load.jobId } });
+      const ownerRun = owner ? await db.studioRun.findUnique({ where: { id: owner.runId }, select: { topicId: true } }) : null;
+      if (owner && ownerRun) job = { topicId: ownerRun.topicId, runId: owner.runId, stepKey: owner.stepKey };
+    }
+    const jobs: { jobId: string; runId: string; stepKey: string }[] = [];
     // These JSON aggregates are private, written only by the typed transitions below.
     const state: StudioTransaction = {
       scope: topic ? studioScope(this.toDomain(topic), topic.archived,
@@ -317,11 +358,13 @@ export class PrismaTopicRepository
       request: request ? { requestId: request.requestId, payload: request.payload,
         receipt: await this.studioReceiptRun(db, request.receipt as unknown as StudioRun) } : null,
       newTopic: null, now: this.now().getTime(),
-      touch: run => { dirty.add(run.runId); },
+      stepBodies, job,
+      touch,
       writeBody: (runId, stepKey, patch) => {
         const key = `${runId.toLowerCase()}:${stepKey}`;
         bodies.set(key, { ...(bodies.get(key) ?? { runId: runId.toLowerCase(), stepKey }), ...patch });
       },
+      indexJob: (runId, stepKey, jobId) => { jobs.push({ jobId, runId: runId.toLowerCase(), stepKey }); },
     };
     const result = apply(state);
     if (state.newTopic) await db.topic.create({ data: this.toPersistenceCreate(state.newTopic) });
@@ -343,6 +386,7 @@ export class PrismaTopicRepository
         update: { ...(inputs === undefined ? {} : { inputs }), ...(stepResult === undefined ? {} : { result: stepResult }) },
       });
     }
+    for (const item of jobs) await db.studioJob.upsert({ where: { jobId: item.jobId }, create: item, update: { runId: item.runId, stepKey: item.stepKey } });
     if (!request && state.request) await db.studioRequest.create({ data: {
       requestId: state.request.requestId, runId: state.request.receipt.runId,
       payload: state.request.payload, receipt: JSON.parse(JSON.stringify(state.request.receipt)) as Prisma.InputJsonObject,
@@ -354,6 +398,10 @@ export class PrismaTopicRepository
   readonly readStudioScope = this.studio.readStudioScope;
   readonly startRun = this.studio.startRun;
   readonly readRun = this.studio.readRun;
+  readonly readRunMeta = this.studio.readRunMeta;
+  readonly readStudioBodies = this.studio.readStudioBodies;
+  readonly readStudioJob = this.studio.readStudioJob;
+  readonly selectStudioVisuals = this.studio.selectStudioVisuals;
   readonly claimStep = this.studio.claimStep;
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;

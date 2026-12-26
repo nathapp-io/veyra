@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from "@nest
 import type { StudioChange, StudioChangePreview, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction } from "@veyra/contracts";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StudioPrepareService } from "./studio-prepare";
-import { studioCanonical, studioUuid, type StudioInvalidation, type StudioRun, type StudioStore } from "./studio-store";
+import { studioCanonical, studioRunStyle, studioUuid, type StudioInvalidation, type StudioRun, type StudioStore } from "./studio-store";
 
 export interface StudioChangePlan {
   preview: StudioChangePreview;
@@ -53,7 +53,7 @@ export function planStudioChange(change: StudioChange, run: StudioRun): StudioCh
   if (restyle && change.targets.length === 1 && change.targets[0] === "visuals" && run.topic.format !== "Post") {
     const wanted = restyle[1]!.toLowerCase();
     const style = (["Simple", "Color", "Documentary"] as const).find(item => item.toLowerCase() === wanted);
-    if (!style || style === (run.preparation?.topic.style ?? run.topic.style)) return null;
+    if (!style || style === studioRunStyle(run)) return null;
     return { preview: { change, affected: [{ output: "Video", stages: ["storyboard", "narration", "visuals", "alignment", "render"],
       reason: `Style ${style}: the five scenes, their narration, visuals, cover and package are regenerated. Any saved Post stays unchanged.` }] },
       invalidate: [{ stage: "storyboard" }, { stage: "narration" }, { stage: "visuals" }, { stage: "alignment" }, { stage: "render" }],

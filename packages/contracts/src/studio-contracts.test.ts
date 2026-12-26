@@ -459,6 +459,7 @@ const candidateFields = {
 // AC-4 — StudioCandidate accepts grounded Brief, Post and Video candidates.
 const briefCandidate: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Brief",
   brief: {
     audience: "New creators",
@@ -470,17 +471,28 @@ const briefCandidate: StudioCandidate = {
 };
 const postCandidate: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Post",
   blocks: [factualBlock, plainBlock],
   short: "Try one grounded claim today.",
   shortBlocks: [factualBlock],
 };
+// A candidate stored before typed assertion references keeps its copy unmapped.
+const legacyPostCandidate: StudioCandidate = {
+  ...candidateFields,
+  shape: 1,
+  output: "Post",
+  blocks: [factualBlock, plainBlock],
+  short: "Try one grounded claim today.",
+};
 const videoCandidate: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Video",
   storyboard: studioBoard,
   short: "Try one grounded claim today.",
   shortBlocks: [factualBlock],
+  shortCitationOwner: "Post",
   sceneCitations: [["C1"], ["C1"], ["C1"], ["C1"], ["C1"]],
 };
 const candidates: StudioCandidates = {
@@ -497,38 +509,57 @@ const briefCandidateKeys: Expect<
     | "inputDigest"
     | "dependencies"
     | "citations"
+    | "shape"
     | "output"
     | "brief"
   >
 > = true;
 const postCandidateKeys: Expect<
   Equal<
-    keyof Extract<StudioCandidate, { output: "Post" }>,
+    keyof Extract<StudioCandidate, { output: "Post"; shape: 2 }>,
     | "id"
     | "runId"
     | "version"
     | "inputDigest"
     | "dependencies"
     | "citations"
+    | "shape"
     | "output"
     | "blocks"
     | "short"
     | "shortBlocks"
   >
 > = true;
-const videoCandidateKeys: Expect<
+const legacyPostCandidateKeys: Expect<
   Equal<
-    keyof Extract<StudioCandidate, { output: "Video" }>,
+    keyof Extract<StudioCandidate, { output: "Post"; shape: 1 }>,
     | "id"
     | "runId"
     | "version"
     | "inputDigest"
     | "dependencies"
     | "citations"
+    | "shape"
+    | "output"
+    | "blocks"
+    | "short"
+  >
+> = true;
+const videoCandidateKeys: Expect<
+  Equal<
+    keyof Extract<StudioCandidate, { output: "Video"; shape: 2 }>,
+    | "id"
+    | "runId"
+    | "version"
+    | "inputDigest"
+    | "dependencies"
+    | "citations"
+    | "shape"
     | "output"
     | "storyboard"
     | "short"
     | "shortBlocks"
+    | "shortCitationOwner"
     | "sceneCitations"
   >
 > = true;
@@ -546,6 +577,7 @@ const emptyCitationBlock: StudioBlock = {
 const citedPlainBlock: StudioBlock = { kind: "plain", text: "Try this.", citations: ["C1"] };
 const ungroundedCandidate: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Post",
   // @ts-expect-error Candidate blocks cannot contain an ungrounded factual block.
   blocks: [{ kind: "factual", text: "An ungrounded claim." }],
@@ -554,6 +586,7 @@ const ungroundedCandidate: StudioCandidate = {
 };
 const ungroundedBrief: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Brief",
   brief: {
     audience: "New creators",
@@ -566,6 +599,7 @@ const ungroundedBrief: StudioCandidate = {
 };
 const unknownOutput: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   // @ts-expect-error Candidates exist per Brief, Post or Video output.
   output: "Audio",
   blocks: [factualBlock],
@@ -574,7 +608,19 @@ const unknownOutput: StudioCandidate = {
 // @ts-expect-error A Video candidate includes its five-scene storyboard.
 const videoWithoutBoard: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Video",
+  short: "Short copy.",
+  shortBlocks: [factualBlock],
+  shortCitationOwner: "Post",
+  sceneCitations: [["C1"], ["C1"], ["C1"], ["C1"], ["C1"]],
+};
+// @ts-expect-error A mapped Video candidate names the completion its short copy cites.
+const videoWithoutShortOwner: StudioCandidate = {
+  ...candidateFields,
+  shape: 2,
+  output: "Video",
+  storyboard: studioBoard,
   short: "Short copy.",
   shortBlocks: [factualBlock],
   sceneCitations: [["C1"], ["C1"], ["C1"], ["C1"], ["C1"]],
@@ -582,6 +628,7 @@ const videoWithoutBoard: StudioCandidate = {
 // @ts-expect-error A Post candidate needs its short copy.
 const postWithoutShort: StudioCandidate = {
   ...candidateFields,
+  shape: 2,
   output: "Post",
   blocks: [factualBlock],
   shortBlocks: [factualBlock],
@@ -1126,7 +1173,10 @@ void [
   candidates,
   briefCandidateKeys,
   postCandidateKeys,
+  legacyPostCandidate,
+  legacyPostCandidateKeys,
   videoCandidateKeys,
+  videoWithoutShortOwner,
   ungroundedBlock,
   emptyCitationBlock,
   citedPlainBlock,

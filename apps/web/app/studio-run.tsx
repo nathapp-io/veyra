@@ -245,7 +245,11 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       <p>Allowed inputs: {preview.disclosure.inputs.join(", ")}</p>
       <p>Budget: at most {preview.limits.completions} completions including retries; {preview.limits.responseChars} characters per response. Provider charges may apply. Consent lasts {preview.limits.consentSeconds / 60} minutes.</p>
       <p>Change scope: {preview.disclosure.changeScope}. {resumeVersion.current === null ? "Create private candidates; saved revisions remain unchanged." : "Resume this run using the displayed current inputs."}</p>
-      {preview.change?.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
+      {preview.change && <section aria-label="Change being sent">
+        <p>Change instructions: {preview.change.change.text}</p>
+        <p>Change targets: {preview.change.change.targets.join(", ")}</p>
+        {preview.change.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
+      </section>}
       <h4>Numbered prompt templates</h4>
       {preview.prompts.map(prompt => <div key={prompt.number}><strong>{prompt.number}. {prompt.stage}</strong><pre>{prompt.template}</pre></div>)}
       <h4>Source excerpts (untrusted data)</h4>

@@ -396,6 +396,7 @@ model StudioRun {
   data       Json
   requests   StudioRequest[]
   stepBlobs  StudioStepBlob[]
+  jobs       StudioJob[]
 
   @@unique([topicId, generation])
   @@unique([topicId], map: "studio_runs_one_active_topic", where: raw("active = true"))
@@ -415,6 +416,18 @@ model StudioStepBlob {
 
   @@id([runId, stepKey])
   @@map("studio_step_blobs")
+}
+
+/// Indexed owner of one dispatched worker job, so a lease lookup never scans runs.
+model StudioJob {
+  jobId   String
+  runId   String    @db.Uuid
+  run     StudioRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  stepKey String
+
+  @@id([jobId])
+  @@index([runId])
+  @@map("studio_jobs")
 }
 
 /// Global submission key, including new-topic starts whose response was lost.

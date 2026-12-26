@@ -6,7 +6,7 @@ import { StudioPrepareService } from '../dist/modules/topics/studio-prepare.js';
 import { studioDigest } from '../dist/modules/topics/studio-store.js';
 import { tinyFlacBase64 } from './narration-flac.mjs';
 const TINY_AUDIO = tinyFlacBase64();
-import { syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
+import { paddedMp4, syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
 import { studioCover } from './studio-fixtures.mjs';
 
 /** A claim names the generation and consent the planner observed. */
@@ -28,7 +28,7 @@ export async function runnerFixture(t, format = 'Post', overrides = {}, style = 
     calls.push(input.stage);
     const base = { ...input.metadata, citations: [] };
     const board = (text) => ({ style: input.preparation.topic.style ?? 'Simple', scenes: text.map(line => ({ line, seconds: 4, caption: line, note: '' })) });
-    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.', shortBlocks: evidence.assertions } : { ...base, output: 'Video', short: 'One two three four five.', shortBlocks: evidence.assertions, sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']], storyboard: board(['One', 'two', 'three', 'four', 'five.']) };
+    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, shape: 2, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, shape: 2, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.', shortBlocks: evidence.assertions } : { ...base, shape: 2, output: 'Video', short: 'One two three four five.', shortBlocks: evidence.assertions, shortCitationOwner: input.preparation.topic.format === 'Both' ? 'Post' : 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']], storyboard: board(['One', 'two', 'three', 'four', 'five.']) };
     return { state: 'done', evidence, candidate };
   };
   const options = { now, writeStage: writer, ...overrides };
@@ -355,4 +355,144 @@ test('US-007 AC-7 the cover subtitle stays inside the worker bound without alter
   assert.equal(long.slice(subtitle.length, subtitle.length + 1), ' ', 'the subtitle never cuts a word in half');
   const candidate = (await h.read()).candidates.find(c => c.output === 'Video');
   assert.equal(candidate.short, long, 'the shared short copy is never truncated');
+});
+
+// --- Branch fix: pinned scene footage, generated provenance and metadata reads ---
+const clipBase64 = () => syntheticMp4().toString('base64');
+const online = h => h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+const settle = (h, job, result) => h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result });
+const importClip = (h, name, rights) => h.store.importMedia(h.run.topicId, { name, mime: 'video/mp4',
+  base64: clipBase64(), approved: true, rights });
+async function narrate(h, count = 5) {
+  for (let i = 0; i < count; i++) {
+    const job = await h.runner.claimJob();
+    assert.equal(job.step, 'narration');
+    assert.equal(await settle(h, job, { audio: TINY_AUDIO }), true);
+  }
+}
+
+test('US-006 AC-7 Documentary pins five distinct scene clips that library additions never reshuffle', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive(); online(h);
+  for (let i = 0; i < 5; i++) assert.ok((await importClip(h, `clip-${i}.mp4`, `Synthetic licence ${i}`)).id);
+  await narrate(h);
+  const hook = await h.runner.claimJob();
+  assert.equal(hook.step, 'visuals'); assert.equal(hook.scene, 'Hook');
+  const pinned = (await h.read()).visualSelection;
+  assert.equal(pinned.style, 'Documentary');
+  assert.equal(pinned.beats.length, 5);
+  assert.equal(new Set(pinned.beats).size, 5, 'five distinct scene clips are bound to the generation');
+  assert.equal(pinned.beats[0], hook.payload.asset.inputId);
+  assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+  // A late import is never allowed to reshuffle the scenes already bound.
+  const added = await importClip(h, 'late.mp4', 'Late licence');
+  const setup = await h.runner.claimJob();
+  assert.equal(setup.step, 'visuals'); assert.equal(setup.scene, 'Setup');
+  assert.equal(setup.payload.asset.inputId, pinned.beats[1]);
+  assert.notEqual(setup.payload.asset.inputId, added.id);
+  assert.deepEqual((await h.read()).visualSelection.beats, pinned.beats, 'the persisted binding is stable');
+});
+
+test('US-006 AC-7 an unsuitable pinned clip is replaced explicitly by a qualifying alternative', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive(); online(h);
+  for (let i = 0; i < 5; i++) await importClip(h, `clip-${i}.mp4`, `Synthetic licence ${i}`);
+  await narrate(h);
+  const hook = await h.runner.claimJob();
+  assert.equal(hook.scene, 'Hook');
+  assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+  const pinned = (await h.read()).visualSelection.beats;
+  const spare = await importClip(h, 'spare.mp4', 'Spare licence');
+  // The clip bound to Setup loses its recorded bytes; a qualifying alternative now exists.
+  const read = h.store.readMediaBytes.bind(h.store);
+  h.store.readMediaBytes = async (topicId, assetId) => assetId.toLowerCase() === pinned[1] ? null : read(topicId, assetId);
+  const setup = await h.runner.claimJob();
+  assert.equal(setup.step, 'visuals'); assert.equal(setup.scene, 'Setup');
+  assert.equal(setup.payload.asset.inputId, spare.id, 'the unreadable selection is replaced, not retried forever');
+  assert.deepEqual((await h.read()).visualSelection.beats, [pinned[0], spare.id, pinned[2], pinned[3], pinned[4]]);
+  assert.notEqual((await h.runner.current(h.run.topicId)).status, 'blocked');
+});
+
+test('US-006 AC-7 generated motion clips never enter the approved footage pool', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive(); online(h);
+  for (let i = 0; i < 4; i++) await importClip(h, `clip-${i}.mp4`, `Synthetic licence ${i}`);
+  const generated = { id: randomUUID(), name: 'Hook motion.mp4', mime: 'video/mp4', size: 128, rights: 'Original motion clip',
+    generated: { jobId: randomUUID(), sourceAssetId: randomUUID(), revisionId: randomUUID(), beat: 'Hook', workflow: 'wan22-i2v-v1' } };
+  const list = h.store.listMedia.bind(h.store);
+  h.store.listMedia = async topicId => [...(await list(topicId) ?? []), generated];
+  // Four imported clips beside one generated clip are not five qualifying clips.
+  const blocked = await h.runner.current(h.run.topicId);
+  assert.equal(blocked.status, 'blocked'); assert.equal(blocked.nextAction.kind, 'change-style');
+  assert.equal(await h.runner.claimJob(), null);
+  await importClip(h, 'clip-4.mp4', 'Synthetic licence 4');
+  await narrate(h);
+  const hook = await h.runner.claimJob();
+  assert.equal(hook.step, 'visuals');
+  assert.notEqual(hook.payload.asset.inputId, generated.id);
+  const pinned = (await h.read()).visualSelection.beats;
+  assert.equal(pinned.includes(generated.id), false, 'a generated clip belongs to its own revision and beat');
+  assert.equal(new Set(pinned).size, 5);
+});
+
+test('US-002 AC-10 worker lease lookup and renewal read scheduling metadata only', async t => {
+  const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+  const { StudioChanges } = await import('../dist/modules/topics/studio-changes.js');
+  const h = await runnerFixture(t, 'Video'); await h.drive(); online(h);
+  for (let i = 0; i < 5; i++) {
+    const job = await h.runner.claimJob(); assert.equal(job.step, 'narration');
+    assert.equal(await settle(h, job, { audio: TINY_AUDIO }), true);
+  }
+  for (let i = 0; i < 5; i++) {
+    const job = await h.runner.claimJob(); assert.equal(job.step, 'visuals');
+    assert.equal(await settle(h, job, { clip: clipBase64() }), true);
+  }
+  for (let i = 0; i < 5; i++) {
+    const job = await h.runner.claimJob(); assert.equal(job.step, 'alignment');
+    assert.equal(await settle(h, job, { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] }), true);
+  }
+  const render = await h.runner.claimJob(); assert.equal(render.step, 'render');
+  assert.equal(await settle(h, render, { mp4: paddedMp4(3 * 1024 * 1024).toString('base64'),
+    vtt: Buffer.from(syntheticVtt()).toString('base64'), srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture').toString('base64'), cover: studioCover() }), true);
+  // A pace revision archives that generation together with its multi-megabyte render body.
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, h.store, { now: h.now });
+  const change = { text: 'Slow down scene three', targets: ['narration'] };
+  const before = await h.read();
+  const preview = await prepare.prepareStudio({ topicId: h.run.topicId, topic: before.topic, runId: h.run.runId, change });
+  const changes = new StudioChanges(h.store, prepare);
+  await changes.action(h.run.topicId, h.run.runId, { kind: 'revise', requestId: randomUUID(), expectedVersion: before.version, token: preview.token, change });
+  const counts = { full: 0, bodies: 0, meta: 0 };
+  const readRun = h.store.readRun.bind(h.store);
+  h.store.readRun = async (...args) => { counts.full++; return readRun(...args); };
+  const readBodies = h.store.readStudioBodies.bind(h.store);
+  h.store.readStudioBodies = async (...args) => { counts.bodies++; return readBodies(...args); };
+  const readMeta = h.store.readRunMeta.bind(h.store);
+  h.store.readRunMeta = async (...args) => { counts.meta++; return readMeta(...args); };
+  await h.runner.tick();
+  const job = await h.runner.claimJob();
+  assert.equal(job.step, 'narration');
+  const identity = { version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest };
+  assert.equal(await h.runner.renewJob(identity), true);
+  assert.equal(await h.runner.finishJob({ ...identity, result: { audio: TINY_AUDIO } }), true);
+  assert.equal(counts.full, 0, 'no scheduling or lease path performs a full run read');
+  assert.equal(counts.bodies, 0, 'invalidated generations keep their large bodies archived');
+  assert.ok(counts.meta >= 1, 'the indexed job lookup reads scheduling metadata');
+});
+
+test('a candidate stored before assertion mappings projects as an unmapped shape 1', async t => {
+  const h = await runnerFixture(t, 'Post', { writeStage: async input => {
+    if (input.stage !== 'post') return h.writer(input);
+    const evidence = { assertions: [{ kind: 'factual', text: 'Fixture fact.', citations: ['c1'] }], citations: [] };
+    // The pre-fix candidate: copy and its recorded citations, no shape, no short-copy mapping.
+    return { state: 'done', evidence, candidate: { ...input.metadata, output: 'Post', citations: [],
+      blocks: evidence.assertions, short: 'Legacy short copy.' } };
+  } });
+  await h.drive();
+  const stored = (await h.read()).candidates.find(c => c.output === 'Post');
+  assert.equal(stored.shape, undefined, 'the stored candidate is never rewritten');
+  const view = await h.runner.current(h.run.topicId);
+  assert.deepEqual(view.candidates.post, { ...stored, shape: 1 });
+  assert.equal('shortBlocks' in view.candidates.post, false, 'no assertion mapping is invented');
+  assert.equal(view.candidates.post.short, 'Legacy short copy.');
+  assert.equal(view.candidates.brief.shape, 2, 'a candidate that recorded its references keeps them');
 });

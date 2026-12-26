@@ -122,6 +122,24 @@ test('browser rewrites include review files and package but never worker routes'
   assert.equal(rules.some(r => r.source.includes('studio-jobs')), false);
 });
 
+test('US-011 AC-16 promotion rechecks that reviewed footage is not a generated motion clip', async t => {
+  const { studioFootageSource } = await import('../dist/modules/topics/studio-review.js');
+  const { randomUUID } = await import('node:crypto');
+  const imported = { id: crypto.randomUUID(), name: 'Synthetic footage.mp4', mime: 'video/mp4', size: 1024, rights: 'Synthetic footage licence' };
+  const generated = { ...imported, id: crypto.randomUUID(), name: 'Hook motion.mp4',
+    generated: { jobId: crypto.randomUUID(), sourceAssetId: randomUUID(), revisionId: randomUUID(), beat: 'Hook', workflow: 'wan22-i2v-v1' } };
+  const unlicensed = { ...imported, id: randomUUID(), rights: '   ' };
+  const library = [imported, generated, unlicensed];
+  assert.equal(studioFootageSource(library, { inputId: imported.id })?.id, imported.id, 'imported footage with rights promotes');
+  assert.equal(studioFootageSource(library, null), null, 'an original illustration names no footage');
+  assert.equal(studioFootageSource(library, { inputId: generated.id.toUpperCase() }), undefined, 'a generated motion clip is refused');
+  assert.equal(studioFootageSource(library, { inputId: unlicensed.id }), undefined, 'footage without recorded rights is refused');
+  assert.equal(studioFootageSource(library, { inputId: randomUUID() }), undefined, 'a missing asset is refused');
+  // The same recheck guards the promotion transaction itself.
+  const ok = await reviewFixture(await openStorage(null, { defer: fn => t.after(fn) }), undefined, { footage: true });
+  assert.ok((await ok.save(['Video'])).promoted?.Video, 'approved library footage still promotes');
+});
+
 test('US-005 AC-14 GET current projects one immutable snapshot and revalidates after its live reads', async t => {
   const h = await http(t);
   const original = h.store.readRun.bind(h.store);

@@ -84,6 +84,40 @@ test('AC-14 GET current during recording reports claimed scene number', async t 
   assert.equal(late.statusCode, 409, late.body);
 });
 
+test('US-005 AC-14 GET current revalidates the topic run id and version before answering', async t => {
+  const h = await httpFixture(t);
+  const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+  const prepare = h.app.get(StudioPrepareService);
+  const p = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format: 'Video', style: 'Simple' } });
+  const c = await prepare.consumeConsent({ token: p.token, requestId: randomUUID(), consent: true });
+  const run = await h.store.startRun({ ...c.start, preparation: c.preparation });
+  const path = `/topics/${run.topicId}/studio/current`;
+  assert.equal((await h.inject('GET', path)).statusCode, 200);
+  const original = h.store.readRun.bind(h.store);
+  // The topic's current run moves on while the read is in flight.
+  let moved = 0;
+  h.store.readRun = async (topicId, runId) => {
+    const value = await original(topicId, runId);
+    if (!value) return value;
+    if (runId === undefined && value.runId === run.runId) { moved++; return { ...value, runId: randomUUID() }; }
+    return value;
+  };
+  const superseded = await h.inject('GET', path);
+  assert.equal(superseded.statusCode, 409, superseded.body);
+  assert.ok(moved >= 3, 'the bounded retry re-reads the current run before giving up');
+  // A version that keeps moving never yields an unvalidated projection either.
+  moved = 0;
+  let reads = 0;
+  h.store.readRun = async (topicId, runId) => {
+    const value = await original(topicId, runId);
+    return value ? { ...value, version: value.version + (++reads % 2) } : value;
+  };
+  assert.equal((await h.inject('GET', path)).statusCode, 409);
+  assert.equal(reads, 6, 'three attempts, two reads each, and no unvalidated answer');
+  h.store.readRun = original;
+  assert.equal((await h.inject('GET', path)).statusCode, 200, 'a stable run still answers');
+});
+
 test('Boundary: existing-topic preparation validates supplied details and route ownership', async t => {
   const h = await httpFixture(t);
   const topicId = randomUUID(); await h.store.insert({ id: topicId, title: 'Existing synthetic', format: 'Post' });

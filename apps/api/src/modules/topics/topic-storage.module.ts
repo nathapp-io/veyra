@@ -197,9 +197,12 @@ import {
 import {
   archiveStudioRun,
   createStudioStore,
+  studioActiveStepBodies,
   studioHydrateRun,
+  studioPickBodies,
   studioScope,
   studioStepMeta,
+  type StudioJobOwner,
   type StudioLoad,
   type StudioRun,
   type StudioRequest,
@@ -343,8 +346,9 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     const selected = wanted[0] === undefined ?
       [runs.toSorted((a, b) => a.generation - b.generation).at(-1)].filter((run): run is StudioRun => run !== undefined) :
       runs.filter(run => run.runId === wanted[0]);
+    // Only live steps keep their bodies; an invalidated generation stays archived.
     return selected.map(run => load.runs === "meta" ? structuredClone(run) :
-      structuredClone(studioHydrateRun(run, this.studioBodiesOf(run.runId))));
+      structuredClone(studioHydrateRun(run, studioPickBodies(this.studioBodiesOf(run.runId), studioActiveStepBodies(run)))));
   }
   private studioReceiptOf(requestId: string | null): StudioRequest | null {
     const request = requestId === null ? undefined : this.studioRequests.get(requestId);
@@ -352,6 +356,14 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     const runs = this.studioRuns.get(request.receipt.topicId.toLowerCase()) ?? [];
     const bodies = runs.some(run => run.runId === request.receipt.runId) ? this.studioBodiesOf(request.receipt.runId) : new Map<string, StudioStepBody>();
     return structuredClone({ ...request, receipt: studioHydrateRun(request.receipt, bodies) });
+  }
+  /** The run and step that own one dispatched worker job; memory holds no external index. */
+  private studioJobOwner(jobId: string): StudioJobOwner | null {
+    for (const runs of this.studioRuns.values()) for (const run of runs) {
+      const step = run.steps.find(item => item.jobId.toLowerCase() === jobId);
+      if (step) return { topicId: run.topicId, runId: run.runId, stepKey: step.key };
+    }
+    return null;
   }
   private studioStoreRun(owner: string, run: StudioRun) {
     const meta = studioStepMeta(structuredClone(run));
@@ -372,12 +384,16 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       summaries: runs.map(({ runId, generation, status }) => ({ runId, generation, status })),
       request: this.studioReceiptOf(requestId),
       newTopic: null, now: this.clock().getTime(),
+      stepBodies: load.runs === "meta" && load.bodies?.length ?
+        new Map([...this.studioBodiesOf(load.runId?.toLowerCase() ?? "")].filter(([key]) => load.bodies!.includes(key))) : new Map(),
+      job: load.runs === "none" && load.jobId !== undefined ? this.studioJobOwner(load.jobId) : null,
       touch: run => { dirty.add(run.runId); },
       writeBody: (runId, key, patch) => {
         const id = `${runId.toLowerCase()}:${key}`;
         const current = { ...(this.studioBodies.get(id) ?? { inputs: null, result: null }), ...bodies.get(id) };
         bodies.set(id, { ...current, ...patch });
       },
+      indexJob: () => { /* the memory store scans its own metadata; nothing to index */ },
     };
     const result = apply(state);
     if (state.newTopic) this.insertRecord(state.newTopic);
@@ -392,6 +408,10 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly readStudioScope = this.studio.readStudioScope;
   readonly startRun = this.studio.startRun;
   readonly readRun = this.studio.readRun;
+  readonly readRunMeta = this.studio.readRunMeta;
+  readonly readStudioBodies = this.studio.readStudioBodies;
+  readonly readStudioJob = this.studio.readStudioJob;
+  readonly selectStudioVisuals = this.studio.selectStudioVisuals;
   readonly claimStep = this.studio.claimStep;
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;

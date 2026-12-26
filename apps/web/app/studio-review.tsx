@@ -21,20 +21,32 @@ export function validReviewArtifacts(v: Record<string, unknown>): boolean {
   if (!object(v.candidates) || !Array.isArray(v.citations) || !v.citations.every(citation) || !Array.isArray(v.files) ||
     !(v.renderJobId === undefined || v.renderJobId === null || uuid(v.renderJobId)) || !object(v.eligibility) ||
     ![v.eligibility.post, v.eligibility.video, v.eligibility.both].every(e => object(e) && typeof e.eligible === "boolean" && (e.blockedBy === null || typeof e.blockedBy === "string"))) return false;
+  // A shape 1 candidate predates the assertion mappings, so it carries copy and
+  // its recorded citations only; a shape 2 candidate names every reference.
+  let postIds: Set<string> | null = null;
   for (const [key, output] of [["brief", "Brief"], ["post", "Post"], ["video", "Video"]]) {
     const c = v.candidates[key!];
     if (c === null) continue;
     if (!object(c) || c.output !== output || c.runId !== v.runId || !uuid(c.id) || !Number.isSafeInteger(c.version) || Number(c.version) < 1 ||
-      typeof c.inputDigest !== "string" || !Array.isArray(c.dependencies) || !c.dependencies.every(s => typeof s === "string") || !Array.isArray(c.citations) || !c.citations.every(citation)) return false;
-    // Every citation reference resolves inside this candidate's own completions.
+      typeof c.inputDigest !== "string" || !Array.isArray(c.dependencies) || !c.dependencies.every(s => typeof s === "string") ||
+      !Array.isArray(c.citations) || !c.citations.every(citation) || (c.shape !== 1 && c.shape !== 2)) return false;
+    // Every citation reference resolves inside the completion that recorded it.
     const ids = new Set(c.citations.map(item => (item as StudioCitation).id));
     const grounded = candidateBlock(ids);
-    if (output === "Post" && (!Array.isArray(c.blocks) || !c.blocks.every(grounded) || typeof c.short !== "string" ||
-      !Array.isArray(c.shortBlocks) || !c.shortBlocks.every(grounded))) return false;
-    if (output === "Video" && (typeof c.short !== "string" || !Array.isArray(c.shortBlocks) || !c.shortBlocks.every(grounded) ||
-      !Array.isArray(c.sceneCitations) || c.sceneCitations.length !== 5 || !c.sceneCitations.every(refList(ids)) ||
-      decodeStoryboard("VeyraStoryboard/1\n" + JSON.stringify(c.storyboard)).kind !== "storyboard")) return false;
-    if (output === "Brief" && (!object(c.brief) || ![c.brief.audience, c.brief.question, c.brief.answer, c.brief.example].every(s => typeof s === "string") || !Array.isArray(c.brief.evidence) || !c.brief.evidence.every(grounded))) return false;
+    if (output === "Brief" && (c.shape !== 2 || !object(c.brief) || ![c.brief.audience, c.brief.question, c.brief.answer, c.brief.example].every(s => typeof s === "string") || !Array.isArray(c.brief.evidence) || !c.brief.evidence.every(grounded))) return false;
+    if (output === "Post") {
+      if (!Array.isArray(c.blocks) || !c.blocks.every(grounded) || typeof c.short !== "string") return false;
+      if (c.shape === 2 ? !Array.isArray(c.shortBlocks) || c.shortBlocks.length === 0 || !c.shortBlocks.every(grounded) : c.shortBlocks !== undefined) return false;
+      postIds = ids;
+    }
+    if (output === "Video") {
+      if (typeof c.short !== "string" || decodeStoryboard("VeyraStoryboard/1\n" + JSON.stringify(c.storyboard)).kind !== "storyboard") return false;
+      if (c.shape === 1) { if (c.shortBlocks !== undefined || c.sceneCitations !== undefined || c.shortCitationOwner !== undefined) return false; continue; }
+      // Both copies the Post short copy, so those references resolve in the Post candidate.
+      const owner = c.shortCitationOwner === "Post" ? postIds : c.shortCitationOwner === "Video" ? ids : null;
+      if (owner === null || !Array.isArray(c.shortBlocks) || c.shortBlocks.length === 0 || !c.shortBlocks.every(candidateBlock(owner)) ||
+        !Array.isArray(c.sceneCitations) || c.sceneCitations.length !== 5 || !c.sceneCitations.every(refList(ids))) return false;
+    }
   }
   const names: Record<string, string> = {"post.txt": "text/plain", "short.txt": "text/plain", "video.mp4": "video/mp4", "captions.vtt": "text/vtt", "captions.srt": "application/x-subrip", "cover.png": "image/png", "README.txt": "text/plain"};
   return v.files.every(f => object(f) && typeof f.name === "string" && Object.hasOwn(names, f.name) && f.mime === names[f.name] &&
@@ -182,6 +194,14 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const file = (name: string) => run.files.find(f => f.name === name)?.href;
   const candidateKey = (candidate: { output: OutputKind | "Brief"; version: number }) => `${candidate.output}:${candidate.version}`;
   const shortCandidate = post ?? video;
+  // A shape 1 candidate predates the assertion mappings: its copy stays readable
+  // without inventing references it never recorded.
+  const unmapped = "This candidate was saved before per-assertion citations were recorded, so its assertions show no source links. Prepare a revision to review each assertion's exact excerpt.";
+  const shortBlocks = shortCandidate && shortCandidate.shape === 2 ? shortCandidate.shortBlocks : [];
+  // Both mode copies the Post short copy, so its references resolve in that candidate.
+  const shortOwner = shortCandidate === null ? null
+    : shortCandidate.output === "Video" && shortCandidate.shape === 2 && shortCandidate.shortCitationOwner === "Post" ? post
+    : shortCandidate;
   const openSource = openCitation === null ? null : [brief, post, video]
     .filter((candidate): candidate is StudioCandidate => candidate !== null && candidateKey(candidate) === openCitation.candidate)
     .flatMap(candidate => candidate.citations.filter(item => item.id === openCitation.id)
@@ -235,15 +255,17 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
           <p>The video has burned-in captions. No second visible caption overlay is added.</p></> : <p>Video is incomplete: {run.reason ?? "Waiting for the render"}. Next: {run.nextAction?.label ?? "Recheck progress"}. Post review remains available.</p>}
         {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}>
           <h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p>
-          {(video.sceneCitations[i] ?? []).map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(video), id})}>Show citation {id}</button>)}
+          {video.shape === 2 && (video.sceneCitations[i] ?? []).map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(video), id})}>Show citation {id}</button>)}
         </div>)}</details>}
+        {video?.shape === 1 && <p>{unmapped}</p>}
       </section>}
     </div>
     {shortCandidate && <section aria-label="Short copy"><h3>Short copy · shared once</h3><pre>{shortCandidate.short}</pre>
-      <details><summary>Short copy assertions and sources</summary>{shortCandidate.shortBlocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}>
+      {shortCandidate.shape === 1 && <p>{unmapped}</p>}
+      {shortBlocks.length > 0 && <details><summary>Short copy assertions and sources</summary>{shortBlocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}>
         <p>Short copy assertion {i + 1}</p>
-        {b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(shortCandidate), id})}>Show citation {id}</button>)}
-      </div>)}</details>
+        {shortOwner && b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(shortOwner), id})}>Show citation {id}</button>)}
+      </div>)}</details>}
     </section>}
     {brief && <details><summary>Draft brief and assertions</summary><p>{brief.brief.audience}</p><p>{brief.brief.question}</p><p>{brief.brief.answer}</p><p>{brief.brief.example}</p>{assertions(brief, brief.brief.evidence)}</details>}
     {openCitation && openSource && <section aria-label={`Citation ${openCitation.id}`}><h3>Exact cited excerpt</h3>

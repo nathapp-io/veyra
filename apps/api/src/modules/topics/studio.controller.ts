@@ -94,9 +94,12 @@ export class StudioController {
       const run = await this.store.readRun(topicId);
       if (!run) throw new NotFoundException();
       const view = await this.enrich(run, await this.runner.current(topicId, run));
-      const after = await this.store.readRun(topicId, run.runId);
+      // The topic's current run — its id and its version — must be the one that
+      // was projected, or this view would describe a superseded state.
+      const after = await this.store.readRun(topicId);
       if (after !== null && after.runId === run.runId && after.version === run.version) return JsonResponse.Ok(view);
-      if (attempt >= 2) return JsonResponse.Ok(view);
+      // Never answer an unvalidated projection: a bounded retry, then a conflict the browser can re-read.
+      if (attempt >= 2) throw new ConflictException();
     }
   }
   private async enrich(run: StudioRun, view: RunView, live = true): Promise<RunView> {

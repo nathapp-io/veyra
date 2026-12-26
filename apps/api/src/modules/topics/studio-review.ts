@@ -194,6 +194,19 @@ export class StudioReview {
     }
   }
 }
+/**
+ * The approved library asset behind one reviewed visual, rechecked at promotion:
+ * recorded rights and imported provenance only. A generated motion clip belongs
+ * to the revision and beat that made it, so it never becomes approved footage;
+ * an original illustration (null) names no asset. Undefined means refused.
+ */
+export function studioFootageSource(library: MediaAsset[], supplied: unknown): MediaAsset | null | undefined {
+  if (supplied === null) return null;
+  const inputId = object(supplied) && typeof supplied.inputId === "string" ? supplied.inputId.toLowerCase() : null;
+  const source = inputId === null ? undefined : library.find(asset => asset.id.toLowerCase() === inputId);
+  if (!source || !source.rights.trim() || source.generated !== undefined) return undefined;
+  return source;
+}
 function production(run: StudioRun, render: ReturnType<typeof reviewedRender>, library: MediaAsset[]): StudioProduction {
   const steps = studioActiveSteps(run);
   const scenes = NARRATION_BEATS.map((beat, i) => {
@@ -202,10 +215,8 @@ function production(run: StudioRun, render: ReturnType<typeof reviewedRender>, l
     if (!voice || !visual || !object(voice.result) || !object(visual.result) || typeof voice.result.audio !== "string" || typeof visual.result.clip !== "string" || !object(voice.inputs) || !object(voice.inputs.payload) || !object(visual.inputs) || !object(visual.inputs.payload)) return reviewConflict();
     // Approved library footage keeps its recorded rights and name through
     // promotion; an original illustration is recorded as a programmatic cover.
-    const supplied = visual.inputs.payload.asset;
-    const inputId = object(supplied) && typeof supplied.inputId === "string" ? supplied.inputId.toLowerCase() : null;
-    const source = supplied === null ? null : inputId === null ? undefined : library.find(asset => asset.id.toLowerCase() === inputId);
-    if (supplied !== null && (!source || !source.rights.trim())) return reviewConflict();
+    const source = studioFootageSource(library, visual.inputs.payload.asset);
+    if (source === undefined) return reviewConflict();
     const audio = decodeNarrationAudio(voice.result.audio); if (!audio) return reviewConflict();
     return { beat, assetId: randomUUID(), clip: Buffer.from(visual.result.clip, "base64"), takeId: randomUUID(), audio,
       name: source ? `${source.name} · ${beat}` : `${beat} illustration.mp4`,

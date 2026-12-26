@@ -1,12 +1,12 @@
 import { Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type {
-  MediaAsset, RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
-  StudioJobStep, StudioNextAction, StudioStageKey, StudioWorkerHeartbeat,
+  MediaAsset, PreviewBoard, RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
+  NarrationBeat, StudioJobStep, StudioNextAction, StudioStageKey, StudioWorkerHeartbeat, Style,
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
-import { studioActiveSteps, studioCanonical, studioCompletions, studioDigest, studioLatestCandidate, type StudioJson, type StudioRun, type StudioStep, type StudioStore } from "./studio-store";
+import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
 export class StudioSafeTransientError extends Error {}
@@ -29,6 +29,8 @@ const workerSteps: StudioJobStep[] = ["narration", "visuals", "alignment", "rend
 const ILLUSTRATION = "Illustration";
 const FOOTAGE = "Approved footage";
 const styleChangeAction: StudioNextAction = { kind: "change-style", label: "Prepare a style change or add approved footage" };
+/** Documentary needs five qualifying clips; nothing switches style silently. */
+const footageBlocked: StudioPlanBlocked = { blocked: "Documentary needs five approved clips with recorded rights; prepare a style change or add footage", nextAction: styleChangeAction };
 /** Poster text policy: the opening of the shared short copy, bounded to 240 code points. */
 export const studioCoverSubtitle = (short: string): string => {
   const points = Array.from(short.trim());
@@ -38,6 +40,8 @@ export const studioCoverSubtitle = (short: string): string => {
   const boundary = Math.max(clipped.lastIndexOf(". "), clipped.lastIndexOf(" "));
   return boundary > 120 ? clipped.slice(0, boundary).trimEnd() : clipped.trimEnd();
 };
+/** Which local step a run can dispatch next, before its inputs are built. */
+interface StudioJobStepPlan { stage: StudioJobStep; scene: NarrationBeat | null }
 type StudioJobPlan = Omit<Extract<StudioJob, { step: "narration" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
   Omit<Extract<StudioJob, { step: "visuals" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
   Omit<Extract<StudioJob, { step: "alignment" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
@@ -98,9 +102,10 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      // The store enumerates only runs that can still schedule work.
+      // The store enumerates only runs that can still schedule work, and a poll
+      // reads scheduling metadata only: one writing stage loads one step body.
       for (const ref of await this.store.listStudioRuns()) {
-        const run = await this.store.readRun(ref.topicId, ref.runId);
+        const run = await this.store.readRunMeta(ref.topicId, ref.runId);
         if (!run || !["queued", "running"].includes(run.status)) continue;
         const reason = await this.fenceReason(run);
         if (reason) { await this.block(run, reason); continue; }
@@ -116,9 +121,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private async write(run: StudioRun, stage: WritingStage) {
     if (!run.preparation) { await this.block(run, "Frozen preparation missing; prepare a new preview"); return; }
     const evidenceStep = done(run, "evidence");
+    // A later stage carries the evidence assertions forward; only that body is read.
+    const carried = evidenceStep && stage !== "evidence" ? await this.withBodies(run, [evidenceStep.key]) : run;
+    const evidence = done(carried, "evidence");
     const brief = latest(run, "Brief"); const post = latest(run, "Post");
     const intermediate: StudioWritingInput["intermediate"] = {
-      ...(evidenceStep ? { evidence: (evidenceStep.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
+      ...(evidenceStep && evidence ? { evidence: (evidence.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };
     const inputs = json({ preparation: run.preparation, intermediate, generation: run.generation });
@@ -155,12 +163,15 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   async claimJob(): Promise<StudioJob | null> {
     if (!this.online()) return null;
     for (const ref of await this.store.listStudioRuns()) {
-      const run = await this.store.readRun(ref.topicId, ref.runId);
+      // Scheduling metadata only: the bytes of one chosen job's inputs load at dispatch.
+      const run = await this.store.readRunMeta(ref.topicId, ref.runId);
       if (!run || run.topic.format === "Post" || !["queued", "running"].includes(run.status) || await this.fenceReason(run)) continue;
-      const plan = await this.workerPlan(run, true);
+      const next = await this.nextWorkerStep(run);
+      if (!next || "blocked" in next) continue;
+      if (this.workerBlocker(next.stage)) continue;
+      const plan = await this.workerJob(run, next);
       if (!plan || "blocked" in plan) continue;
       const { step: stage, scene } = plan;
-      if (this.workerBlocker(stage)) continue;
       const inputs = json({ ...plan, generation: run.generation });
       const inputDigest = studioDigest(inputs);
       const dependencies = studioActiveSteps(run).filter(s => s.state === "done" && (
@@ -182,82 +193,182 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Approved library media with recorded rights, chosen deterministically per
-   * scene: five distinct clips for Documentary, stills elsewhere. Original
-   * illustrations are drawn only when the library has nothing suitable.
+   * Library assets that may stand as footage for one style: recorded rights,
+   * stored bytes, the medium the style needs and no generated motion provenance.
+   * A generated motion clip belongs to the revision and beat that made it, never
+   * to the imported-footage pool of an unrelated scene.
    */
-  private async approvedAssets(run: StudioRun, style: string): Promise<{ assets: (MediaAsset | null)[] } | StudioPlanBlocked> {
-    const library = await this.store.listMedia(run.topicId) ?? [];
-    const eligible = library.filter(asset => asset.rights.trim().length > 0 && asset.size > 0)
+  private qualifying(library: MediaAsset[], style: Style | undefined): MediaAsset[] {
+    const mimes = style === "Documentary" ? ["video/mp4"] : ["image/png", "image/jpeg"];
+    return library.filter(asset => asset.rights.trim().length > 0 && asset.size > 0 &&
+        asset.generated === undefined && mimes.includes(asset.mime))
       .sort((a, b) => a.id.localeCompare(b.id));
-    if (style === "Documentary") {
-      const clips = eligible.filter(asset => asset.mime === "video/mp4");
-      if (clips.length < NARRATION_BEATS.length) {
-        return { blocked: "Documentary needs five approved clips with recorded rights; prepare a style change or add footage", nextAction: styleChangeAction };
-      }
-      return { assets: NARRATION_BEATS.map((_, index) => clips[index]!) };
-    }
-    const stills = eligible.filter(asset => asset.mime === "image/png" || asset.mime === "image/jpeg");
-    return { assets: NARRATION_BEATS.map((_, index) => stills.length ? stills[index % stills.length]! : null) };
   }
 
-  private async workerPlan(run: StudioRun, materialize: boolean): Promise<StudioJobPlan | StudioPlanBlocked | null> {
+  /**
+   * The run's pinned, scene-specific footage binding. The first resolution is
+   * persisted on the run, so a later library addition can never reshuffle the
+   * five scenes, and a pinned asset that stops qualifying — or whose bytes
+   * cannot be read — is replaced explicitly by the next qualifying alternative
+   * instead of blocking the run forever. `deliver` reads the bytes of one beat
+   * only, so no lease or poll path loads five large clips.
+   */
+  private async visualAssets(run: StudioRun, style: Style | undefined, deliver?: number):
+    Promise<{ assets: (MediaAsset | null)[]; selection: StudioVisualSelection; bytes: Buffer | null } | StudioPlanBlocked> {
+    const library = await this.store.listMedia(run.topicId) ?? [];
+    const eligible = this.qualifying(library, style);
+    const usable = new Set(eligible.map(asset => asset.id.toLowerCase()));
+    const pinned = run.visualSelection && run.visualSelection.style === style && run.visualSelection.beats.length === NARRATION_BEATS.length ?
+      run.visualSelection.beats : null;
+    const beats: (string | null)[] = NARRATION_BEATS.map((_, index) => {
+      const id = pinned?.[index] ?? null;
+      return id !== null && usable.has(id.toLowerCase()) ? id.toLowerCase() : null;
+    });
+    const broken = new Set<string>();
+    const live = () => eligible.filter(asset => !broken.has(asset.id.toLowerCase()));
+    const fill = (index: number): string | null => {
+      const pool = live();
+      if (style === "Documentary") {
+        const taken = new Set(beats.filter((id): id is string => id !== null));
+        return pool.find(asset => !taken.has(asset.id.toLowerCase()))?.id.toLowerCase() ?? null;
+      }
+      return pool.length === 0 ? null : pool[index % pool.length]!.id.toLowerCase();
+    };
+    let bytes: Buffer | null = null;
+    for (;;) {
+      for (const [index, id] of beats.entries()) {
+        if (id !== null) continue;
+        const next = fill(index);
+        // Documentary needs five distinct clips; stills fall back to an illustration.
+        if (next === null) { if (style === "Documentary") return footageBlocked; continue; }
+        beats[index] = next;
+      }
+      if (deliver === undefined) break;
+      const id = beats[deliver];
+      if (id === null) break;
+      const asset = live().find(item => item.id.toLowerCase() === id) ?? null;
+      const data = asset ? await this.store.readMediaBytes(run.topicId, asset.id) : null;
+      if (asset && data && data.length === asset.size) { bytes = data; break; }
+      // The recorded bytes are unavailable, so this selection is unsuitable for
+      // the beat and is replaced explicitly, never left to block the run.
+      if (asset) broken.add(asset.id.toLowerCase());
+      beats[deliver] = null;
+    }
+    const selection: StudioVisualSelection = { generation: run.generation, style: style ?? "Simple", beats };
+    if (deliver !== undefined && !studioSameVisuals(run.visualSelection, selection)) {
+      const pinnedRun = await this.store.selectStudioVisuals(run.topicId, run.runId, selection);
+      if (pinnedRun === null || "conflict" in pinnedRun) {
+        return { blocked: "The run changed while selecting footage; recheck", nextAction: { kind: "recheck", label: "Recheck progress" } };
+      }
+    }
+    return { assets: beats.map(id => id === null ? null : live().find(asset => asset.id.toLowerCase() === id) ?? null), selection, bytes };
+  }
+
+  /** One frozen media input descriptor, built from a hydrated step result. */
+  private workerInput(run: StudioRun, stage: "narration" | "visuals", beat: string): StudioJobInput {
+    const step = done(run, stage, beat);
+    const result = step?.result as { audio?: string; clip?: string } | undefined;
+    const base64 = (stage === "narration" ? result?.audio : result?.clip) ?? "";
+    return { source: stage === "narration" ? "take" : "clip", id: step?.jobId ?? "", mime: stage === "narration" ? "audio/flac" : "video/mp4", bytes: Buffer.from(base64, "base64").length, base64 };
+  }
+
+  /** Only the step bodies a particular operation names are read from storage. */
+  private async withBodies(run: StudioRun, keys: readonly string[]): Promise<StudioRun> {
+    if (keys.length === 0) return run;
+    const bodies = await this.store.readStudioBodies(run.topicId, run.runId, keys);
+    return studioHydrateRun(run, new Map(bodies.map(body => [body.key, { inputs: body.inputs ?? null, result: body.result ?? null }])));
+  }
+
+  /** The five-scene board with aligned seconds and caption cues from the given run. */
+  private timedBoard(board: PreviewBoard, aligned: StudioRun) {
+    return { ...board, scenes: board.scenes.map((scene, i) => {
+      const result = done(aligned, "alignment", NARRATION_BEATS[i]!)?.result as unknown as { seconds: number; cues: { start: number; text: string }[] };
+      return { ...scene, seconds: Math.max(scene.seconds, result.seconds), caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
+    }) };
+  }
+
+  /**
+   * The next local step this run can dispatch, and anything that blocks it. No
+   * step body is read: footage comes from library metadata and the timed board
+   * from the small alignment results.
+   */
+  private async nextWorkerStep(run: StudioRun): Promise<StudioJobStepPlan | StudioPlanBlocked | null> {
+    const candidate = latest(run, "Video");
+    if (candidate?.output !== "Video") return null;
+    const board = candidate.storyboard;
+    if (NARRATION_BEATS.some(beat => !done(run, "visuals", beat))) {
+      const visuals = await this.visualAssets(run, board.style);
+      if ("blocked" in visuals) return visuals;
+    }
+    if (done(run, "render")) return null;
+    for (const stage of workerSteps) {
+      if (stage === "render") {
+        const aligned = await this.withBodies(run, NARRATION_BEATS
+          .map(beat => done(run, "alignment", beat)).filter((step): step is StudioStep => step !== undefined).map(step => step.key));
+        if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(this.timedBoard(board, aligned)))) {
+          return { blocked: "Timed storyboard exceeds limits or has invalid cues; revise timing", nextAction: { kind: "revise", label: "Prepare a corrected timing revision" } };
+        }
+        return { stage: "render", scene: null };
+      }
+      for (const beat of NARRATION_BEATS) if (!done(run, stage, beat)) return { stage, scene: beat };
+    }
+    return null;
+  }
+
+  /** The exact job for one planned step; only the bodies that job carries are read. */
+  private async workerJob(run: StudioRun, next: StudioJobStepPlan): Promise<StudioJobPlan | StudioPlanBlocked | null> {
     const candidate = latest(run, "Video");
     if (candidate?.output !== "Video") return null;
     const board = candidate.storyboard;
     const prefs = run.preparation?.preferences;
-    const inputFor = (stage: "narration" | "visuals", beat: string): StudioJobInput => {
-      const step = done(run, stage, beat);
-      const result = step?.result as { audio?: string; clip?: string } | undefined;
-      const base64 = (stage === "narration" ? result?.audio : result?.clip) ?? "";
-      return { source: stage === "narration" ? "take" : "clip", id: step?.jobId ?? "", mime: stage === "narration" ? "audio/flac" : "video/mp4", bytes: Buffer.from(base64, "base64").length, base64 };
-    };
-    const visualsPending = NARRATION_BEATS.some(beat => !done(run, "visuals", beat));
-    const assets = visualsPending ? await this.approvedAssets(run, board.style) : null;
-    if (assets && "blocked" in assets) return assets;
-    for (const stage of workerSteps) {
-      if (stage === "render") {
-        if (done(run, stage)) return null;
-        const audio = NARRATION_BEATS.map(beat => inputFor("narration", beat));
-        const visuals = NARRATION_BEATS.map(beat => inputFor("visuals", beat));
-        const timed = { ...board, scenes: board.scenes.map((scene, i) => {
-          const result = done(run, "alignment", NARRATION_BEATS[i]!)?.result as unknown as { seconds: number; cues: { start: number; text: string }[] };
-          return { ...scene, seconds: Math.max(scene.seconds, result.seconds), caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
-        }) };
-        if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(timed))) return { blocked: "Timed storyboard exceeds limits or has invalid cues; revise timing", nextAction: { kind: "revise", label: "Prepare a corrected timing revision" } };
-        return { step: "render", scene: null, inputs: [...audio, ...visuals], payload: { board: { ...timed, scenes: timed.scenes as typeof board.scenes },
-          audio: audio.map((item, i) => ({ inputId: item.id, beat: NARRATION_BEATS[i]!, mime: "audio/flac" as const, bytes: item.bytes })) as Extract<StudioJob, { step: "render" }>["payload"]["audio"],
-          visuals: visuals.map(item => item.id) as Extract<StudioJob, { step: "render" }>["payload"]["visuals"],
-          // The shared short copy stays unchanged; the poster text is its bounded opening.
-          cover: { title: run.topic.title, subtitle: studioCoverSubtitle(candidate.short), style: board.style } } };
-      }
-      for (const [index, beat] of NARRATION_BEATS.entries()) {
-        if (done(run, stage, beat)) continue;
-        const scene = board.scenes[index]!;
-        if (stage === "narration") return { step: stage, scene: beat, inputs: [], payload: { line: scene.line, voice: prefs?.voice ?? "Puck", ...((run.sceneSpeeds?.[beat] ?? prefs?.speed) === undefined ? {} : { speed: run.sceneSpeeds?.[beat] ?? prefs?.speed }), seed: index } };
-        if (stage === "visuals") {
-          const asset = assets?.assets[index] ?? null;
-          if (!asset) return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: null, label: ILLUSTRATION } };
-          const descriptor = { inputId: asset.id, mime: asset.mime as "image/png" | "image/jpeg" | "video/mp4", bytes: asset.size, rights: asset.rights };
-          if (!materialize) return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: descriptor, label: FOOTAGE } };
-          const bytes = await this.store.readMediaBytes(run.topicId, asset.id);
-          if (!bytes || bytes.length !== asset.size) return { blocked: "Approved media is unavailable; prepare a new preview", nextAction: { kind: "recheck", label: "Recheck the media library" } };
-          return { step: stage, scene: beat, inputs: [{ source: "media", id: asset.id, mime: descriptor.mime, bytes: asset.size, base64: bytes.toString("base64") }],
-            payload: { style: board.style, scene, asset: descriptor, label: FOOTAGE } };
-        }
-        return { step: "alignment", scene: beat, inputs: [inputFor("narration", beat)], payload: { line: scene.line, aliases: [], maxCues: 12, fps: 30 } };
-      }
+    const { stage } = next;
+    if (stage === "render") {
+      const media = await this.withBodies(run, studioActiveSteps(run)
+        .filter(step => step.state === "done" && ["narration", "visuals", "alignment"].includes(step.stage)).map(step => step.key));
+      const audio = NARRATION_BEATS.map(beat => this.workerInput(media, "narration", beat));
+      const visuals = NARRATION_BEATS.map(beat => this.workerInput(media, "visuals", beat));
+      const timed = this.timedBoard(board, media);
+      return { step: "render", scene: null, inputs: [...audio, ...visuals], payload: { board: { ...timed, scenes: timed.scenes as typeof board.scenes },
+        audio: audio.map((item, i) => ({ inputId: item.id, beat: NARRATION_BEATS[i]!, mime: "audio/flac" as const, bytes: item.bytes })) as Extract<StudioJob, { step: "render" }>["payload"]["audio"],
+        visuals: visuals.map(item => item.id) as Extract<StudioJob, { step: "render" }>["payload"]["visuals"],
+        // The shared short copy stays unchanged; the poster text is its bounded opening.
+        cover: { title: run.topic.title, subtitle: studioCoverSubtitle(candidate.short), style: board.style } } };
     }
-    return null;
+    const scene = next.scene!;
+    const index = NARRATION_BEATS.indexOf(scene);
+    const line = board.scenes[index]!.line;
+    if (stage === "narration") {
+      const speed = run.sceneSpeeds?.[scene] ?? prefs?.speed;
+      return { step: "narration", scene, inputs: [], payload: { line, voice: prefs?.voice ?? "Puck", ...(speed === undefined ? {} : { speed }), seed: index } };
+    }
+    if (stage === "visuals") {
+      const visuals = await this.visualAssets(run, board.style, index);
+      if ("blocked" in visuals) return visuals;
+      const asset = visuals.assets[index] ?? null;
+      if (!asset) return { step: stage, scene, inputs: [], payload: { style: board.style, scene: board.scenes[index]!, asset: null, label: ILLUSTRATION } };
+      const descriptor = { inputId: asset.id, mime: asset.mime as "image/png" | "image/jpeg" | "video/mp4", bytes: asset.size, rights: asset.rights };
+      if (!visuals.bytes || visuals.bytes.length !== asset.size) {
+        return { blocked: "Approved media is unavailable; prepare a new preview", nextAction: { kind: "recheck", label: "Recheck the media library" } };
+      }
+      return { step: stage, scene, inputs: [{ source: "media", id: asset.id, mime: descriptor.mime, bytes: asset.size, base64: visuals.bytes.toString("base64") }],
+        payload: { style: board.style, scene: board.scenes[index]!, asset: descriptor, label: FOOTAGE } };
+    }
+    // Alignment reads only this scene's narration take.
+    const narration = done(run, "narration", scene);
+    const media = await this.withBodies(run, narration ? [narration.key] : []);
+    return { step: "alignment", scene, inputs: [this.workerInput(media, "narration", scene)], payload: { line, aliases: [], maxCues: 12, fps: 30 } };
   }
 
+  /**
+   * Lease renewal and finish look the job up through its index row and read
+   * one run's scheduling metadata: neither ever loads stored media.
+   */
   private async findJob(input: StudioJobLease): Promise<{ run: StudioRun; step: StudioStep } | null> {
-    for (const ref of await this.store.listStudioRuns()) {
-      const run = await this.store.readRun(ref.topicId, ref.runId);
-      const step = run && studioActiveSteps(run).find(s => s.jobId === input.jobId && s.leaseId === input.leaseId && s.stage === input.step && s.inputDigest === input.inputDigest && !s.billable && s.state === "running");
-      if (run && step) return { run, step };
-    }
-    return null;
+    const owner = await this.store.readStudioJob(input.jobId);
+    if (!owner) return null;
+    const run = await this.store.readRunMeta(owner.topicId, owner.runId);
+    const step = run && studioActiveSteps(run).find(s => s.jobId === input.jobId && s.leaseId === input.leaseId && s.stage === input.step && s.inputDigest === input.inputDigest && !s.billable && s.state === "running");
+    return run && step ? { run, step } : null;
   }
   async renewJob(input: StudioJobLease): Promise<boolean> {
     const found = await this.findJob(input);
@@ -275,7 +386,10 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       return result !== null && !("conflict" in result);
     }
     if (input.step === "alignment" && input.result && "cues" in input.result) {
-      const plan = step.inputs as unknown as Extract<StudioJob, { step: "alignment" }>;
+      // Only this step's frozen inputs are read, and only to verify complete speech.
+      const [frozen] = await this.store.readStudioBodies(run.topicId, run.runId, [step.key]);
+      if (!frozen || frozen.inputs === null) return false;
+      const plan = frozen.inputs as unknown as Extract<StudioJob, { step: "alignment" }>;
       const words = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
       if (words(input.result.cues.map(c => c.text).join(" ")) !== words(plan.payload.line)) {
         if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
@@ -303,11 +417,11 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       reason = await this.inputFence(run);
       if (reason) status = "blocked";
     }
-    const plan = run.topic.format === "Post" ? null : await this.workerPlan(run, false);
-    if (status !== "stopped" && status !== "blocked" && plan) {
-      if ("blocked" in plan) { reason = plan.blocked; blocked = plan.nextAction; status = "blocked"; }
+    const next = run.topic.format === "Post" ? null : await this.nextWorkerStep(run);
+    if (status !== "stopped" && status !== "blocked" && next) {
+      if ("blocked" in next) { reason = next.blocked; blocked = next.nextAction; status = "blocked"; }
       else {
-        reason = this.workerBlocker(plan.step);
+        reason = this.workerBlocker(next.stage);
         if (reason) status = "blocked";
       }
     }
@@ -334,7 +448,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       }),
       nextAction: status === "stopped" ? { kind: "resume", label: "Resume with current consent or prepare a new preview" } : status === "blocked" ? blocked ?? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
       usage: { completions: usage, remaining: Math.max(0, 8 - usage) },
-      candidates: { brief: latest(run, "Brief"), post: latest(run, "Post"), video: latest(run, "Video") },
+      candidates: { brief: studioCandidateView(latest(run, "Brief")), post: studioCandidateView(latest(run, "Post")),
+        video: studioCandidateView(latest(run, "Video")) },
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],
       eligibility: { post: blockedByApproval, video: blockedByApproval, both: blockedByApproval },
       worker: run.topic.format === "Post" ? null : { online: !receipt && this.online(), lastHeartbeatAt: receipt || this.lastHeartbeat === null ? null : new Date(this.lastHeartbeat).toISOString() },

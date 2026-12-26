@@ -49,6 +49,9 @@ before(async () => {
       state.preparedTopic = body.topic ?? state.topic;
       data = prepare(state.preparedTopic, state.provider);
       if (body.preferences) data.preferences = { ...data.preferences, ...body.preferences };
+      // A run-local recovery preview discloses the exact change text it would send.
+      if (body.runId) data.change = { change: { text: "Recover against current inputs", targets: ["brief"] },
+        affected: [{ output: "Video", stages: ["storyboard", "narration"], reason: "Current inputs changed; regenerate dependent outputs." }] };
       if (state.malformedPrepare) data.prompts = [null];
       if (state.malformedStyle) data.topic.style = { unsafe: true };
     }
@@ -188,6 +191,19 @@ test("AC-9 expired resume opens a fresh consent preview instead of starting", as
   await region(page).getByText("queued", { exact: true }).waitFor();
   const resumed = requests.find(r => r.body?.kind === "resume" && r.body.token);
   assert.equal(resumed.body.expectedVersion, 7); assert.equal(resumed.body.token, token);
+});
+test("resume consent shows the exact change text and targets before confirming", async t => {
+  const { page, button, requests } = await setup(t, { current: run({ status: "blocked", reason: "Current inputs changed" }) });
+  await button("Resume").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.waitFor();
+  const change = consent.getByRole("region", { name: "Change being sent" });
+  const text = await change.innerText();
+  assert.ok(text.includes("Recover against current inputs"), text);
+  assert.ok(text.includes("Change targets: brief"), text);
+  assert.ok(text.includes("Current inputs changed; regenerate dependent outputs."), text);
+  assert.ok(text.includes("storyboard, narration"), text);
+  assert.equal(requests.filter(r => r.body?.kind === "resume").length, 0, "disclosure precedes confirmation");
 });
 test("AC-10 Post mode never shows the worker checklist", async t => {
   const { page, button } = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: run({ format: "Post", worker: null }) });

@@ -39,6 +39,15 @@ async function fixture(options = {}) {
   return { service, scope, store, ai, writes, advance: ms => { now += ms; } };
 }
 
+/** One active run whose frozen topic may differ from the saved record's style. */
+function runFixture(scope, topicValue) {
+  return { topicId: scope.topic.id, runId: randomUUID(), version: 3, generation: 2, status: "blocked", reason: "No qualifying footage",
+    topic: { ...topicValue }, heads: { Post: null, Video: null }, scopeDigest: scope.digest,
+    consent: { inputDigest: "consent-1", expiresAt: Date.parse("2026-01-01T01:00:00Z") },
+    steps: [], candidates: [],
+    preparation: { topic: { ...topicValue }, preferences: { voice: "Puck", style: topicValue.style }, claimExcerptIds: [], change: null } };
+}
+
 test("AC-1 prepareStudio returns setup-required when AiService.options has no pairs", async () => {
   const { service, ai } = await fixture();
   ai.options = () => ({ pairs: [], prompt: "Reply with OK" });
@@ -296,6 +305,43 @@ test("API module exposes preparation alongside AiService without changing manual
   const created = await server.inject({ method: "POST", url: "/topics", payload: topic });
   assert.equal(created.statusCode, 201);
   assert.equal(created.json().data.title, topic.title);
+});
+
+test("US-008 a planned style change validates the requested title and format against the saved topic", async () => {
+  const { service, scope, store } = await fixture();
+  const saved = { id: scope.topic.id, title: topic.title, format: "Video", style: "Documentary" };
+  scope.topic = saved;
+  const run = runFixture(scope, saved);
+  store.readRun = async () => structuredClone(run);
+  const change = { text: "Change the style to Simple", targets: ["visuals"] };
+  // Neither a different title nor a different format rides along with a valid style instruction.
+  for (const topicInput of [{ title: "An unrelated topic", format: "Video" }, { title: topic.title, format: "Both" }]) {
+    await assert.rejects(service.prepareStudio({ topicId: saved.id, topic: topicInput, runId: run.runId, change }), { status: 409 });
+  }
+  const prepared = await service.prepareStudio({ topicId: saved.id, topic: { title: saved.title, format: "Video" }, runId: run.runId, change });
+  assert.deepEqual(prepared.topic, { title: saved.title, format: "Video", style: "Simple" }, "only the style comes from the instruction");
+  assert.deepEqual(scope.topic, saved, "the topic record keeps its own style");
+});
+
+test("US-008 a later preparation keeps the run's effective style until an explicit style change replaces it", async () => {
+  const { service, scope, store } = await fixture();
+  const saved = { id: scope.topic.id, title: topic.title, format: "Video", style: "Documentary" };
+  scope.topic = saved;
+  const run = runFixture(scope, { ...saved, style: "Simple" });
+  store.readRun = async () => structuredClone(run);
+  // An ordinary resume of the recovered Simple run stays Simple.
+  const resumed = await service.prepareStudio({ topicId: saved.id, topic: { title: saved.title, format: "Video", style: "Documentary" }, runId: run.runId });
+  assert.equal(resumed.topic.style, "Simple");
+  assert.equal(resumed.preferences.style, "Simple");
+  // A shared-fact revision never silently switches the run back to Documentary.
+  const revised = await service.prepareStudio({ topicId: saved.id, topic: { title: saved.title, format: "Video", style: "Documentary" },
+    runId: run.runId, change: { text: "Change the shared claim to a different fact", targets: ["brief"] } });
+  assert.equal(revised.topic.style, "Simple");
+  assert.ok(revised.change.affected.some(item => item.stages.includes("storyboard")));
+  assert.match(revised.prompts.find(prompt => prompt.stage === "storyboard").template, /Simple/);
+  // The saved topic itself is untouched, so a brand new run still starts Documentary.
+  const fresh = await service.prepareStudio({ topicId: saved.id, topic: { title: saved.title, format: "Video", style: "Documentary" } });
+  assert.equal(fresh.topic.style, "Documentary");
 });
 
 test("preparation uses existing title bounds and discards Post style", async () => {

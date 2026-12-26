@@ -170,6 +170,26 @@ test("Video returns five scenes and Both reuses Post short copy without regenera
   await blocked(both, "storyboard-ending");
 });
 
+test("Both keeps the shared short copy's references owned by the Post completion", async () => {
+  const f = await fixture("storyboard", "Both");
+  const postCitation = { id: "p1", excerptId: "source-1", claimId: null, title: "Synthetic methods", citation: "Fixture 1", quote };
+  const shared = [{ kind: "factual", text: short, citations: ["p1"] }];
+  // Disjoint citation ids: the Video completion never reuses the Post's local id.
+  delete f.value.short;
+  f.value.citations = [{ id: "v1", excerptId: "source-1", quote }];
+  f.value.comparison = JSON.parse(JSON.stringify(comparison()).replaceAll('"c1"', '"v1"'));
+  f.value.sceneCitations = Array.from({ length: 5 }, () => ["v1"]);
+  f.input.intermediate.post = { ...f.input.metadata, shape: 2, output: "Post", citations: [postCitation],
+    blocks: [fact(quote)], short, shortBlocks: shared };
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  assert.equal(result.candidate.shortCitationOwner, "Post", "the shared short copy stays owned by the Post completion");
+  assert.deepEqual(result.candidate.shortBlocks, shared, "its typed references travel unchanged");
+  assert.deepEqual(result.candidate.citations.map(item => item.id), ["v1"], "no Post-local id enters the Video completion");
+  assert.deepEqual(result.candidate.sceneCitations, [["v1"], ["v1"], ["v1"], ["v1"], ["v1"]]);
+  assert.equal(result.candidate.shape, 2);
+});
+
 test("US-004 AC-11 a standalone Post above the 4000 code point serialization blocks before review", async () => {
   const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
   const writing = await import("../dist/modules/ai/studio-writing.js");

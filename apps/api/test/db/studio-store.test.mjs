@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { sharedStudioCases, completed, started, stepInput } from "../studio-store-cases.mjs";
 import { cleanBrief } from "../save-revision-cases.mjs";
 import { createClock } from "../render-store-cases.mjs";
@@ -92,4 +93,62 @@ test("scheduling metadata stays small beside immutable step bodies", { skip: dat
   assert.equal((await store.setStudioState(run.topicId, run.runId, current.version, "review", null)).status, "review");
   assert.deepEqual(await store.listStudioRuns(), []);
   assert.equal((await store.readRun(run.topicId, run.runId)).steps.find(step => step.key === claim.key).result.mp4, media);
+});
+
+test("an upgrade over a populated pre-0018 run keeps its bodies and its retry digest", { skip: databaseSkipReason() }, async (t) => {
+  const fixture = await createTopicFixture();
+  t.after(() => fixture.close());
+  const clock = createClock();
+  const store = await openStorage(fixture.url, { defer: fn => t.after(fn) }, { now: clock.now });
+  const { run } = await started(store, clock);
+  // One completed step carrying media bytes, and one abandoned retryable claim.
+  const render = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: "render", scene: null, inputDigest: "render-input", billable: false }));
+  const media = "B".repeat(64 * 1024);
+  await store.finishStep(run.topicId, run.runId, render.key, { leaseId: render.leaseId, generation: render.generation,
+    inputDigest: render.inputDigest, outputDigest: "render-out", result: { mp4: media } });
+  const retryClaim = stepInput(run, { stage: "evidence", scene: null, inputDigest: "evidence-input", billable: true });
+  const retry = await store.claimStep(run.topicId, run.runId, retryClaim);
+  assert.ok(retry);
+  // A released transient failure leaves the step retryable.
+  assert.equal(await store.retryStudioStep(run.topicId, run.runId, retry.key, retry.leaseId), true);
+  // Rewrite those rows into the pre-0018 form: bodies inline in the aggregate,
+  // no inputsDigest, and no blob or job index rows.
+  const blobs = await fixture.query('SELECT "stepKey", "inputs", "result" FROM studio_step_blobs WHERE "runId" = $1', [run.runId]);
+  const stored = new Map(blobs.rows.map(row => [row.stepKey, row]));
+  const row = await fixture.query('SELECT "data" FROM studio_runs WHERE "id" = $1', [run.runId]);
+  const legacy = row.rows[0].data;
+  legacy.steps = legacy.steps.map(step => {
+    const body = stored.get(step.key);
+    const { inputsDigest: _digest, consentDigest: _consent, ...rest } = step;
+    return { ...rest, inputs: body ? JSON.parse(body.inputs) : null, result: body && body.result !== null ? JSON.parse(body.result) : null };
+  });
+  await fixture.query('DELETE FROM studio_step_blobs WHERE "runId" = $1', [run.runId]);
+  await fixture.query('DELETE FROM studio_jobs WHERE "runId" = $1', [run.runId]);
+  await fixture.query('UPDATE studio_runs SET "data" = $2::jsonb WHERE "id" = $1', [run.runId, JSON.stringify(legacy)]);
+  // The upgrade runs against that populated data: bodies move out before the
+  // aggregate is stripped, and the job index is rebuilt.
+  const upgrade = await readFile(new URL("../../prisma/migrations/0019_studio_body_backfill_and_jobs/migration.sql", import.meta.url), "utf8");
+  await fixture.query('DROP TABLE "studio_jobs"');
+  await fixture.query(upgrade);
+  const body = await fixture.query('SELECT "inputs", "result" FROM studio_step_blobs WHERE "runId" = $1 AND "stepKey" = $2', [run.runId, render.key]);
+  assert.ok(body.rows[0]?.result.length > 64 * 1024, "the completed media moved into its own row");
+  const stripped = await fixture.query('SELECT "data" FROM studio_runs WHERE "id" = $1', [run.runId]);
+  assert.deepEqual(stripped.rows[0].data.steps.map(step => [step.inputs, step.result]), legacy.steps.map(() => [null, null]));
+  const jobs = await fixture.query('SELECT count(*)::int AS n FROM studio_jobs WHERE "runId" = $1', [run.runId]);
+  assert.equal(jobs.rows[0].n, 2, "every dispatched job is indexed again");
+  // The store lifts the run atomically: retry digests are derived and the
+  // metadata is rewritten without losing anything it already completed.
+  const read = await store.readRun(run.topicId, run.runId);
+  assert.equal(read.steps.find(step => step.key === render.key).result.mp4, media);
+  assert.match(read.steps.find(step => step.key === retry.key).inputsDigest, /^[a-f0-9]{64}$/);
+  const lifted = await fixture.query('SELECT "data" FROM studio_runs WHERE "id" = $1', [run.runId]);
+  assert.deepEqual(lifted.rows[0].data.steps.map(step => [step.inputs, step.result]), legacy.steps.map(() => [null, null]));
+  assert.match(lifted.rows[0].data.steps.find(step => step.key === retry.key).inputsDigest, /^[a-f0-9]{64}$/);
+  // The pre-0018 retry step still recognises the same frozen inputs.
+  const next = await store.claimStep(run.topicId, run.runId, retryClaim);
+  assert.equal(next?.key, retry.key);
+  // A later metadata write keeps the completed bytes.
+  const current = await store.readRun(run.topicId, run.runId);
+  assert.equal((await store.setStudioState(run.topicId, run.runId, current.version, "review", null)).status, "review");
+  assert.equal((await store.readRun(run.topicId, run.runId)).steps.find(step => step.key === render.key).result.mp4, media);
 });

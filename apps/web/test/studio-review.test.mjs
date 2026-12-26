@@ -12,13 +12,18 @@ const quote = "The synthetic PNG is 1000 KB and the WebP is 600 KB.";
 const citation = { id: "ref", excerptId: "local", claimId, title: "Synthetic comparison table", citation: "Operator fixture, row 1", quote };
 const board = { style: "Simple", scenes: ["Hook", "Setup", "Change", "Result", "Takeaway"].map(line => ({seconds: 2, line, caption: "[0.00] " + line, note: "Original illustration"})) };
 const candidate = { id: id(126), runId, version: 2, inputDigest: "a".repeat(64), dependencies: [], citations: [citation] };
-const post = { ...candidate, output: "Post", blocks: [{kind: "plain", text: standalone.split("\n\n")[0]}, {kind: "factual", text: standalone.split("\n\n")[1], citations: ["ref"]}], short,
+const post = { ...candidate, shape: 2, output: "Post", blocks: [{kind: "plain", text: standalone.split("\n\n")[0]}, {kind: "factual", text: standalone.split("\n\n")[1], citations: ["ref"]}], short,
   shortBlocks: [{kind: "factual", text: short, citations: ["ref"]}] };
-const video = { ...candidate, id: id(127), output: "Video", storyboard: board, short,
-  shortBlocks: [{kind: "factual", text: short, citations: ["ref"]}], sceneCitations: [["ref"], ["ref"], ["ref"], ["ref"], ["ref"]] };
+// Both shares the Post short copy, so its short-copy references stay Post-local.
+const video = { ...candidate, id: id(127), shape: 2, output: "Video", storyboard: board, short,
+  shortBlocks: [{kind: "factual", text: short, citations: ["ref"]}], shortCitationOwner: "Post",
+  sceneCitations: [["ref"], ["ref"], ["ref"], ["ref"], ["ref"]] };
+// A candidate persisted before assertion mappings existed keeps its copy unmapped.
+const legacyPost = { ...candidate, shape: 1, output: "Post", blocks: post.blocks, short };
+const legacyVideo = { ...candidate, id: id(129), shape: 1, output: "Video", storyboard: board, short };
 // A Brief completion that reuses the same local citation id for a different quote.
 const briefCitation = { ...citation, quote: "The synthetic brief excerpt is a different sentence." };
-const brief = { ...candidate, id: id(128), output: "Brief", citations: [briefCitation],
+const brief = { ...candidate, id: id(128), shape: 2, output: "Brief", citations: [briefCitation],
   brief: { audience: "Synthetic readers", question: "Which format is smaller?", answer: briefCitation.quote, example: briefCitation.quote,
     evidence: [{kind: "factual", text: briefCitation.quote, citations: ["ref"]}] } };
 const blocked = {eligible: false, blockedBy: "approval"}, eligible = {eligible: true, blockedBy: null};
@@ -418,4 +423,37 @@ test("US-006 AC-7 a run blocked for missing footage offers a freshly consented s
   const sent = h.page.waitForResponse(r => r.url().endsWith("/actions"));
   await h.button("Confirm change").click(); await sent;
   assert.deepEqual(h.action("revise")[0].change, {text: "Change the style to Simple", targets: ["visuals"]});
+});
+
+test("Both keeps the shared short copy's references owned by the Post completion", async t => {
+  // Disjoint citation ids: the Post and the Video completions share no local id.
+  const postOwned = { ...post, citations: [{ ...citation, id: "postRef" }],
+    blocks: [{ kind: "plain", text: standalone.split("\n\n")[0] }, { kind: "factual", text: standalone.split("\n\n")[1], citations: ["postRef"] }],
+    shortBlocks: [{ kind: "factual", text: short, citations: ["postRef"] }] };
+  const videoOwned = { ...video, citations: [{ ...citation, id: "videoRef" }],
+    shortBlocks: [{ kind: "factual", text: short, citations: ["postRef"] }], shortCitationOwner: "Post",
+    sceneCitations: [["videoRef"], ["videoRef"], ["videoRef"], ["videoRef"], ["videoRef"]] };
+  const h = await setup(t, { current: run({ candidates: { brief: null, post: postOwned, video: videoOwned } }) });
+  await h.review.getByText("Short copy assertions and sources", { exact: true }).click();
+  await h.review.getByRole("button", { name: "Show citation postRef" }).first().click();
+  assert.match(await h.review.getByRole("region", { name: "Citation postRef" }).innerText(), /Post candidate version 2/);
+  await h.review.getByText("Five scene script", { exact: true }).click();
+  await h.review.getByRole("button", { name: "Show citation videoRef" }).first().click();
+  assert.match(await h.review.getByRole("region", { name: "Citation videoRef" }).innerText(), /Video candidate version 2/);
+});
+
+test("a candidate persisted before assertion mappings stays openable with an explicit recovery state", async t => {
+  const h = await setup(t, { current: run({ candidates: { brief: null, post: legacyPost, video: legacyVideo } }) });
+  assert.equal(await h.review.getByLabel("Standalone post").innerText(), standalone);
+  assert.equal(await h.review.getByText(short, { exact: true }).count(), 1);
+  assert.match(await h.review.innerText(), /saved before per-assertion citations were recorded/);
+  assert.equal(await h.review.getByText("Short copy assertions and sources", { exact: true }).count(), 0, "no mapping is invented for the short copy");
+  await h.review.getByText("Five scene script", { exact: true }).click();
+  const scenes = h.review.locator("details", { hasText: "Five scene script" });
+  assert.equal(await scenes.getByRole("button").count(), 0, "no scene citation is invented");
+  assert.match(await scenes.innerText(), /Takeaway/);
+  // The assertions that did record their own references still resolve.
+  await h.review.getByText("Assertions and sources", { exact: true }).click();
+  await h.review.getByRole("button", { name: "Show citation ref" }).first().click();
+  assert.equal(await h.review.getByRole("region", { name: "Citation ref" }).locator("blockquote").innerText(), quote);
 });

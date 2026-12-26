@@ -6,7 +6,7 @@ import type {
 } from "@veyra/contracts";
 import { isNarrationVoice } from "./narration-view";
 import { studioWritingShape, type WritingStage } from "../ai/studio-writing";
-import { studioCanonical, studioDigest, studioUuid, type StudioScope, type StudioStartInput } from "./studio-store";
+import { studioCanonical, studioDigest, studioRunStyle, studioUuid, type StudioScope, type StudioStartInput } from "./studio-store";
 import type { TopicStore } from "./topic-store";
 import { allStudioStages, planStudioChange, studioChange, type StudioChangePlan } from "./studio-changes";
 
@@ -71,17 +71,24 @@ export class StudioPrepareService {
     if (run && input.preferences !== undefined && Object.entries(saved).some(([key, value]) => value !== run.preparation?.preferences[key as keyof StudioPreferences])) throw new BadRequestException();
     const prefs = run?.preparation ? { ...run.preparation.preferences, ...saved } : { ...this.defaults, ...saved };
     const requested = normalizeTopic(input.topic, prefs);
-    // A planned style change restyles this run only; the topic record keeps its
-    // own style, so no shared evidence fence is crossed.
-    const topic = plan?.style !== undefined && requested.format !== "Post" ? { ...requested, style: plan.style } : requested;
-    if (topic.format === "Post") delete prefs.style;
-    else prefs.style = topic.style;
     if (prefs.speed === 100) delete prefs.speed;
     const topicId = input.topicId?.toLowerCase() ?? null;
     const scope = topicId === null ? null : await this.readScope(topicId);
-    if (scope && plan?.style === undefined && studioCanonical(normalizeTopic(scope.topic, prefs)) !== studioCanonical(topic)) {
+    const stored = scope === null ? null : normalizeTopic(scope.topic, prefs);
+    // A preparation never widens the saved topic. A planned style change restyles
+    // this run only, built from the stored title and format, so no other field of
+    // an unrelated topic can be installed on the run beside its evidence fence.
+    if (stored !== null && (requested.title !== stored.title || requested.format !== stored.format || requested.style !== stored.style)) {
       throw new ConflictException();
     }
+    // The run's own effective style survives every later preparation — resume and
+    // a shared-fact revision included — until an explicit style change replaces it.
+    const carriedStyle = requested.format === "Post" || run === null ? undefined : studioRunStyle(run);
+    const topic: TopicInput = requested.format === "Post"
+      ? { title: stored?.title ?? requested.title, format: "Post" }
+      : { title: stored?.title ?? requested.title, format: requested.format, style: plan?.style ?? carriedStyle ?? requested.style ?? "Simple" };
+    if (topic.format === "Post") delete prefs.style;
+    else prefs.style = topic.style;
     const evidence: StudioExcerpt[] = [];
     if (topicId !== null) {
       const research = await this.store.research(topicId);

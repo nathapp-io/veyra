@@ -31,7 +31,7 @@ export const completion = (run, claim) => ({
   leaseId: claim.leaseId, generation: claim.generation, inputDigest: claim.inputDigest,
   outputDigest: "post-output-v1", result: { text: "Synthetic output" },
   candidate: {
-    id: randomUUID(), runId: run.runId, version: 1, output: "Post",
+    id: randomUUID(), runId: run.runId, version: 1, output: "Post", shape: 2,
     inputDigest: claim.inputDigest, dependencies: [claim.key], citations: [],
     blocks: [{ kind: "plain", text: "Synthetic draft" }], short: "Short synthetic draft",
     shortBlocks: [{ kind: "plain", text: "Synthetic draft" }],
