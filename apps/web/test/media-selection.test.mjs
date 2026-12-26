@@ -383,7 +383,7 @@ test("AC-15: at 375px keyboard users reach and confirm Takeaway without horizont
   })];
   const state = newState({ get: () => ok(view(assets, full)) });
   const h = await open(t, topic, state, { opts: { width: 375, height: 800 } });
-  const dialog = h.page.locator("dialog.outputting[open]");
+  const dialog = h.page.locator("main.outputting");
   assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
   // Follow the actual tab order from opening the library, including Result.
   const preceding = slot(h, "Result").locator('[data-role="media-clear"]:focus');
@@ -394,7 +394,7 @@ test("AC-15: at 375px keyboard users reach and confirm Takeaway without horizont
   await h.page.keyboard.press("Tab");
   assert.equal(await select(h, "Takeaway").evaluate((el) => {
     const rect = el.getBoundingClientRect();
-    const bounds = el.closest("dialog").getBoundingClientRect();
+    const bounds = { top: 0, bottom: innerHeight };
     return el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none" &&
       rect.top >= bounds.top && rect.bottom <= bounds.bottom;
   }), true);

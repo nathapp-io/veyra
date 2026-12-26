@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  captionTranscript,
   storyboardSceneName,
   storyboardTiming,
   type Storyboard,
@@ -53,7 +54,7 @@ export function SavedStoryboard({ storyboard }: SavedStoryboardProps) {
                 )}
               </div>
               <p data-part="saved-scene-line">{scene.line}</p>
-              <p data-part="saved-scene-caption">{scene.caption}</p>
+              <p data-part="saved-scene-caption">{captionTranscript(scene)}</p>
               <p
                 data-part="saved-scene-note"
                 data-empty={scene.note === "" ? "true" : undefined}

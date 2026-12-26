@@ -1528,3 +1528,22 @@ def test_missing_configured_caption_font(monkeypatch: pytest.MonkeyPatch, tmp_pa
     monkeypatch.setenv("VEYRA_CAPTION_FONT", str(tmp_path / "missing.ttf"))
     with pytest.raises(renderer.RenderError, match="font unavailable"):
         renderer._caption_font(32)
+
+
+def test_timed_caption_boundaries() -> None:
+    assert renderer._scene_cues("[0.00] One\n[0.55] Two", 30) == [
+        renderer._Cue(0, 17, "One"), renderer._Cue(17, 30, "Two"),
+    ]
+    for line in ("missing time", "[0.01] collision", "[1.00] outside", "[0.50] "):
+        with pytest.raises(renderer.RenderError):
+            renderer._scene_cues("[0.00] One\n" + line, 30)
+
+
+def test_timed_caption_render(media: Media, tmp_path: Path) -> None:
+    board = _board("Simple", [1] * 5, ["Plain", "[0.00] One\n[0.55] Two & three"] + ["End"] * 3)
+    assets = _assets((None, None, None, None, None), (str(media.take_silent_1s),) * 5)
+    _, vtt = renderer.render(board, _narration_soundtrack(), assets, tmp_path, None)
+    text = Path(vtt).read_text()
+    assert text.count(" --> ") == 6
+    assert "00:00:01.000 --> 00:00:01.567\nOne" in text
+    assert "00:00:01.567 --> 00:00:02.000\nTwo &amp; three" in text

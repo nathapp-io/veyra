@@ -158,6 +158,9 @@ export function storyboardIssues(storyboard: Storyboard): StoryboardIssue[] {
         field: "caption",
         message: `${name}: add a caption.`,
       });
+    } else if (!captionCues(scene)) {
+      issues.push({scene: index, field: "caption",
+        message: name + " needs up to 12 timed lines in increasing order within the scene. Start with [0.00] followed by text."});
     }
     if (!isSupportedText(scene.note)) {
       issues.push({
@@ -325,4 +328,24 @@ function serializeStoryboard(storyboard: Storyboard): string {
     })),
   };
   return `${STORYBOARD_PREFIX}${JSON.stringify(payload)}`;
+}
+
+
+/** Timed captions start at zero and use scene-local seconds, rounded to video frames. */
+export function captionCues({caption, seconds}: StoryboardScene) {
+  if (!caption.startsWith("[0.00]")) return [{start: 0, text: caption}];
+  const cues: {start: number; text: string}[] = [];
+  for (const line of caption.trim().split(/\r\n?|\n/)) {
+    const match = /^\[(\d{1,3})\.(\d{2})\]\s+(.+)$/.exec(line);
+    if (!match || !match[3].trim() || cues.length >= 12) return null;
+    const ticks = Number(match[1])*100 + Number(match[2]);
+    const start = Math.round(ticks*30/100)/30;
+    if (start >= seconds || start <= (cues.at(-1)?.start ?? -1)) return null;
+    cues.push({start, text: match[3].trim()});
+  }
+  return cues;
+}
+
+export function captionTranscript(scene: StoryboardScene) {
+  return captionCues(scene)?.map(cue => cue.text).join(" ") ?? scene.caption;
 }

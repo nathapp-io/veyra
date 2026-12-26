@@ -1,3 +1,4 @@
+import { useToolEntry } from "./use-tool-entry";
 import { useEffect, useRef, useState } from "react";
 import type {
   NarrationBeat,
@@ -269,12 +270,14 @@ function writeTimeoutMs(): number {
  * released when it is replaced or the panel goes away.
  */
 export function Narration({
+  autoOpen = false,
   stageAudio,
   topicId,
   revisionId,
   storyboard,
   onInputsChanged,
 }: {
+  autoOpen?: boolean;
   stageAudio: (file: File) => boolean;
   topicId: string;
   revisionId: string;
@@ -286,7 +289,7 @@ export function Narration({
   const [phase, setPhase] = useState<Phase>("closed");
   const [view, setView] = useState<NarrationView | null>(null);
   const [speed, setSpeed] = useState(100);
-  const [beat, setBeat] = useState<NarrationTarget>("Hook");
+  const [beat, setBeat] = useState<NarrationTarget>(autoOpen ? "Continuous" : "Hook");
   const [voice, setVoice] = useState<NarrationVoice>("River");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -350,7 +353,7 @@ export function Narration({
     setProblem("");
     setPlaybackError("");
     setPlaying(null);
-    setBeat("Hook");
+    setBeat(autoOpen ? "Continuous" : "Hook");
     setVoice("River");
     return () => {
       mountRef.current += 1;
@@ -361,7 +364,7 @@ export function Narration({
         URL.revokeObjectURL(current.url);
       }
     };
-  }, [identity]);
+  }, [identity, autoOpen]);
 
   /** Silence and release the one live player without touching React state. */
   function releaseAudio() {
@@ -657,6 +660,7 @@ export function Narration({
    * other take available.
    */
   async function play(take: NarrationTake) {
+    player.current?.pause();
     const mount = mountRef.current;
     const token = playRef.current + 1;
     playRef.current = token;
@@ -781,6 +785,14 @@ export function Narration({
   const busy = pending !== "";
   const chosen = view?.selected ?? null;
 
+  const continuous = autoOpen && view?.takes.slice().reverse().find(take =>
+    take.beat === "Continuous" && take.state === "ready");
+  const seconds = storyboard.scenes.reduce((sum, scene) => sum + scene.seconds, 0);
+  const [timing, setTiming] = useState<{id: string; seconds: number} | null>(null);
+  const duration = continuous && timing?.id === continuous.id ? timing.seconds : null;
+  const player = useRef<HTMLAudioElement>(null);
+  useToolEntry(autoOpen, open);
+
   return (
     <section
       className="narration-panel"
@@ -859,6 +871,27 @@ export function Narration({
             </div>
           )}
 
+          {continuous && (
+            <div className="studio-files next-step" data-role="ready-narration">
+              <strong>{continuous.voice} · {continuous.speed ?? 100}% · All five scenes</strong>
+              <h3>Listen to your narration</h3>
+              <audio ref={player} controls preload="metadata" aria-label="Continuous narration"
+                key={continuous.id}
+                src={narrationUrl(topicId, revisionId) + "/takes/" + encodeURIComponent(continuous.id) + "/audio"}
+                onPlay={stopAudio}
+                onLoadedMetadata={event => {
+                  const value = event.currentTarget.duration;
+                  if (Number.isFinite(value)) setTiming({id: continuous.id, seconds: value});
+                }}/>
+              {duration !== null && (
+                <p>Recording {duration.toFixed(1)}s · Storyboard {seconds}s</p>
+              )}
+              {duration !== null && Math.abs(duration - seconds) > 1 &&
+                <p className="timing-warning">The recording {duration < seconds ? "ends " + (seconds-duration).toFixed(1) + "s early" : "runs " + (duration-seconds).toFixed(1) + "s over"}. Check scene timings in Storyboard before rendering. Saving changes creates a new revision for review.</p>}
+              <p>To use this take, prepare the WAV, confirm rights in the import form, then import it and assign it to Audio.</p>
+              <button className="primary" type="button" disabled={busy} onClick={()=>void prepareAudio(continuous)}>Prepare WAV for Media</button>
+            </div>
+          )}
           <div className="narration-draft" data-role="narration-draft">
             <div className="field">
               <label htmlFor="narration-beat">Beat</label>
@@ -948,7 +981,7 @@ export function Narration({
                     disabled={busy}
                     onClick={confirm}
                   >
-                    Confirm
+                    {autoOpen ? "Queue narration" : "Confirm"}
                   </button>
                   <button
                     type="button"
@@ -971,7 +1004,7 @@ export function Narration({
                   disabled={busy}
                   onClick={newTake}
                 >
-                  New take
+                  {autoOpen ? "Generate narration" : "New take"}
                 </button>
               </div>
             )}

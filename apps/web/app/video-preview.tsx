@@ -1,5 +1,6 @@
 "use client";
 
+import { useToolEntry } from "./use-tool-entry";
 import { useEffect, useRef, useState } from "react";
 import type {
   CutBlocker,
@@ -642,6 +643,7 @@ type CutFeedback = {
  * until an explicit manual refresh reads the review again.
  */
 export function VideoPreview({
+  autoOpen = false,
   topicId,
   revisionId,
   revisionNumber,
@@ -651,6 +653,7 @@ export function VideoPreview({
   reviewVersion = 0,
   onChangeStyle,
 }: {
+  autoOpen?: boolean;
   topicId: string;
   revisionId: string;
   /** The saved revision number shown beside the cut review. */
@@ -1820,6 +1823,8 @@ export function VideoPreview({
     !busy &&
     mediaReady;
 
+  useToolEntry(autoOpen, open);
+
   return (
     <section
       className="video-preview"
@@ -2197,6 +2202,7 @@ export function VideoPreview({
                   data-role="video-preview-exports"
                   data-job-id={view.lastReady.id}
                 >
+                  {canExportCut && <p className="info">Next, download the approved MP4 and captions. Your files remain private.</p>}
                   <button
                     type="button"
                     className="primary"
