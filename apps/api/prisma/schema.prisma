@@ -188,6 +188,7 @@ model NarrationTake {
   line           String
   voice          String
   seed           Int
+  speed          Int      @default(100)
   state          String               @default("queued")
   lease          String?              @db.Uuid
   leaseExpiresAt DateTime?            @db.Timestamptz

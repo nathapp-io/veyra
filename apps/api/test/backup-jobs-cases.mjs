@@ -352,7 +352,7 @@ async function claimRenderReclaimsTheRestoredInterruptedJob(open) {
 async function claimTakeSkipsARestoredInterruptedTake(open) {
   const { target, seeded, records } = await roundTrip(open, async (store) => {
     const seed = await previewSeed(store, { title: "Interrupted take backup" });
-    const request = queueRequest(seed, "Hook");
+    const request = queueRequest(seed, "Hook", { voice: "C3", speed: 80 });
     const queued = await store.queueTake(seed.subject.id, seed.revisionId, request);
     assert.deepEqual(queued.takes.map((take) => take.state), ["queued"]);
     const claim = await store.claimTake();
@@ -363,11 +363,13 @@ async function claimTakeSkipsARestoredInterruptedTake(open) {
 
   const takes = recordsOf(records, "narrationTake");
   assert.equal(takes.length, 1);
+  assert.equal(takes[0].row.speed, 80);
   assert.equal(takes[0].row.state, "interrupted", "a running take is written as interrupted");
   assert.equal(takes[0].row.audioBase64, null, "an unfinished take carries no recording");
 
   assert.equal(await target.claimTake(), null, "an interrupted take is never claimed again");
   const restored = await target.readNarration(seed.subject.id, seed.revisionId);
+  assert.equal(restored.takes[0].speed, 80);
   assert.deepEqual(
     restored.takes.map((take) => [take.id, take.state]),
     [[takeId, "interrupted"]],

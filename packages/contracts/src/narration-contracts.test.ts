@@ -15,14 +15,16 @@ type Expect<T extends true> = T;
 // AC-1 — QueueTake accepts the queue literal for each of the five beats.
 const hookQueue: QueueTake = { id: "J", beat: "Hook", line: "Try this.", voice: "River", seed: 42 };
 const setupQueue: QueueTake = { id: "J", beat: "Setup", line: "Try this.", voice: "Cedar", seed: 0 };
-const changeQueue: QueueTake = { id: "J", beat: "Change", line: "Try this.", voice: "River", seed: 2147483647 };
+const changeQueue: QueueTake = { id: "J", beat: "Change", line: "Try this.", voice: "A3", seed: 2147483647 };
 const resultQueue: QueueTake = { id: "J", beat: "Result", line: "Try this.", voice: "Cedar", seed: 42 };
 const takeawayQueue: QueueTake = { id: "J", beat: "Takeaway", line: "Try this.", voice: "River", seed: 42 };
 const beats: Expect<Equal<NarrationBeat, "Hook" | "Setup" | "Change" | "Result" | "Takeaway">> = true;
-const queueKeys: Expect<Equal<keyof QueueTake, "id" | "beat" | "line" | "voice" | "seed">> = true;
+const fullScript: QueueTake = { ...hookQueue, beat: "Continuous", voice: "C3", speed: 80 };
+void fullScript;
+const queueKeys: Expect<Equal<keyof QueueTake, "id" | "beat" | "line" | "voice" | "speed" | "seed">> = true;
 
-// AC-2 — QueueTake rejects a voice outside River and Cedar.
-// @ts-expect-error Voice must be River or Cedar.
+// AC-2 — QueueTake rejects a voice outside the seven presets.
+// @ts-expect-error Unknown voice.
 const unknownVoice: QueueTake = { id: "J", beat: "Hook", line: "Try this.", voice: "Sage", seed: 42 };
 // @ts-expect-error Voice names are case sensitive.
 const lowercaseVoice: QueueTake = { id: "J", beat: "Hook", line: "Try this.", voice: "river", seed: 42 };
@@ -54,7 +56,7 @@ const cancelledTake: NarrationTake = { ...queuedTake, state: "cancelled" };
 // @ts-expect-error Lease is private to TakeClaim.
 const publicTakeWithLease: NarrationTake = { ...readyTake, lease: "L" };
 const takeKeys: Expect<
-  Equal<keyof NarrationTake, "id" | "revisionId" | "beat" | "voice" | "seed" | "state">
+  Equal<keyof NarrationTake, "id" | "revisionId" | "beat" | "voice" | "speed" | "seed" | "state">
 > = true;
 
 // AC-6 — the example view fits the Result envelope under ret 0.
@@ -102,7 +104,7 @@ const claim: TakeClaim = {
 const claimResult: Result<TakeClaim | null> = { ret: 0, data: claim };
 const idleClaimResult: Result<TakeClaim | null> = { ret: 0, data: null };
 const claimKeys: Expect<
-  Equal<keyof TakeClaim, "version" | "id" | "lease" | "line" | "voice" | "seed">
+  Equal<keyof TakeClaim, "version" | "id" | "lease" | "line" | "voice" | "speed" | "seed">
 > = true;
 
 // AC-10 — TakeClaim rejects version 2.
