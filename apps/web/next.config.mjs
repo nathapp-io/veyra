@@ -14,6 +14,8 @@ export default {
     return [
       { source: "/api/topics", destination: `${API}/topics` },
       { source: "/api/ai/options", destination: `${API}/ai/options` },
+      { source: "/api/studio/prepare", destination: `${API}/studio/prepare` },
+      { source: "/api/studio/runs", destination: `${API}/studio/runs` },
       { source: "/api/ai/suggest", destination: `${API}/ai/suggest` },
       { source: "/api/ai/test", destination: `${API}/ai/test` },
       { source: "/api/ai/draft-post", destination: `${API}/ai/draft-post` },
@@ -22,6 +24,12 @@ export default {
         destination: `${API}/topics/:id`,
       },
       ...[
+        "studio/prepare",
+        "studio/runs",
+        "studio/current",
+        "studio/runs/:runId/actions",
+        "studio/runs/:runId/files/:file",
+        "studio/runs/:runId/package",
         "research",
         "sources",
         "claims",

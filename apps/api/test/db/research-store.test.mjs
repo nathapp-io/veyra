@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { exerciseStore } from "../research-cases.mjs";
 import { openStorage } from "../storage-context.mjs";
 import { createTopicFixture, databaseSkipReason } from "./fixtures.mjs";
@@ -35,6 +35,20 @@ test(
         assert.deepEqual(await rows(), before);
         // The current client reads the claim counter added by 0004.
         await apply("0004_evidence_brief");
+        // It also touches tables added later (archiving a topic fences its
+        // studio runs), so finish at today's schema before exercising it.
+        const migrationsRoot = new URL(
+          "../../prisma/migrations/",
+          import.meta.url,
+        );
+        const later = (await readdir(migrationsRoot, { withFileTypes: true }))
+          .filter(
+            (entry) =>
+              entry.isDirectory() && entry.name > "0004_evidence_brief",
+          )
+          .map((entry) => entry.name)
+          .sort();
+        for (const name of later) await apply(name);
       },
     });
     const cleanup = new AsyncDisposableStack();

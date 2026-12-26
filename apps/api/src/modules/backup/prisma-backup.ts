@@ -12,6 +12,11 @@
  * preview job as running with a fresh placeholder lease whose deadline has
  * already passed, because the schema requires a lease on every running row of
  * those two tables. A motion job stores interrupted as its own state.
+ *
+ * The transient studio runs, their candidates and their consent receipts are
+ * in no archive at all: an export never reads those two tables, and a restore
+ * clears them inside its own transaction so no lease they handed out outlives
+ * the editorial state the restore installed.
  */
 import { randomUUID } from "node:crypto";
 import type { ITransactionManager } from "@nathapp/nestjs-data";
@@ -176,6 +181,15 @@ export async function restorePrismaBackup(
       // A restore is accepted only by an installation holding no topic at all,
       // archived ones included.
       if ((await db.topic.count()) > 0) return { conflict: true };
+      // Transient studio runs, their candidates and their consent receipts are
+      // private to the installation that started them and appear in no
+      // archive. Their removal commits in this same transaction as the
+      // installed rows, so every lease a run handed out is fenced by exactly
+      // the commit that replaced the editorial state, and a refused or failed
+      // restore leaves the runs and their generations untouched. Requests name
+      // their run, so they go first.
+      await db.studioRequest.deleteMany();
+      await db.studioRun.deleteMany();
 
       const seen = emptySeenRecords();
       const counts = emptyBackupCounts();

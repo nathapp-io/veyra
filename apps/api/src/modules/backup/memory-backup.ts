@@ -21,7 +21,9 @@ const restoring = new WeakSet<MemoryTopic[]>();
  * Yields the records of one memory store: the editorial records, then the
  * media, slot and job records, grouped in table order with insertion order
  * inside each type. The snapshot is taken when iteration starts, so a write
- * after the first record was pulled is absent from the rest.
+ * after the first record was pulled is absent from the rest. The transient
+ * studio half of the state is never read: no candidate, claim of a draft and
+ * no consent token reaches an archive.
  */
 export function exportMemoryBackup(state: MemoryBackupState): AsyncIterable<BackupRecord> {
   return {
@@ -253,8 +255,8 @@ export async function restoreMemoryBackup(
  * ever visible, and puts every previous row back if an assignment fails. The
  * replacement uses indexed loops: no call receives the whole topic list as
  * arguments, so a large archive cannot hit the runtime's argument limit, and
- * the topic list, its lookup map, the private artifact maps and the insertion
- * counters are published together.
+ * the topic list, its lookup map, the private artifact maps, the insertion
+ * counters and the discard of the transient studio runs are published together.
  */
 function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging): void {
   const newestFirst = [...staging.order].reverse();
@@ -263,6 +265,10 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
   const previousArtifacts = new Map(state.previewArtifacts);
   const previousCandidates = new Map(state.motionCandidates);
   const previousSequences = { ...state.sequences };
+  const previousStudioRuns = new Map(state.studioRuns);
+  const previousStudioRequests = new Map(state.studioRequests);
+  const previousStudioBodies = new Map(state.studioBodies);
+  const previousStudioJobs = new Map(state.studioJobs);
   try {
     state.topics.length = 0;
     for (const record of newestFirst) state.topics.push(record);
@@ -277,6 +283,13 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
     // New rows sort after every restored row wherever insertion order shows.
     state.sequences.preview = Math.max(state.sequences.preview, staging.previewSeq);
     state.sequences.motion = Math.max(state.sequences.motion, staging.motionSeq);
+    // Transient runs fence every lease they handed out: an archive carries no
+    // candidate and no consent token, so the installation that installs one
+    // holds no run, and no late finish can reach the state restored beside it.
+    state.studioRuns.clear();
+    state.studioRequests.clear();
+    state.studioJobs.clear();
+    state.studioBodies.clear();
   } catch (error) {
     state.topics.length = 0;
     for (const record of previousTopics) state.topics.push(record);
@@ -288,6 +301,14 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
     }
     state.motionCandidates.clear();
     for (const [id, clip] of previousCandidates) state.motionCandidates.set(id, clip);
+    state.studioRuns.clear();
+    for (const [id, runs] of previousStudioRuns) state.studioRuns.set(id, runs);
+    state.studioRequests.clear();
+    for (const [id, request] of previousStudioRequests) state.studioRequests.set(id, request);
+    state.studioJobs.clear();
+    state.studioBodies.clear();
+    for (const [id, body] of previousStudioBodies) state.studioBodies.set(id, body);
+    for (const [id, owner] of previousStudioJobs) state.studioJobs.set(id, owner);
     state.sequences.preview = previousSequences.preview;
     state.sequences.motion = previousSequences.motion;
     throw error;

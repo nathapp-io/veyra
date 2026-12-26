@@ -1489,7 +1489,7 @@ for (const width of [390, 768, 1440]) {
         choices: [choice(1)],
       }),
     };
-    const { outputs } = await openOutputs(
+    const { outputs, page } = await openOutputs(
       t,
       { width, height: 900, active: [topic], views },
       topic.id,
@@ -1510,6 +1510,10 @@ for (const width of [390, 768, 1440]) {
       exact: true,
     });
     assert.equal(await save.count(), 1, "one Save revision action");
+    // Navigation can leave the pointer over a control after responsive reflow.
+    // Check the resting design, not an interpolated hover transition.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.mouse.move(0, 0);
     const style = await save.evaluate((el) => {
       const computed = getComputedStyle(el);
       return {
