@@ -195,7 +195,8 @@ export const sharedSlotCases = [
     const second = await saveHead(store, subject, "Video", brief, "Second");
     const secondId = second.history[0].revision.id;
     const result = await store.setMedia(subject.id, secondId, { slot: "Hook", assetId: asset.id });
-    assert.deepEqual(result.slots, { ...empty(), Hook: asset.id });
+    assert.deepEqual(result.slots, { ...empty(), Setup: asset.id, Hook: asset.id });
+    await store.setMedia(subject.id, secondId, { slot: "Setup", assetId: null });
     assert.deepEqual(await store.readMedia(subject.id, revisionId), first);
   }],
   ["seam", "readMedia obtains the library through the same store's listMedia", async (store) => {

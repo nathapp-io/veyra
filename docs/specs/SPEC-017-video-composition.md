@@ -29,7 +29,7 @@ Under the topic lock compare the submitted revision, visual IDs and chosen sound
 
 ### Styles (US-002, US-005, US-006, US-007)
 
-Color uses a stable dark field and a colored beat label. Simple uses a plain heading and caption on a solid field and permits empty visual slots. Documentary requires real footage in each beat and offers an explicit change to Simple in the editor when missing. Color requires five images or clips. Fit images and clips without cropping, center with padding, discard clip sound, freeze short clips on their final frame and trim long clips. Never silently change style.
+Color uses a stable dark field and a gold caption. Simple uses a high-contrast caption on a solid field and permits empty visual slots. Documentary requires real footage in each beat and offers an explicit change to Simple in the editor when missing. Color requires five images or clips. Fit images and clips without cropping, center with padding, discard clip sound, freeze short clips on their final frame and trim long clips. Never silently change style.
 
 ### Timing (US-005)
 
@@ -47,7 +47,7 @@ Pad each short take to its adjusted beat. Pad a short WAV once at the end. Keep 
 
 ### File format (US-001, US-003, US-004, US-005, US-006, US-007)
 
-Produce fast-start MP4 with 720 × 1280 square pixels, H.264 yuv420p at 30 fps and AAC at 48 kHz. Pair it with UTF-8 WebVTT containing five adjacent cues from the saved captions. Render captions by default in the player. Escape cue markup and normalize embedded blank lines so captions cannot introduce new cues. Keep timing and captions bound to the same job. Use a 64 MiB MP4 limit and 64 KiB caption limit. Check duration, stream properties and final decoded sound in synthetic fixtures.
+Produce fast-start MP4 with 720 × 1280 square pixels, H.264 yuv420p at 30 fps and AAC at 48 kHz. Pair it with UTF-8 WebVTT containing five adjacent cues from the saved captions. Renderer 2 burns each saved caption into its scene. Identify WebVTT cues as `veyra-burned-1` through `veyra-burned-5` so players can hide the duplicate layer while keeping the sidecar downloadable. Older previews keep default WebVTT playback. Escape cue markup and normalize embedded blank lines so captions cannot introduce new cues. Keep timing and captions bound to the same job. Use a 64 MiB MP4 limit and 64 KiB caption limit. Check duration, stream properties and final decoded sound in synthetic fixtures.
 
 ### HTTP and persistence (US-001, US-002, US-003, US-004, US-005, US-006, US-007)
 
@@ -77,7 +77,7 @@ Pad a tiny valid MP4 with a final free box, including its eight-byte header in t
 
 ### CLI behavior (US-005, US-006)
 
-From apps/worker run uv run --locked python -m veyra_worker.composition once per job. Require local ffmpeg and ffprobe with H.264 and AAC encoding. Print idle or ready and the job ID on success. Exit zero for idle or ready and nonzero with a sanitized reason on failure. Use a bounded local temporary directory, generated names and argument arrays. Restrict demuxers to supported media, disable network and external references, bound decode dimensions, execution time and output bytes, and clean up on every exit. Use synthetic fixtures only. Draw fixed beat names with a local font or a small built-in bitmap alphabet so builds without drawtext work. Pass caption text solely through WebVTT. Keep subprocess tests deterministic with fakes and run a separate real FFmpeg fixture when tools are installed.
+From apps/worker run uv run --locked python -m veyra_worker.composition once per job. Require local ffmpeg and ffprobe with H.264 and AAC encoding. Print idle or ready and the job ID on success. Exit zero for idle or ready and nonzero with a sanitized reason on failure. Use a bounded local temporary directory, generated names and argument arrays. Restrict demuxers to supported media, disable network and external references, bound decode dimensions, execution time and output bytes, and clean up on every exit. Use synthetic fixtures only. Use Pillow and a local font to draw the caption as pixels for FFmpeg. Wrap up to six lines and fail with a limit error if the caption cannot fit. Keep subprocess tests deterministic with fakes and run a separate real FFmpeg fixture when tools are installed.
 
 Use the same API base as narration with redirects and environment proxies disabled. Validate UUIDs, tuples, board, descriptor order, MIME, length and response identity before trusting them. Cap each imported input at 10 MiB and each FLAC at 4 MiB. Use bounded probe and decode processes with a 15-minute overall job deadline, maximum 4096 pixels per clip dimension, maximum 12000 pixels per still dimension with 50 million in total and 512 MiB temporary file budget. Keep renewals independent of encoding and transfers. Repeat a renewal that got no usable answer while the lease is still live, and give up at once when one is refused. Report a refused manifest as a worker failure when its job ID and lease are valid. For disposition of a lost finish response, exit nonzero without overwriting a possible success.
 
@@ -273,8 +273,8 @@ US-001 supplies erased types. US-004 spies on US-002 and US-003 store methods th
 ### US-005: Compose synchronized video
 
 - [integration] Synthetic PNG and JPEG scenes retain aspect ratio and centered padding.
-- [integration] Simple draws a heading over a solid field when a slot is empty.
-- [integration] Color draws a colored beat label against a dark field.
+- [integration] Simple draws the caption over a solid field when a slot is empty.
+- [integration] Color draws a gold caption against a dark field.
 - [integration] Documentary keeps real clip motion through its available frames.
 - [integration] A short clip holds its final frame through the beat boundary.
 - [integration] A long clip ends at the requested beat boundary.

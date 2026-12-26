@@ -57,7 +57,7 @@ Reject invalid imports before storage. Reject wrong-topic assignments without ch
 - Exclude legal verification, automatic license expiry, editing rights, asset deletion and retention policies because imports are immutable creator attestations.
 - Exclude file deduplication, resumable uploads and aggregate quotas because each explicit import creates an independent record in this local pilot.
 - Exclude deep codec inspection and malware scanning because V13 checks signatures without decoding or executing content.
-- Exclude server-side storyboard parsing and media inheritance across revisions because only the studio understands V12 text.
+- On Video save, copy the previous head’s assigned imports and optional WAV atomically. For a generated clip, carry the original source photo because a promotion is specific to its revision. Keep old slots independent and leave new jobs, approvals and decisions empty.
 - Exclude cross-client conflict prompts because each slot uses the last committed valid selection.
 - Exclude changes to revision text, decisions, Post exports and provider configuration.
 

@@ -263,6 +263,9 @@ function cutReviewData(state) {
 }
 
 function createApi(options = {}) {
+  const captions = options.burned
+    ? Buffer.from(WEBVTT.replace("00:00:00.000", "veyra-burned-1\n00:00:00.000"))
+    : CAPTIONS_BYTES;
   const kind = options.kind ?? "Post";
   const state = {
     kind,
@@ -381,9 +384,9 @@ function createApi(options = {}) {
           200,
           {
             "content-type": "text/vtt; charset=utf-8",
-            "content-length": String(CAPTIONS_BYTES.length),
+            "content-length": String(captions.length),
           },
-          CAPTIONS_BYTES,
+          captions,
         );
       }
       if (state.failVideoStatus) return jsonError(state.failVideoStatus);
@@ -1022,6 +1025,19 @@ test("AC-4: keyboard traversal exposes visible focus and named touch controls wi
 });
 
 // --- AC-5 ------------------------------------------------------------------
+
+test("burned captions stay visible in the video without a second text layer", async () => {
+  const api = createApi({ kind: "Video", burned: true });
+  const ctx = await openPaired({ target: cutTarget(), api });
+  try {
+    await waitForMediaReady(ctx);
+    const toggle = ctx.page.locator('[data-role="captions-toggle"]');
+    assert.equal(await toggle.isDisabled(), true);
+    assert.equal(await ctx.page.locator("track").evaluate((el) => el.track.mode), "hidden");
+  } finally {
+    await ctx.close();
+  }
+});
 
 test("AC-5: the Video view requests pinned media and shows inline 9:16 playback before decisions", async () => {
   const api = createApi({ kind: "Video" });
