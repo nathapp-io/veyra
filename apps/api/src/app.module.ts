@@ -7,6 +7,8 @@ import security from "./config/security";
 import { TopicsModule } from "./modules/topics/topics.module";
 import { AiController } from "./modules/ai/ai.controller";
 import { AiService } from "./modules/ai/ai.service";
+import { StudioPrepareService, loadStudioPrepareOptions } from "./modules/topics/studio-prepare";
+import { TOPIC_STORE, type TopicStore } from "./modules/topics/topic-store";
 
 @Controller()
 class StatusController {
@@ -27,7 +29,11 @@ class StatusController {
     EventBusModule.register({ enableBridge: false }),
   ],
   controllers: [StatusController, AiController],
-  providers: [AiService],
+  providers: [AiService, {
+    provide: StudioPrepareService,
+    inject: [AiService, TOPIC_STORE],
+    useFactory: (ai: AiService, store: TopicStore) => new StudioPrepareService(ai, store, loadStudioPrepareOptions()),
+  }],
 })
 export class AppModule {
   static register() {
