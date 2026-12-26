@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ProductionGuide } from "./production-guide";
+import type { Destination, Go } from "./topic-workspace";
 import { MediaLibrary } from "./media-library";
 import { Narration } from "./narration";
 import { formatPostExport } from "./post-export";
@@ -456,6 +458,8 @@ function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
  * valid saved Video head.
  */
 export function OutputsPanel({
+  start = "outputs",
+  go,
   topicId,
   format,
   style,
@@ -465,6 +469,8 @@ export function OutputsPanel({
 }: {
   topicId: string;
   format: Format;
+  start?: Destination;
+  go: Go;
   style?: Style;
   /** Whether the topic sits in the archive collection. */
   archived?: boolean;
@@ -472,7 +478,7 @@ export function OutputsPanel({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const offered = offeredKinds(format);
-  const [kind, setKind] = useState<OutputKind>(offered[0]);
+  const [kind, setKind] = useState<OutputKind>(offered.includes("Video") && ["video","media","narration","preview"].includes(start) ? "Video" : offered[0]);
   const [state, setState] = useState<PanelState>(INITIAL_STATE);
   const [comparisonId, setComparisonId] = useState<string | null>(null);
   // A confirmed media assignment or narration selection invalidates the
@@ -1097,6 +1103,11 @@ export function OutputsPanel({
               selection: keepSelection(slot.selection, view),
             })),
           );
+          if (sent.status === "Approved") {
+            requestAnimationFrame(() => {
+              if (current()) guideRef.current?.focus();
+            });
+          }
           // The saved Video script decision just changed: refresh the visible
           // cut's review eligibility without queueing another preview.
           if (sent.kind === "Video") {
@@ -1274,8 +1285,14 @@ export function OutputsPanel({
   /** Every Reload entry point is locked while a verification is pending. */
   const reloadLocked = slot.pending || slot.saving || locked || exportPending;
 
+  const tool = kind === "Video" && ["media","narration","preview"].includes(start) ? start : null;
+  const savedScript = headEntry && revisionStoryboard(kind, headEntry);
+  const focused = tool && !dirty && savedScript ? tool : undefined;
+  const guide = !archived && !dirty && !slot.pending && !slot.error && !slot.blocked &&
+    !recovery[kind] && headEntry?.editorial?.status === "Approved" && !headEntry.needsReview;
+  const guideRef = useRef<HTMLDivElement>(null);
   return (
-    <section className="outputs" aria-label="Topic outputs" data-role="outputs">
+    <section data-direct={start !== "outputs" || undefined} data-tool={focused} className="outputs" aria-label="Topic outputs" data-role="outputs">
       <div className="outputs-toolbar">
         <div className="outputs-nav">
           <button type="button" className="secondary" onClick={goBack}>
@@ -1311,7 +1328,29 @@ export function OutputsPanel({
         </button>
       </div>
 
-      <ReviewInstructions />
+      {guide && headEntry && !tool && (
+        <div ref={guideRef} tabIndex={-1} data-role="approval-next">
+          {kind === "Post" ?
+            <div className="studio-files next-step">
+              <strong>Post approved · Revision {headEntry.revision.version}</strong>
+              <p>Download the approved post as Markdown or plain text. It stays private until you publish it.</p>
+              <div className="outputs-actions">
+                <button type="button" className="secondary" onClick={() => document.querySelector<HTMLElement>('[data-role="post-download-actions"] button')?.focus()}>Go to downloads</button>
+                {format === "Both" && <button type="button" className="primary" onClick={()=>go("video")}>Continue to storyboard</button>}
+              </div>
+            </div>
+            : savedScript && start === "video" ?
+              <ProductionGuide key={headEntry.revision.id} entry={headEntry} board={savedScript} go={go}/>
+            : <div className="studio-files next-step">
+              <strong>Script approved · Revision {headEntry.revision.version}</strong>
+              <p>{savedScript ? "Check narration and visuals, then render and review the finished video." : "Create a five-scene storyboard to prepare your video."}</p>
+              <button type="button" className="primary" onClick={()=>go(savedScript ? "generate" : "video")}>{savedScript ? "Show next step" : "Open storyboard"}</button>
+            </div>}
+        </div>
+      )}
+      {tool && !savedScript && slot.view && (
+        <p className="studio-files" role="status">Save a storyboard in the Video editor below to use {tool}.</p>
+      )}
 
       {slot.error !== "" && (
         <div className="alert panel" role="alert" data-role="outputs-error">
@@ -1580,6 +1619,7 @@ export function OutputsPanel({
                           )}
                           {savedBoard !== null && (
                             <MediaLibrary
+                              autoOpen={focused === "media"}
                               stageAudio={stageAudio}
                               key={`${topicId}:${entry.revision.id}`}
                               topicId={topicId}
@@ -1595,6 +1635,7 @@ export function OutputsPanel({
                             // another audition, so a late answer for the old
                             // one can never reach this panel.
                             <Narration
+                              autoOpen={focused === "narration"}
                               stageAudio={(file) => stageAudio.current?.(file) ?? false}
                               key={`${topicId}:${entry.revision.id}:narration`}
                               topicId={topicId}
@@ -1608,6 +1649,7 @@ export function OutputsPanel({
                             // another preview, so a late answer for the old
                             // one can never reach this panel.
                             <VideoPreview
+                              autoOpen={focused === "preview"}
                               key={`${topicId}:${entry.revision.id}:preview`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
@@ -1783,6 +1825,7 @@ export function OutputsPanel({
             </p>
             <p className="info">
               Private review only. Nothing is published, scheduled or sent.
+              {dialog.kind === "Video" && dialog.status === "Approved" && " This approves the script. You review the rendered video separately."}
             </p>
             {dialog.status === "Changes requested" && (
               <div className="field">
@@ -1838,6 +1881,7 @@ export function OutputsPanel({
           </div>
         </div>
       )}
+      <ReviewInstructions />
     </section>
   );
 }

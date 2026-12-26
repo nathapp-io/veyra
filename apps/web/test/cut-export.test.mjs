@@ -790,11 +790,9 @@ async function openStudio(t, options = {}) {
   const detail = page.locator('[data-role="topic-detail"]');
   const panel = page.locator('[data-role="video-preview"]');
 
-  if (await detail.evaluate((el) => el.hasAttribute("open"))) {
+  if (await detail.isVisible()) {
     await detail.getByRole("button", { name: "Close", exact: true }).click();
-    await page.waitForFunction(
-      () => !document.querySelector('[data-role="topic-detail"]')?.hasAttribute("open"),
-    );
+    await detail.waitFor({ state: "hidden" });
   }
   await page
     .locator(`[data-topic-id="${topic.id}"]`)

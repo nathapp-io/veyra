@@ -156,6 +156,7 @@ export function StoryboardEditor({
           </div>
           <div className="field">
             <label htmlFor="storyboard-caption">Caption</label>
+            <small>For timed captions, start each line with seconds from the start of this scene. Use [0.00] for the first line, then [2.50] for a change at 2.5 seconds.</small>
             <textarea
               id="storyboard-caption"
               data-role="scene-caption"

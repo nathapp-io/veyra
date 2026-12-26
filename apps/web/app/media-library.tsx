@@ -1,3 +1,4 @@
+import { useToolEntry } from "./use-tool-entry";
 import { type Ref, useImperativeHandle, useEffect, useRef, useState } from "react";
 import type {
   MediaImport,
@@ -203,6 +204,7 @@ function missingSlots(view: MediaView): string[] {
  * repeats an import: an unconfirmed write only offers a manual Refresh.
  */
 export function MediaLibrary({
+  autoOpen = false,
   stageAudio,
   topicId,
   revisionId,
@@ -211,6 +213,7 @@ export function MediaLibrary({
   archived = false,
   onInputsChanged,
 }: {
+  autoOpen?: boolean;
   stageAudio?: Ref<(file: File) => boolean>;
   topicId: string;
   revisionId: string;
@@ -617,6 +620,13 @@ export function MediaLibrary({
   const controlPending: Pending =
     pending !== "" ? pending : motionBusy ? "choice" : "";
 
+  const incomplete = view ? VISUAL_SLOTS.filter(name => {
+    const id = view.slots[name];
+    return !id || (style === "Documentary" &&
+      !view.assets.some(asset => asset.id === id && asset.mime === "video/mp4"));
+  }) : VISUAL_SLOTS;
+  useToolEntry(autoOpen, load);
+
   return (
     <section
       className="media-library"
@@ -662,6 +672,14 @@ export function MediaLibrary({
       )}
       {phase === "ready" && view !== null && (
         <>
+          {autoOpen && (
+            <div className="studio-files next-step">
+              <strong>{5 - incomplete.length}/5 {style === "Documentary" ? "MP4 clips" : "visuals"} · {view.slots.Audio ? "WAV assigned" : "No WAV assigned"}</strong>
+              <p>{style !== "Simple" && incomplete.length > 0
+                ? (style === "Documentary" ? "Import an MP4 clip" : "Import a photo or clip") + " and assign it to " + incomplete[0] + ". Fill all five scenes, then open Preview."
+                : "Open Preview, choose your soundtrack and select Queue preview."}</p>
+            </div>
+          )}
           {view.assets.length === 0 ? (
             <p className="info" data-role="media-empty">
               No media imported yet.

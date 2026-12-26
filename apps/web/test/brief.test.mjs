@@ -351,7 +351,7 @@ test("AC-7: URL and markup fixtures render as inert text with no navigation or e
     [],
     "no external request was made",
   );
-  assert.equal(page.url(), `${studioBase()}/`);
+  assert.equal(page.url(), `${studioBase()}/?topic=${topic.id}&section=brief`);
   assert.equal(await page.evaluate(() => window.__pwned ?? null), null);
 });
 

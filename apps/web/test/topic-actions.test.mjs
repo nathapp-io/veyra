@@ -5,7 +5,9 @@
 // scenarios use a real loopback upstream spy on the configured API target.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -19,6 +21,8 @@ const nextBin = fileURLToPath(
 let baseUrl = "";
 let server;
 let browser;
+let project;
+let apiPort;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -45,11 +49,25 @@ async function launchBrowser() {
 }
 
 before(async () => {
+  // The LAN studio can be running on 8080. Bake an isolated target into
+  // this fixture so no proxy test can write to the creator's actual API.
+  apiPort = await freePort();
+  project = mkdtempSync(join(webRoot, ".next-topic-"));
+  for (const entry of ["app", "proxy.ts", "next.config.mjs", "package.json", "tsconfig.json"]) {
+    cpSync(join(webRoot, entry), join(project, entry), { recursive: true });
+  }
+  const env = { ...process.env, VEYRA_TEST_API_PORT: String(apiPort) };
+  delete env.VEYRA_TEST_DIST_DIR;
+  delete env.VEYRA_DATABASE_URL;
+  const build = spawnSync(process.execPath, [nextBin, "build", "--webpack"], {
+    cwd: project, env, encoding: "utf8",
+  });
+  assert.equal(build.status, 0, build.stdout + build.stderr);
   const port = await freePort();
   server = spawn(
     process.execPath,
     [nextBin, "start", "--hostname", "127.0.0.1", "--port", String(port)],
-    { cwd: webRoot, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   let output = "";
   server.stdout.setEncoding("utf8").on("data", (chunk) => (output += chunk));
@@ -77,6 +95,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   server?.kill();
+  if (project) rmSync(project, {recursive:true, force:true});
 });
 
 // --- fixtures -------------------------------------------------------------
@@ -218,7 +237,7 @@ async function openStudio({
 }
 
 const cards = (page) => page.locator("[data-topic-id]");
-const detail = (page) => page.getByRole("dialog", { name: "Topic details" });
+const detail = (page) => page.locator('[data-role="topic-detail"]');
 
 const visibleIds = (page) =>
   cards(page).evaluateAll((els) => els.map((el) => el.dataset.topicId));
@@ -284,7 +303,7 @@ async function confirmRestore(page) {
 
 // --- AC-1: open a same-title row by UUID in Grid and List -----------------
 
-test("the topic details dialog keeps its heading and every action inside a 390 px viewport", async () => {
+test("the topic page keeps its heading and every action inside a 390 px viewport", async () => {
   const topic = video(13, "How much space did this image conversion save?", "Color");
   const { context, page } = await openStudio({
     width: 390,
@@ -296,7 +315,7 @@ test("the topic details dialog keeps its heading and every action inside a 390 p
     await openTopicCard(page, topic.id);
     const outside = await detail(page).evaluate((dialog) => {
       const limit = document.documentElement.clientWidth;
-      return [...dialog.querySelectorAll("h2, h3, button")]
+      return [...dialog.querySelectorAll("h1, h2, h3, button")]
         .map((el) => ({
           text: (el.textContent ?? "").trim(),
           box: el.getBoundingClientRect(),
@@ -1052,7 +1071,7 @@ function startUpstreamSpy({ active = [], archived = [] } = {}) {
       });
     });
     upstream.once("error", reject);
-    upstream.listen(8080, "127.0.0.1", () => {
+    upstream.listen(apiPort, "127.0.0.1", () => {
       resolve({
         requests,
         close: () =>
