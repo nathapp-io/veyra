@@ -9,6 +9,7 @@ import type {
   AiTestInput,
   AiTestResult,
 } from "@veyra/contracts";
+import { createAiClient } from "./ai-gateway";
 import { parseSuggestions } from "./suggestions";
 
 export const PROMPT = "Reply with OK" as const;
@@ -101,7 +102,8 @@ export class AiService {
       if (expired()) return null;
       const providers = await sdk.piProviders([input.provider]);
       if (expired()) return null;
-      const client = sdk.createClient({ providers, protocols: sdk.piProtocols(), transportRetries: 0 });
+      const client = await createAiClient(sdk, providers, input.provider);
+      if (expired()) return null;
       const model = await client.model(input.provider, input.modelId);
       if (expired()) return null;
       const result = await client.complete(model, { messages: [{ role: "user", content: input.prompt }] });
@@ -148,11 +150,8 @@ export class AiService {
       if (expired()) return null;
       const providers = await sdk.piProviders([input.provider]);
       if (expired()) return null;
-      const client = sdk.createClient({
-        providers,
-        protocols: sdk.piProtocols(),
-        transportRetries: 0,
-      });
+      const client = await createAiClient(sdk, providers, input.provider);
+      if (expired()) return null;
       const model = await client.model(input.provider, input.modelId);
       if (expired()) return null;
       const result = await client.complete(model, {
@@ -202,11 +201,8 @@ export class AiService {
       if (expired()) return "failed";
       const providers = await sdk.piProviders([input.provider]);
       if (expired()) return "failed";
-      const client = sdk.createClient({
-        providers,
-        protocols: sdk.piProtocols(),
-        transportRetries: 0,
-      });
+      const client = await createAiClient(sdk, providers, input.provider);
+      if (expired()) return "failed";
       const model = await client.model(input.provider, input.modelId);
       if (expired()) return "failed";
       const result = await client.complete(model, {
