@@ -3,7 +3,7 @@
   "feature": "ai-studio",
   "branchName": "feat/ai-studio",
   "createdAt": "2026-12-26T07:47:19.498Z",
-  "updatedAt": "2026-12-26T11:52:29.725Z",
+  "updatedAt": "2026-12-26T12:21:50.773Z",
   "userStories": [
     {
       "id": "US-001",
@@ -1181,14 +1181,20 @@
       "dependencies": [
         "US-011"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "powerful",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "powerful",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/web/app/storyboard.ts",
@@ -1252,7 +1258,8 @@
         },
         "costUsd": 0.000059493,
         "decidedAt": "2026-12-26T08:07:39.089Z"
-      }
+      },
+      "storyGitRef": "1389b26aad0cc6ecde35c936dc112141aa1f2123822c23a8d1a1c7b56facfa7f"
     }
   ],
   "outOfScope": [
