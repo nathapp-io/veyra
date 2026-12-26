@@ -267,7 +267,7 @@ test('US-008 AC-9 recovery after changed inputs dispatches the real writing adap
   const prompts = [];
   h.runner.writer = async input => {
     const value = input.stage === 'evidence' ? { ...envelope, assertions: [fact(quote)] }
-      : input.stage === 'brief' ? { ...envelope, brief: { audience: 'Readers', question: 'Does it save space?', answer: quote, example: quote, evidence: [fact(quote)] } }
+      : input.stage === 'brief' ? { ...envelope, brief: { audience: 'Readers', question: 'Does it save space?', answer: fact(quote), example: fact(quote), evidence: [fact(quote)] } }
         : { ...envelope, blocks: [fact(quote)], short: [fact(quote)] };
     return writeStage(input, async request => { prompts.push({ stage: input.stage, prompt: request.prompt }); return { text: JSON.stringify(value), stopReason: 'stop' }; });
   };

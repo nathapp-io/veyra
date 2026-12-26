@@ -35,57 +35,61 @@ export type StudioWritingReason =
   | "comparison-definitions" | "comparison-example" | "storyboard-invalid" | "storyboard-limit" | "storyboard-ending" | "post-limit";
 export type StudioWritingResult =
   | { state: "done"; evidence: StudioEvidence; candidate: StudioCandidate | null }
-  | { state: "blocked"; reason: StudioWritingReason; nextAction: StudioNextAction; citations: StudioCitation[] };
+  | { state: "blocked"; reason: StudioWritingReason; /** Which rule failed, in fixed words that never repeat model text. */ detail?: string; nextAction: StudioNextAction; citations: StudioCitation[] };
 
 /** Included in numbered preparation templates, NOT silently added at dispatch. */
-export function studioWritingShape(stage: WritingStage, format: TopicInput["format"]): string {
+export function studioWritingShape(stage: WritingStage, { format, title }: Pick<TopicInput, "format" | "title">): string {
   const common = '"citations":[{"id":"c1","excerptId":"selected excerpt id","quote":"verbatim substring"}],"conflicts":[{"citations":["c1","c2"],"reason":"incompatible evidence"}],"comparison":null';
   const payload = stage === "evidence" ? '"assertions":[BLOCK]' : stage === "brief" ?
-    '"brief":{"audience":"...","question":"...","answer":"exact evidence block text","example":"exact evidence block text","evidence":[BLOCK]}' : stage === "post" ?
+    '"brief":{"audience":"...","question":"...","answer":BLOCK,"example":BLOCK,"evidence":[BLOCK]}' : stage === "post" ?
       '"blocks":[BLOCK],"short":[BLOCK]' :
       '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]]' + (format === "Both" ? "" : ',"short":[BLOCK]');
-  return ` JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points." : ""} For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata. No tools or extra fields. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board.`;
+  const named = namedItems(title);
+  const items = named.length === 0 ? "" : ` For this topic comparison.items must be exactly ${JSON.stringify(named)}, with the same spelling and capitalization; names that differ only in capitalization are different items.`;
+  return ` JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Citation ids belong only in the citations fields, never inside text. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. A conflict means two quotes make incompatible statements about the same thing; different things with similar names is not a conflict. Otherwise return "conflicts":[]. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points. For comparisons repeat the text of every definition and outcome block word for word inside blocks. Write for a general reader in plain, natural sentences that read as one finished post: open with why it matters, tell the shared example as a concrete story, and close with a takeaway. Every text, including definitions and outcomes, must read naturally there without labels such as Definition, Outcome or Example." : ""} For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata.${items} No tools or extra fields.${stage === "storyboard" ? " For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." : ""}`;
 }
 
 class InvalidWriting extends Error {
-  constructor(readonly reason: StudioWritingReason) { super(reason); }
+  constructor(readonly reason: StudioWritingReason, readonly detail?: string) { super(reason); }
 }
-function invalid(reason: StudioWritingReason): never { throw new InvalidWriting(reason); }
+function invalid(reason: StudioWritingReason, detail?: string): never { throw new InvalidWriting(reason, detail); }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && !value.includes("\0") && value.isWellFormed();
-function exact(value: unknown, keys: string[]): asserts value is Record<string, unknown> {
-  if (!record(value) || Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k))) invalid("malformed-output");
+function exact(value: unknown, keys: string[], label: string): asserts value is Record<string, unknown> {
+  if (!record(value) || Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k))) invalid("malformed-output", `${label} has missing or extra fields`);
 }
-function list(value: unknown): unknown[] {
-  if (!Array.isArray(value) || value.length === 0) invalid("ungrounded");
+function list(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value) || value.length === 0) invalid("ungrounded", `${label} is empty`);
   return value;
 }
-function refs(value: unknown, citations: StudioCitation[]): [string, ...string[]] {
-  const items = list(value);
-  if (!items.every(text)) invalid("unknown-citation");
+function refs(value: unknown, citations: StudioCitation[], label: string): [string, ...string[]] {
+  const items = list(value, `${label} citation list`);
+  if (!items.every(text)) invalid("unknown-citation", `${label} has an invalid citation id`);
   const ids = items as string[];
-  if (new Set(ids).size !== ids.length || ids.some(id => !citations.some(c => c.id === id))) invalid("unknown-citation");
+  if (new Set(ids).size !== ids.length || ids.some(id => !citations.some(c => c.id === id))) invalid("unknown-citation", `${label} repeats or invents a citation id`);
   return ids as [string, ...string[]];
 }
-function block(value: unknown, citations: StudioCitation[]): FactualBlock {
+function block(value: unknown, citations: StudioCitation[], label: string): FactualBlock {
   // Fail closed: generated prose may not evade grounding by claiming to be plain.
-  if (!record(value) || value.kind !== "factual" || !text(value.text)) invalid("ungrounded");
-  exact(value, ["kind", "text", "citations"]);
-  return { kind: "factual", text: value.text as string, citations: refs(value.citations, citations) };
+  if (!record(value) || value.kind !== "factual" || !text(value.text)) invalid("ungrounded", `${label} is not a cited factual block`);
+  exact(value, ["kind", "text", "citations"], label);
+  return { kind: "factual", text: value.text as string, citations: refs(value.citations, citations, label) };
 }
-const blocks = (value: unknown, citations: StudioCitation[]) => list(value).map(item => block(item, citations));
+const blocks = (value: unknown, citations: StudioCitation[], label: string) =>
+  list(value, label).map((item, index) => block(item, citations, `${label} ${index + 1}`));
 const copy = (value: FactualBlock[]) => value.map(b => b.text).join(" ");
 
 function resolveCitations(value: unknown, input: StudioWritingInput): StudioCitation[] {
-  if (!Array.isArray(value)) invalid("malformed-output");
+  if (!Array.isArray(value)) invalid("malformed-output", "citations is not a list");
   const seen = new Set<string>();
-  return value.map(item => {
-    exact(item, ["id", "excerptId", "quote"]);
-    if (!text(item.id) || !text(item.excerptId) || !text(item.quote) || seen.has(item.id)) invalid("malformed-output");
+  return value.map((item, index) => {
+    const label = `citation ${index + 1}`;
+    exact(item, ["id", "excerptId", "quote"], label);
+    if (!text(item.id) || !text(item.excerptId) || !text(item.quote) || seen.has(item.id)) invalid("malformed-output", `${label} is blank or repeats an id`);
     seen.add(item.id);
     const excerpt = input.preparation.excerpts.find(e => e.id === item.excerptId);
-    if (!excerpt) invalid("unknown-citation");
-    if (!excerpt.text.includes(item.quote)) invalid("quote-not-found");
+    if (!excerpt) invalid("unknown-citation", `${label} names an unknown source`);
+    if (!excerpt.text.includes(item.quote)) invalid("quote-not-found", `${label} is not an exact quote`);
     return { id: item.id, excerptId: excerpt.id, claimId: input.claimExcerptIds?.includes(excerpt.id) ? excerpt.id : null,
       title: excerpt.title, citation: excerpt.citation, quote: item.quote };
   });
@@ -96,36 +100,37 @@ function namedItems(title: string): string[] {
   if (!/^compare\s+/i.test(title) && !/\s(?:vs\.?|versus)\s/i.test(title)) return [];
   const subject = title.replace(/^compare\s+/i, "").replace(/[?.!]$/, "").replace(/,\s+and\s+/gi, ", ");
   const items = subject.split(/\s+(?:vs\.?|versus|and)\s+|,\s*/i).map(s => s.trim()).filter(Boolean);
-  return items.length > 1 ? items : [];
+  const unique = [...new Set(items)];
+  return unique.length > 1 ? unique : [];
 }
 function comparisonBlocks(value: unknown, title: string, citations: StudioCitation[]): FactualBlock[] {
   const expected = namedItems(title);
   if (value === null) {
-    if (expected.length) invalid("comparison-definitions");
+    if (expected.length) invalid("comparison-definitions", "comparison is missing");
     return [];
   }
-  exact(value, ["items", "definitions", "example", "outcomes"]);
-  if (!Array.isArray(value.items) || value.items.length < 2 || !value.items.every(text)) invalid("comparison-definitions");
+  exact(value, ["items", "definitions", "example", "outcomes"], "comparison");
+  if (!Array.isArray(value.items) || value.items.length < 2 || !value.items.every(text)) invalid("comparison-definitions", "comparison items need at least two names");
   const items = value.items as string[];
-  if (new Set(items).size !== items.length || expected.some(name => !items.includes(name))) invalid("comparison-definitions");
-  if (!Array.isArray(value.definitions) || value.definitions.length !== items.length) invalid("comparison-definitions");
+  if (new Set(items).size !== items.length || expected.some(name => !items.includes(name))) invalid("comparison-definitions", "comparison items do not match the topic title exactly");
+  if (!Array.isArray(value.definitions) || value.definitions.length !== items.length) invalid("comparison-definitions", "comparison needs one definition per item");
   const definitions = new Map<string, FactualBlock>();
   for (const def of value.definitions) {
-    exact(def, ["item", "block"]);
-    if (!text(def.item) || !items.includes(def.item) || definitions.has(def.item)) invalid("comparison-definitions");
-    definitions.set(def.item, block(def.block, citations));
+    exact(def, ["item", "block"], "comparison definition");
+    if (!text(def.item) || !items.includes(def.item) || definitions.has(def.item)) invalid("comparison-definitions", "a comparison definition names a wrong or repeated item");
+    definitions.set(def.item, block(def.block, citations, "comparison definition"));
   }
-  if (!text(value.example) || !Array.isArray(value.outcomes) || value.outcomes.length !== items.length) invalid("comparison-example");
+  if (!text(value.example) || !Array.isArray(value.outcomes) || value.outcomes.length !== items.length) invalid("comparison-example", "comparison needs one shared example and one outcome per item");
   const outcomes = new Map<string, FactualBlock>();
   for (const outcome of value.outcomes) {
-    exact(outcome, ["item", "example", "block"]);
-    if (!text(outcome.item) || !items.includes(outcome.item) || outcomes.has(outcome.item) || outcome.example !== value.example) invalid("comparison-example");
-    outcomes.set(outcome.item, block(outcome.block, citations));
+    exact(outcome, ["item", "example", "block"], "comparison outcome");
+    if (!text(outcome.item) || !items.includes(outcome.item) || outcomes.has(outcome.item) || outcome.example !== value.example) invalid("comparison-example", "a comparison outcome has a wrong item or a different example");
+    outcomes.set(outcome.item, block(outcome.block, citations, "comparison outcome"));
   }
   // Ignore the item names when comparing outcomes; merely changing the label
   // on otherwise identical text is not a contrasting outcome.
   const contrasts = [...outcomes].map(([name, b]) => b.text.replaceAll(name, "[item]"));
-  if (new Set(contrasts).size < 2) invalid("comparison-example");
+  if (new Set(contrasts).size < 2) invalid("comparison-example", "comparison outcomes do not differ");
   return [...definitions.values(), ...outcomes.values()];
 }
 
@@ -149,8 +154,8 @@ function outgoing(input: StudioWritingInput): object {
     change: p.change === null ? null : { text: p.change.change.text, targets: p.change.change.targets },
   };
 }
-function blocked(reason: StudioWritingReason, citations: StudioCitation[] = []): StudioWritingResult {
-  return { state: "blocked", reason, citations,
+function blocked(reason: StudioWritingReason, citations: StudioCitation[] = [], detail?: string): StudioWritingResult {
+  return { state: "blocked", reason, ...(detail === undefined ? {} : { detail }), citations,
     nextAction: reason === "source-decision" ? { kind: "clarify", label: "Choose sources to resolve conflicting evidence" } :
       { kind: "revise", label: "Prepare a corrected writing request" } };
 }
@@ -185,18 +190,18 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
   if (response.text.length > 16000) return blocked("response-limit");
   if (response.stopReason !== "stop" || !text(response.text)) return blocked("malformed-output");
   let parsed: unknown;
-  try { parsed = JSON.parse(response.text); } catch { return blocked("malformed-output"); }
+  try { parsed = JSON.parse(response.text); } catch { return blocked("malformed-output", [], "the answer is not valid JSON"); }
   let citations: StudioCitation[] = [];
   try {
     if (record(parsed) && hasTools(parsed)) invalid("tool-request");
     const payloadKeys = stage === "evidence" ? ["assertions"] : stage === "brief" ? ["brief"] : stage === "post" ? ["blocks", "short"] :
       ["storyboard", "sceneCitations", ...(p.topic.format === "Both" ? [] : ["short"])];
-    exact(parsed, ["citations", "conflicts", "comparison", ...payloadKeys]);
+    exact(parsed, ["citations", "conflicts", "comparison", ...payloadKeys], "the answer");
     citations = resolveCitations(parsed.citations, frozen);
-    if (!Array.isArray(parsed.conflicts)) invalid("malformed-output");
+    if (!Array.isArray(parsed.conflicts)) invalid("malformed-output", "conflicts is not a list");
     for (const conflict of parsed.conflicts) {
-      exact(conflict, ["citations", "reason"]);
-      if (refs(conflict.citations, citations).length < 2 || !text(conflict.reason)) invalid("malformed-output");
+      exact(conflict, ["citations", "reason"], "a conflict");
+      if (refs(conflict.citations, citations, "a conflict").length < 2 || !text(conflict.reason)) invalid("malformed-output", "a conflict needs two citations and a reason");
     }
     if (parsed.conflicts.length) return blocked("source-decision", citations);
     const comparison = comparisonBlocks(parsed.comparison, p.topic.title, citations);
@@ -205,32 +210,39 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     let candidate: StudioCandidate | null = null;
     let assertions: FactualBlock[];
     if (stage === "evidence") {
-      assertions = [...blocks(parsed.assertions, citations), ...comparison];
+      assertions = [...blocks(parsed.assertions, citations, "assertion"), ...comparison];
     } else if (stage === "brief") {
-      exact(parsed.brief, ["audience", "question", "answer", "example", "evidence"]);
+      exact(parsed.brief, ["audience", "question", "answer", "example", "evidence"], "brief");
       const b = parsed.brief;
-      if (!text(b.audience) || !text(b.question) || !text(b.answer) || !text(b.example)) invalid("malformed-output");
-      assertions = blocks(b.evidence, citations);
-      if (![b.answer, b.example].every(t => assertions.some(a => a.text === t))) invalid("ungrounded");
-      assertions.push(...comparison);
-      candidate = { ...metadata, shape: 2, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: b.answer, example: b.example, evidence: assertions } };
+      if (!text(b.audience) || !text(b.question)) invalid("malformed-output", "brief audience or question is blank");
+      const answer = block(b.answer, citations, "brief answer");
+      const example = block(b.example, citations, "brief example");
+      // The answer and example are evidence too; one already listed is not repeated.
+      const listed = blocks(b.evidence, citations, "brief evidence");
+      for (const item of [answer, example]) {
+        const at = listed.findIndex(a => a.text === item.text);
+        if (at < 0) listed.push(item);
+        else listed[at] = { ...item, citations: [...new Set([...listed[at]!.citations, ...item.citations])] as [string, ...string[]] };
+      }
+      assertions = [...listed, ...comparison];
+      candidate = { ...metadata, shape: 2, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: answer.text, example: example.text, evidence: assertions } };
     } else if (stage === "post") {
-      const standalone = blocks(parsed.blocks, citations);
-      const short = blocks(parsed.short, citations);
+      const standalone = blocks(parsed.blocks, citations, "post block");
+      const short = blocks(parsed.short, citations, "short copy block");
       // Promotion serializes the standalone blocks with one blank line between
       // them; the exact serialization must fit the 4000-code-point revision limit.
-      if (Array.from(standalone.map(b => b.text).join("\n\n")).length > 4000) invalid("post-limit");
+      if (Array.from(standalone.map(b => b.text).join("\n\n")).length > 4000) invalid("post-limit", "the post is over 4000 characters");
       assertions = [...standalone, ...short, ...comparison];
       candidate = { ...metadata, shape: 2, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
-      if (comparison.some(b => !standalone.some(a => a.text.includes(b.text)))) invalid("comparison-example");
+      if (comparison.some(b => !standalone.some(a => a.text.includes(b.text)))) invalid("comparison-example", "the post does not repeat every definition and outcome word for word");
     } else {
       const serialized = STORYBOARD_PREFIX + JSON.stringify(parsed.storyboard);
       if (Array.from(serialized).length > 4000) invalid("storyboard-limit");
       const board = decodeNarrationBoard(serialized);
       if (!board || board.style !== p.topic.style || !Array.isArray(parsed.sceneCitations) || parsed.sceneCitations.length !== 5) invalid("storyboard-invalid");
-      const sceneCitations = (parsed.sceneCitations as unknown[]).map(item => refs(item, citations));
+      const sceneCitations = (parsed.sceneCitations as unknown[]).map(item => refs(item, citations, "scene"));
       assertions = board.scenes.map((scene, index) => ({ kind: "factual", text: scene.line, citations: sceneCitations[index]! }));
-      const shortCopy = p.topic.format === "Both" ? [] : blocks(parsed.short, citations);
+      const shortCopy = p.topic.format === "Both" ? [] : blocks(parsed.short, citations, "short copy block");
       const short = p.topic.format === "Both" ? frozen.intermediate.post!.short : copy(shortCopy);
       // Both shares the Post short copy, so its typed references stay Post-local:
       // the candidate names that owner instead of reusing ids that mean nothing
@@ -248,7 +260,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {
-    if (error instanceof InvalidWriting) return blocked(error.reason, citations);
+    if (error instanceof InvalidWriting) return blocked(error.reason, citations, error.detail);
     throw error;
   }
 }
@@ -274,7 +286,9 @@ export function createStudioCompletion(ai: Pick<AiService, "options" | "loadSdk"
       const providers = await sdk.piProviders([pair.provider]); check();
       const client = await createAiClient(sdk, providers, pair.provider); check();
       const model = await client.model(pair.provider, pair.modelId); check();
-      const result = await client.complete(model, { messages: [{ role: "user", content: request.prompt }] });
+      // Thinking can outlast the deadline, so turn it off where the model allows.
+      const result = await client.complete(model, { messages: [{ role: "user", content: request.prompt }],
+        ...(model.thinkingLevels?.includes("off") ? { thinking: "off" as const } : {}) });
       check();
       // Return only the text and refusal indicators, not thinking or diagnostics.
       return { text: result.text, stopReason: result.stopReason, ...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}) };

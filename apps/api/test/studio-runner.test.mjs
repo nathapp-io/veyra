@@ -113,6 +113,13 @@ test('AC-11 transient safe failure receives at most two retries', async t => {
   assert.equal(attempts, 3); assert.equal((await h.read()).steps[0].attempts, 3);
   const view = await h.runner.current(h.run.topicId); assert.equal(view.status, 'blocked'); assert.match(view.reason, /retry/i);
 });
+test('Safety: a rejected answer shows which rule failed and keeps it across restart', async t => {
+  const h = await runnerFixture(t, 'Post', { writeStage: async () => ({ state: 'blocked', reason: 'ungrounded', detail: 'brief example is not a cited factual block', citations: [], nextAction: { kind: 'revise', label: 'Prepare a corrected writing request' } }) });
+  await h.runner.tick();
+  const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
+  const view = await new StudioRunner(h.store, h.options).current(h.run.topicId);
+  assert.equal(view.reason, 'ungrounded: brief example is not a cited factual block');
+});
 test('Safety: blocked writing retains exact citations and its source decision across restart', async t => {
   const citation = { id: 'c1', excerptId: 'local', claimId: null, title: 'Fixture source', citation: 'Synthetic catalog', quote: 'Exact fixture quote' };
   const h = await runnerFixture(t, 'Post', { writeStage: async () => ({ state: 'blocked', reason: 'source-decision', citations: [citation], nextAction: { kind: 'clarify', label: 'Choose conflicting sources' } }) });

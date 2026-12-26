@@ -14,7 +14,7 @@ const comparison = () => ({
 const envelope = () => ({ citations: [{ id: "c1", excerptId: "source-1", quote }], conflicts: [], comparison: comparison() });
 const short = "Compare the box. Aster stores 10 units. Birch stores 20 units. Cedar stores 30 units. Choose for your box.";
 const board = () => ({ style: "Simple", scenes: short.split(/(?<=\.) /).map(line => ({ seconds: 4, line, caption: line, note: "Original diagram" })) });
-const brief = () => ({ audience: "Synthetic learners", question: "Which method fits?", answer: "Cedar stores 30 units.", example: "On the same box, Aster stores 10 units.", evidence: [fact("Cedar stores 30 units."), fact("On the same box, Aster stores 10 units.")] });
+const brief = () => ({ audience: "Synthetic learners", question: "Which method fits?", answer: fact("Cedar stores 30 units."), example: fact("On the same box, Aster stores 10 units."), evidence: [fact("Aster, Birch and Cedar are synthetic storage methods."), fact("Cedar stores 30 units.")] });
 const output = stage => ({ ...envelope(), ...(stage === "evidence" ? { assertions: [fact(quote)] } : stage === "brief" ? { brief: brief() } : stage === "post" ? { blocks: [fact(quote), ...comparison().definitions.map(d => d.block), ...comparison().outcomes.map(o => o.block)], short: [fact(short)] } : { storyboard: board(), sceneCitations: Array.from({ length: 5 }, () => ["c1"]), short: [fact(short)] }) });
 
 async function fixture(stage = "brief", format = "Post") {
@@ -132,6 +132,11 @@ test("AC-10 writeStage returns a brief with evidence links and immutable candida
   assert.equal(result.state, "done"); assert.equal(result.candidate.output, "Brief");
   assert.deepEqual(result.candidate.brief.audience, f.value.brief.audience);
   assert.deepEqual(result.candidate.brief.evidence.slice(0, 2), f.value.brief.evidence);
+  // The answer and example carry their own citations and join the evidence once.
+  assert.equal(result.candidate.brief.answer, "Cedar stores 30 units.");
+  assert.equal(result.candidate.brief.example, "On the same box, Aster stores 10 units.");
+  assert.deepEqual(result.candidate.brief.evidence.slice(2), [f.value.brief.example,
+    ...comparison().definitions.map(d => d.block), ...comparison().outcomes.map(o => o.block)]);
   assert.deepEqual(result.candidate.citations, [{ id: "c1", excerptId: "source-1", claimId: null, title: "Synthetic methods", citation: "Fixture 1", quote }]);
   for (const [key, value] of Object.entries(f.input.metadata)) assert.deepEqual(result.candidate[key], value);
   f.value.brief.evidence[0].text = "mutated"; f.input.metadata.dependencies.push("mutated");
@@ -225,6 +230,7 @@ test("malformed output, duplicate IDs, ungrounded brief answer and hidden fields
     assert.equal((await f.writeStage(f.input, async () => ({ text, stopReason: "stop" }))).state, "blocked");
   }
   f.value.brief.answer = "An unsupported answer"; await blocked(f, "ungrounded");
+  const uncited = await fixture(); uncited.value.brief.example.citations = []; await blocked(uncited, "ungrounded");
 });
 
 test("grounding preserves local claim links and snapshots inputs before awaiting the provider", async () => {
@@ -322,4 +328,68 @@ test("Nax adapter uses the first configured pair, disables retries, and refuses 
   assert.equal((await send({ ...pair, prompt: "prompt" })).stopReason, "toolUse");
   ai.loadSdk = async () => { throw new Error("SECRET diagnostics"); };
   await assert.rejects(send({ ...pair, prompt: "prompt" }), e => e.message === "Studio completion unavailable");
+});
+
+test("prompts name each comparison item exactly and define what a source conflict is", async () => {
+  const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
+  const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, { workerHeartbeat: () => Date.now() });
+  const prepare = async title => (await service.prepareStudio({ topic: { title, format: "Both", style: "Simple" } })).prompts;
+  for (const { template } of await prepare("ASTER vs aster vs Birch")) {
+    assert.ok(template.includes('comparison.items must be exactly ["ASTER","aster","Birch"]'));
+    assert.match(template, /capitalization/);
+    assert.match(template, /similar names is not a conflict/);
+  }
+  for (const { template } of await prepare("Synthetic storage")) assert.doesNotMatch(template, /comparison\.items must be/);
+  const post = (await prepare("ASTER vs Birch")).find(p => p.stage === "post" || /standalone copy/.test(p.template));
+  assert.match(post.template, /word for word/);
+  assert.match(post.template, /general reader/);
+  assert.match(post.template, /never inside text/);
+});
+
+test("a rejected answer names the exact rule without repeating model text", async () => {
+  const cases = [
+    ["brief", v => { v.brief.example.citations = []; }, "ungrounded", "brief example"],
+    ["brief", v => { v.brief.extra = "MODEL TEXT"; }, "malformed-output", "brief"],
+    ["brief", v => { v.comparison.items[2] = "MODEL TEXT"; }, "comparison-definitions", "comparison items"],
+    ["post", v => { v.blocks = [fact("MODEL TEXT")]; }, "comparison-example", "post"],
+  ];
+  for (const [stage, change, reason, detail] of cases) {
+    const f = await fixture(stage); change(f.value);
+    const result = await blocked(f, reason);
+    assert.ok(result.detail.includes(detail), `${result.detail} should mention ${detail}`);
+    assert.doesNotMatch(result.detail, /MODEL TEXT/);
+  }
+});
+
+test("Nax adapter turns thinking off only for a model that supports it", async () => {
+  const { createStudioCompletion } = await import("../dist/modules/ai/studio-writing.js");
+  for (const [thinkingLevels, expected] of [[["off", "high"], "off"], [["low", "high"], undefined], [undefined, undefined]]) {
+    let sent;
+    const ai = {
+      options: () => ({ pairs: [pair] }), scheduleDeadline: () => () => {},
+      loadSdk: async () => ({ piProviders: async p => p, piProtocols: () => [], createClient: () => ({
+        model: async () => ({ thinkingLevels }), complete: async (_, request) => { sent = request; return { text: "{}", stopReason: "stop" }; } }) }),
+    };
+    await createStudioCompletion(ai)({ ...pair, prompt: "Consented" });
+    assert.equal(sent.thinking, expected);
+    assert.equal(Object.hasOwn(sent, "thinking"), expected !== undefined);
+  }
+});
+
+test("a brief answer that repeats evidence text keeps its own citations", async () => {
+  const f = await fixture();
+  f.value.citations.push({ id: "c2", excerptId: "source-1", quote: "Cedar stores 30 units" });
+  f.value.brief.answer = { ...fact("Cedar stores 30 units."), citations: ["c2", "c1"] };
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  const listed = result.candidate.brief.evidence.slice(0, 3).filter(b => b.text === "Cedar stores 30 units.");
+  assert.deepEqual(listed, [{ ...fact("Cedar stores 30 units."), citations: ["c1", "c2"] }]);
+});
+
+test("a repeated title item is asked for once and storyboard rules stay out of other prompts", async () => {
+  const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
+  const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, { workerHeartbeat: () => Date.now() });
+  const { prompts } = await service.prepareStudio({ topic: { title: "Rent vs buy vs Rent", format: "Both", style: "Simple" } });
+  for (const { template } of prompts) assert.ok(template.includes('must be exactly ["Rent","buy"]'));
+  assert.deepEqual(prompts.map(({ template }) => /Both must omit short/.test(template)), [false, false, false, true]);
 });

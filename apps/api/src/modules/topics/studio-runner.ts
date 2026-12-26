@@ -147,7 +147,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
       if (result.state === "blocked") {
-        await this.blockWriting(run, step, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" : result.reason,
+        await this.blockWriting(run, step, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" :
+          result.detail ? `${result.reason}: ${result.detail}` : result.reason,
           { nextAction: result.nextAction, citations: result.citations });
         return;
       }
