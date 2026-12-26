@@ -160,8 +160,10 @@ export class StudioReview {
       if (status !== "Approved") required(await store.recordDecision(run.topicId, kind, { revisionId: id!, status: "Approved" }));
       if (kind === "Video" && action.jobId !== null) {
         const cut = required(await store.readCutReview(run.topicId, id!, action.jobId!));
-        if (cut.blockedBy !== null || cut.decision?.status === "Changes requested") return reviewConflict();
-        if (!cut.decision) required(await store.decideCut(run.topicId, id!, action.jobId!, { status: "Approved" }));
+        // Naming a ready job is not consent to approve its cut. Only the
+        // separate cut-review action may record that decision; studio approval
+        // can bind an already explicitly approved, currently eligible cut.
+        if (!cut.canExport) return reviewConflict();
         p.cutApproved = true;
       }
       p.approvedDigest = promotionDigest(p);

@@ -55,8 +55,33 @@ test('HTTP save and approve remain distinct, idempotent review actions', async t
   await h.store.saveRevision(h.topic.id, 'Post', { snapshotId: h.snapshot.id, expectedHeadId: head.revision.id, text: 'Later manual draft' });
   assert.deepEqual((await h.inject('POST', h.base + '/actions', body)).json(), saved.json(), 'response-loss receipt stays identical after later edits');
 });
+test('F1 HTTP scripts and cut approval are separate explicit requests before Both export', async t => {
+  const h = await http(t); await h.save();
+  const videoId = (await h.head('Video')).revision.id;
+  const approve = async jobId => h.inject('POST', h.base + '/actions', {
+    kind: 'approve', requestId: crypto.randomUUID(), expectedVersion: (await h.read()).version,
+    selection: 'Both', postRevisionId: (await h.head('Post')).revision.id, videoRevisionId: videoId, jobId,
+  });
+  const packageResponse = async () => h.inject('GET', `${h.base}/package?${new URLSearchParams(await h.selection())}`);
+  const cutUrl = `/topics/${h.topic.id}/outputs/Video/revisions/${videoId}/previews/${h.render.jobId}/review`;
+  assert.equal((await approve(h.render.jobId)).statusCode, 409);
+  const scripts = await approve(null); assert.equal(scripts.statusCode, 200, scripts.body);
+  assert.equal(scripts.json().data.eligibility.video.eligible, false);
+  assert.equal((await h.inject('GET', cutUrl)).json().data.decision, null);
+  assert.equal((await packageResponse()).statusCode, 409);
+  assert.equal((await approve(h.render.jobId)).statusCode, 409);
+  const explicitCut = await h.inject('POST', cutUrl, { status: 'Approved' });
+  assert.equal(explicitCut.statusCode, 201, explicitCut.body);
+  assert.equal(explicitCut.json().data.decision.status, 'Approved');
+  const current = await h.inject('GET', `/topics/${h.topic.id}/studio/current`);
+  assert.equal(current.json().data.eligibility.both.eligible, true);
+  assert.equal((await packageResponse()).statusCode, 200);
+  const named = await approve(h.render.jobId); assert.equal(named.statusCode, 200, named.body);
+  assert.equal(named.json().data.eligibility.both.eligible, true);
+  assert.equal((await packageResponse()).statusCode, 200);
+});
 test('US-009 AC-11 HTTP package rechecks eligibility and refuses extra or stale IDs', async t => {
-  const h = await http(t); await h.save(); await h.approve();
+  const h = await http(t); await h.save(); await h.approve(); await h.approveCut();
   let calls = 0; const original = h.store.exportCut.bind(h.store);
   h.store.exportCut = async (...args) => { calls++; return original(...args); };
   const query = new URLSearchParams(await h.selection());

@@ -49,14 +49,20 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   const action = async (extra, requestId = randomUUID()) => review.action(topic.id, run.runId, { requestId, expectedVersion: (await read()).version, ...extra });
   const save = (outputs = ['Post', 'Video'], extra = {}) => action({ kind: 'save', snapshotId: snapshot.id, confirmedClaimIds: [claim.id], outputs: outputs.map(output => ({ output, candidateVersion: output === 'Post' ? 2 : 3, expectedHeadId: null })), jobId: outputs.includes('Video') ? render.jobId : null, ...extra });
   const head = async kind => (await store.readRevisions(topic.id, kind)).history[0];
-  const approve = async (selection = 'Both', job = render.jobId) => action({ kind: 'approve', selection,
+  const approve = async (selection = 'Both', job = null) => action({ kind: 'approve', selection,
     ...(selection !== 'Video' ? { postRevisionId: (await head('Post')).revision.id } : {}),
     ...(selection !== 'Post' ? { videoRevisionId: (await head('Video')).revision.id, jobId: job } : {}) });
+  // A distinct human cut-review action, never part of the studio approve helper.
+  const approveCut = async () => {
+    const cut = await competitor.decideCut(topic.id, (await head('Video')).revision.id, render.jobId, { status: 'Approved' });
+    assert.equal(cut.decision?.status, 'Approved'); assert.equal(cut.canExport, true);
+    return cut;
+  };
   const selection = async (kind = 'Both') => ({ selection: kind, expectedVersion: (await read()).version,
     ...(kind !== 'Video' ? { postRevisionId: (await head('Post')).revision.id } : {}),
     ...(kind !== 'Post' ? { videoRevisionId: (await head('Video')).revision.id, jobId: render.jobId } : {}) });
   const download = async (kind = 'Both') => packages.download(topic.id, run.runId, await selection(kind));
-  return { store, competitor, review, packages, topic, claim, snapshot, run, render, artifacts, timed, read, action, save, head, approve, selection, download };
+  return { store, competitor, review, packages, topic, claim, snapshot, run, render, artifacts, timed, read, action, save, head, approve, approveCut, selection, download };
 }
 const conflict = p => assert.rejects(p, e => e.getStatus?.() === 409);
 export const sharedReviewCases = [
@@ -105,23 +111,29 @@ export const sharedReviewCases = [
     assert.ok(Buffer.isBuffer(await h.download('Post'))); await conflict(h.download());
   }],
   [9, 'verification loss blocks a previously eligible package even after reverification', async h => {
-    await h.save(); await h.approve(); assert.ok(Buffer.isBuffer(await h.download()));
+    await h.save(); await h.approve(); await h.approveCut(); assert.ok(Buffer.isBuffer(await h.download()));
     await h.competitor.setClaimStatus(h.topic.id, h.claim.id, 'open'); await conflict(h.download());
     await h.competitor.setClaimStatus(h.topic.id, h.claim.id, 'verified'); await conflict(h.download());
   }],
   [10, 'changed effective visual selection blocks download', async h => {
-    await h.save(); await h.approve(); assert.ok(Buffer.isBuffer(await h.download('Video')));
+    await h.save(); await h.approve(); await h.approveCut(); assert.ok(Buffer.isBuffer(await h.download('Video')));
     await h.competitor.setMedia(h.topic.id, (await h.head('Video')).revision.id, { slot: 'Hook', assetId: null });
     await conflict(h.download('Video'));
   }],
   [11, 'download rechecks the existing cut eligibility immediately before bytes', async h => {
-    await h.save(); await h.approve(); let calls = 0;
+    await h.save(); await h.approve(); await h.approveCut(); let calls = 0;
     const original = h.store.exportCut.bind(h.store); h.store.exportCut = async (...args) => { calls++; return original(...args); };
     try { assert.ok(Buffer.isBuffer(await h.download('Video'))); assert.ok(calls >= 1); }
     finally { h.store.exportCut = original; }
   }],
   [12, 'approved Both ZIP has exactly seven reviewed files and matching digests', async h => {
-    await h.save(); await h.approve(); const files = unzip(await h.download());
+    await h.save(); await h.approve();
+    const videoId = (await h.head('Video')).revision.id;
+    assert.equal((await h.store.readCutReview(h.topic.id, videoId, h.render.jobId)).decision, null);
+    await conflict(h.download());
+    await h.approveCut();
+    await h.approve('Both', h.render.jobId);
+    const files = unzip(await h.download());
     assert.deepEqual([...files.keys()].sort(), ['README.txt', 'captions.srt', 'captions.vtt', 'cover.png', 'post.txt', 'short.txt', 'video.mp4'].sort());
     assert.equal(files.get('short.txt').toString(), 'Reviewed shared short.'); assert.equal(files.get('post.txt').toString(), h.claim.text);
     for (const [file, key] of [['video.mp4','mp4'], ['cover.png','cover'], ['captions.vtt','vtt'], ['captions.srt','srt']]) assert.equal(hash(files.get(file)), hash(Buffer.from(h.artifacts[key], 'base64')));
@@ -135,12 +147,40 @@ export const sharedReviewCases = [
     assert.deepEqual(await h.packages.file(h.topic.id, h.run.runId, 'video.mp4'), Buffer.from(h.artifacts.mp4, 'base64'));
   }],
   [15, 'package naming superseded selected head conflicts', async h => {
-    await h.save(); await h.approve(); const selected = await h.selection('Post');
+    await h.save(); await h.approve(); await h.approveCut(); const selected = await h.selection('Post');
     await h.competitor.saveRevision(h.topic.id, 'Post', { snapshotId: h.snapshot.id, expectedHeadId: selected.postRevisionId, text: 'Superseding Post' });
     await conflict(h.packages.download(h.topic.id, h.run.runId, selected));
   }],
 ];
 export const reviewEdgeCases = [
+  ['F1 named Video or Both approval requires an independently approved cut', async h => {
+    await h.save();
+    const before = await h.read();
+    const videoId = (await h.head('Video')).revision.id;
+    for (const selection of ['Video', 'Both']) {
+      await conflict(h.approve(selection, h.render.jobId));
+      assert.deepEqual(await h.read(), before, 'rejected approval must not change the run or its bindings');
+      for (const kind of ['Post', 'Video']) assert.equal((await h.head(kind)).editorial, undefined);
+      const cut = await h.store.readCutReview(h.topic.id, videoId, h.render.jobId);
+      assert.equal(cut.decision, null); assert.equal(cut.canExport, false);
+      await conflict(h.download());
+    }
+  }],
+  ['F1 scripts alone cannot export Both until a separate explicit cut decision', async h => {
+    await h.save(); await h.approve('Both', null);
+    const videoId = (await h.head('Video')).revision.id;
+    for (const kind of ['Post', 'Video']) assert.equal((await h.head(kind)).editorial.status, 'Approved');
+    assert.equal((await h.store.readCutReview(h.topic.id, videoId, h.render.jobId)).decision, null);
+    await conflict(h.download());
+    await conflict(h.approve('Both', h.render.jobId));
+    const explicit = await h.competitor.decideCut(h.topic.id, videoId, h.render.jobId, { status: 'Approved' });
+    assert.equal(explicit.decision.status, 'Approved'); assert.equal(explicit.canExport, true);
+    assert.equal(unzip(await h.download()).size, 7, 'the separate cut decision unlocks Both export without approving scripts again');
+    const scripts = await Promise.all(['Post', 'Video'].map(kind => h.store.readRevisions(h.topic.id, kind)));
+    await h.approve('Both', h.render.jobId);
+    assert.deepEqual(await Promise.all(['Post', 'Video'].map(kind => h.store.readRevisions(h.topic.id, kind))), scripts);
+    assert.equal(unzip(await h.download()).size, 7);
+  }],
   ['UUID case normalization preserves replay identity and selected ownership', async h => {
     const id = randomUUID(); const body = { kind: 'save', requestId: id.toUpperCase(), expectedVersion: (await h.read()).version, snapshotId: h.snapshot.id.toUpperCase(), confirmedClaimIds: [h.claim.id.toUpperCase()], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
     const receipt = await h.review.action(h.topic.id, h.run.runId, body);
@@ -158,7 +198,7 @@ export const reviewEdgeCases = [
     assert.equal((await h.packages.eligibility(await h.read())).both.blockedBy, 'approval');
     await h.save(); await h.approve('Post'); let e = await h.packages.eligibility(await h.read());
     assert.equal(e.post.eligible, true); assert.equal(e.video.blockedBy, 'approval');
-    await h.approve('Video'); e = await h.packages.eligibility(await h.read()); assert.equal(e.both.eligible, true);
+    await h.approve('Video'); await h.approveCut(); e = await h.packages.eligibility(await h.read()); assert.equal(e.both.eligible, true);
     await h.store.setMedia(h.topic.id, (await h.head('Video')).revision.id, { slot: 'Hook', assetId: null });
     e = await h.packages.eligibility(await h.read()); assert.equal(e.video.blockedBy, 'inputs'); assert.equal(e.post.eligible, true);
     await h.store.setClaimStatus(h.topic.id, h.claim.id, 'open'); e = await h.packages.eligibility(await h.read());
@@ -193,7 +233,7 @@ export const reviewEdgeCases = [
     const newer = await h.store.queuePreview(h.topic.id, id, { requestId: randomUUID(), visuals: preview.visuals, soundtrack: { kind: 'narration', takeIds: preview.selected } });
     assert.equal(newer.state, 'queued');
     await h.store.seedFinishedPreview(newer.id, null, { video: Buffer.from(h.artifacts.mp4, 'base64'), captions: Buffer.from(h.artifacts.vtt, 'base64') });
-    await conflict(h.approve());
+    await conflict(h.approve('Both', h.render.jobId));
     for (const kind of ['Post', 'Video']) assert.equal((await h.head(kind)).editorial, undefined);
     assert.equal((await h.store.readCutReview(h.topic.id, id, h.render.jobId)).blockedBy, 'superseded');
   }],
@@ -208,13 +248,14 @@ export const reviewEdgeCases = [
     await h.save(); const id = (await h.head('Video')).revision.id;
     await h.store.recordDecision(h.topic.id, 'Video', { revisionId: id, status: 'In review' });
     await h.approve('Video', null); await conflict(h.download('Video'));
-    await h.approve('Video'); assert.ok(Buffer.isBuffer(await h.download('Video')));
+    await h.approveCut();
+    await h.approve('Video', h.render.jobId); assert.ok(Buffer.isBuffer(await h.download('Video')));
   }],
   ['stale run version, candidate version, snapshot and extra IDs are refused', async h => {
     await assert.rejects(h.review.action(h.topic.id, h.run.runId, { kind: 'approve', requestId: randomUUID(), expectedVersion: h.run.version - 1, selection: 'Post', postRevisionId: randomUUID() }), e => e.getStatus?.() === 409);
     await conflict(h.save(['Post'], { outputs: [{ output: 'Post', candidateVersion: 999, expectedHeadId: null }] }));
     await conflict(h.save(['Post'], { snapshotId: randomUUID() }));
-    await h.save(); await h.approve();
+    await h.save(); await h.approve(); await h.approveCut();
     await assert.rejects(h.packages.download(h.topic.id, h.run.runId, { ...await h.selection('Post'), jobId: h.render.jobId }), e => e.getStatus?.() === 400);
     await conflict(h.packages.download(h.topic.id, h.run.runId, { ...await h.selection(), expectedVersion: 1 }));
   }],
@@ -246,7 +287,7 @@ export const reviewEdgeCases = [
     await assert.rejects(h.packages.file(randomUUID(), h.run.runId, 'cover.png'), e => e.getStatus?.() === 404);
   }],
   ['archive blocks approval and package without discarding prior decisions', async h => {
-    await h.save(); await h.approve(); await h.store.patchTopic(h.topic.id, { archived: true });
+    await h.save(); await h.approve(); await h.approveCut(); await h.store.patchTopic(h.topic.id, { archived: true });
     await conflict(h.approve()); await conflict(h.download());
     assert.equal((await h.head('Post')).editorial.status, 'Approved');
   }],
