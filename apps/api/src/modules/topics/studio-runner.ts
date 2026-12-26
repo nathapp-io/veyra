@@ -163,7 +163,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         const visuals = NARRATION_BEATS.map(beat => inputFor("visuals", beat));
         const timed = { ...board, scenes: board.scenes.map((scene, i) => {
           const result = done(run, "alignment", NARRATION_BEATS[i]!)?.result as unknown as { seconds: number; cues: { start: number; text: string }[] };
-          return { ...scene, seconds: result.seconds, caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
+          return { ...scene, seconds: Math.max(scene.seconds, result.seconds), caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
         }) };
         if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(timed))) return "Timed storyboard exceeds limits or has invalid cues; revise timing";
         return { step: "render", scene: null, inputs: [...audio, ...visuals], payload: { board: { ...timed, scenes: timed.scenes as typeof board.scenes },

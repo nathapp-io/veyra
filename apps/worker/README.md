@@ -69,3 +69,38 @@ font. Set `VEYRA_CAPTION_FONT` to a readable local font file for other scripts.
 Check glyph coverage in a preview before approval. Shorten a caption if it
 cannot fit in six lines. Scene timing follows the storyboard, including with
 a continuous WAV.
+
+## Guided studio alignment and composition
+
+Run `uv run --locked python -m veyra_worker.studio` for supervised candidate
+jobs. It remains loopback-only and does not change the manual workers.
+FFmpeg/ffprobe are required. Missing local voice or alignment tooling is
+omitted from the heartbeat; Post work remains usable independently.
+
+For word timestamps, provision a separate Python environment with
+`faster-whisper` and an already downloaded, complete CTranslate2 Whisper model
+directory (including `model.bin`, config, tokenizer and vocabulary files).
+Set explicit absolute local paths; model names and remote URLs are refused.
+Nothing installs or downloads a model when the worker runs.
+
+```sh
+export VEYRA_ALIGNER_PYTHON=/path/to/aligner-env/bin/python
+export VEYRA_ALIGNER_MODEL=/path/to/local/whisper-model
+```
+
+Readiness loads that local model on CPU with `int8` and `local_files_only`.
+Recognition receives decoded audio, **not** the script or a prompt hint.
+Every recognized word must cover the requested line in order (including the
+ending), with confidence at least 0.8. Explicit `{word, say}` pronunciation
+aliases affect matching, never caption spelling or case. Missing, additional,
+uncertain, overlapping or out-of-duration words pause the job. A missing model
+reports tooling unavailable; it never falls back to a hosted service.
+
+Sentences and short phrases become at most twelve scene-local, 30 fps cues.
+Alignment returns whole seconds covering decoded audio; the API extends and
+pins the canonical timed board. Composition rejects duration drift and boards
+over 4,000 Unicode code points including the version prefix and JSON escapes.
+It renders all five narration takes against the exact pinned board, with MP4,
+WebVTT, matching SRT and a 1080×1920 PNG cover returned together. Failures and
+cancellation expose no partial artifact. These tests use deterministic word
+fixtures and synthetic FFmpeg media, not a downloaded speech model.

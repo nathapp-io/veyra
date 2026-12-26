@@ -177,6 +177,29 @@ test('Safety: local production completes five takes, visuals, alignments and one
   await h.runner.tick(); assert.equal((await h.runner.current(h.run.topicId)).status, 'review');
 });
 
+test('US-007 AC-14 alignment extends and pins scene seconds without shortening existing scenes', async t => {
+  const h = await runnerFixture(t, 'Video', { writeStage: async input => {
+    const result = await h.writer(input);
+    if (result.candidate?.output === 'Video') result.candidate.storyboard.scenes[0].line = 'Start here. Finish completely.';
+    return result;
+  } }); await h.drive();
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  for (let i = 0; i < 15; i++) {
+    const job = await h.runner.claimJob(); assert.ok(job);
+    const result = job.step === 'narration' ? { audio: TINY_AUDIO } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : {
+      seconds: job.scene === 'Hook' ? 6 : 2,
+      cues: job.scene === 'Hook' ? [{ start: 0, end: 5.2, text: 'Start here.' }, { start: 5.2, end: 6, text: 'Finish completely.' }] : [{ start: 0, end: 2, text: job.payload.line }],
+    };
+    assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result }), true);
+  }
+  const render = await h.runner.claimJob(); assert.equal(render.step, 'render');
+  assert.deepEqual(render.payload.board.scenes.map(s => s.seconds), [6, 4, 4, 4, 4]);
+  const pinned = (await h.read()).steps.find(s => s.stage === 'render');
+  assert.deepEqual(pinned.inputs.payload.board, render.payload.board);
+  assert.equal(studioDigest(pinned.inputs), render.inputDigest);
+  assert.deepEqual(render.payload.board.scenes.map(s => s.caption), ['[0.00] Start here.\n[5.20] Finish completely.', '[0.00] two', '[0.00] three', '[0.00] four', '[0.00] five.']);
+});
+
 test('Safety: alignment missing the ending blocks the candidate rather than rendering', async t => {
   const h = await runnerFixture(t, 'Video'); await h.drive();
   h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });

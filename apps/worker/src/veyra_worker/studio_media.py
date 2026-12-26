@@ -126,7 +126,9 @@ def capabilities() -> dict[str, bool]:
         ready["ffmpeg"] = True
         if voice_ready():
             ready["voice"] = True
-    # Alignment is added by the offline timestamp adapter, not inferred here.
+    from . import studio_alignment
+    if ready.get("ffmpeg") and studio_alignment.available():
+        ready["aligner"] = True
     return ready
 
 
@@ -310,7 +312,11 @@ def process(job: object, cancel: threading.Event) -> dict[str, Any]:
             elif j["step"] == "visuals":
                 result = _visual(j, work, cancel)
             else:
-                raise MediaError("tooling")  # Offline alignment/render adapter follows in US-007.
+                from . import studio_alignment
+                if j["step"] == "alignment":
+                    result = studio_alignment.alignment_job(j, work, cancel)
+                else:
+                    result = studio_alignment.render_job(j, work, cancel)
             renderer._check_cancel(cancel)
             return result
     except renderer.RenderError as error:

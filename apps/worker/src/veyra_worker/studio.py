@@ -144,8 +144,9 @@ class Worker:
             "render": {"mp4": 64 * 1024 * 1024, "vtt": 64 * 1024, "srt": 64 * 1024, "cover": studio_media.ASSET_LIMIT},
         }
         if step == "alignment":
-            studio_media.record(result, {"cues", "seconds"})
-            return  # US-007 timestamp adapter validates the cue timeline.
+            from . import studio_alignment
+            studio_alignment.validate_result(result)
+            return
         fields = limits[step]
         data = studio_media.record(result, set(fields))
         for key, maximum in fields.items():
