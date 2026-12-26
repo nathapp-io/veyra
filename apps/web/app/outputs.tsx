@@ -477,6 +477,7 @@ export function OutputsPanel({
   const [comparisonId, setComparisonId] = useState<string | null>(null);
   // A confirmed media assignment or narration selection invalidates the
   // sibling preview snapshot so it reloads without touching editor drafts.
+  const stageAudio = useRef<((file: File) => boolean) | null>(null);
   const [previewInputsVersion, setPreviewInputsVersion] = useState(0);
   // A confirmed saved script decision can change cut eligibility, so the
   // preview panel is asked to reread its separate review projection.
@@ -1579,6 +1580,7 @@ export function OutputsPanel({
                           )}
                           {savedBoard !== null && (
                             <MediaLibrary
+                              stageAudio={stageAudio}
                               key={`${topicId}:${entry.revision.id}`}
                               topicId={topicId}
                               revisionId={entry.revision.id}
@@ -1593,6 +1595,7 @@ export function OutputsPanel({
                             // another audition, so a late answer for the old
                             // one can never reach this panel.
                             <Narration
+                              stageAudio={(file) => stageAudio.current?.(file) ?? false}
                               key={`${topicId}:${entry.revision.id}:narration`}
                               topicId={topicId}
                               revisionId={entry.revision.id}

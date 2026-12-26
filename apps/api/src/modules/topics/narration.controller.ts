@@ -14,7 +14,7 @@ import type { FinishTake, QueueTake, SelectTake } from "@veyra/contracts";
 import { TopicsService } from "./topics.service";
 import { TopicStorageUnavailableFilter } from "./topic-storage-unavailable.filter";
 import { decodeNarrationAudio } from "./narration-audio";
-import { isNarrationBeat, isNarrationSeed, isNarrationVoice } from "./narration-view";
+import { isNarrationBeat, isNarrationSeed, isNarrationSpeed, isNarrationTarget, isNarrationVoice } from "./narration-view";
 
 /** The one narration route prefix of a saved Video revision; P in the spec. */
 const NARRATION = ":id/outputs/Video/revisions/:revisionId/narration";
@@ -127,13 +127,23 @@ export class NarrationJobsController {
  * compares it with the saved board's own line.
  */
 function queueTakeRequest(body: unknown): QueueTake {
-  const input = exactKeys(body, ["id", "beat", "line", "voice", "seed"]);
+  const keys = ["id", "beat", "line", "voice", "seed"];
+  if (body && typeof body === "object" && Object.hasOwn(body, "speed")) keys.push("speed");
+  const input = exactKeys(body, keys);
+  if ("speed" in input && !isNarrationSpeed(input.speed)) throw new BadRequestException();
   if (typeof input.id !== "string" || !isCanonicalUuid(input.id)) throw new BadRequestException();
-  if (!isNarrationBeat(input.beat)) throw new BadRequestException();
+  if (!isNarrationTarget(input.beat)) throw new BadRequestException();
   if (typeof input.line !== "string") throw new BadRequestException();
   if (!isNarrationVoice(input.voice)) throw new BadRequestException();
   if (!isNarrationSeed(input.seed)) throw new BadRequestException();
-  return { id: input.id, beat: input.beat, line: input.line, voice: input.voice, seed: input.seed };
+  return {
+    id: input.id,
+    beat: input.beat,
+    line: input.line,
+    voice: input.voice,
+    seed: input.seed,
+    ...(isNarrationSpeed(input.speed) ? { speed: input.speed } : {}),
+  };
 }
 
 /** The exact selection body: one beat, one take id and the choice it replaces. */

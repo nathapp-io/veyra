@@ -2,7 +2,7 @@
 
 ## Summary
 
-Audition a saved Video storyboard one spoken line at a time. Listen to alternative synthetic takes and explicitly choose one per beat. Reuse unchanged lines when correcting a script.
+Audition a saved Video storyboard one spoken line at a time or as a continuous performance. Listen to alternative synthetic takes and explicitly choose one per beat. Reuse unchanged lines when correcting a script.
 
 ## Motivation
 
@@ -35,7 +35,7 @@ The selection belongs to one revision and beat. Show that revision's own takes p
 
 ### Wire format (US-001, US-002, US-003, US-004, US-005, US-006)
 
-T, R, J and L represent canonical lowercase UUIDs for topic, revision, take and lease. Beat is Hook, Setup, Change, Result or Takeaway in scene order. Voice is River or Cedar. Seed is an integer from 0 through 2147483647. Use exact JSON keys. Example values inside HTTP 200 {"ret":0,"data":...} follow. The audio field denotes canonical padded base64 of a complete recording.
+T, R, J and L represent canonical lowercase UUIDs for topic, revision, take and lease. Beat is Hook, Setup, Change, Result or Takeaway in scene order. Queue and take also accept Continuous as a target. Join the five saved lines in order with a single space between them, preserving their original whitespace. The choice map and selection API retain only the five beats. Voice is Puck, Heart, River, Cedar, A3, C3 or D. Queue, public take, claim and backup take optionally include speed, a whole percent from 75 to 125. Omission means 100. Compare the speed on retries and keep it with the saved take. Existing rows and backups default to 100. Seed is an integer from 0 through 2147483647. Use exact JSON keys. Example values inside HTTP 200 {"ret":0,"data":...} follow. The audio field denotes canonical padded base64 of a complete recording.
 
 ```json
 {
@@ -67,7 +67,15 @@ Run uv run --locked python -m veyra_worker.narration from apps/worker. Use fixed
 
 ### Voice directions (US-005, US-006)
 
-POST /prompt with {"prompt":graph}. Node 1 is VoxCPM_TTS with model_name VoxCPM2, lora_name None as a string, text from the claim, voice_design from the chosen preset, cfg 2, steps 10, normalize_text false, seed from the claim, force_offload false, device mps and dtype auto. Use fixed original voice_design prompts. River uses “Adult female speaking conversational English in a clear, warm midrange. Lively and matter-of-fact at first, then pleasantly surprised, as if sharing a discovery with a close friend.” Cedar uses “Adult male speaking conversational American English, warm lower midrange with a little texture. Relaxed, telling a friend what happened, slightly amused at the unexpected result.” These are directions, with no guarantee of identical speaker identity across seeds. Node 2 is SaveAudio with audio ["1",0] and filename_prefix "veyra/J". Use ComfyUI class_type and inputs for both nodes.
+POST /prompt with {"prompt":graph}. Node 1 is VoxCPM_TTS with model_name VoxCPM2, lora_name None as a string, text from the claim, voice_design from the chosen preset, cfg 2 for River and Cedar or 1.4 for A3, C3 and D, steps 10, normalize_text false, seed from the claim, force_offload false, device mps and dtype auto. Use fixed original voice_design prompts. River uses “Adult female speaking conversational English in a clear, warm midrange. Lively and matter-of-fact at first, then pleasantly surprised, as if sharing a discovery with a close friend.” Cedar uses “Adult male speaking conversational American English, warm lower midrange with a little texture. Relaxed, telling a friend what happened, slightly amused at the unexpected result.” These are directions, with no guarantee of identical speaker identity across seeds. Node 2 is SaveAudio with audio ["1",0] and filename_prefix "veyra/J". Use ComfyUI class_type and inputs for both nodes.
+
+A3 uses “A woman chatting with a mate, slightly amused, loose and spontaneous, talking quietly right into a studio microphone, dry clean unaccompanied speech.” Add node 3 LoadAudio with audio "cc005-river.flac" from the local ComfyUI input directory and node 4 VoxCPM_VoiceCloning with reference_audio ["3",0] and trim_silence false. Connect node 1 voice_config to ["4",0]. The operator provisions the approved synthetic clip privately. A missing reference fails the take. Never fall back to a different voice. Keep the clip outside the repository, API payloads and backups.
+
+C3 uses the same direction with “A man” in place of “A woman” and cc005-cedar.flac. D uses the A3 direction without nodes 3 and 4 or voice_config. Keep River as the default. Show the local reference requirement before confirming A3 or C3. Start A3, C3 and D at seed 187. Continuous River and Cedar start at seed 42. New take varies the seed and Retry preserves the request. Apply migrations through 0016.
+
+C3 starts at 80% in the studio. Other voices start at 100%. Apply VoxCPM2 tempo changes with FFmpeg atempo before storing the FLAC. Puck and Heart use local Kokoro ONNX am_puck and af_heart at base rates 1.05 and 1.03 multiplied by the selected speed. Run locally without ComfyUI. The seed is recorded for request identity and has no effect on Kokoro. See the [worker setup](../../apps/worker/README.md#narration).
+
+A ready Continuous take can be staged as mono 48 kHz PCM16 WAV in the existing Media form. Preserve unfinished imports and require the usual rights confirmation, import and Audio assignment. Use the supplied WAV soundtrack for composition. Keep saved scene timing and the five beat choices intact.
 
 ### Output retrieval (US-005)
 
@@ -79,7 +87,7 @@ Open Narration on a saved board. Display the beat, exact saved line, voice direc
 
 ## Out of Scope
 
-- Exclude reference audio, cloning and uploaded workflow graphs.
+- Exclude user-provided voice samples, arbitrary reference paths, real speaker cloning and uploaded workflow graphs.
 - Exclude batch generation, automatic retries and unattended GPU startup.
 - Preserve V14 preparation jobs, supplied Audio, Post workflows and existing editorial decisions.
 - Defer motion generation, timing alignment, soundtrack assembly and MP4 composition to later features.
@@ -184,7 +192,7 @@ US-001 uses erased types. US-004 tests store calls through HTTP. US-005 exercise
 ### US-001: Define narration contracts
 
 - [unit] QueueTake accepts the queue literal for each of the five beats.
-- [unit] QueueTake rejects a voice outside River and Cedar.
+- [unit] QueueTake rejects a voice outside the seven supported presets.
 - [unit] QueueTake rejects an Audio beat.
 - [unit] NarrationTake accepts exactly the state union queued, running, interrupted, ready or failed.
 - [unit] NarrationTake rejects a public literal containing a lease.
@@ -254,7 +262,7 @@ US-001 uses erased types. US-004 tests store calls through HTTP. US-005 exercise
 - [integration] Importing veyra_worker.narration initiates no network requests.
 - [integration] A null claim terminates veyra_worker.narration with the defined idle result.
 - [integration] Malformed or unsupported claims in veyra_worker.narration produce no ComfyUI request.
-- [integration] A valid claim posts the exact two-node graph to /prompt for either preset.
+- [integration] A valid claim posts the exact two-node graph to /prompt for River, Cedar and D and the fixed four-node graph for A3 and C3. Puck and Heart use only the configured local Kokoro process.
 - [integration] Repeated pending /history/{prompt_id} polls cause no second prompt submission.
 - [integration] A successful history fetch requests only the matching encoded output via /view.
 - [integration] Unsafe output paths prevent any /view call.

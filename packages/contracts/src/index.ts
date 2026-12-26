@@ -232,15 +232,18 @@ export interface RenderReport {
 
 export type NarrationBeat = "Hook" | "Setup" | "Change" | "Result" | "Takeaway";
 
-export type NarrationVoice = "River" | "Cedar";
+export type NarrationTarget = NarrationBeat | "Continuous";
+export type NarrationVoice = "River" | "Cedar" | "A3" | "C3" | "D" | "Puck" | "Heart";
 
 export type NarrationState = "queued" | "running" | "interrupted" | "ready" | "failed";
 
 export interface QueueTake {
   id: string;
-  beat: NarrationBeat;
+  beat: NarrationTarget;
   line: string;
   voice: NarrationVoice;
+  /** Percent of preset tempo, 75–125. Omitted at 100. */
+  speed?: number;
   seed: number;
 }
 
@@ -248,8 +251,10 @@ export interface QueueTake {
 export interface NarrationTake {
   id: string;
   revisionId: string;
-  beat: NarrationBeat;
+  beat: NarrationTarget;
   voice: NarrationVoice;
+  /** Percent of preset tempo, 75–125. Omitted at 100. */
+  speed?: number;
   seed: number;
   state: NarrationState;
 }
@@ -271,6 +276,8 @@ export interface TakeClaim {
   lease: string;
   line: string;
   voice: NarrationVoice;
+  /** Percent of preset tempo, 75–125. Omitted at 100. */
+  speed?: number;
   seed: number;
 }
 

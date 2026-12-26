@@ -385,6 +385,7 @@ def test_null_claim_is_idle() -> None:
         {**CLAIM, "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"},
         {**CLAIM, "lease": "not-a-lease"},
         {**CLAIM, "lease": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"},
+        *[{**CLAIM, "speed": speed} for speed in (74, 126, 80.1, True, "80", None)],
         {**CLAIM, "voice": "Echo"},
         {**CLAIM, "seed": -1},
         {**CLAIM, "seed": 2147483648},
@@ -447,6 +448,42 @@ def test_valid_claim_posts_exact_two_node_graph_for_either_preset(voice: str) ->
         }
     }
     assert body_json(comfy.requests[0]) == expected_graph
+
+
+def test_a3_uses_fixed_local_reference_and_claim_seed() -> None:
+    claim = {**CLAIM, "voice": "A3", "seed": 187}
+    take = {**TAKE_PUBLIC, "voice": "A3", "seed": 187}
+    with services(
+        api_responder(api_envelope(claim), api_envelope(take)),
+        comfy_responder(),
+    ) as (api, comfy):
+        assert run_narration(api, comfy) == (0, "ready\n", "")
+    assert body_json(comfy.requests[0]) == {
+        "prompt": {
+            "1": {
+                "class_type": "VoxCPM_TTS",
+                "inputs": {
+                    "model_name": "VoxCPM2", "lora_name": "None", "text": LINE,
+                    "voice_design": (
+                        "A woman chatting with a mate, slightly amused, loose and spontaneous, "
+                        "talking quietly right into a studio microphone, dry clean unaccompanied speech."
+                    ),
+                    "voice_config": ["4", 0], "cfg": 1.4, "steps": 10,
+                    "normalize_text": False, "seed": 187, "force_offload": False,
+                    "device": "mps", "dtype": "auto",
+                },
+            },
+            "2": {
+                "class_type": "SaveAudio",
+                "inputs": {"audio": ["1", 0], "filename_prefix": f"veyra/{TAKE}"},
+            },
+            "3": {"class_type": "LoadAudio", "inputs": {"audio": "cc005-river.flac"}},
+            "4": {
+                "class_type": "VoxCPM_VoiceCloning",
+                "inputs": {"reference_audio": ["3", 0], "trim_silence": False},
+            },
+        }
+    }
 
 
 def test_repeated_pending_history_polls_do_not_resubmit_prompt() -> None:
@@ -870,3 +907,59 @@ def test_failure_is_sanitized_despite_private_upstream_diagnostics(scenario: str
     assert (code, out, err) == (1, "", "narration failed\n")
     assert marker not in out
     assert marker not in err
+
+
+@pytest.mark.parametrize("voice,reference", [("C3", "cc005-cedar.flac"), ("D", None)])
+def test_continuous_vox_recipes(voice: str, reference: str | None) -> None:
+    claim = {**CLAIM, "voice": voice}
+    take = {**TAKE_PUBLIC, "voice": voice, "beat": "Continuous"}
+    with services(
+        api_responder(api_envelope(claim), api_envelope(take)), comfy_responder(),
+    ) as (api, comfy):
+        assert run_narration(api, comfy) == (0, "ready\n", "")
+    graph = body_json(comfy.requests[0])["prompt"]
+    assert isinstance(graph, dict)
+    inputs = graph["1"]["inputs"]
+    assert inputs["cfg"] == 1.4 and inputs["text"] == LINE
+    if reference:
+        assert inputs["voice_design"].startswith("A man ")
+        assert graph["3"]["inputs"]["audio"] == reference
+        assert inputs["voice_config"] == ["4", 0]
+    else:
+        assert inputs["voice_design"].startswith("A woman ")
+        assert set(graph) == {"1", "2"} and "voice_config" not in inputs
+
+
+@pytest.mark.parametrize("voice,model,rate", [("Puck", "am_puck", 1.05), ("Heart", "af_heart", 1.03)])
+def test_kokoro_uses_local_process_and_native_tempo(voice: str, model: str, rate: float) -> None:
+    from veyra_worker import narration
+
+    claim = narration._validate_claim({**CLAIM, "voice": voice, "speed": 80})
+    with (
+        patch("subprocess.run") as run,
+        patch.object(narration, "_encode_audio", return_value=b"encoded") as encode,
+        patch.object(narration, "_submit_prompt") as submit,
+    ):
+        run.return_value.stdout = b"pcm"
+        narration._generate(claim)
+    submit.assert_not_called()
+    assert run.call_args.args[0][-2] == model
+    assert float(run.call_args.args[0][-1]) == pytest.approx(rate * 0.8)
+    assert run.call_args.kwargs["input"] == LINE.encode()
+    assert encode.call_args.args[:3] == (b"pcm", True, 80)
+
+
+def test_changed_tempo_reaches_encoder_and_finish() -> None:
+    from veyra_worker import narration
+
+    claim = narration._validate_claim({**CLAIM, "voice": "C3", "speed": 80})
+    with (
+        patch.object(narration, "_comfy_audio", return_value=b"source"),
+        patch.object(narration, "_encode_audio", return_value=b"adjusted") as encode,
+    ):
+        assert base64.b64decode(narration._generate(claim)) == b"adjusted"
+    assert encode.call_args.args[:3] == (b"source", False, 80)
+    take = {**TAKE_PUBLIC, "voice": "C3", "speed": 80, "beat": "Continuous"}
+    assert narration._validate_take(take, claim) == "ready"
+    with pytest.raises(ValueError):
+        narration._validate_take({**take, "speed": 100}, claim)

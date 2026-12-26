@@ -1,3 +1,4 @@
+import { isNarrationSpeed } from "../topics/narration-view";
 import {
   BACKUP_RECORD_TYPES,
   BackupInvalidError,
@@ -564,7 +565,9 @@ export function createBackupValidator(): BackupRecordValidator {
         break;
       }
       case "narrationTake": {
-        const fields = expectObject(row, NARRATION_TAKE_KEYS);
+        const withSpeed = row !== null && typeof row === "object" && Object.hasOwn(row, "speed");
+        const fields = expectObject(row, withSpeed ? [...NARRATION_TAKE_KEYS, "speed"] : NARRATION_TAKE_KEYS);
+        if (withSpeed && !isNarrationSpeed(fields.speed)) recordFailure();
         const id = identifier(fields.id);
         const topicId = identifier(fields.topicId);
         const revisionId = identifier(fields.revisionId);
