@@ -29,6 +29,7 @@ const WIRE_LIMITS: Readonly<Record<string, number>> = {
   // Only the motion finish POST may carry a 16 MiB JSON wire body: it is
   // where a worker reports a clip of up to 10 MiB decoded.
   "/motion-jobs/:jobId/finish": MOTION_FINISH_WIRE_LIMIT,
+  "/studio-jobs/finish": PREVIEW_FINISH_WIRE_LIMIT,
 };
 
 export async function createApp() {

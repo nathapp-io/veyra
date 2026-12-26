@@ -344,6 +344,12 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;
   readonly stopRun = this.studio.stopRun;
+  readonly setStudioState = this.studio.setStudioState;
+  readonly retryStudioStep = this.studio.retryStudioStep;
+  async listStudioRuns() {
+    return [...this.studioRuns.values()].flat().filter(run => run.status !== "stopped")
+      .map(({ topicId, runId }) => ({ topicId, runId }));
+  }
 
   async insert(topic: Topic): Promise<Topic> {
     return this.insertRecord(topic);

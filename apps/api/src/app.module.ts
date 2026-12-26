@@ -9,6 +9,10 @@ import { AiController } from "./modules/ai/ai.controller";
 import { AiService } from "./modules/ai/ai.service";
 import { StudioPrepareService, loadStudioPrepareOptions } from "./modules/topics/studio-prepare";
 import { TOPIC_STORE, type TopicStore } from "./modules/topics/topic-store";
+import { StudioRunner } from "./modules/topics/studio-runner";
+import { StudioController } from "./modules/topics/studio.controller";
+import { StudioJobsController } from "./modules/topics/studio-jobs.controller";
+import { createStudioCompletion } from "./modules/ai/studio-writing";
 
 @Controller()
 class StatusController {
@@ -28,11 +32,16 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [StatusController, AiController],
+  controllers: [StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
-    provide: StudioPrepareService,
+    provide: StudioRunner,
     inject: [AiService, TOPIC_STORE],
-    useFactory: (ai: AiService, store: TopicStore) => new StudioPrepareService(ai, store, loadStudioPrepareOptions()),
+    useFactory: (ai: AiService, store: TopicStore) => new StudioRunner(store, { complete: createStudioCompletion(ai) }),
+  }, {
+    provide: StudioPrepareService,
+    inject: [AiService, TOPIC_STORE, StudioRunner],
+    useFactory: (ai: AiService, store: TopicStore, runner: StudioRunner) => new StudioPrepareService(ai, store,
+      { ...loadStudioPrepareOptions(), workerHeartbeat: runner.workerHeartbeatAt }),
   }],
 })
 export class AppModule {

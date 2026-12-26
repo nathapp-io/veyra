@@ -1,0 +1,266 @@
+import { Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import type {
+  RunView, StudioCandidate, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
+  StudioJobStep, StudioStageKey, StudioWorkerHeartbeat,
+} from "@veyra/contracts";
+import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
+import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
+import { studioCanonical, studioDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore } from "./studio-store";
+
+/** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
+export class StudioSafeTransientError extends Error {}
+export interface StudioRunnerOptions {
+  now?: () => number;
+  complete?: StudioCompletion;
+  writeStage?: (input: StudioWritingInput) => Promise<StudioWritingResult>;
+}
+const json = (value: unknown): StudioJson => JSON.parse(JSON.stringify(value)) as StudioJson;
+const completions = (run: StudioRun) => run.steps.filter(s => s.billable).reduce((n, s) => n + s.attempts, 0);
+const latest = (run: StudioRun, output: StudioCandidate["output"]) => run.candidates.findLast(c => c.output === output) ?? null;
+const writingStages = (run: StudioRun): WritingStage[] => ["evidence", "brief", ...(run.topic.format === "Video" ? [] : ["post" as const]), ...(run.topic.format === "Post" ? [] : ["storyboard" as const])];
+const done = (run: StudioRun, stage: StudioStageKey, scene: string | null = null) => run.steps.find(s => s.stage === stage && s.scene === scene && s.state === "done");
+const workerSteps: StudioJobStep[] = ["narration", "visuals", "alignment", "render"];
+
+/** Lifecycle polling only discovers durable work. Claims, attempts and results are store-fenced. */
+export class StudioRunner implements OnModuleInit, OnModuleDestroy {
+  private timer?: ReturnType<typeof setInterval>;
+  private ticking = false;
+  private lastHeartbeat: number | null = null;
+  private capabilities: StudioWorkerHeartbeat["capabilities"] = {};
+  private readonly now: () => number;
+  private readonly writer: (input: StudioWritingInput) => Promise<StudioWritingResult>;
+  private readonly logger = new Logger(StudioRunner.name);
+
+  constructor(private readonly store: StudioStore, options: StudioRunnerOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.writer = options.writeStage ?? (input => writeStage(input, options.complete ?? (async () => { throw new Error("AI unavailable"); })));
+  }
+  onModuleInit() {
+    this.timer = setInterval(() => { void this.tick().catch(() => this.logger.error("Studio polling unavailable; retrying on next poll")); }, 1000);
+    this.timer.unref();
+  }
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  workerHeartbeatAt = () => this.lastHeartbeat;
+  heartbeat(input: StudioWorkerHeartbeat) { this.lastHeartbeat = this.now(); this.capabilities = structuredClone(input.capabilities); }
+  private online() { return this.lastHeartbeat !== null && this.now() - this.lastHeartbeat < 45_000; }
+
+  private async fenceReason(run: StudioRun): Promise<string | null> {
+    if (run.consent.expiresAt <= this.now()) return "Consent expired; prepare a new preview";
+    const scope = await this.store.readStudioScope(run.topicId);
+    if (!scope || scope.archived || scope.digest !== run.scopeDigest || studioCanonical(scope.heads) !== studioCanonical(run.heads)) return "Inputs changed; prepare a new preview";
+    return null;
+  }
+  private async block(run: StudioRun, reason: string, blocker?: StudioRun["blocker"]) {
+    return this.store.setStudioState(run.topicId, run.runId, run.version, "blocked", reason, blocker);
+  }
+  private workerBlocker(stage: StudioJobStep): string | null {
+    if (!this.online()) return "Waiting for local worker";
+    const required = stage === "narration" ? "voice" : stage === "visuals" ? "graphics" : stage === "alignment" ? "aligner" : "ffmpeg";
+    return this.capabilities[required] ? null : `Waiting for local worker ${required} readiness`;
+  }
+
+  async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      for (const ref of await this.store.listStudioRuns()) {
+        const run = await this.store.readRun(ref.topicId, ref.runId);
+        if (!run || !["queued", "running"].includes(run.status)) continue;
+        const reason = await this.fenceReason(run);
+        if (reason) { await this.block(run, reason); continue; }
+        const stage = writingStages(run).find(stage => !done(run, stage));
+        if (stage) { await this.write(run, stage); continue; }
+        if (run.topic.format === "Post" || done(run, "render")) {
+          await this.store.setStudioState(run.topicId, run.runId, run.version, "review", null);
+        }
+      }
+    } finally { this.ticking = false; }
+  }
+
+  private async write(run: StudioRun, stage: WritingStage) {
+    if (!run.preparation) { await this.block(run, "Frozen preparation missing; prepare a new preview"); return; }
+    const evidenceStep = done(run, "evidence");
+    const brief = latest(run, "Brief"); const post = latest(run, "Post");
+    const intermediate: StudioWritingInput["intermediate"] = {
+      ...(evidenceStep ? { evidence: (evidenceStep.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
+      ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
+    };
+    const inputs = json({ preparation: run.preparation, intermediate });
+    const inputDigest = studioDigest(inputs);
+    const dependencies = run.steps.filter(s => s.state === "done" && s.billable && s.scene === null).map(s => s.key);
+    const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene: null, inputDigest, dependencies, inputs, billable: true });
+    if (!step) return;
+    // Heartbeat even while a provider is slow. An expired or fenced lease never commits.
+    const renewal = setInterval(() => { void this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)
+      .catch(() => this.logger.error("Studio lease renewal unavailable")); }, 10_000);
+    renewal.unref();
+    try {
+      const result = await this.writer({ preparation: run.preparation, stage, intermediate,
+        metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
+          inputDigest, dependencies: [...dependencies, step.key] } });
+      if (result.state === "blocked") {
+        const current = await this.store.readRun(run.topicId, run.runId);
+        if (current) await this.block(current, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" : result.reason,
+          { nextAction: result.nextAction, citations: result.citations });
+        return;
+      }
+      await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: step.leaseId, generation: step.generation,
+        inputDigest, outputDigest: studioDigest(result), result: json(result), ...(result.candidate ? { candidate: result.candidate } : {}) });
+    } catch (error) {
+      if (error instanceof StudioSafeTransientError) await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId);
+      else {
+        const current = await this.store.readRun(run.topicId, run.runId);
+        if (current) await this.block(current, "Uncertain billable result; renew consent");
+      }
+    } finally { clearInterval(renewal); }
+  }
+
+  /** A claim is the only operation that starts local work; clicks and elapsed time never do. */
+  async claimJob(): Promise<StudioJob | null> {
+    if (!this.online()) return null;
+    for (const ref of await this.store.listStudioRuns()) {
+      const run = await this.store.readRun(ref.topicId, ref.runId);
+      if (!run || run.topic.format === "Post" || !["queued", "running"].includes(run.status) || await this.fenceReason(run)) continue;
+      const plan = this.workerPlan(run);
+      if (!plan || typeof plan === "string") continue;
+      const { step: stage, scene } = plan;
+      if (this.workerBlocker(stage)) continue;
+      const inputs = json(plan);
+      const inputDigest = studioDigest(inputs);
+      const dependencies = run.steps.filter(s => s.state === "done").map(s => s.key);
+      const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene, inputDigest, inputs, dependencies, billable: false });
+      if (!step) continue;
+      const job: StudioJob = { ...plan, version: 1, jobId: step.jobId, leaseId: step.leaseId, inputDigest };
+      if (Buffer.byteLength(JSON.stringify(job)) > 128 * 1024 * 1024) {
+        const current = await this.store.readRun(run.topicId, run.runId);
+        if (current) await this.block(current, "Worker input response limit reached");
+        return null;
+      }
+      return job;
+    }
+    return null;
+  }
+
+  private workerPlan(run: StudioRun): Omit<Extract<StudioJob, { step: "narration" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+    Omit<Extract<StudioJob, { step: "visuals" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+    Omit<Extract<StudioJob, { step: "alignment" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+    Omit<Extract<StudioJob, { step: "render" }>, "version" | "jobId" | "leaseId" | "inputDigest"> | string | null {
+    const candidate = latest(run, "Video");
+    if (candidate?.output !== "Video") return null;
+    const board = candidate.storyboard;
+    const prefs = run.preparation?.preferences;
+    const inputFor = (stage: "narration" | "visuals", beat: string): StudioJobInput => {
+      const step = done(run, stage, beat);
+      const result = step?.result as { audio?: string; clip?: string } | undefined;
+      const base64 = (stage === "narration" ? result?.audio : result?.clip) ?? "";
+      return { source: stage === "narration" ? "take" : "clip", id: step?.jobId ?? "", mime: stage === "narration" ? "audio/flac" : "video/mp4", bytes: Buffer.from(base64, "base64").length, base64 };
+    };
+    for (const stage of workerSteps) {
+      if (stage === "render") {
+        if (done(run, stage)) return null;
+        const audio = NARRATION_BEATS.map(beat => inputFor("narration", beat));
+        const visuals = NARRATION_BEATS.map(beat => inputFor("visuals", beat));
+        const timed = { ...board, scenes: board.scenes.map((scene, i) => {
+          const result = done(run, "alignment", NARRATION_BEATS[i]!)?.result as unknown as { seconds: number; cues: { start: number; text: string }[] };
+          return { ...scene, seconds: result.seconds, caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
+        }) };
+        if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(timed))) return "Timed storyboard exceeds limits or has invalid cues; revise timing";
+        return { step: "render", scene: null, inputs: [...audio, ...visuals], payload: { board: { ...timed, scenes: timed.scenes as typeof board.scenes },
+          audio: audio.map((item, i) => ({ inputId: item.id, beat: NARRATION_BEATS[i]!, mime: "audio/flac" as const, bytes: item.bytes })) as Extract<StudioJob, { step: "render" }>["payload"]["audio"],
+          visuals: visuals.map(item => item.id) as Extract<StudioJob, { step: "render" }>["payload"]["visuals"],
+          cover: { title: run.topic.title, subtitle: candidate.short, style: board.style } } };
+      }
+      for (const [index, beat] of NARRATION_BEATS.entries()) {
+        if (done(run, stage, beat)) continue;
+        const scene = board.scenes[index]!;
+        if (stage === "narration") return { step: stage, scene: beat, inputs: [], payload: { line: scene.line, voice: prefs?.voice ?? "Puck", ...(prefs?.speed === undefined ? {} : { speed: prefs.speed }), seed: index } };
+        if (stage === "visuals") {
+          if (board.style === "Documentary") return "Documentary needs five qualifying approved clips; prepare a style change";
+          return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: null, label: "Illustration" } };
+        }
+        return { step: "alignment", scene: beat, inputs: [inputFor("narration", beat)], payload: { line: scene.line, aliases: [], maxCues: 12, fps: 30 } };
+      }
+    }
+    return null;
+  }
+
+  private async findJob(input: StudioJobLease): Promise<{ run: StudioRun; step: StudioStep } | null> {
+    for (const ref of await this.store.listStudioRuns()) {
+      const run = await this.store.readRun(ref.topicId, ref.runId);
+      const step = run?.steps.find(s => s.jobId === input.jobId && s.leaseId === input.leaseId && s.stage === input.step && s.inputDigest === input.inputDigest && !s.billable && s.state === "running");
+      if (run && step) return { run, step };
+    }
+    return null;
+  }
+  async renewJob(input: StudioJobLease): Promise<boolean> {
+    const found = await this.findJob(input);
+    return found ? this.store.renewStep(found.run.topicId, found.run.runId, found.step.key, input.leaseId) : false;
+  }
+  async finishJob(input: StudioJobFinish): Promise<boolean> {
+    const found = await this.findJob(input);
+    if (!found) return false;
+    const { run, step } = found;
+    if (input.error) {
+      if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
+      const result = await this.block(run, `Local production: ${input.error}`);
+      return result !== null && !("conflict" in result);
+    }
+    if (input.step === "alignment" && input.result && "cues" in input.result) {
+      const plan = step.inputs as unknown as Extract<StudioJob, { step: "alignment" }>;
+      const words = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+      if (words(input.result.cues.map(c => c.text).join(" ")) !== words(plan.payload.line)) {
+        if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
+        await this.block(run, "Alignment needs complete ordered speech including the ending");
+        return false;
+      }
+    }
+    const result = await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: input.leaseId,
+      generation: step.generation, inputDigest: input.inputDigest, outputDigest: studioDigest(input.result), result: json(input.result) });
+    return result !== null && !("conflict" in result);
+  }
+
+  async current(topicId: string): Promise<RunView> {
+    const run = await this.store.readRun(topicId);
+    if (!run) throw new NotFoundException();
+    let reason = run.reason;
+    let status: RunView["status"] = run.status;
+    if (status !== "stopped" && status !== "blocked") {
+      reason = await this.fenceReason(run);
+      if (reason) status = "blocked";
+    }
+    const plan = run.topic.format === "Post" ? null : this.workerPlan(run);
+    if (status !== "stopped" && status !== "blocked" && plan) {
+      reason = typeof plan === "string" ? plan : this.workerBlocker(plan.step);
+      if (reason) status = "blocked";
+    }
+    return this.project(run, status, reason);
+  }
+
+  /** Stable response-loss receipt, independent of later polling and worker heartbeats. */
+  receipt(run: StudioRun): RunView { return this.project(run, run.status, run.reason, true); }
+
+  private project(run: StudioRun, status: RunView["status"], reason: string | null, receipt = false): RunView {
+    const topicId = run.topicId;
+    const stages: StudioStageKey[] = [...writingStages(run), ...(run.topic.format === "Post" ? [] : workerSteps)];
+    const blockedByApproval = { eligible: false, blockedBy: "approval" as const };
+    const usage = completions(run);
+    return { topicId, runId: run.runId, version: run.version, format: run.topic.format, status, reason,
+      stages: stages.map(stage => {
+        const steps = run.steps.filter(s => s.stage === stage);
+        const running = steps.find(s => s.state === "running");
+        const total = workerSteps.includes(stage as StudioJobStep) && stage !== "render" ? 5 : 1;
+        const completed = steps.filter(s => s.state === "done" && (s.scene === null || NARRATION_BEATS.includes(s.scene as typeof NARRATION_BEATS[number]))).length;
+        const scene = running?.scene ? NARRATION_BEATS.indexOf(running.scene as typeof NARRATION_BEATS[number]) + 1 : 0;
+        return { stage, label: scene > 0 ? `${stage}: scene ${scene} of 5` : stage, completed, total,
+          ...(completed >= total ? { state: "done" as const } : status === "blocked" && !done(run, stage) ? { state: "blocked" as const, reason: reason ?? "Renew consent" } : { state: running ? "running" as const : "pending" as const }) };
+      }),
+      nextAction: status === "blocked" ? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
+      usage: { completions: usage, remaining: Math.max(0, 8 - usage) },
+      candidates: { brief: latest(run, "Brief"), post: latest(run, "Post"), video: latest(run, "Video") },
+      citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],
+      eligibility: { post: blockedByApproval, video: blockedByApproval, both: blockedByApproval },
+      worker: run.topic.format === "Post" ? null : { online: !receipt && this.online(), lastHeartbeatAt: receipt || this.lastHeartbeat === null ? null : new Date(this.lastHeartbeat).toISOString() },
+    };
+  }
+}

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Claim, ResearchSource, StudioCandidate, StudioStageKey, Topic, TopicInput,
+  Claim, ResearchSource, StudioCandidate, StudioCitation, StudioNextAction, StudioPrepare, StudioStageKey, Topic, TopicInput,
 } from "@veyra/contracts";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
 
@@ -15,6 +15,8 @@ export interface StudioStartInput {
   /** Preparation's guard; null only when atomically creating a new topic. */
   expectedScopeDigest: string | null;
   consent: { inputDigest: string; expiresAt: number };
+  /** Frozen server receipt, never accepted from the browser. */
+  preparation?: StudioPrepare;
 }
 export interface StudioStepInput {
   stage: StudioStageKey;
@@ -27,7 +29,8 @@ export interface StudioStepInput {
 export interface StudioStep extends StudioStepInput {
   key: string;
   generation: number;
-  state: "running" | "done";
+  state: "running" | "done" | "retry";
+  jobId: string;
   attempts: number;
   leaseId: string;
   leaseExpiresAt: number;
@@ -39,7 +42,9 @@ export interface StudioRun {
   runId: string;
   version: number;
   generation: number;
-  status: "queued" | "running" | "blocked" | "stopped";
+  status: "queued" | "running" | "blocked" | "stopped" | "review";
+  preparation?: StudioPrepare;
+  blocker?: { nextAction: StudioNextAction; citations: StudioCitation[] };
   reason: string | null;
   topic: TopicInput;
   heads: StudioHeads;
@@ -60,6 +65,9 @@ export interface StudioFinish {
 export interface StudioConflict { conflict: true }
 export type StudioResult = StudioRun | StudioConflict | null;
 export interface StudioStore {
+  listStudioRuns(): Promise<{ topicId: string; runId: string }[]>;
+  setStudioState(topicId: string, runId: string, expectedVersion: number, status: "blocked" | "review", reason: string | null, blocker?: StudioRun["blocker"]): Promise<StudioResult>;
+  retryStudioStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   readStudioScope(topicId: string): Promise<StudioScope | null>;
   startRun(input: StudioStartInput): Promise<StudioResult>;
   readRun(topicId: string, runId?: string): Promise<StudioRun | null>;
@@ -144,8 +152,32 @@ export function archiveStudioRun(run: StudioRun): void {
 }
 
 /** Shared transitions: adapters serialize them with the same topic lock as manual edits. */
-export function createStudioStore(transact: StudioTransact): StudioStore {
+export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "listStudioRuns"> {
   return {
+    async setStudioState(topicId, runId, expectedVersion, status, reason, blocker) {
+      return transact(topicId, null, state => {
+        const run = owned(state, runId);
+        if (!run) return null;
+        if (run.version !== expectedVersion || run.status === "stopped" || run.status === "blocked") return conflict;
+        if (status === "review" && !live(run, state.scope, state.now)) return conflict;
+        run.status = status; run.reason = reason; run.version++;
+        if (blocker) run.blocker = structuredClone(blocker);
+        return structuredClone(run);
+      });
+    },
+    async retryStudioStep(topicId, runId, key, leaseId) {
+      return transact(topicId, null, state => {
+        const run = owned(state, runId);
+        const step = run?.steps.find(s => s.key === key);
+        if (!run || !step || !leased(run, step, leaseId, state)) return false;
+        // Only a positively identified safe pre-dispatch failure may release billable work.
+        step.state = "retry"; step.leaseExpiresAt = 0;
+        if (step.attempts >= 3) { run.status = "blocked"; run.reason = "Safe retry limit reached"; }
+        else run.status = "queued";
+        run.version++;
+        return true;
+      });
+    },
     async readStudioScope(topicId) {
       if (!studioUuid(topicId)) return null;
       return transact(topicId.toLowerCase(), null, state => structuredClone(state.scope));
@@ -172,6 +204,7 @@ export function createStudioStore(transact: StudioTransact): StudioStore {
           status: "queued", reason: null, topic: topicInput(topic), heads: structuredClone(normalized.expectedHeads),
           scopeDigest: state.scope?.digest ?? studioDigest({ topic: topicInput(topic), sources: [], claims: [], snapshots: [] }),
           consent: structuredClone(normalized.consent), steps: [], candidates: [],
+          ...(normalized.preparation ? { preparation: structuredClone(normalized.preparation) } : {}),
         };
         state.runs.push(run);
         state.request = { requestId: normalized.requestId, payload, receipt: structuredClone(run) };
@@ -187,7 +220,7 @@ export function createStudioStore(transact: StudioTransact): StudioStore {
       const frozen = structuredClone(input);
       return transact(topicId.toLowerCase(), null, state => {
         const run = owned(state, runId);
-        if (!run || !live(run, state.scope, state.now)) return null;
+        if (!run || run.status === "review" || !live(run, state.scope, state.now)) return null;
         const key = studioDigest([run.runId, frozen.stage, frozen.scene, frozen.inputDigest]);
         let step = run.steps.find(step => step.key === key);
         if (step?.state === "done" || (step && step.leaseExpiresAt > state.now)) return null;
@@ -206,12 +239,16 @@ export function createStudioStore(transact: StudioTransact): StudioStore {
         }))) return null;
         if (run.steps.some(item => item.state === "running" && item.leaseExpiresAt > state.now)) return null;
         if (frozen.dependencies.some(key => !run.steps.some(item => item.key === key && item.state === "done"))) return null;
+        if (frozen.billable && run.steps.filter(s => s.billable).reduce((sum, s) => sum + s.attempts, 0) >= 8) {
+          run.status = "blocked"; run.reason = "Completion budget exhausted; renew consent"; run.version++;
+          return null;
+        }
         if (!step) {
-          step = { ...frozen, key, generation: run.generation, state: "running", attempts: 0,
+          step = { ...frozen, key, generation: run.generation, state: "running", jobId: randomUUID(), attempts: 0,
             leaseId: "", leaseExpiresAt: 0, outputDigest: null, result: null };
           run.steps.push(step);
         }
-        step.attempts++;
+        step.attempts++; step.state = "running";
         step.leaseId = randomUUID(); step.leaseExpiresAt = state.now + STUDIO_LEASE_MS;
         run.status = "running"; run.version++;
         return structuredClone(step);

@@ -305,6 +305,14 @@ export class PrismaTopicRepository
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;
   readonly stopRun = this.studio.stopRun;
+  readonly setStudioState = this.studio.setStudioState;
+  readonly retryStudioStep = this.studio.retryStudioStep;
+  async listStudioRuns() {
+    return this.tx.run(async () => {
+      const rows = await this.tx.getClient<PrismaClient>().studioRun.findMany({ where: { active: true }, select: { topicId: true, id: true } });
+      return rows.map(({ topicId, id }) => ({ topicId, runId: id }));
+    });
+  }
 
   async onModuleInit() {
     try {
