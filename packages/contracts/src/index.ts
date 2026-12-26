@@ -846,6 +846,8 @@ export interface RunView {
   candidates: StudioCandidates;
   citations: StudioCitation[];
   files: StudioFileLink[];
+  /** Exact completed render to attach on save; absent/null before rendering. */
+  renderJobId?: string | null;
   eligibility: StudioEligibility;
   worker: StudioWorkerStatus | null;
 }

@@ -99,6 +99,7 @@ export class StudioController {
     if (short !== null) view.files.push({ name: "short.txt", href: base + "short.txt", mime: "text/plain", bytes: Buffer.byteLength(short) });
     if (run.steps.some(s => !s.invalidated && s.stage === "render" && s.state === "done")) {
       const render = reviewedRender(run);
+      view.renderJobId = render.step.jobId;
       for (const [name, mime, bytes] of [["video.mp4", "video/mp4", render.video], ["captions.vtt", "text/vtt", render.captions], ["captions.srt", "application/x-subrip", render.srt], ["cover.png", "image/png", render.cover]] as const) view.files.push({ name, href: base + name, mime, bytes: bytes.length });
     }
     return view;

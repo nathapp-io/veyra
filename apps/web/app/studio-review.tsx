@@ -1,0 +1,255 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { OutputKind, RunView, StudioAction, StudioBlock, StudioChangeTarget, StudioPackageSelection, StudioPrepare } from "@veyra/contracts";
+import { decodeStoryboard, storyboardSceneName } from "./storyboard";
+
+const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const uuid = (v: unknown): v is string => typeof v === "string" && /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(v);
+const citation = (v: unknown) => object(v) && [v.id, v.excerptId, v.title, v.citation, v.quote].every(s => typeof s === "string") && (v.claimId === null || uuid(v.claimId));
+const block = (v: unknown) => object(v) && typeof v.text === "string" && (v.kind === "plain" || (v.kind === "factual" && Array.isArray(v.citations) && v.citations.length > 0 && v.citations.every(s => typeof s === "string")));
+
+/** Validate the untrusted review portion before either the run or review renders it. */
+export function validReviewArtifacts(v: Record<string, unknown>): boolean {
+  if (!object(v.candidates) || !Array.isArray(v.citations) || !v.citations.every(citation) || !Array.isArray(v.files) ||
+    !(v.renderJobId === undefined || v.renderJobId === null || uuid(v.renderJobId)) || !object(v.eligibility) ||
+    ![v.eligibility.post, v.eligibility.video, v.eligibility.both].every(e => object(e) && typeof e.eligible === "boolean" && (e.blockedBy === null || typeof e.blockedBy === "string"))) return false;
+  for (const [key, output] of [["brief", "Brief"], ["post", "Post"], ["video", "Video"]]) {
+    const c = v.candidates[key!];
+    if (c === null) continue;
+    if (!object(c) || c.output !== output || c.runId !== v.runId || !uuid(c.id) || !Number.isSafeInteger(c.version) || Number(c.version) < 1 ||
+      typeof c.inputDigest !== "string" || !Array.isArray(c.dependencies) || !c.dependencies.every(s => typeof s === "string") || !Array.isArray(c.citations) || !c.citations.every(citation)) return false;
+    if (output === "Post" && (!Array.isArray(c.blocks) || !c.blocks.every(block) || typeof c.short !== "string")) return false;
+    if (output === "Video" && (typeof c.short !== "string" || decodeStoryboard("VeyraStoryboard/1\n" + JSON.stringify(c.storyboard)).kind !== "storyboard")) return false;
+    if (output === "Brief" && (!object(c.brief) || ![c.brief.audience, c.brief.question, c.brief.answer, c.brief.example].every(s => typeof s === "string") || !Array.isArray(c.brief.evidence) || !c.brief.evidence.every(block))) return false;
+  }
+  const names: Record<string, string> = {"post.txt": "text/plain", "short.txt": "text/plain", "video.mp4": "video/mp4", "captions.vtt": "text/vtt", "captions.srt": "application/x-subrip", "cover.png": "image/png", "README.txt": "text/plain"};
+  return v.files.every(f => object(f) && typeof f.name === "string" && Object.hasOwn(names, f.name) && f.mime === names[f.name] &&
+    f.href === `/api/topics/${encodeURIComponent(String(v.topicId))}/studio/runs/${encodeURIComponent(String(v.runId))}/files/${f.name}` && Number.isSafeInteger(f.bytes) && Number(f.bytes) >= 0);
+}
+
+class Refused extends Error {}
+async function request(url: string, body?: unknown): Promise<unknown> {
+  const response = await fetch(url, {cache: "no-store", ...(body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})});
+  if (!response.ok) {
+    if (response.status >= 500) throw Error("The action could not be confirmed. Review current selection or retry the identical action explicitly.");
+    throw new Refused(response.status === 409 ? "The selection changed. Review current selection before trying again." : "The request was refused. Review current selection before trying again.");
+  }
+  const envelope: unknown = await response.json();
+  if (!object(envelope) || envelope.ret !== 0) throw Error("Could not confirm the response. Review current selection.");
+  return envelope.data;
+}
+
+type Head = {id: string; version: number; text: string; status: string};
+type Snapshot = {id: string; claims: {id: string; text: string; citation: string}[]};
+type Metadata = {heads: Partial<Record<OutputKind, Head | null>>; snapshot: Snapshot | null};
+
+async function metadata(base: string, kinds: OutputKind[], topicId: string): Promise<Metadata> {
+  const brief = await request(base + "/brief");
+  if (!object(brief) || !Array.isArray(brief.history) || !Array.isArray(brief.verified)) throw Error("Could not confirm the current evidence snapshot.");
+  const latest: unknown = brief.history[0]; let snapshot: Snapshot | null = null;
+  if (latest !== undefined) {
+    if (!object(latest) || typeof latest.needsReview !== "boolean" || !object(latest.snapshot) || !uuid(latest.snapshot.id) || latest.snapshot.topicId !== topicId || !Array.isArray(latest.snapshot.evidence)) throw Error("Invalid evidence snapshot.");
+    const claims: Snapshot["claims"] = [];
+    for (const e of latest.snapshot.evidence) {
+      if (!object(e) || !uuid(e.claimId) || typeof e.text !== "string" || typeof e.value !== "string") throw Error("Invalid evidence reference.");
+      if (brief.verified.some(c => object(c) && c.claimId === e.claimId)) claims.push({id: e.claimId, text: e.text, citation: e.value});
+    }
+    if (!latest.needsReview) snapshot = {id: latest.snapshot.id, claims};
+  }
+  const heads: Metadata["heads"] = {};
+  await Promise.all(kinds.map(async kind => {
+    const view = await request(`${base}/outputs/${kind}/revisions`);
+    if (!object(view) || view.topicId !== topicId || view.kind !== kind || !Array.isArray(view.history)) throw Error("Could not confirm saved heads.");
+    const h: unknown = view.history[0];
+    if (h === undefined) { heads[kind] = null; return; }
+    if (!object(h) || !object(h.revision) || !uuid(h.revision.id) || h.revision.topicId !== topicId || h.revision.kind !== kind || typeof h.revision.text !== "string" || !Number.isSafeInteger(h.revision.version) || typeof h.needsReview !== "boolean" ||
+      !(h.editorial === undefined || (object(h.editorial) && ["In review", "Approved", "Changes requested"].includes(String(h.editorial.status))))) throw Error("Invalid saved head.");
+    heads[kind] = {id: h.revision.id, version: Number(h.revision.version), text: h.revision.text, status: h.needsReview ? "Recheck evidence" : object(h.editorial) ? String(h.editorial.status) : "Draft"};
+  }));
+  return {heads, snapshot};
+}
+
+export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPreparation}: {
+  run: RunView; onRun: (value: unknown) => void; onBusyChange: (busy: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void; readPreparation: (value: unknown) => StudioPrepare;
+}) {
+  const base = `/api/topics/${encodeURIComponent(run.topicId)}`;
+  const studio = `${base}/studio`, route = `${studio}/runs/${encodeURIComponent(run.runId)}`;
+  const kinds: OutputKind[] = run.format === "Both" ? ["Post", "Video"] : [run.format];
+  const post = run.candidates.post?.output === "Post" ? run.candidates.post : null;
+  const video = run.candidates.video?.output === "Video" ? run.candidates.video : null;
+  const brief = run.candidates.brief?.output === "Brief" ? run.candidates.brief : null;
+  const [selected, setSelected] = useState<OutputKind[]>(() => kinds.filter(k => k === "Post" ? post !== null : video !== null && !!run.renderJobId));
+  const [data, setData] = useState<Metadata | null>(null);
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const [text, setText] = useState("");
+  const [target, setTarget] = useState<StudioChangeTarget>(run.format === "Post" ? "brief" : "narration");
+  const [preview, setPreview] = useState<{value: StudioPrepare; version: number; requestId: string} | null>(null);
+  const [pending, setPending] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [locked, setLocked] = useState(false), [uncertain, setUncertain] = useState<StudioAction | null>(null);
+  const [cutChecked, setCutChecked] = useState(false), [cutReady, setCutReady] = useState(false);
+  const [downloadSelection, setDownloadSelection] = useState<StudioPackageSelection>(run.format);
+  const [openCitation, setOpenCitation] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const busy = useRef(false), mounted = useRef(false), generation = useRef(0);
+  const heading = useRef<HTMLHeadingElement>(null), consentHeading = useRef<HTMLHeadingElement>(null);
+  const current = useRef(run); current.current = run;
+  const identity = `${run.runId}:${run.version}`;
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
+  useEffect(() => { onDirtyChange?.(text.length > 0); return () => onDirtyChange?.(false); }, [text, onDirtyChange]);
+  useEffect(() => {
+    const seq = ++generation.current; setData(null); setConfirmed([]); setPreview(null); setCutChecked(false); setCutReady(false);
+    void metadata(base, kinds, run.topicId).then(value => { if (mounted.current && seq === generation.current) setData(value); })
+      .catch(failure => { if (mounted.current && seq === generation.current) { setLocked(true); setError(failure instanceof Error ? failure.message : "Could not read review inputs."); } });
+  }, [identity, reload]);
+  useEffect(() => { if (preview) consentHeading.current?.focus(); }, [preview]);
+  useEffect(() => {
+    const head = data?.heads.Video;
+    if (!head || !run.renderJobId || head.status !== "Approved") return;
+    let active = true;
+    void request(`${base}/outputs/Video/revisions/${head.id}/previews/${run.renderJobId}/review`).then(v => {
+      if (active && object(v) && v.topicId === run.topicId && v.revisionId === head.id && v.jobId === run.renderJobId && v.canDecide === true && v.blockedBy === null && v.decision === null) setCutReady(true);
+    }).catch(() => { if (active) setError("Could not check cut approval. Review current selection."); });
+    return () => { active = false; };
+  }, [data, identity]);
+
+  function begin() {
+    if (busy.current) return false;
+    busy.current = true; setPending(true); onBusyChange(true); setError(""); setNotice(""); return true;
+  }
+  function end() { busy.current = false; if (mounted.current) { setPending(false); onBusyChange(false); } }
+  function fail(failure: unknown) { if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not confirm the action. Review current selection."); }
+  async function action(body: StudioAction) {
+    if (body.kind === "revise" && uncertain?.requestId !== body.requestId && (!preview || Date.parse(preview.value.expiresAt) <= Date.now())) {
+      setError("Change preview expired. Preview the change again before confirming."); setPreview(null); return;
+    }
+    if (!begin()) return;
+    const version = run.version;
+    try {
+      const value = await request(route + "/actions", body);
+      if (!mounted.current || current.current.version !== version) return;
+      onRun(value); setUncertain(null); setLocked(false); setPreview(null);
+      setNotice(body.kind === "save" ? "Drafts saved. Approval is a separate action." : body.kind === "approve" ? "Scripts approved. Cut approval remains separate." : "Change accepted; observing the run.");
+      if (body.kind === "revise") setText("");
+    } catch (failure) {
+      if (!mounted.current) return;
+      setLocked(true); if (!(failure instanceof Refused)) setUncertain(body); fail(failure);
+    } finally { end(); }
+  }
+  async function refresh() {
+    if (!begin()) return;
+    try {
+      const value = await request(studio + "/current");
+      if (!mounted.current) return;
+      onRun(value); setLocked(false); setPreview(null); setReload(n => n + 1); heading.current?.focus();
+    } catch (failure) { fail(failure); } finally { end(); }
+  }
+  async function prepareChange() {
+    if (!text.trim() || !begin()) return;
+    const version = run.version;
+    try {
+      const value = readPreparation(await request(studio + "/prepare", {runId: run.runId, change: {text, targets: [target]}}));
+      if (mounted.current && current.current.version === version) setPreview({value, version, requestId: crypto.randomUUID()});
+    } catch (failure) { fail(failure); } finally { end(); }
+  }
+  const picked = kinds.filter(k => selected.includes(k));
+  const selection = picked.length === 2 ? "Both" : picked[0];
+  const headPost = data?.heads.Post, headVideo = data?.heads.Video;
+  const snapshot = data?.snapshot;
+  const disabled = pending || locked || uncertain !== null;
+  const canSave = snapshot && picked.length > 0 && picked.every(k => k === "Post" ? post : video && run.renderJobId);
+  const canApprove = picked.length > 0 && picked.every(k => data?.heads[k] && !["Changes requested", "Recheck evidence"].includes(data.heads[k]!.status));
+  const file = (name: string) => run.files.find(f => f.name === name)?.href;
+  const citations = [...(brief?.citations ?? []), ...(post?.citations ?? []), ...(video?.citations ?? []), ...run.citations].filter((c, index, all) => all.findIndex(other => other.id === c.id) === index);
+  function assertions(blocks: StudioBlock[]) {
+    return blocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}><p>{b.text}</p>{b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation(id)}>Show citation {id}</button>)}</div>);
+  }
+  async function approveCut() {
+    if (!headVideo || !run.renderJobId || !cutChecked || !cutReady || !begin()) return;
+    try {
+      const value = await request(`${base}/outputs/Video/revisions/${headVideo.id}/previews/${run.renderJobId}/review`, {status: "Approved"});
+      if (!object(value) || value.topicId !== run.topicId || value.revisionId !== headVideo.id || value.jobId !== run.renderJobId || !object(value.decision) || value.decision.status !== "Approved" || value.canExport !== true || value.blockedBy !== null) throw Error("Could not confirm cut approval. Review current selection.");
+      const next = await request(studio + "/current");
+      if (mounted.current) { onRun(next); setCutChecked(false); setCutReady(false); setNotice("Cut approved. Download still rechecks current eligibility."); }
+    } catch (failure) { if (mounted.current) setLocked(true); fail(failure); } finally { end(); }
+  }
+  const downloadEligible = run.eligibility[downloadSelection === "Post" ? "post" : downloadSelection === "Video" ? "video" : "both"];
+  async function download() {
+    if (!data || !downloadEligible.eligible || !begin()) return;
+    try {
+      const query = new URLSearchParams({selection: downloadSelection, expectedVersion: String(run.version)});
+      if (downloadSelection !== "Video") { if (!headPost) throw Error("Review the saved Post first."); query.set("postRevisionId", headPost.id); }
+      if (downloadSelection !== "Post") { if (!headVideo || !run.renderJobId) throw Error("Review the saved Video first."); query.set("videoRevisionId", headVideo.id); query.set("jobId", run.renderJobId); }
+      const response = await fetch(route + "/package?" + query, {cache: "no-store"});
+      if (!response.ok) throw Error("Download blocked: the selection changed. Review current selection.");
+      if (response.headers.get("Content-Type")?.split(";")[0] !== "application/zip" || response.headers.get("Content-Disposition") !== 'attachment; filename="veyra-reviewed.zip"') throw Error("Could not confirm the private archive. Review current selection.");
+      const blob = await response.blob();
+      if (!mounted.current) return;
+      const url = URL.createObjectURL(blob);
+      try { const a = document.createElement("a"); a.href = url; a.download = "veyra-reviewed.zip"; a.click(); }
+      finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    } catch (failure) { if (mounted.current) setLocked(true); fail(failure); } finally { end(); }
+  }
+
+  return <section className="studio-review" aria-label="Private studio review" aria-busy={pending}>
+    <h2 tabIndex={-1} ref={heading}>Private review</h2>
+    <p>Review candidates before saving. Nothing is published or verified automatically.</p>
+    {error && <div role="alert"><p>{error}</p><button className="secondary" type="button" disabled={pending} onClick={() => void refresh()}>Review current selection</button></div>}
+    {uncertain && <p>The action may already have succeeded. <button type="button" disabled={pending} onClick={() => void action(uncertain)}>Retry identical action</button></p>}
+    <p role="status" aria-live="polite">{notice}</p>
+    <fieldset disabled={pending}><legend>Independent output selection</legend>{kinds.map(kind => <label key={kind}><input type="checkbox" aria-label={`Select ${kind} output`} checked={selected.includes(kind)} onChange={e => setSelected(s => e.target.checked ? [...s, kind] : s.filter(k => k !== kind))}/>{kind}</label>)}</fieldset>
+    <div className="review-artifacts">
+      {kinds.includes("Post") && <section aria-label="Post candidate"><h3>Standalone Post</h3>{post ? <>
+        <pre aria-label="Standalone post">{post.blocks.map(b => b.text).join("\n\n")}</pre>
+        <details><summary>Assertions and sources</summary>{assertions(post.blocks)}</details>
+      </> : <p>Post is incomplete: {run.reason ?? "Waiting for writing"}. Next: {run.nextAction?.label ?? "Recheck progress"}.</p>}</section>}
+      {kinds.includes("Video") && <section aria-label="Video candidate"><h3>Video</h3>
+        {file("cover.png") && <img src={file("cover.png")} alt="Candidate cover" />}
+        {file("video.mp4") ? <><video aria-label="Candidate video" src={file("video.mp4")} poster={file("cover.png")} controls playsInline preload="metadata" />
+          <p>The video has burned-in captions. No second visible caption overlay is added.</p></> : <p>Video is incomplete: {run.reason ?? "Waiting for the render"}. Next: {run.nextAction?.label ?? "Recheck progress"}. Post review remains available.</p>}
+        {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}><h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p></div>)}</details>}
+      </section>}
+    </div>
+    {(post || video) && <section aria-label="Short copy"><h3>Short copy · shared once</h3><pre>{post?.short ?? video?.short}</pre></section>}
+    {brief && <details><summary>Draft brief and assertions</summary><p>{brief.brief.audience}</p><p>{brief.brief.question}</p><p>{brief.brief.answer}</p><p>{brief.brief.example}</p>{assertions(brief.brief.evidence)}</details>}
+    {openCitation && <section aria-label={`Citation ${openCitation}`}><h3>Exact cited excerpt</h3>{citations.filter(c => c.id === openCitation).map(c => <div key={c.id}><strong>{c.title}</strong><p>{c.citation}</p><blockquote>{c.quote}</blockquote></div>)}</section>}
+    <section aria-label="Request a change"><h3>Request a change</h3>
+      <label>Change request<textarea value={text} maxLength={2000} disabled={pending} onChange={e => {setText(e.target.value); setPreview(null);}} /></label>
+      <label>Change target<select value={target} disabled={pending} onChange={e => {setTarget(e.target.value as StudioChangeTarget); setPreview(null);}}><option value="brief">Shared fact (all dependent outputs)</option>{kinds.includes("Video") && <option value="narration">One scene's narration pace</option>}</select></label>
+      <p>For example: “Slow down scene three” or “Change the shared fact to …”. Ambiguous requests need clarification.</p>
+      <button className="secondary" type="button" disabled={disabled || !text.trim()} onClick={() => void prepareChange()}>Preview change</button>
+      {preview && <section aria-label="Change consent"><h4 ref={consentHeading} tabIndex={-1}>Affected outputs and scenes</h4>
+        <p>Destination: {preview.value.provider ? `${preview.value.provider.provider} · ${preview.value.provider.modelId}` : "Not configured"}</p>
+        <p>Topic: {preview.value.topic.title} · {preview.value.topic.format} {preview.value.topic.style}</p>
+        <p>Voice: {preview.value.preferences.voice} · Speed: {preview.value.preferences.speed ?? 100}% · Style: {preview.value.preferences.style ?? preview.value.topic.style ?? "Not applicable"}</p>
+        <p>Change scope: {preview.value.disclosure.changeScope}</p>
+        <p>Inputs: {preview.value.disclosure.inputs.join(", ")}. Change instructions: {preview.value.change?.change.text}</p>
+        <p>Budget: at most {preview.value.limits.completions} completions, {preview.value.limits.responseChars} characters per response. Consent lasts {preview.value.limits.consentSeconds / 60} minutes. Expires {preview.value.expiresAt}.</p>
+        {preview.value.change?.affected.map(a => <p key={a.output}>{a.output}: {a.reason} ({a.stages.join(", ")})</p>)}
+        {preview.value.prompts.map(p => <pre key={p.number}>{p.number}. {p.stage}: {p.template}</pre>)}
+        {preview.value.excerpts.map(e => <div key={e.id}><strong>{e.title}</strong><p>{e.citation}</p><pre>{e.text}</pre></div>)}
+        {preview.value.blockers.map(b => <p key={b.code}>{b.message}</p>)}
+        <button className="primary" type="button" disabled={disabled || !preview.value.provider || !preview.value.change || preview.value.blockers.some(b => b.code === "clarification" || b.code === "setup-required") || Date.parse(preview.value.expiresAt) <= Date.now()} onClick={() => void action({kind: "revise", requestId: preview.requestId, expectedVersion: preview.version, token: preview.value.token, change: preview.value.change!.change})}>Confirm change</button>
+      </section>}
+    </section>
+    <section aria-label="Save reviewed drafts"><h3>Confirm evidence, then save drafts</h3>
+      <p>Only already verified claims in the current frozen snapshot can be confirmed here. To verify or freeze evidence, use Research and Brief in Edit details.</p>
+      {!data && <p>Checking current snapshots and saved heads…</p>}
+      {data && !snapshot && <p>No current eligible snapshot. Review evidence and freeze a brief before saving.</p>}
+      {snapshot?.claims.map(c => <label key={c.id}><input type="checkbox" disabled={pending} aria-label={`Confirm claim: ${c.text}`} checked={confirmed.includes(c.id)} onChange={e => setConfirmed(s => e.target.checked ? [...s, c.id] : s.filter(id => id !== c.id))}/>{c.text} · {c.citation}</label>)}
+      <button className="primary" type="button" disabled={disabled || !canSave} onClick={() => snapshot && void action({kind: "save", requestId: crypto.randomUUID(), expectedVersion: run.version, snapshotId: snapshot.id, confirmedClaimIds: confirmed, outputs: picked.map(output => ({output, candidateVersion: output === "Post" ? post!.version : video!.version, expectedHeadId: data?.heads[output]?.id ?? null})), jobId: picked.includes("Video") ? run.renderJobId ?? null : null})}>Save selected drafts</button>
+    </section>
+    <section aria-label="Final approval"><h3>Approve precise saved heads</h3>
+      {kinds.map(k => data?.heads[k] && <div key={k}><p>Saved {k} revision {data.heads[k]!.version}</p><p>{data.heads[k]!.id} · {data.heads[k]!.status}</p><details><summary>Review saved {k} text</summary><pre>{data.heads[k]!.text}</pre></details></div>)}
+      <button className="primary" type="button" disabled={disabled || !canApprove || !selection} onClick={() => selection && void action({kind: "approve", requestId: crypto.randomUUID(), expectedVersion: run.version, ...(selection === "Post" ? {selection, postRevisionId: headPost!.id} : selection === "Video" ? {selection, videoRevisionId: headVideo!.id, jobId: null} : {selection, postRevisionId: headPost!.id, videoRevisionId: headVideo!.id, jobId: null})})}>Approve selected scripts</button>
+      {kinds.includes("Video") && <><p>Script approval does not approve the cut. Review playback separately.</p><label><input type="checkbox" checked={cutChecked} disabled={pending || !cutReady} onChange={e => setCutChecked(e.target.checked)}/>I reviewed the cut separately</label><button className="primary" type="button" disabled={disabled || !cutReady || !cutChecked} onClick={() => void approveCut()}>Approve reviewed cut</button></>}
+    </section>
+    <section aria-label="Download approved outputs"><h3>Download privately</h3>
+      <label>Download selection<select value={downloadSelection} disabled={pending} onChange={e => setDownloadSelection(e.target.value as StudioPackageSelection)}>{kinds.map(k => <option key={k}>{k}</option>)}{run.format === "Both" && <option>Both</option>}</select></label>
+      {!downloadEligible.eligible && <p>Not eligible: {downloadEligible.blockedBy}. Review and approve the selected output. An approved Post can be downloaded independently.</p>}
+      <button className="primary" type="button" disabled={disabled || !data || !downloadEligible.eligible} onClick={() => void download()}>Download approved ZIP</button>
+    </section>
+  </section>;
+}

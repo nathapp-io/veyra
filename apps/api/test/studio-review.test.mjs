@@ -38,6 +38,12 @@ async function http(t) {
   const inject = (method, url, payload) => app.getHttpAdapter().getInstance().inject({ method, url, payload });
   return { ...h, base, inject };
 }
+test('US-012 review projection identifies the exact completed render for promotion', async t => {
+  const h = await http(t);
+  const current = await h.inject('GET', `/topics/${h.topic.id}/studio/current`);
+  assert.equal(current.statusCode, 200, current.body);
+  assert.equal(current.json().data.renderJobId, h.render.jobId);
+});
 test('HTTP save and approve remain distinct, idempotent review actions', async t => {
   const h = await http(t);
   const body = { kind: 'save', requestId: crypto.randomUUID(), expectedVersion: (await h.read()).version,

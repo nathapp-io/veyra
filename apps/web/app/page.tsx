@@ -1049,7 +1049,7 @@ export default function Studio() {
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
-              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} />}
+              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>

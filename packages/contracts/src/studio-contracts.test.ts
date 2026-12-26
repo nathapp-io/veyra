@@ -362,6 +362,14 @@ const runView: RunView = {
   worker: offlineWorker,
 };
 const runViewResult: Result<RunView> = { ret: 0, data: runView };
+const renderedRunView: RunView = { ...runView, renderJobId: "reviewed-render" };
+const unrenderedRunView: RunView = { ...runView, renderJobId: null };
+const invalidRenderJob: RunView = {
+  ...runView,
+  // @ts-expect-error A completed render is identified by a string, never a number.
+  renderJobId: 1,
+};
+void [renderedRunView, unrenderedRunView, invalidRenderJob];
 const runStatuses: Expect<
   Equal<StudioRunStatus, "queued" | "running" | "blocked" | "stopped" | "failed" | "review" | "approved">
 > = true;
@@ -380,6 +388,7 @@ const runViewKeys: Expect<
     | "candidates"
     | "citations"
     | "files"
+    | "renderJobId"
     | "eligibility"
     | "worker"
   >

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { StudioReview, validReviewArtifacts } from "./studio-review";
 import type { Result, RunView, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
 
 const preferenceKey = "veyra.studio.preferences.v1";
@@ -32,6 +33,7 @@ function runView(value: unknown, topicId?: string): RunView {
   if (!record(value) || typeof value.topicId !== "string" || (topicId && value.topicId !== topicId) || typeof value.runId !== "string" ||
     !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !statuses.includes(String(value.status)) ||
     !["Post", "Video", "Both"].includes(String(value.format)) || !Array.isArray(value.stages) ||
+    !validReviewArtifacts(value) ||
     !value.stages.every(s => record(s) && typeof s.label === "string" && typeof s.state === "string" && Number.isSafeInteger(s.completed) && Number.isSafeInteger(s.total)) ||
     !(value.reason === null || typeof value.reason === "string") || !record(value.usage) || typeof value.usage.completions !== "number" || typeof value.usage.remaining !== "number" ||
     !(value.nextAction === null || (record(value.nextAction) && typeof value.nextAction.label === "string")) ||
@@ -50,19 +52,21 @@ function preparation(value: unknown): StudioPrepare {
     !Array.isArray(value.blockers) || !value.blockers.every(b => record(b) && typeof b.code === "string" && typeof b.message === "string") ||
     !record(value.limits) || ![value.limits.completions, value.limits.responseChars, value.limits.consentSeconds].every(n => typeof n === "number" && Number.isFinite(n)) ||
     !record(value.disclosure) || !Array.isArray(value.disclosure.inputs) || !value.disclosure.inputs.every(s => typeof s === "string") || typeof value.disclosure.changeScope !== "string" ||
-    !(value.change === null || (record(value.change) && Array.isArray(value.change.affected) && value.change.affected.every(a => record(a) && typeof a.output === "string" && typeof a.reason === "string" && Array.isArray(a.stages) && a.stages.every(s => typeof s === "string")))) ||
+    !(value.change === null || (record(value.change) && record(value.change.change) && typeof value.change.change.text === "string" &&
+      Array.isArray(value.change.change.targets) && value.change.change.targets.length > 0 && value.change.change.targets.every(t => ["brief", "post", "short", "storyboard", "narration", "visuals", "cover"].includes(String(t))) && Array.isArray(value.change.affected) && value.change.affected.every(a => record(a) && typeof a.output === "string" && typeof a.reason === "string" && Array.isArray(a.stages) && a.stages.every(s => typeof s === "string")))) ||
     !Number.isFinite(Date.parse(value.expiresAt)) ||
     !(value.provider === null || (record(value.provider) && typeof value.provider.provider === "string" && typeof value.provider.modelId === "string"))) throw Error("Invalid preparation. Preview again.");
   return value as unknown as StudioPrepare;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails }: {
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
   onStarted?: (run: RunView) => void;
   onCancel?: () => void;
   editDetails?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
   const [run, setRun] = useState<RunView | null>(null);
@@ -219,6 +223,12 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         <button type="button" className="secondary" disabled={pending} onClick={() => void current()}>Recheck progress</button>
       </div>}
     </>}
+    {run && (run.candidates.post || run.candidates.video || run.status === "review" || run.status === "approved") && <div hidden={preview !== null}>
+      <StudioReview key={run.runId} run={run}
+        onRun={value => { const next = runView(value, run.topicId); if (next.runId !== run.runId) throw Error("Run changed. Recheck before reviewing."); epoch.current++; if (next.version >= run.version) setRun(next); }}
+        onBusyChange={value => { busy.current = value; if (value) epoch.current++; setPending(value); }}
+        onDirtyChange={onDirtyChange} readPreparation={preparation} />
+    </div>}
     {preview && <section aria-label="Run consent" className="run-consent">
       <h3 ref={heading} tabIndex={-1}>Review before sending</h3>
       <p>Destination: {preview.provider ? `${preview.provider.provider} · ${preview.provider.modelId}` : "No configured AI destination"}</p>
