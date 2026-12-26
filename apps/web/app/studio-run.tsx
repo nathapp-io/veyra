@@ -1,0 +1,261 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { Result, RunView, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
+
+const preferenceKey = "veyra.studio.preferences.v1";
+const statuses = ["queued", "running", "blocked", "stopped", "failed", "review", "approved"];
+
+/** Only non-secret, allowlisted preferences ever enter browser storage. */
+function localPreferences(): Partial<StudioPreferences> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(preferenceKey) ?? "{}");
+    if (!value || typeof value !== "object") return {};
+    const prefs = value as Record<string, unknown>;
+    return {
+      ...(prefs.voice === "Puck" || prefs.voice === "River" || prefs.voice === "Cedar" || prefs.voice === "A3" || prefs.voice === "C3" || prefs.voice === "D" || prefs.voice === "Heart" ? { voice: prefs.voice } : {}),
+      ...(typeof prefs.speed === "number" && Number.isInteger(prefs.speed) && prefs.speed >= 75 && prefs.speed <= 125 ? { speed: prefs.speed } : {}),
+    };
+  } catch { return {}; } // Disabled storage must not prevent the written workflow.
+}
+
+async function json(url: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(url, { cache: "no-store", ...init });
+  if (response.status === 404 && !init?.method) return null;
+  if (!response.ok) throw Error(response.status === 409 ? "State changed or consent expired. Recheck the run and preview again." : "Could not reach the studio. Recheck before trying again.");
+  const body: Result<unknown> = await response.json();
+  if (body.ret !== 0) throw Error("Invalid studio response. Recheck the run.");
+  return body.data;
+}
+function record(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === "object" && !Array.isArray(value); }
+function runView(value: unknown, topicId?: string): RunView {
+  if (!record(value) || typeof value.topicId !== "string" || (topicId && value.topicId !== topicId) || typeof value.runId !== "string" ||
+    !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !statuses.includes(String(value.status)) ||
+    !["Post", "Video", "Both"].includes(String(value.format)) || !Array.isArray(value.stages) ||
+    !value.stages.every(s => record(s) && typeof s.label === "string" && typeof s.state === "string" && Number.isSafeInteger(s.completed) && Number.isSafeInteger(s.total)) ||
+    !(value.reason === null || typeof value.reason === "string") || !record(value.usage) || typeof value.usage.completions !== "number" || typeof value.usage.remaining !== "number" ||
+    !(value.nextAction === null || (record(value.nextAction) && typeof value.nextAction.label === "string")) ||
+    !(value.worker === null || (record(value.worker) && typeof value.worker.online === "boolean" && (value.worker.lastHeartbeatAt === null || typeof value.worker.lastHeartbeatAt === "string")))) throw Error("Invalid run response. Recheck the run.");
+  return value as unknown as RunView;
+}
+function preparation(value: unknown): StudioPrepare {
+  if (!record(value) || typeof value.token !== "string" || typeof value.expiresAt !== "string" || !record(value.topic) ||
+    typeof value.topic.title !== "string" || !record(value.preferences) || !Array.isArray(value.prompts) || !Array.isArray(value.excerpts) ||
+    !value.prompts.every(p => record(p) && Number.isSafeInteger(p.number) && typeof p.stage === "string" && typeof p.template === "string") ||
+    !value.excerpts.every(e => record(e) && [e.id, e.title, e.citation, e.text].every(s => typeof s === "string")) ||
+    !["Post", "Video", "Both"].includes(String(value.topic.format)) ||
+    !(value.topic.style === undefined || ["Color", "Simple", "Documentary"].includes(String(value.topic.style))) ||
+    typeof value.preferences.voice !== "string" ||
+    !(value.preferences.speed === undefined || (Number.isInteger(value.preferences.speed) && Number(value.preferences.speed) >= 75 && Number(value.preferences.speed) <= 125)) ||
+    !Array.isArray(value.blockers) || !value.blockers.every(b => record(b) && typeof b.code === "string" && typeof b.message === "string") ||
+    !record(value.limits) || ![value.limits.completions, value.limits.responseChars, value.limits.consentSeconds].every(n => typeof n === "number" && Number.isFinite(n)) ||
+    !record(value.disclosure) || !Array.isArray(value.disclosure.inputs) || !value.disclosure.inputs.every(s => typeof s === "string") || typeof value.disclosure.changeScope !== "string" ||
+    !(value.change === null || (record(value.change) && Array.isArray(value.change.affected) && value.change.affected.every(a => record(a) && typeof a.output === "string" && typeof a.reason === "string" && Array.isArray(a.stages) && a.stages.every(s => typeof s === "string")))) ||
+    !Number.isFinite(Date.parse(value.expiresAt)) ||
+    !(value.provider === null || (record(value.provider) && typeof value.provider.provider === "string" && typeof value.provider.modelId === "string"))) throw Error("Invalid preparation. Preview again.");
+  return value as unknown as StudioPrepare;
+}
+
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails }: {
+  topic?: Topic;
+  input?: TopicInput;
+  prepareOnOpen?: boolean;
+  onStarted?: (run: RunView) => void;
+  onCancel?: () => void;
+  editDetails?: () => void;
+}) {
+  const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
+  const [run, setRun] = useState<RunView | null>(null);
+  const [loaded, setLoaded] = useState(!topic);
+  const [preview, setPreview] = useState<StudioPrepare | null>(null);
+  const [setup, setSetup] = useState(false);
+  const [preferencesDirty, setPreferencesDirty] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const focusResume = useRef(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  const [preferences, setPreferences] = useState<Partial<StudioPreferences>>({});
+  const mounted = useRef(false);
+  const busy = useRef(false);
+  const epoch = useRef(0);
+  const initial = useRef(false);
+  const submission = useRef<StudioStart | null>(null);
+  const resumeVersion = useRef<number | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    setPreferences(localPreferences());
+    return () => { mounted.current = false; epoch.current++; };
+  }, []);
+
+  async function current() {
+    const generation = ++epoch.current;
+    try {
+      const value = await json(base + "/current");
+      if (!mounted.current || generation !== epoch.current) return;
+      setRun(value === null ? null : runView(value, topic?.id));
+      setLoaded(true);
+      setClock(Date.now());
+      setError("");
+    } catch (failure) {
+      if (mounted.current && generation === epoch.current) setError(failure instanceof Error ? failure.message : "Could not read the run.");
+    } finally {
+      if (mounted.current && generation === epoch.current) setClock(Date.now());
+    }
+  }
+
+  async function prepare(resume?: RunView, prefs = preferences) {
+    if (busy.current) return;
+    busy.current = true; epoch.current++;
+    setPending(true); setError(""); setSetup(false);
+    try {
+      const value = preparation(await json(base + "/prepare", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(input ? { topic: input } : {}), ...(resume ? { runId: resume.runId } : { preferences: prefs }) }),
+      }));
+      if (!mounted.current) return;
+      submission.current = { token: value.token, consent: true, requestId: crypto.randomUUID() };
+      resumeVersion.current = resume?.version ?? null;
+      setPreferences({voice: value.preferences.voice, speed: value.preferences.speed ?? 100});
+      setPreferencesDirty(false); setAttempted(false);
+      setPreview(value);
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not prepare the run.");
+    } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
+  useEffect(() => { if (topic) void current(); }, [base]);
+  useEffect(() => {
+    if (!loaded || initial.current || !prepareOnOpen) return;
+    initial.current = true;
+    if (!run) void prepare(undefined, localPreferences());
+  }, [loaded, prepareOnOpen, run]);
+  // Recursive polling never overlaps reads. Unmount only stops observation,
+  // not the durable API run; there is deliberately no stop in cleanup.
+  useEffect(() => {
+    if (!topic || !run || preview || pending || !["queued", "running", "blocked"].includes(run.status)) return;
+    const timer = window.setTimeout(() => { void current(); }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [base, run, preview, pending, clock]);
+  useEffect(() => { if (preview) heading.current?.focus(); }, [preview]);
+  useEffect(() => {
+    if (run?.status === "stopped" && !pending && focusResume.current) {
+      resumeButton.current?.focus();
+      focusResume.current = false;
+    }
+  }, [run, pending]);
+
+  async function confirm() {
+    const consent = submission.current;
+    if (!consent || !preview || preferencesDirty || busy.current || Date.parse(preview.expiresAt) <= Date.now()) return;
+    busy.current = true; epoch.current++;
+    setPending(true); setError(""); setAttempted(true);
+    try {
+      const resuming = resumeVersion.current !== null;
+      const result = runView(await json(resuming ? `${base}/runs/${encodeURIComponent(run!.runId)}/actions` : base + "/runs", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(resuming ? { kind: "resume", token: consent.token, requestId: consent.requestId, expectedVersion: resumeVersion.current } : consent),
+      }), topic?.id);
+      if (!mounted.current) return;
+      setRun(result); setPreview(null); submission.current = null;
+      onStarted?.(result);
+    } catch (failure) {
+      // Keep the identical requestId/token for a lost-response retry. Never
+      // infer running or create a second topic from an uncertain response.
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not confirm the run.");
+    } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
+  async function stop() {
+    if (!run || busy.current) return;
+    busy.current = true; epoch.current++;
+    setPending(true); setError("");
+    try {
+      const result = runView(await json(`${base}/runs/${encodeURIComponent(run.runId)}/actions`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "stop", requestId: crypto.randomUUID(), expectedVersion: run.version }),
+      }), topic?.id);
+      if (mounted.current) { focusResume.current = true; setRun(result); }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not stop. Recheck the run.");
+    } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
+  const worker = run?.worker;
+  const online = worker?.online && worker.lastHeartbeatAt !== null && clock - Date.parse(worker.lastHeartbeatAt) < 45000;
+  const stage = run?.stages.find(s => s.state === "running") ?? run?.stages.find(s => s.state === "blocked" || s.state === "failed" || s.state === "pending");
+  const previewExpired = preview !== null && Date.parse(preview.expiresAt) <= Date.now();
+  return <section className="studio-run studio-files" aria-label="Guided studio" aria-busy={pending}>
+    <h2>Create a private draft</h2>
+    <p>{topic?.format ?? input?.format}{(topic?.style ?? input?.style) ? ` · ${topic?.style ?? input?.style}` : ""} · Nothing publishes automatically.</p>
+    {editDetails && <button type="button" className="secondary" onClick={editDetails}>Edit details</button>}
+    {!loaded && <p>Checking current run…</p>}
+    {loaded && !run && !preview && <p>No active draft run.</p>}
+    {error && <div role="alert"><p>{error}</p>
+      {attempted && preview && <p>Confirmation may already have succeeded. Retry the same confirmation before changing inputs.</p>}
+      <button type="button" className="secondary" disabled={pending} onClick={() => attempted && preview ? void confirm() : topic ? void current() : void prepare()}>
+        {attempted && preview ? "Retry confirmation" : topic ? "Recheck run" : "Preview again"}
+      </button></div>}
+    {run && <>
+      <p className="run-id">Run {run.runId}</p>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <strong>{run.status}</strong>
+        {run.reason && <p>{run.reason}</p>}
+        {stage && <p>{stage.label} · {stage.completed} / {stage.total}</p>}
+        {run.nextAction && <p>Next: {run.nextAction.label}</p>}
+      </div>
+      <p>{run.usage.completions} completions used · {run.usage.remaining} remaining</p>
+      {run.format !== "Post" && worker && <section aria-label="Local worker">
+        <h3>Local worker</h3><p>{online ? "Online" : "Offline · Waiting for local worker"}</p>
+        <p>Last heartbeat: {worker.lastHeartbeatAt ? <time dateTime={worker.lastHeartbeatAt}>{worker.lastHeartbeatAt}</time> : "Never received"}</p>
+        <p>Voice, aligner, graphics and FFmpeg readiness is checked by the API before dispatch.</p>
+      </section>}
+      {!preview && <div className="outputs-actions">
+        {["queued", "running", "blocked"].includes(run.status) && <button type="button" className="secondary" disabled={pending} onClick={() => void stop()}>Stop</button>}
+        {["stopped", "blocked", "failed"].includes(run.status) && <button ref={resumeButton} type="button" className="primary" disabled={pending} onClick={() => void prepare(run)}>Resume</button>}
+        <button type="button" className="secondary" disabled={pending} onClick={() => void current()}>Recheck progress</button>
+      </div>}
+    </>}
+    {preview && <section aria-label="Run consent" className="run-consent">
+      <h3 ref={heading} tabIndex={-1}>Review before sending</h3>
+      <p>Destination: {preview.provider ? `${preview.provider.provider} · ${preview.provider.modelId}` : "No configured AI destination"}</p>
+      <p>Topic: {preview.topic.title} · {preview.topic.format} {preview.topic.style}</p>
+      <p>Voice: {preview.preferences.voice} · Speed: {preview.preferences.speed ?? 100}%</p>
+      {resumeVersion.current === null && <div>
+        <label>Local voice preference <select disabled={pending || attempted} value={preferences.voice ?? "Puck"} onChange={e => {
+          const next = {voice: e.target.value as StudioPreferences["voice"], speed: preferences.speed ?? 100};
+          setPreferences(next); setPreferencesDirty(true);
+          try { localStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { setError("Could not save preferences locally. This preview can still use them."); }
+        }}>{["Puck", "River", "Cedar", "A3", "C3", "D", "Heart"].map(voice => <option key={voice}>{voice}</option>)}</select></label>
+        {preferencesDirty && <button type="button" className="secondary" disabled={pending} onClick={() => void prepare()}>Update preview</button>}
+      </div>}
+      <p>Allowed inputs: {preview.disclosure.inputs.join(", ")}</p>
+      <p>Budget: at most {preview.limits.completions} completions including retries; {preview.limits.responseChars} characters per response. Provider charges may apply. Consent lasts {preview.limits.consentSeconds / 60} minutes.</p>
+      <p>Change scope: {preview.disclosure.changeScope}. {resumeVersion.current === null ? "Create private candidates; saved revisions remain unchanged." : "Resume this run using the displayed current inputs."}</p>
+      {preview.change?.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
+      <h4>Numbered prompt templates</h4>
+      {preview.prompts.map(prompt => <div key={prompt.number}><strong>{prompt.number}. {prompt.stage}</strong><pre>{prompt.template}</pre></div>)}
+      <h4>Source excerpts (untrusted data)</h4>
+      {preview.excerpts.length === 0 && <p>No source excerpts selected.</p>}
+      {preview.excerpts.map(excerpt => <div key={excerpt.id}><strong>{excerpt.title}</strong><p>{excerpt.citation}</p><pre>{excerpt.text}</pre></div>)}
+      {preview.blockers.map(blocker => <p key={blocker.code}>{blocker.message}</p>)}
+      {preview.provider === null && <button type="button" className="primary" onClick={() => setSetup(true)}>Set up AI</button>}
+      {setup && <div><p>On the API host, configure VEYRA_AI_PAIRS and the provider credentials in the server environment. Never enter secrets in this browser.</p>
+        <button type="button" className="secondary" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Recheck AI</button></div>}
+      {previewExpired && <p>Preview expired. Prepare again before confirming.</p>}
+      <div className="outputs-actions">
+        <button type="button" className="secondary" disabled={pending} onClick={() => { setPreview(null); submission.current = null; onCancel?.(); }}>Cancel preview</button>
+        {preview.provider && <button type="button" className="primary" disabled={pending || previewExpired || preferencesDirty || preview.blockers.some(b => b.code === "clarification" || b.code === "setup-required")} onClick={() => void confirm()}>{resumeVersion.current === null ? "Confirm create draft" : "Confirm resume"}</button>}
+        {previewExpired && <button type="button" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Prepare again</button>}
+      </div>
+    </section>}
+    {loaded && !run && !preview && <>
+      <p>Provider and voice defaults will be shown in the server preview.</p>
+      <button type="button" className="secondary" disabled={pending} onClick={() => void prepare()}>Preview draft request</button>
+    </>}
+    <small>Closing this page does not cancel a run. Memory-mode runs reset on API restart; configured PostgreSQL retains them.</small>
+  </section>;
+}

@@ -1,0 +1,298 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { chromium } from "playwright";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const next = fileURLToPath(new URL("../../../node_modules/next/dist/bin/next", import.meta.url));
+const topic = { id: "66666666-6666-4666-8666-000000000011", title: "Synthetic space comparison", format: "Both", style: "Simple" };
+const runId = "77777777-7777-4777-8777-000000000011";
+const token = "88888888-8888-4888-8888-000000000011";
+const pair = { provider: "synthetic", modelId: "fixture-model" };
+const ineligible = { eligible: false, blockedBy: "approval" };
+function run(overrides = {}) {
+  return { topicId: topic.id, runId, version: 7, format: "Both", status: "running",
+    stages: [{ stage: "narration", label: "Recording scene three", state: "running", completed: 2, total: 5 }],
+    nextAction: null, reason: null, usage: { completions: 3, remaining: 5 },
+    candidates: { brief: null, post: null, video: null }, citations: [], files: [],
+    eligibility: { post: ineligible, video: ineligible, both: ineligible },
+    worker: { online: true, lastHeartbeatAt: new Date().toISOString() }, ...overrides };
+}
+function prepare(input = topic, provider = pair) {
+  const { id: _id, ...fields } = input;
+  return { token, expiresAt: new Date(Date.now() + 600000).toISOString(), topic: fields, provider,
+    prompts: [{ number: 1, stage: "brief", template: "Use only the disclosed synthetic excerpts. Intermediate text is sent in later stages." }],
+    excerpts: [{ id: "fixture", title: "Local catalog", citation: "Synthetic measurement", text: "Before 1000 KB; after 600 KB." }],
+    preferences: { voice: "Puck", speed: 95, ...(input.format === "Post" ? {} : { style: input.style }) },
+    blockers: provider ? [] : [{ code: "setup-required", message: "Configure VEYRA_AI_PAIRS on the API host", nextAction: { kind: "set-up-ai", label: "Set up AI" } }],
+    limits: { completions: 8, responseChars: 16000, previewSeconds: 600, consentSeconds: 3600, excerptCount: 8, excerptChars: 2000, boardCodePoints: 4000 },
+    disclosure: { destination: provider, inputs: ["topic", "source-excerpts", "preferences", "intermediate-text"], completions: 8, responseChars: 16000, changeScope: "named-outputs" }, change: null };
+}
+let api, web, browser, project, base;
+let state;
+const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+before(async () => {
+  api = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+    const path = req.url.split("?")[0];
+    state.requests.push({ path, method: req.method, body });
+    let data; let status = 200;
+    if (path === "/topics") data = [state.topic];
+    else if (path === "/ai/options") data = { pairs: state.provider ? [pair] : [], prompt: "Reply with OK" };
+    else if (path.endsWith("/studio/prepare")) {
+      state.preparedTopic = body.topic ?? state.topic;
+      data = prepare(state.preparedTopic, state.provider);
+      if (body.preferences) data.preferences = { ...data.preferences, ...body.preferences };
+      if (state.malformedPrepare) data.prompts = [null];
+      if (state.malformedStyle) data.topic.style = { unsafe: true };
+    }
+    else if (path.endsWith("/studio/runs")) {
+      if (path === "/studio/runs") state.topic = { ...state.preparedTopic, id: topic.id };
+      data = state.current = run({ status: "queued", format: state.topic.format });
+      if (state.failStart) { state.failStart = false; status = 503; }
+    }
+    else if (path.endsWith("/studio/current")) {
+      data = state.current; if (!data) status = 404;
+      if (state.failCurrent) { state.failCurrent = false; status = 503; }
+    }
+    else if (path.endsWith("/actions")) {
+      if (body.kind === "resume" && !body.token && state.expired) status = 409;
+      else data = state.current = run({ status: body.kind === "stop" ? "stopped" : "queued", version: body.expectedVersion + 1 });
+    } else if (path.endsWith("/revisions")) data = { topicId: topic.id, kind: path.includes("/Post/") ? "Post" : "Video", history: [], choices: [] };
+    else if (path.endsWith("/brief")) data = { verified: [], history: [] };
+    else { status = 404; data = null; }
+    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ ret: status === 200 ? 0 : -status, data }));
+  });
+  state = { requests: [] };
+  const port = await listen(api);
+  project = mkdtempSync(join(root, ".next-studio-smoke-"));
+  for (const entry of ["app", "proxy.ts", "next.config.mjs", "package.json", "tsconfig.json"]) cpSync(join(root, entry), join(project, entry), { recursive: true });
+  const env = { ...process.env, VEYRA_TEST_API_PORT: String(port) };
+  delete env.VEYRA_TEST_DIST_DIR;
+  const build = spawnSync(process.execPath, [next, "build", "--webpack"], { cwd: project, env, encoding: "utf8" });
+  assert.equal(build.status, 0, build.stdout + build.stderr);
+  const probe = createServer(); const webPort = await listen(probe); await new Promise(resolve => probe.close(resolve));
+  web = spawn(process.execPath, [next, "start", "--hostname", "127.0.0.1", "--port", String(webPort)], { cwd: project, env, stdio: "ignore" });
+  base = `http://127.0.0.1:${webPort}`;
+  for (let i = 0; i < 300; i++) {
+    try { if ((await fetch(base)).ok) break; } catch { /* startup only */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  try { browser = await chromium.launch(); } catch (error) {
+    if (!String(error.message).includes("Executable doesn't exist")) throw error;
+    browser = await chromium.launch({ channel: "chrome" });
+  }
+}, { timeout: 290000 });
+after(async () => {
+  await browser?.close(); web?.kill();
+  if (api) await new Promise(resolve => api.close(resolve));
+  if (project) rmSync(project, { recursive: true, force: true });
+});
+async function setup(t, overrides = {}, open = true) {
+  state = { topic: { ...topic }, provider: pair, current: null, requests: [], ...overrides };
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  t.after(() => context.close());
+  const page = await context.newPage(); page.setDefaultTimeout(5000);
+  await page.goto(base + (open ? `/?topic=${topic.id}` : ""));
+  await page.getByRole(open ? "heading" : "button", { name: open ? topic.title : "New topic", exact: true }).waitFor();
+  return { page, button: name => page.getByRole("button", { name, exact: true }), requests: state.requests };
+}
+const region = page => page.getByRole("region", { name: "Guided studio" });
+
+test("AC-1 opening a topic restores observations with zero model requests", async t => {
+  const { page, requests } = await setup(t);
+  await region(page).waitFor();
+  await page.getByText("No active draft run.").waitFor();
+  assert.ok(requests.some(r => r.path.endsWith("/studio/current")));
+  assert.deepEqual(requests.filter(r => r.method !== "GET"), []);
+});
+test("AC-2 provider blocker offers one Set up AI and a host-only recheck", async t => {
+  const { page, button, requests } = await setup(t, { provider: null });
+  await button("Create draft").click();
+  await button("Set up AI").waitFor();
+  assert.equal(await button("Set up AI").count(), 1);
+  await button("Set up AI").click();
+  await page.getByText(/On the API host, configure VEYRA_AI_PAIRS/).waitFor();
+  assert.equal(await region(page).locator('input[type="password"]').count(), 0);
+  state.provider = pair;
+  await button("Recheck AI").click();
+  await button("Confirm create draft").waitFor();
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+test("AC-3 Create draft discloses the actual destination and all allowed inputs", async t => {
+  const { page, button, requests } = await setup(t);
+  await button("Create draft").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.waitFor();
+  const text = await consent.innerText();
+  for (const value of ["synthetic", "fixture-model", topic.title, "source-excerpts", "intermediate-text", "Puck", "95", "8", "16000", "named-outputs", "Synthetic measurement", "Before 1000 KB", "Use only the disclosed"]) assert.ok(text.includes(value), value);
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+test("AC-4 confirmed new form starts once even on same-tick double activation", async t => {
+  const { page, button, requests } = await setup(t, {}, false);
+  await button("New topic").click();
+  await page.getByLabel("Title", { exact: true }).fill("Synthetic new topic");
+  await button("Create draft").click();
+  await button("Confirm create draft").evaluate(el => { el.click(); el.click(); });
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const starts = requests.filter(r => r.path === "/studio/runs");
+  assert.equal(starts.length, 1); assert.equal(starts[0].body.consent, true);
+  assert.equal(starts[0].body.token, token); assert.match(starts[0].body.requestId, /^[\da-f-]{36}$/);
+  assert.equal(requests.filter(r => r.path === "/topics" && r.method === "POST").length, 0);
+  assert.equal(new URL(page.url()).searchParams.get("topic"), topic.id);
+});
+test("AC-5 existing Create draft uses the scoped real rewrite", async t => {
+  const { page, button, requests } = await setup(t);
+  await button("Create draft").click(); await button("Confirm create draft").click();
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  assert.equal(requests.filter(r => r.path === `/topics/${topic.id}/studio/runs`).length, 1);
+  assert.equal(requests.filter(r => r.path === "/studio/runs").length, 0);
+});
+test("AC-6 current response distinguishes waiting from recording scene three", async t => {
+  const { page } = await setup(t, { current: run({ status: "blocked", reason: "Waiting for local worker", stages: [{stage: "narration", label: "Waiting for local worker", state: "blocked", reason: "Waiting for local worker", completed: 0, total: 5}], worker: { online: false, lastHeartbeatAt: null } }) });
+  await region(page).getByText("Waiting for local worker", { exact: true }).first().waitFor();
+  state.current = run();
+  await region(page).getByRole("status").filter({ hasText: "Recording scene three" }).waitFor();
+  assert.match(await region(page).innerText(), /2 \/ 5/);
+});
+test("AC-7 reload restores the same active run without another start", async t => {
+  const { page, requests } = await setup(t, { current: run() });
+  await region(page).getByText(runId, { exact: false }).waitFor();
+  await page.reload();
+  await region(page).getByRole("status").filter({ hasText: "Recording scene three" }).waitFor();
+  assert.equal(requests.filter(r => r.method === "POST").length, 0);
+  assert.ok(requests.filter(r => r.path.endsWith("/studio/current")).length >= 2);
+});
+test("AC-8 keyboard stop carries the observed expectedVersion", async t => {
+  const { page, button, requests } = await setup(t, { current: run() });
+  await button("Stop").focus(); await page.keyboard.press("Enter");
+  await region(page).getByText("stopped", { exact: true }).waitFor();
+  const actions = requests.filter(r => r.path.endsWith(`/${runId}/actions`));
+  assert.equal(actions.length, 1); assert.equal(actions[0].body.expectedVersion, 7); assert.equal(actions[0].body.kind, "stop");
+});
+test("AC-9 expired resume opens a fresh consent preview instead of starting", async t => {
+  const { page, button, requests } = await setup(t, { current: run({ status: "stopped", reason: "Consent expired" }), expired: true });
+  await button("Resume").click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  const preview = requests.find(r => r.path.endsWith("/studio/prepare"));
+  assert.equal(preview.body.runId, runId);
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+  await button("Confirm resume").click();
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const resumed = requests.find(r => r.body?.kind === "resume" && r.body.token);
+  assert.equal(resumed.body.expectedVersion, 7); assert.equal(resumed.body.token, token);
+});
+test("AC-10 Post mode never shows the worker checklist", async t => {
+  const { page, button } = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: run({ format: "Post", worker: null }) });
+  await region(page).waitFor();
+  await button("Stop").waitFor();
+  assert.equal(await page.getByRole("region", { name: "Local worker" }).count(), 0);
+  assert.equal(await region(page).getByText(/Voice, aligner, graphics/).count(), 0);
+});
+test("AC-11 unsaved editor blocks guided navigation away from the draft", async t => {
+  const { page, button, requests } = await setup(t);
+  await button("Post").click();
+  const draft = page.getByRole("textbox", { name: "Draft", exact: true });
+  await draft.fill("Keep my synthetic unsaved text");
+  let prompts = 0; page.on("dialog", async d => { prompts++; await d.dismiss(); });
+  await button("Create draft").click();
+  assert.equal(prompts, 1); assert.equal(await draft.inputValue(), "Keep my synthetic unsaved text");
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
+});
+test("AC-12 phone 390px keeps Create draft visible without horizontal scrolling", async t => {
+  const { page, button } = await setup(t);
+  await button("Create draft").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await button("Create draft").click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+test("AC-13 real Next never rewrites studio-jobs claim to the worker service", async t => {
+  const { requests } = await setup(t, {}, false);
+  const res = await fetch(base + "/api/studio-jobs/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(res.status, 404);
+  assert.equal(requests.filter(r => r.path.includes("studio-jobs")).length, 0);
+});
+test("AC-14 active live region announces the new server stage after polling", async t => {
+  const { page, requests } = await setup(t, { current: run() });
+  const live = region(page).getByRole("status");
+  await live.filter({ hasText: "Recording scene three" }).waitFor();
+  state.current = run({ version: 8, stages: [{ stage: "render", label: "Rendering final cut", state: "running", completed: 0, total: 1 }], nextAction: { kind: "recheck", label: "Wait for the render" } });
+  await live.filter({ hasText: "Rendering final cut" }).waitFor();
+  assert.match(await live.innerText(), /Wait for the render/);
+  assert.ok(requests.filter(r => r.path.endsWith("/studio/current")).length >= 2);
+});
+test("AC-15 a heartbeat older than 45s shows offline and its exact last heartbeat", async t => {
+  const heartbeat = new Date(Date.now() - 46000).toISOString();
+  const { page } = await setup(t, { current: run({ worker: { online: true, lastHeartbeatAt: heartbeat } }) });
+  const worker = page.getByRole("region", { name: "Local worker" });
+  await worker.getByText(/Offline/).waitFor();
+  assert.match(await worker.innerText(), /Waiting for local worker/);
+  assert.equal(await worker.locator("time").getAttribute("datetime"), heartbeat);
+});
+
+test("lost start response retries the identical submission without claiming running", async t => {
+  const { page, button, requests } = await setup(t, { failStart: true });
+  await button("Create draft").click(); await button("Confirm create draft").click();
+  await region(page).getByRole("alert").waitFor();
+  assert.equal(await region(page).getByRole("status").count(), 0);
+  await button("Confirm create draft").click();
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const starts = requests.filter(r => r.path.endsWith("/studio/runs"));
+  assert.equal(starts.length, 2); assert.deepEqual(starts[0].body, starts[1].body);
+});
+test("malformed preparation stays in an actionable error instead of crashing", async t => {
+  const { page, button, requests } = await setup(t, { malformedPrepare: true });
+  await button("Create draft").click();
+  await region(page).getByRole("alert").filter({ hasText: "Invalid preparation" }).waitFor();
+  assert.equal(await button("Confirm create draft").count(), 0);
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+test("a malformed optional style never reaches the consent renderer", async t => {
+  const { page, button } = await setup(t, { malformedStyle: true });
+  await button("Create draft").click();
+  await region(page).getByRole("alert").filter({hasText: "Invalid preparation"}).waitFor();
+  assert.equal(await button("Confirm create draft").count(), 0);
+});
+test("uncertain new-topic confirmation offers an identical retry, not a new preparation", async t => {
+  const { page, button, requests } = await setup(t, { failStart: true }, false);
+  await button("New topic").click();
+  await page.getByLabel("Title", {exact: true}).fill("Synthetic uncertain topic");
+  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Retry confirmation").click();
+  await region(page).getByText("queued", {exact: true}).waitFor();
+  const starts = requests.filter(r => r.path === "/studio/runs");
+  assert.equal(starts.length, 2); assert.deepEqual(starts[0].body, starts[1].body);
+  assert.equal(requests.filter(r => r.path === "/studio/prepare").length, 1);
+});
+test("keyboard stop transfers focus to Resume", async t => {
+  const { page, button } = await setup(t, { current: run() });
+  await button("Stop").focus(); await page.keyboard.press("Enter");
+  await button("Resume").waitFor();
+  assert.equal(await button("Resume").evaluate(el => el === document.activeElement), true);
+});
+test("transient polling failure keeps observing the authoritative run", async t => {
+  const { page } = await setup(t, { current: run() });
+  await region(page).getByRole("status").filter({ hasText: "Recording scene three" }).waitFor();
+  state.failCurrent = true;
+  await region(page).getByRole("alert").waitFor();
+  state.current = run({ stages: [{stage: "render", label: "Recovered render", state: "running", completed: 0, total: 1}] });
+  await region(page).getByRole("status").filter({ hasText: "Recovered render" }).waitFor();
+});
+test("editing a local preference requires a fresh preview and stores no consent", async t => {
+  const { page, button, requests } = await setup(t);
+  await button("Create draft").click();
+  await page.getByLabel("Local voice preference").selectOption("River");
+  await button("Update preview").click();
+  await page.getByRole("region", {name: "Run consent"}).getByText("Voice: River · Speed: 95%").waitFor();
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).at(-1).body.preferences.voice, "River");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("veyra.studio.preferences.v1"))), {voice: "River", speed: 95});
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
