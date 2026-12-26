@@ -3,7 +3,7 @@
   "feature": "ai-studio",
   "branchName": "feat/ai-studio",
   "createdAt": "2026-12-26T07:47:19.498Z",
-  "updatedAt": "2026-12-26T08:25:41.838Z",
+  "updatedAt": "2026-12-26T08:43:15.630Z",
   "userStories": [
     {
       "id": "US-001",
@@ -117,14 +117,20 @@
       "dependencies": [
         "US-001"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 10 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "powerful",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "powerful",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/api/prisma/schema.prisma",
@@ -204,7 +210,8 @@
         },
         "costUsd": 0.000032382,
         "decidedAt": "2026-12-26T08:07:39.089Z"
-      }
+      },
+      "storyGitRef": "4c9450879edcb2063c55c73512783a448b165322ba3f49405d1d15696ab6d6a3"
     },
     {
       "id": "US-003",
