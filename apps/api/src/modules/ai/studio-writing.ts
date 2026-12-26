@@ -165,6 +165,9 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
   const frozen = structuredClone(input);
   const { preparation: p, stage } = frozen;
   const prompt = p.prompts.find(prompt => prompt.stage === stage);
+  // A scoped preparation must disclose change text before consent. Never add
+  // that disclosure here or dispatch a partially consented revision request.
+  if (p.change !== null && !p.disclosure.inputs.includes("change-instructions")) return blocked("invalid-input");
   if (!p.provider || !prompt || (stage === "post" && p.topic.format === "Video") ||
       (stage === "storyboard" && (p.topic.format === "Post" || (p.topic.format === "Both" && !frozen.intermediate.post)))) return blocked("invalid-input");
   let response: unknown;

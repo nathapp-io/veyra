@@ -50,6 +50,36 @@ test("AC-1 writeStage sends only consented text inputs to the completion spy", a
   assert.match(f.input.preparation.prompts.find(p => p.stage === "brief").template, /JSON schema|JSON shape/);
 });
 
+test("AC-1 writeStage blocks a change preparation without disclosed change instructions", async () => {
+  const f = await fixture();
+  f.input.preparation.change = {
+    change: { text: "Explain the synthetic example more clearly.", targets: ["brief"] },
+    affected: [{ output: "Brief", stages: ["brief"], reason: "Clarify the example" }],
+  };
+  assert.equal(f.input.preparation.disclosure.inputs.includes("change-instructions"), false);
+  const calls = [];
+  const result = await f.writeStage(f.input, async request => { calls.push(request); return complete(f.value)(); });
+  assert.equal(result.state, "blocked");
+  assert.equal(result.reason, "invalid-input");
+  assert.deepEqual(calls, []);
+});
+
+test("AC-1 writeStage sends exact change text only when change instructions are disclosed", async () => {
+  const f = await fixture();
+  const change = { text: "Clarify the box example.\nKeep Cedar's complete ending.", targets: ["brief"] };
+  f.input.preparation.change = {
+    change: { ...change, secret: "NEVER-SEND" },
+    affected: [{ output: "Brief", stages: ["brief"], reason: "LOCAL-ONLY-REASON" }],
+  };
+  f.input.preparation.disclosure.inputs.push("change-instructions");
+  assert.equal(f.input.preparation.disclosure.inputs.includes("change-instructions"), true);
+  const calls = [];
+  const result = await f.writeStage(f.input, async request => { calls.push(request); return complete(f.value)(); });
+  assert.equal(result.state, "done");
+  assert.deepEqual(calls, [{ ...pair, prompt: f.input.preparation.prompts.find(p => p.stage === "brief").template + "\n\n" + JSON.stringify({ topic: f.input.preparation.topic, preferences: f.input.preparation.preferences, excerpts: f.input.preparation.excerpts, intermediate: {}, change }) }]);
+  assert.doesNotMatch(calls[0].prompt, /NEVER-SEND|LOCAL-ONLY-REASON/);
+});
+
 test("AC-2 writeStage refuses an unknown citation ID", async () => {
   const f = await fixture(); f.value.brief.evidence[0].citations = ["invented"];
   await blocked(f, "unknown-citation");
