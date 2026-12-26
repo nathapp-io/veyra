@@ -3,7 +3,7 @@
   "feature": "ai-studio",
   "branchName": "feat/ai-studio",
   "createdAt": "2026-12-26T07:47:19.498Z",
-  "updatedAt": "2026-12-26T11:02:00.277Z",
+  "updatedAt": "2026-12-26T11:25:12.311Z",
   "userStories": [
     {
       "id": "US-001",
@@ -951,14 +951,20 @@
       "dependencies": [
         "US-009"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 6 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 6 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "medium",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/api/src/modules/backup/memory-backup.ts",
@@ -1026,7 +1032,8 @@
         },
         "costUsd": 0.000044646,
         "decidedAt": "2026-12-26T08:07:39.089Z"
-      }
+      },
+      "storyGitRef": "ab29b55c0190db8fe9da5c03a8b96fae6f84badaeb0f9559fd0973ff58992add"
     },
     {
       "id": "US-011",
