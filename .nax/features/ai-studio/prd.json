@@ -3,7 +3,7 @@
   "feature": "ai-studio",
   "branchName": "feat/ai-studio",
   "createdAt": "2026-12-26T07:47:19.498Z",
-  "updatedAt": "2026-12-26T10:08:57.354Z",
+  "updatedAt": "2026-12-26T10:31:36.400Z",
   "userStories": [
     {
       "id": "US-001",
@@ -748,14 +748,20 @@
       "dependencies": [
         "US-007"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 13 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "powerful",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "powerful",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/api/src/app.module.ts"
@@ -810,7 +816,8 @@
         },
         "costUsd": 0.000061068,
         "decidedAt": "2026-12-26T08:07:39.089Z"
-      }
+      },
+      "storyGitRef": "8882ae6fe173230cf401ef5ec486f89517ebaec2dabe20a1cca4c3d5c27cdd8b"
     },
     {
       "id": "US-009",
