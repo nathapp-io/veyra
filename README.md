@@ -53,6 +53,10 @@ Keep `VEYRA_DATABASE_URL` exported in the API terminal. The application does not
 
 In database mode, [TopicStorageModule](apps/api/src/modules/topics/topic-storage.module.ts) registers Nathapp Prisma. Its [repository](apps/api/src/modules/topics/prisma-topic.repository.ts) uses the shared transaction manager for inserts and ordered reads. The [driver configuration](apps/api/src/config/prisma.ts) validates the URL and removes error details before Prisma debug logging. Startup checks the migrated topics table and fails if it cannot be read. Only an absent URL selects the in-memory repository.
 
+## Narration
+
+Use [the optional local worker](apps/worker/README.md#narration) to audition a saved beat or the complete script. Apply migrations through 0016 before using this version with PostgreSQL.
+
 ## Backup and restore
 
 Build the API before using its backup command. From `apps/api`, create an archive, check an archive without contacting the API, or restore one through the loopback API:
@@ -75,7 +79,7 @@ The archive is not encrypted. It holds every private media byte in the installat
 | -------------------------- | ------------------------------------------------------------------------------------- |
 | apps/web                   | Next.js topic studio                                                                  |
 | apps/api                   | NestJS and Fastify with Nathapp bootstrap, logging, validation and response envelopes |
-| apps/worker                | Planned Python media worker                                                           |
+| apps/worker                | Optional local media worker                                                           |
 | packages/contracts        | Shared TypeScript request and response contracts                                      |
 | packages/typescript-config | Compiler settings for apps and packages                                               |
 | packages/oxlint-config     | Shared lint rules                                                                     |

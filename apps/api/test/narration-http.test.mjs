@@ -281,6 +281,7 @@ test("US-004 AC-9: unusable ids, keys, beats, voices and seeds are 400 before an
       { ...queue, line: null },
       { ...queue, voice: "Sage" },
       { ...queue, voice: "river" },
+      ...[null, "80", 74, 126, 80.5].map((speed) => ({ ...queue, speed })),
       { ...queue, seed: -1 },
       { ...queue, seed: 2147483648 },
       { ...queue, seed: 4.5 },

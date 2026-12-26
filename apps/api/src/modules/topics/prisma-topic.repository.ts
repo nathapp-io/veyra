@@ -84,6 +84,7 @@ import {
   decodeNarrationBoard,
   narrationLinesFrom,
   planNarrationFinish,
+  isNarrationVoice,
   planNarrationQueue,
   planNarrationSelection,
   projectNarrationTake,
@@ -1074,6 +1075,7 @@ export class PrismaTopicRepository
               line: plan.input.line,
               voice: plan.input.voice,
               seed: plan.input.seed,
+              speed: plan.input.speed ?? 100,
               state: "queued",
               queuedAt: this.now(),
             },
@@ -2950,6 +2952,7 @@ const NARRATION_TAKE_SELECT = {
   line: true,
   voice: true,
   seed: true,
+  speed: true,
   state: true,
   lease: true,
   leaseExpiresAt: true,
@@ -2965,6 +2968,7 @@ interface NarrationTakeRow {
   line: string;
   voice: string;
   seed: number;
+  speed: number;
   state: string;
   lease: string | null;
   leaseExpiresAt: Date | null;
@@ -2984,10 +2988,11 @@ function toStoredNarrationTake(row: NarrationTakeRow): StoredNarrationTake {
     id: row.id,
     topicId: row.topicId,
     revisionId: row.revisionId,
-    beat: storedNarrationBeat(row.beat),
+    beat: row.beat === "Continuous" ? row.beat : storedNarrationBeat(row.beat),
     line: row.line,
     voice: storedNarrationVoice(row.voice),
     seed: row.seed,
+    ...(row.speed === 100 ? {} : { speed: row.speed }),
     state: storedNarrationState(row.state),
     lease: row.lease,
     leaseExpiresAt: row.leaseExpiresAt,
@@ -3005,7 +3010,7 @@ function storedNarrationBeat(value: string): NarrationBeat {
 
 /** One stored voice preset as the union the schema allows. */
 function storedNarrationVoice(value: string): NarrationVoice {
-  if (value === "River" || value === "Cedar") {
+  if (isNarrationVoice(value)) {
     return value;
   }
   throw new TypeError(`Stored narration voice is unknown: ${value}`);
