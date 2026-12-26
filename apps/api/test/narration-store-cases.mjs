@@ -950,7 +950,7 @@ async function oldestQueuedClaim(store, clock) {
   const first = queueRequest(fixture, "Hook");
   await store.queueTake(fixture.subject.id, fixture.revisionId, first);
   clock.advance(1000);
-  const second = queueRequest(fixture, "Setup");
+  const second = queueRequest(fixture, "Setup", { voice: "A3", seed: 187 });
   await store.queueTake(fixture.subject.id, fixture.revisionId, second);
   clock.advance(1000);
   // Two takes admitted in one instant order by their ids.
@@ -989,6 +989,8 @@ async function oldestQueuedClaim(store, clock) {
     rest.push(claim);
   }
   assert.deepEqual(rest.map((claim) => claim.id), [second.id, ...twins.map((twin) => twin.id)]);
+  assert.equal(rest[0].voice, "A3");
+  assert.equal(rest[0].seed, 187);
   assert.deepEqual(rest.map((claim) => claim.line), [
     EXAMPLE_LINES.Setup,
     ...twins.map((twin) => twin.line),
@@ -1401,7 +1403,32 @@ async function multiFrameAudio(store, clock) {
   assert.equal(finishedSecond.state, "ready");
 }
 
+async function continuousTake(store) {
+  const fixture = await narrationSeed(store);
+  const { subject, revisionId, lines } = fixture;
+  const line = BEATS.map((beat) => lines[beat]).join(" ");
+  const request = queueRequest(fixture, "Continuous", { line, voice: "C3", speed: 80 });
+  const queue = (body) => store.queueTake(subject.id, revisionId, body);
+  assert.deepEqual(await queue({ ...request, line: lines.Hook }), conflict);
+  assert.deepEqual(await queue({ ...request, speed: 74 }), conflict);
+  const view = await queue(request);
+  assert.equal(view.takes[0].speed, 80);
+  assert.deepEqual(view.selected, allUnselected());
+  assert.deepEqual(await queue(request), view);
+  assert.deepEqual(await queue({ ...request, speed: 90 }), conflict);
+  const claim = await store.claimTake();
+  assert.equal(claim.line, line);
+  assert.equal(claim.speed, 80);
+  const ready = await store.finishTake(request.id, { lease: claim.lease, audio: tinyFlacBase64() });
+  assert.equal(ready.beat, "Continuous");
+  assert.equal(ready.speed, 80);
+  assert.deepEqual(await store.readTakeAudio(subject.id, revisionId, request.id), tinyFlac());
+  const newer = await saveNewVideoHead(store, fixture, { lines: { ...lines, Setup: "Changed." } });
+  assert.deepEqual((await store.readNarration(subject.id, newer)).takes, []);
+}
+
 export const sharedNarrationCases = [
+  ["Continuous", "freeze all five lines and keep tempo through delivery", continuousTake],
   ["AC-1", "queueTake returns a view with one queued take on an unapproved board without media", firstQueuedTake],
   ["AC-2", "queueTake is null for an absent, foreign or Post revision", missingRevision],
   ["AC-3", "queueTake conflicts on legacy text and every malformed board", undecodableBoard],

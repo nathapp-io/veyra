@@ -432,6 +432,39 @@ test("AC-3: Cancel closes the draft without sending a queue request", async (t) 
 
 // --- AC-4 -----------------------------------------------------------------
 
+test("A3 uses the reference seed across beats and varies a deliberate new take", async (t) => {
+  const narration = narrationWorker();
+  const posted = [];
+  narration.reply(({ method, raw }) => {
+    if (method !== "POST") return ok(narrationView());
+    const queue = JSON.parse(raw);
+    posted.push(queue);
+    return ok(narrationView({ takes: [take(1, {
+      id: queue.id, beat: queue.beat, voice: queue.voice, seed: queue.seed, state: "queued",
+    })] }));
+  });
+  const h = await openBoard(t, narration);
+  await openNarration(h);
+  await h.outputs().locator('[data-role="narration-voice"]').selectOption("A3");
+  assert.equal(await previewSeed(h), 187);
+  assert.match(await preview(h).textContent(), /synthetic reference/i);
+  const beat = h.outputs().locator('[data-role="narration-beat"]');
+  await beat.selectOption("Setup");
+  assert.equal(await previewSeed(h), 187);
+  await beat.selectOption("Hook");
+  assert.equal(await previewSeed(h), 187);
+  await beat.selectOption("Setup");
+  assert.equal(await previewSeed(h), 187);
+  await confirmButton(h).click();
+  await h.outputs().locator('[data-role="narration-take"]').waitFor();
+  assert.equal(posted[0].voice, "A3");
+  assert.equal(posted[0].seed, 187);
+  await h.outputs().locator('[data-role="narration-new"]').click();
+  assert.notEqual(await previewSeed(h), 187);
+  await beat.selectOption("Change");
+  assert.equal(await previewSeed(h), 187);
+});
+
 test("AC-4: Confirm posts the exact saved queue body and New take uses a fresh ID and seed", async (t) => {
   const narration = narrationWorker();
   const posted = [];
@@ -1359,4 +1392,54 @@ test("AC-15: the proxy forwards narration creator routes and never worker routes
     await new Promise((resolve) => api.close(resolve));
     rmSync(project, { recursive: true, force: true });
   }
+});
+
+test("Continuous uses all saved lines, freezes speed, and prepares a private WAV without assigning it", async (t) => {
+  const narration = narrationWorker();
+  const saved = SCENES.map((scene) => scene.line).join(" ");
+  const ready = take(7, { beat: "Continuous", voice: "C3", speed: 80 });
+  narration.reply(({ path }) => path === audioPath(7)
+    ? { status: 200, contentType: "audio/flac", body: TINY_RECORDING }
+    : ok(narrationView({ takes: [ready] })));
+  const media = [];
+  const h = await openBoard(t, narration, {
+    intercept: async (args) => {
+      if (!args.url.pathname.endsWith("/media")) return narration.intercept(args);
+      media.push(args.request.method());
+      await args.route.fulfill(ok({
+        revisionId: REV, assets: [],
+        slots: Object.fromEntries([...BEATS, "Audio"].map((slot) => [slot, null])),
+      }));
+      return true;
+    },
+  });
+  await openNarration(h);
+  const voices = panel(h).locator("#narration-voice");
+  assert.deepEqual(await voices.locator("option").allTextContents(),
+    ["Puck", "Heart", "River", "Cedar", "A3", "C3", "D"]);
+  await panel(h).locator("#narration-beat").selectOption("Continuous");
+  await voices.selectOption("C3");
+  const speed = panel(h).locator("#narration-speed");
+  assert.equal(await speed.inputValue(), "80");
+  assert.equal(await preview(h).locator('[data-part="preview-line"]').textContent(), saved);
+  await speed.press("ArrowRight");
+  await confirmButton(h).click();
+  await panel(h).locator('[data-role="narration-new"]').waitFor();
+  const queued = JSON.parse(narration.posts()[0].body);
+  assert.equal(queued.speed, 85);
+  assert.equal(queued.line, saved);
+  assert.equal(queued.beat, "Continuous");
+  assert.equal(queued.voice, "C3");
+  assert.equal(await takeRow(h, 7).locator('[data-role="narration-choose"]').count(), 0);
+  const prepare = takeRow(h, 7).locator('[data-role="narration-wav"]');
+  await prepare.click();
+  const name = h.outputs().locator('[data-role="media-audio-name"]');
+  await name.waitFor();
+  assert.ok((await name.textContent()).includes("C3-" + TAKE(7) + ".wav"));
+  const rights = h.outputs().locator('[data-role="media-rights"]');
+  await rights.fill("Keep my draft");
+  await prepare.click();
+  await panel(h).locator('[data-role="narration-problem"]').waitFor();
+  assert.equal(await rights.inputValue(), "Keep my draft");
+  assert.deepEqual(media, ["GET"]);
 });

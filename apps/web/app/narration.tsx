@@ -3,11 +3,13 @@ import type {
   NarrationBeat,
   NarrationState,
   NarrationTake,
+  NarrationTarget,
   NarrationView,
   NarrationVoice,
   QueueTake,
   SelectTake,
 } from "@veyra/contracts";
+import { narrationWav } from "./narration-wav";
 import type { Storyboard } from "./storyboard";
 
 /** The five beats a saved storyboard can speak, in scene order. */
@@ -19,8 +21,10 @@ const BEATS: readonly NarrationBeat[] = [
   "Takeaway",
 ];
 
-/** The two voice presets the local narration worker supports. */
-const VOICES: readonly NarrationVoice[] = ["River", "Cedar"];
+const VOICES: readonly NarrationVoice[] = ["Puck", "Heart", "River", "Cedar", "A3", "C3", "D"];
+const TARGETS: readonly NarrationTarget[] = [...BEATS, "Continuous"];
+const CASUAL = "chatting with a mate, slightly amused, loose and spontaneous, " +
+  "talking quietly right into a studio microphone, dry clean unaccompanied speech.";
 
 /**
  * The fixed voice directions the worker sends to the local model. They are
@@ -28,6 +32,11 @@ const VOICES: readonly NarrationVoice[] = ["River", "Cedar"];
  * across seeds.
  */
 const VOICE_DIRECTIONS: Record<NarrationVoice, string> = {
+  A3: "A woman " + CASUAL,
+  C3: "A man " + CASUAL,
+  D: "A woman " + CASUAL + " No reference recording.",
+  Puck: "Playful conversational English. Local Kokoro Puck, base speed 1.05.",
+  Heart: "Warm conversational English. Local Kokoro Heart, base speed 1.03.",
   River:
     "Adult female speaking conversational English in a clear, warm midrange. " +
     "Lively and matter-of-fact at first, then pleasantly surprised, as if " +
@@ -85,12 +94,12 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Phase = "closed" | "loading" | "ready" | "unknown";
-type Pending = "" | "load" | "queue" | "select";
+type Pending = "" | "load" | "queue" | "select" | "audio";
 
 /** One drafted queue request: the confirmation the creator is about to send. */
 type Draft = {
   id: string;
-  beat: NarrationBeat;
+  beat: NarrationTarget;
   voice: NarrationVoice;
   seed: number;
 };
@@ -123,9 +132,9 @@ function hasExactKeys(
   );
 }
 
-function isNarrationBeat(value: unknown): value is NarrationBeat {
+function isNarrationTarget(value: unknown): value is NarrationTarget {
   return (
-    typeof value === "string" && (BEATS as readonly string[]).includes(value)
+    typeof value === "string" && (TARGETS as readonly string[]).includes(value)
   );
 }
 
@@ -160,10 +169,12 @@ const TAKE_KEYS = ["id", "revisionId", "beat", "voice", "seed", "state"];
 function validTake(value: unknown): value is NarrationTake {
   return (
     isRecord(value) &&
-    hasExactKeys(value, TAKE_KEYS) &&
+    hasExactKeys(value, "speed" in value ? [...TAKE_KEYS, "speed"] : TAKE_KEYS) &&
+    (!("speed" in value) || (typeof value.speed === "number" &&
+      Number.isInteger(value.speed) && value.speed >= 75 && value.speed <= 125)) &&
     isCanonicalUuid(value.id) &&
     isCanonicalUuid(value.revisionId) &&
-    isNarrationBeat(value.beat) &&
+    isNarrationTarget(value.beat) &&
     isNarrationVoice(value.voice) &&
     isSeed(value.seed) &&
     isNarrationState(value.state)
@@ -228,16 +239,9 @@ function randomSeed(avoid: number | null): number {
   return seed;
 }
 
-function makeDraft(
-  beat: NarrationBeat,
-  voice: NarrationVoice,
-  avoid: number | null,
-): Draft {
-  return { id: randomUuid(), beat, voice, seed: randomSeed(avoid) };
-}
-
 /** The saved board's exact spoken line for one beat, whitespace included. */
-function lineFor(storyboard: Storyboard, beat: NarrationBeat): string {
+function lineFor(storyboard: Storyboard, beat: NarrationTarget): string {
+  if (beat === "Continuous") return storyboard.scenes.map((scene) => scene.line).join(" ");
   const scene = storyboard.scenes[BEATS.indexOf(beat)];
   return scene?.line ?? "";
 }
@@ -265,11 +269,13 @@ function writeTimeoutMs(): number {
  * released when it is replaced or the panel goes away.
  */
 export function Narration({
+  stageAudio,
   topicId,
   revisionId,
   storyboard,
   onInputsChanged,
 }: {
+  stageAudio: (file: File) => boolean;
   topicId: string;
   revisionId: string;
   /** The saved board whose beats and exact lines are auditioned. */
@@ -279,7 +285,8 @@ export function Narration({
 }) {
   const [phase, setPhase] = useState<Phase>("closed");
   const [view, setView] = useState<NarrationView | null>(null);
-  const [beat, setBeat] = useState<NarrationBeat>("Hook");
+  const [speed, setSpeed] = useState(100);
+  const [beat, setBeat] = useState<NarrationTarget>("Hook");
   const [voice, setVoice] = useState<NarrationVoice>("River");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -291,19 +298,20 @@ export function Narration({
   // Synchronous guards: a second activation before React commits sends
   // nothing, and a response from a superseded read or revision is dropped.
   const mountRef = useRef(0);
-  const busyRef = useRef<"" | "load" | "queue" | "select">("");
+  const busyRef = useRef<Pending>("");
   const requestRef = useRef(0);
   const queueRef = useRef(0);
   const playRef = useRef(0);
   const draftSeededRef = useRef(false);
   const lastSeedRef = useRef<number | null>(null);
+  const previousSeeds = useRef(new Map<string, number>());
   const audioRef = useRef<{ element: HTMLAudioElement; url: string } | null>(
     null,
   );
 
   const waitingRef = useRef<Waiting | null>(waiting);
   const viewRef = useRef<NarrationView | null>(view);
-  const beatRef = useRef<NarrationBeat>(beat);
+  const beatRef = useRef<NarrationTarget>(beat);
   const voiceRef = useRef<NarrationVoice>(voice);
   const draftRef = useRef<Draft | null>(draft);
   waitingRef.current = waiting;
@@ -324,6 +332,8 @@ export function Narration({
     playRef.current += 1;
     draftSeededRef.current = false;
     lastSeedRef.current = null;
+    previousSeeds.current.clear();
+    setSpeed(100);
     waitingRef.current = null;
     const held = audioRef.current;
     audioRef.current = null;
@@ -367,13 +377,24 @@ export function Narration({
    * the draft is confirmed or cancelled a deliberate new take excludes it.
    */
   function freshDraft(
-    nextBeat: NarrationBeat,
+    nextBeat: NarrationTarget,
     nextVoice: NarrationVoice,
-    avoid: number | null,
   ): Draft {
-    const next = makeDraft(nextBeat, nextVoice, avoid);
-    lastSeedRef.current = next.seed;
-    return next;
+    let seed: number;
+    const casual = ["A3", "C3", "D"].includes(nextVoice);
+    if (casual || nextBeat === "Continuous") {
+      // Start each beat with the same performance settings. Vary repeats only.
+      const prior = previousSeeds.current.get(nextVoice + nextBeat) ??
+        viewRef.current?.takes.findLast(
+          (take) => take.revisionId === revisionId &&
+            take.beat === nextBeat && take.voice === nextVoice,
+        )?.seed;
+      seed = prior === undefined ? (casual ? 187 : 42) : randomSeed(prior);
+    } else {
+      seed = randomSeed(lastSeedRef.current);
+      lastSeedRef.current = seed;
+    }
+    return { id: randomUuid(), beat: nextBeat, voice: nextVoice, seed };
   }
 
   function stopAudio() {
@@ -432,9 +453,7 @@ export function Narration({
     }
     if (!draftSeededRef.current) {
       draftSeededRef.current = true;
-      setDraft(
-        freshDraft(beatRef.current, voiceRef.current, lastSeedRef.current),
-      );
+      setDraft(freshDraft(beatRef.current, voiceRef.current));
     }
   }
 
@@ -571,6 +590,7 @@ export function Narration({
    */
   async function choose(take: NarrationTake) {
     if (busyRef.current !== "") return;
+    if (take.beat === "Continuous") return;
     const body: SelectTake = {
       beat: take.beat,
       takeId: take.id,
@@ -677,21 +697,48 @@ export function Narration({
     }
   }
 
+  async function prepareAudio(take: NarrationTake) {
+    if (busyRef.current !== "") return;
+    const mount = mountRef.current;
+    busyRef.current = "audio";
+    setPending("audio");
+    setProblem("");
+    try {
+      const url = narrationUrl(topicId, revisionId) + "/takes/" + take.id + "/audio";
+      const response = await fetch(url, { cache: "no-store", redirect: "error" });
+      if (response.status !== 200) throw Error("Recording unavailable");
+      const file = await narrationWav(await response.arrayBuffer(), take.voice + "-" + take.id + ".wav");
+      if (mountRef.current !== mount) return;
+      if (!stageAudio(file)) setProblem("Finish the current media import before preparing this recording.");
+    } catch {
+      if (mountRef.current === mount) setProblem("Could not prepare the WAV. Check playback and the 10 MiB media limit.");
+    } finally {
+      if (mountRef.current === mount) {
+        busyRef.current = "";
+        setPending("");
+      }
+    }
+  }
+
   function confirm() {
     const held = draftRef.current;
     if (held === null || busyRef.current !== "") return;
+    previousSeeds.current.set(held.voice + held.beat, held.seed);
     void submit({
       id: held.id,
       beat: held.beat,
       line: lineFor(storyboard, held.beat),
       voice: held.voice,
       seed: held.seed,
+      ...(speed === 100 ? {} : { speed }),
     });
   }
 
   /** Drop the drafted request without writing anything. */
   function cancelDraft() {
     if (busyRef.current !== "") return;
+    const held = draftRef.current;
+    if (held) previousSeeds.current.set(held.voice + held.beat, held.seed);
     setProblem("");
     setDraft(null);
   }
@@ -700,7 +747,7 @@ export function Narration({
   function newTake() {
     if (busyRef.current !== "") return;
     setProblem("");
-    setDraft(freshDraft(beat, voice, lastSeedRef.current));
+    setDraft(freshDraft(beat, voice));
   }
 
   /**
@@ -711,23 +758,24 @@ export function Narration({
     if (busyRef.current !== "" || waitingRef.current === null) return;
     setProblem("");
     updateWaiting(null);
-    setDraft(freshDraft(beat, voice, lastSeedRef.current));
+    setDraft(freshDraft(beat, voice));
   }
 
-  function changeBeat(next: NarrationBeat) {
-    if (busyRef.current !== "" || !isNarrationBeat(next)) return;
+  function changeBeat(next: NarrationTarget) {
+    if (busyRef.current !== "" || !isNarrationTarget(next)) return;
     setBeat(next);
     const held = draftRef.current;
     if (held !== null) {
-      setDraft(freshDraft(next, held.voice, lastSeedRef.current));
+      setDraft(freshDraft(next, held.voice));
     }
   }
 
   function changeVoice(next: NarrationVoice) {
     if (busyRef.current !== "" || !isNarrationVoice(next)) return;
     setVoice(next);
+    setSpeed(next === "C3" ? 80 : 100);
     const held = draftRef.current;
-    if (held !== null) setDraft({ ...held, voice: next });
+    if (held !== null) setDraft(freshDraft(held.beat, next));
   }
 
   const busy = pending !== "";
@@ -784,6 +832,9 @@ export function Narration({
               Queueing narration…
             </p>
           )}
+          {pending === "audio" && (
+            <p className="info" role="status">Preparing a WAV for the media import form…</p>
+          )}
           {pending === "select" && (
             <p className="info" role="status" data-role="narration-pending">
               Saving narration choice…
@@ -816,11 +867,11 @@ export function Narration({
                 data-role="narration-beat"
                 value={beat}
                 disabled={busy}
-                onChange={(event) => changeBeat(event.target.value as NarrationBeat)}
+                onChange={(event) => changeBeat(event.target.value as NarrationTarget)}
               >
-                {BEATS.map((name) => (
+                {TARGETS.map((name) => (
                   <option key={name} value={name}>
-                    {name}
+                    {name === "Continuous" ? "Continuous · all five beats" : name}
                   </option>
                 ))}
               </select>
@@ -843,6 +894,15 @@ export function Narration({
                 ))}
               </select>
             </div>
+            <div className="field">
+              <label htmlFor="narration-speed">Speed · {speed}% of preset</label>
+              <input id="narration-speed" data-role="narration-speed" type="range"
+                min={75} max={125} step={5} value={speed} disabled={busy}
+                onChange={(event) => setSpeed(event.target.valueAsNumber)} />
+            </div>
+            {beat === "Continuous" && (
+              <p className="info">Read all five saved lines in one take. Prepare a WAV for Media after listening. Scene timing stays as saved.</p>
+            )}
             {draft !== null && (
               <div
                 className="narration-preview"
@@ -870,8 +930,15 @@ export function Narration({
                 <p>
                   Seed <span data-part="preview-seed">{draft.seed}</span>
                 </p>
+                {(draft.voice === "A3" || draft.voice === "C3") && (
+                  <p className="info">
+                    {draft.voice} requires the synthetic reference recording for {draft.voice === "A3" ? "River" : "Cedar"} in local ComfyUI.
+                  </p>
+                )}
                 <p className="info" data-part="retention-notice">
-                  {RETENTION_NOTICE}
+                  {draft.voice === "Heart" || draft.voice === "Puck"
+                    ? "Kokoro runs locally. Veyra stores this private take. Changing the seed alone does not change Kokoro delivery."
+                    : RETENTION_NOTICE}
                 </p>
                 <div className="outputs-actions">
                   <button
@@ -962,7 +1029,7 @@ export function Narration({
             <ul data-role="narration-takes">
               {view.takes.map((take) => {
                 const reused = take.revisionId !== revisionId;
-                const isChosen = chosen?.[take.beat] === take.id;
+                const isChosen = take.beat !== "Continuous" && chosen?.[take.beat] === take.id;
                 return (
                   <li
                     key={take.id}
@@ -974,7 +1041,7 @@ export function Narration({
                     data-playing={playing === take.id ? "true" : "false"}
                   >
                     <span data-part="take-beat">{take.beat}</span> ·{" "}
-                    <span data-part="take-voice">{take.voice}</span> · seed{" "}
+                    <span data-part="take-voice">{take.voice}</span> · {take.speed ?? 100}% · seed{" "}
                     <span data-part="take-seed">{take.seed}</span> ·{" "}
                     <span data-part="take-state">
                       {STATE_LABELS[take.state]}
@@ -1000,6 +1067,12 @@ export function Narration({
                         >
                           Play
                         </button>
+                        {take.beat === "Continuous" ? (
+                          <button type="button" className="primary" disabled={busy}
+                            data-role="narration-wav" onClick={() => void prepareAudio(take)}>
+                            {pending === "audio" ? "Preparing…" : "Prepare WAV for Media"}
+                          </button>
+                        ) : (
                         <button
                           type="button"
                           className="primary"
@@ -1010,6 +1083,7 @@ export function Narration({
                         >
                           {isChosen ? "Chosen" : "Choose"}
                         </button>
+                        )}
                       </>
                     )}
                   </li>

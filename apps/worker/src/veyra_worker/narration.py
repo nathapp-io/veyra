@@ -5,16 +5,20 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import os
 import re
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Any, TypedDict, cast
+from pathlib import Path
+from typing import Any, NotRequired, TypedDict, cast
 
 _API_URL = "http://127.0.0.1:8080"
 _COMFY_URL = "http://127.0.0.1:8196"
@@ -47,10 +51,20 @@ _PROMPT_UUID = re.compile(
 
 _CLAIM_KEYS = {"version", "id", "lease", "line", "voice", "seed"}
 _TAKE_KEYS = {"id", "revisionId", "beat", "voice", "seed", "state"}
-_BEATS = {"Hook", "Setup", "Change", "Result", "Takeaway"}
+_BEATS = {"Hook", "Setup", "Change", "Result", "Takeaway", "Continuous"}
 _STATES = {"queued", "running", "interrupted", "ready", "failed"}
 
+_KOKORO = {"Puck": ("am_puck", 1.05), "Heart": ("af_heart", 1.03)}
+_REFERENCES = {"A3": "cc005-river.flac", "C3": "cc005-cedar.flac"}
 _VOICE_DESIGN = {
+    "C3": (
+        "A man chatting with a mate, slightly amused, loose and spontaneous, "
+        "talking quietly right into a studio microphone, dry clean unaccompanied speech."
+    ),
+    "A3": (
+        "A woman chatting with a mate, slightly amused, loose and spontaneous, "
+        "talking quietly right into a studio microphone, dry clean unaccompanied speech."
+    ),
     "River": (
         "Adult female speaking conversational English in a clear, warm midrange. "
         "Lively and matter-of-fact at first, then pleasantly surprised, as if "
@@ -64,7 +78,11 @@ _VOICE_DESIGN = {
 }
 
 
+_VOICE_DESIGN["D"] = _VOICE_DESIGN["A3"]
+
+
 class _Claim(TypedDict):
+    speed: NotRequired[int]
     version: int
     id: str
     lease: str
@@ -232,7 +250,7 @@ def _api_request(method: str, path: str, payload: object | None) -> object:
 
 
 def _validate_claim(value: object) -> _Claim:
-    if not isinstance(value, dict) or set(value) != _CLAIM_KEYS:
+    if not isinstance(value, dict) or set(value) - {"speed"} != _CLAIM_KEYS:
         raise ValueError("invalid claim")
     version = value["version"]
     if type(version) is not int or version != 1:
@@ -247,12 +265,16 @@ def _validate_claim(value: object) -> _Claim:
     if not isinstance(line, str) or not line.strip():
         raise ValueError("invalid claim line")
     voice = value["voice"]
-    if not isinstance(voice, str) or voice not in _VOICE_DESIGN:
+    if not isinstance(voice, str) or (voice not in _VOICE_DESIGN and voice not in _KOKORO):
         raise ValueError("invalid claim voice")
     seed = value["seed"]
     if type(seed) is not int or seed < 0 or seed > 2147483647:
         raise ValueError("invalid claim seed")
+    speed = value.get("speed", 100)
+    if type(speed) is not int or not 75 <= speed <= 125:
+        raise ValueError("invalid claim speed")
     return {
+        "speed": speed,
         "version": 1,
         "id": claim_id,
         "lease": lease,
@@ -263,23 +285,21 @@ def _validate_claim(value: object) -> _Claim:
 
 
 def _prompt_graph(claim: _Claim) -> dict[str, object]:
-    return {
-        "1": {
-            "class_type": "VoxCPM_TTS",
-            "inputs": {
-                "model_name": "VoxCPM2",
-                "lora_name": "None",
-                "text": claim["line"],
-                "voice_design": _VOICE_DESIGN[claim["voice"]],
-                "cfg": 2,
-                "steps": 10,
-                "normalize_text": False,
-                "seed": claim["seed"],
-                "force_offload": False,
-                "device": "mps",
-                "dtype": "auto",
-            },
-        },
+    inputs: dict[str, object] = {
+        "model_name": "VoxCPM2",
+        "lora_name": "None",
+        "text": claim["line"],
+        "voice_design": _VOICE_DESIGN[claim["voice"]],
+        "cfg": 1.4 if claim["voice"] in {"A3", "C3", "D"} else 2,
+        "steps": 10,
+        "normalize_text": False,
+        "seed": claim["seed"],
+        "force_offload": False,
+        "device": "mps",
+        "dtype": "auto",
+    }
+    graph: dict[str, object] = {
+        "1": {"class_type": "VoxCPM_TTS", "inputs": inputs},
         "2": {
             "class_type": "SaveAudio",
             "inputs": {
@@ -288,6 +308,14 @@ def _prompt_graph(claim: _Claim) -> dict[str, object]:
             },
         },
     }
+    if claim["voice"] in _REFERENCES:
+        inputs["voice_config"] = ["4", 0]
+        graph["3"] = {"class_type": "LoadAudio", "inputs": {"audio": _REFERENCES[claim["voice"]]}}
+        graph["4"] = {
+            "class_type": "VoxCPM_VoiceCloning",
+            "inputs": {"reference_audio": ["3", 0], "trim_silence": False},
+        }
+    return graph
 
 
 def _submit_prompt(claim: _Claim, deadline: float) -> str:
@@ -756,23 +784,78 @@ def _fetch_audio(filename: str, subfolder: str, deadline: float) -> bytes:
     return audio
 
 
-def _generate(claim: _Claim) -> str:
-    budget_deadline = _monotonic() + _GENERATION_BUDGET_SECONDS
+def _comfy_audio(claim: _Claim, budget_deadline: float) -> bytes:
     prompt_id = _submit_prompt(claim, budget_deadline)
     entry = _wait_for_success(prompt_id, budget_deadline)
     filename, subfolder = _extract_output(entry)
     if _monotonic() >= budget_deadline:
         raise ValueError("generation budget exhausted")
     audio = _fetch_audio(filename, subfolder, budget_deadline)
-    # Fetching the audio may itself have crossed the deadline; the recording is
-    # accepted only while the same generation budget still has time left.
+    return audio
+
+
+def _remaining(deadline: float) -> float:
+    seconds = deadline - _monotonic()
+    if seconds <= 0:
+        raise ValueError("generation budget exhausted")
+    return seconds
+
+
+def _kokoro_audio(claim: _Claim, deadline: float) -> bytes:
+    voice, base_speed = _KOKORO[claim["voice"]]
+    # Only the worker operator can configure the executable and model directory.
+    # Keep the script off the process command line and out of diagnostics.
+    result = subprocess.run(
+        [os.environ.get("VEYRA_KOKORO_PYTHON", sys.executable),
+         str(Path(__file__).with_name("kokoro_local.py")), voice,
+         str(base_speed * claim.get("speed", 100) / 100)],
+        input=claim["line"].encode("utf-8"), stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, timeout=_remaining(deadline), check=True,
+    )
+    if not result.stdout or len(result.stdout) > 10 * 1024 * 1024:
+        raise ValueError("invalid speech output")
+    return result.stdout
+
+
+def _encode_audio(data: bytes, pcm: bool, speed: int, deadline: float) -> bytes:
+    # A seekable file lets FFmpeg finalize the FLAC sample count.
+    with tempfile.TemporaryDirectory(prefix="veyra-speech-") as work:
+        path = Path(work) / "take.flac"
+        source = ["-f", "s16le", "-ar", "24000", "-ac", "1"] if pcm else ["-f", "flac"]
+        tempo = [] if pcm else ["-af", f"atempo={speed / 100}"]
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "pipe",
+             *source, "-i", "pipe:0", "-map", "0:a:0", "-map_metadata", "-1",
+             *tempo, "-sample_fmt", "s16", "-c:a", "flac", str(path)],
+            input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=_remaining(deadline), check=True,
+        )
+        if path.stat().st_size > _MAX_VIEW_BYTES:
+            raise ValueError("recording too large")
+        audio = path.read_bytes()
+    _validate_flac(audio)
+    return audio
+
+
+def _generate(claim: _Claim) -> str:
+    budget_deadline = _monotonic() + _GENERATION_BUDGET_SECONDS
+    speed = claim.get("speed", 100)
+    if claim["voice"] in _KOKORO:
+        audio = _encode_audio(_kokoro_audio(claim, budget_deadline), True, speed, budget_deadline)
+    else:
+        audio = _comfy_audio(claim, budget_deadline)
+        if speed != 100:
+            audio = _encode_audio(audio, False, speed, budget_deadline)
     if _monotonic() >= budget_deadline:
         raise ValueError("generation budget exhausted")
     return base64.b64encode(audio).decode("ascii")
 
 
 def _validate_take(value: object, claim: _Claim) -> str:
-    if not isinstance(value, dict) or set(value) != _TAKE_KEYS:
+    if not isinstance(value, dict) or set(value) - {"speed"} != _TAKE_KEYS:
+        raise ValueError("invalid public take")
+    speed = value.get("speed", 100)
+    if type(speed) is not int or speed != claim.get("speed", 100):
         raise ValueError("invalid public take")
     take_id = value["id"]
     revision = value["revisionId"]

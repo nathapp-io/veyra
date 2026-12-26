@@ -2,6 +2,7 @@ import type {
   NarrationBeat,
   NarrationState,
   NarrationTake,
+  NarrationTarget,
   NarrationView,
   NarrationVoice,
   QueueTake,
@@ -14,7 +15,7 @@ import type { NarrationConflict } from "./topic-store";
 export const NARRATION_BEATS = ["Hook", "Setup", "Change", "Result", "Takeaway"] as const;
 
 /** The voice presets the narration worker supports. */
-export const NARRATION_VOICES = ["River", "Cedar"] as const;
+export const NARRATION_VOICES = ["River", "Cedar", "A3", "C3", "D", "Puck", "Heart"] as const;
 
 /** The largest seed the 32-bit generator accepts. */
 export const MAX_NARRATION_SEED = 2147483647;
@@ -25,6 +26,18 @@ export const NARRATION_LEASE_MS = 20 * 60_000;
 /** Whether one beat name is one of the five a saved storyboard can speak. */
 export function isNarrationBeat(value: unknown): value is NarrationBeat {
   return typeof value === "string" && (NARRATION_BEATS as readonly string[]).includes(value);
+}
+
+export function isNarrationTarget(value: unknown): value is NarrationTarget {
+  return value === "Continuous" || isNarrationBeat(value);
+}
+
+export function isNarrationSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 75 && value <= 125;
+}
+
+function speedFields(speed?: number) {
+  return speed === undefined || speed === 100 ? {} : { speed };
 }
 
 /** Whether one voice name is one of the presets the worker supports. */
@@ -49,11 +62,13 @@ export function isNarrationSeed(value: unknown): value is number {
  */
 export function storableNarrationTake(input: {
   beat: unknown;
+  speed?: unknown;
   voice: unknown;
   seed: unknown;
 }): boolean {
   return (
-    isNarrationBeat(input.beat) && isNarrationVoice(input.voice) && isNarrationSeed(input.seed)
+    isNarrationTarget(input.beat) && isNarrationVoice(input.voice) && isNarrationSeed(input.seed) &&
+    (input.speed === undefined || isNarrationSpeed(input.speed))
   );
 }
 
@@ -91,7 +106,8 @@ export interface StoredNarrationTake {
   id: string;
   topicId: string;
   revisionId: string;
-  beat: NarrationBeat;
+  beat: NarrationTarget;
+  speed?: number;
   line: string;
   voice: NarrationVoice;
   seed: number;
@@ -274,7 +290,13 @@ export function takeVisibleIn(scope: NarrationScope, take: StoredNarrationTake):
   if (sameId(take.revisionId, scope.revisionId)) return true;
   if (scope.lines === null) return false;
   if (take.state !== "ready") return false;
-  return take.line === scope.lines[take.beat];
+  return take.line === spokenText(scope.lines, take.beat);
+}
+
+function spokenText(lines: NarrationLines, target: NarrationTarget): string {
+  return target === "Continuous"
+    ? NARRATION_BEATS.map((beat) => lines[beat]).join(" ")
+    : lines[target];
 }
 
 /** One stored take as the public shape: the lease never leaves storage. */
@@ -285,6 +307,7 @@ export function projectNarrationTake(take: StoredNarrationTake, now: Date): Narr
     beat: take.beat,
     voice: take.voice,
     seed: take.seed,
+    ...speedFields(take.speed),
     state: projectedState(take, now),
   };
 }
@@ -316,6 +339,7 @@ export function projectTakeClaim(take: StoredNarrationTake, lease: string): Take
     line: take.line,
     voice: take.voice,
     seed: take.seed,
+    ...speedFields(take.speed),
   };
 }
 
@@ -407,7 +431,8 @@ function compareQueueOrder(left: StoredNarrationTake, right: StoredNarrationTake
 
 /** The queued input one accepted request would persist, frozen. */
 export interface NarrationTakeInput {
-  beat: NarrationBeat;
+  beat: NarrationTarget;
+  speed?: number;
   line: string;
   voice: NarrationVoice;
   seed: number;
@@ -433,11 +458,11 @@ export function planNarrationQueue(scope: NarrationScope, request: QueueTake): N
   // Only a request the storage representation can hold is admitted: the wire
   // rejects the rest before it reaches a store.
   if (!storableNarrationTake(request)) return { outcome: "conflict" };
-  const line = scope.lines[request.beat];
+  const line = spokenText(scope.lines, request.beat);
   if (typeof line !== "string" || line !== request.line) return { outcome: "conflict" };
   return {
     outcome: "queue",
-    input: { beat: request.beat, line, voice: request.voice, seed: request.seed },
+    input: { beat: request.beat, line, voice: request.voice, seed: request.seed, ...speedFields(request.speed) },
   };
 }
 
@@ -458,6 +483,7 @@ export function sameNarrationRequest(
     take.beat === input.beat &&
     take.line === input.line &&
     take.voice === input.voice &&
+    (take.speed ?? 100) === (input.speed ?? 100) &&
     take.seed === input.seed
   );
 }

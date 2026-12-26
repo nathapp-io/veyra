@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useImperativeHandle, useEffect, useRef, useState } from "react";
 import type {
   MediaImport,
   MediaView,
@@ -203,6 +203,7 @@ function missingSlots(view: MediaView): string[] {
  * repeats an import: an unconfirmed write only offers a manual Refresh.
  */
 export function MediaLibrary({
+  stageAudio,
   topicId,
   revisionId,
   style,
@@ -210,6 +211,7 @@ export function MediaLibrary({
   archived = false,
   onInputsChanged,
 }: {
+  stageAudio?: Ref<(file: File) => boolean>;
   topicId: string;
   revisionId: string;
   /** The saved board's treatment; motion is offered on Color and Simple. */
@@ -440,6 +442,14 @@ export function MediaLibrary({
 
   const rightsError = noteError(rights);
   const hasDraft = file !== null || rights !== "" || approved || fileError !== "";
+  const formRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(stageAudio, () => (audio: File) => {
+    if (hasDraft || busyRef.current || motionBusyRef.current) return false;
+    chooseFile(audio);
+    if (phase !== "ready") void load();
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: "center" }));
+    return true;
+  });
   const canImport =
     phase === "ready" &&
     pending === "" &&
@@ -788,7 +798,7 @@ export function MediaLibrary({
       )}
       {/* Keep the native file input mounted across unrelated GET/PUT errors. */}
       {(phase === "ready" || hasDraft) && (
-        <div className="media-import" data-role="media-form">
+        <div className="media-import" data-role="media-form" ref={formRef}>
           <label>
             Media file
             <input
@@ -802,6 +812,16 @@ export function MediaLibrary({
               }
             />
           </label>
+          {file?.type === "audio/wav" && (
+            <div className="info" data-role="media-audio-name">
+              <p style={{ overflowWrap: "anywhere" }}>
+                {file.name} · After import, assign this file to Audio and select Supplied WAV audio in Preview.
+              </p>
+              <button type="button" className="secondary" disabled={controlPending !== ""} onClick={resetForm}>
+                Discard audio import
+              </button>
+            </div>
+          )}
           {fileError !== "" && (
             <p className="alert" role="alert" data-role="media-error">
               {fileError}
