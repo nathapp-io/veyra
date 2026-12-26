@@ -25,6 +25,7 @@ model Topic {
   previewJobs         PreviewJob[]
   previewRequests     PreviewRequest[]
   motionJobs          MotionJob[]
+  studioRuns          StudioRun[]
   id                  String           @id @db.Uuid
   title               String
   format              String
@@ -379,4 +380,31 @@ model MotionCandidate {
   createdAt DateTime  @default(now()) @db.Timestamptz
 
   @@map("motion_candidates")
+}
+
+/// Private aggregate: immutable step inputs, attempts, digests and candidate versions.
+/// Topic-row locking serializes all transitions with manual edits and evidence changes.
+model StudioRun {
+  id         String @id @db.Uuid
+  topicId    String @db.Uuid
+  topic      Topic  @relation(fields: [topicId], references: [id])
+  generation Int
+  active     Boolean
+  data       Json
+  requests   StudioRequest[]
+
+  @@unique([topicId, generation])
+  @@unique([topicId], map: "studio_runs_one_active_topic", where: raw("active = true"))
+  @@map("studio_runs")
+}
+
+/// Global submission key, including new-topic starts whose response was lost.
+model StudioRequest {
+  requestId String @id @db.Uuid
+  runId     String @db.Uuid
+  run       StudioRun @relation(fields: [runId], references: [id])
+  payload   String
+  receipt   Json
+
+  @@map("studio_requests")
 }

@@ -210,6 +210,15 @@ import {
   type TopicStore,
 } from "./topic-store";
 
+import {
+  archiveStudioRun,
+  createStudioStore,
+  studioScope,
+  type StudioRun,
+  type StudioTransact,
+  type StudioTransaction,
+} from "./studio-store";
+
 /**
  * The configured schema raw statements must address: generated queries are
  * qualified by Prisma, raw ones would fall back to the session search path.
@@ -248,6 +257,54 @@ export class PrismaTopicRepository
   private now(): Date {
     return this.clock === undefined ? new Date() : this.clock();
   }
+
+  private readonly studioTransact: StudioTransact = (topicId, requestId, apply) => this.tx.run(async () => {
+    const db = this.tx.getClient<PrismaClient>();
+    // Global request keys also serialize new-topic starts before a topic row exists.
+    // Lock order is always request -> topic, never the reverse.
+    if (requestId !== null) await db.$queryRawUnsafe(
+      "SELECT true AS locked FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS submission", `${this.schema ?? "public"}:studio:${requestId}`,
+    );
+    if (topicId !== null) await this.lockTopic(db, topicId);
+    const topic = topicId === null ? null : await db.topic.findUnique({
+      where: { id: topicId }, include: { sources: { include: { claims: true } }, briefSnapshots: true },
+    });
+    const revisions = topicId === null ? [] : await db.outputRevision.findMany({ where: { topicId }, select: { id: true, kind: true, version: true } });
+    const rows = topicId === null ? [] : await db.studioRun.findMany({ where: { topicId }, orderBy: { generation: "asc" } });
+    const request = requestId === null ? null : await db.studioRequest.findUnique({ where: { requestId } });
+    // These JSON aggregates are private, written only by the typed transitions below.
+    const state: StudioTransaction = {
+      scope: topic ? studioScope(this.toDomain(topic), topic.archived,
+        topic.sources.map(s => ({ id: s.id, kind: s.kind as ResearchSource["kind"], value: s.value })),
+        topic.sources.flatMap(s => s.claims.map(c => ({ id: c.id, sourceId: c.sourceId, text: c.text, status: c.status as Claim["status"], verificationLosses: c.verificationLosses }))),
+        topic.briefSnapshots.map(s => ({ ...s, evidence: storedEvidence(s.evidence) })),
+        revisions.map(r => ({ ...r, kind: r.kind as OutputKind }))) : null,
+      runs: rows.map(row => row.data as unknown as StudioRun),
+      request: request ? { requestId: request.requestId, payload: request.payload, receipt: request.receipt as unknown as StudioRun } : null,
+      newTopic: null, now: this.now().getTime(),
+    };
+    const before = state.runs.map(run => JSON.stringify(run));
+    const result = apply(state);
+    if (state.newTopic) await db.topic.create({ data: this.toPersistenceCreate(state.newTopic) });
+    for (const [index, run] of state.runs.entries()) {
+      if (JSON.stringify(run) === before[index]) continue;
+      const data = { topicId: run.topicId, generation: run.generation, active: run.status !== "stopped", data: JSON.parse(JSON.stringify(run)) as Prisma.InputJsonObject };
+      await db.studioRun.upsert({ where: { id: run.runId }, create: { id: run.runId, ...data }, update: data });
+    }
+    if (!request && state.request) await db.studioRequest.create({ data: {
+      requestId: state.request.requestId, runId: state.request.receipt.runId,
+      payload: state.request.payload, receipt: JSON.parse(JSON.stringify(state.request.receipt)) as Prisma.InputJsonObject,
+    } });
+    return result;
+  });
+  private readonly studio = createStudioStore(this.studioTransact);
+  readonly readStudioScope = this.studio.readStudioScope;
+  readonly startRun = this.studio.startRun;
+  readonly readRun = this.studio.readRun;
+  readonly claimStep = this.studio.claimStep;
+  readonly renewStep = this.studio.renewStep;
+  readonly finishStep = this.studio.finishStep;
+  readonly stopRun = this.studio.stopRun;
 
   async onModuleInit() {
     try {
@@ -358,10 +415,14 @@ export class PrismaTopicRepository
   }
 
   async addClaim(topicId: string, claim: Claim) {
-    const db = this.tx.getClient<PrismaClient>();
-    if (!await db.researchSource.count({ where: { topicId, id: claim.sourceId } })) return null;
-    await db.claim.create({ data: { topicId, ...claim } });
-    return { ...claim };
+    return this.tx.run(async () => {
+      const db = this.tx.getClient<PrismaClient>();
+      // Evidence membership is part of a run's frozen input guard too.
+      await this.lockTopic(db, topicId);
+      if (!await db.researchSource.count({ where: { topicId, id: claim.sourceId } })) return null;
+      await db.claim.create({ data: { topicId, ...claim } });
+      return { ...claim };
+    });
   }
 
   /**
@@ -393,11 +454,21 @@ export class PrismaTopicRepository
   }
 
   async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
-    const rows = await this.tx.getClient<PrismaClient>().topic.updateManyAndReturn({
-      where: { id },
-      data: change,
+    return this.tx.run(async () => {
+      const db = this.tx.getClient<PrismaClient>();
+      await this.lockTopic(db, id);
+      const rows = await db.topic.updateManyAndReturn({ where: { id }, data: change });
+      if (rows.length && "archived" in change && change.archived) {
+        for (const row of await db.studioRun.findMany({ where: { topicId: id, active: true } })) {
+          const run = row.data as unknown as StudioRun;
+          archiveStudioRun(run);
+          await db.studioRun.update({ where: { id: row.id }, data: {
+            active: false, data: JSON.parse(JSON.stringify(run)) as Prisma.InputJsonObject,
+          } });
+        }
+      }
+      return rows.length ? this.toDomain(rows[0]) : null;
     });
-    return rows.length ? this.toDomain(rows[0]) : null;
   }
 
   async readBrief(topicId: string): Promise<BriefView | null> {

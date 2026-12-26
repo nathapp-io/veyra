@@ -190,6 +190,16 @@ import {
   type TopicStore,
 } from "./topic-store";
 
+import {
+  archiveStudioRun,
+  createStudioStore,
+  studioScope,
+  type StudioRun,
+  type StudioRequest,
+  type StudioTransact,
+  type StudioTransaction,
+} from "./studio-store";
+
 /** A stored claim with the private counter its snapshot copies share. */
 export interface MemoryClaim extends Claim {
   verificationLosses: number;
@@ -308,7 +318,38 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     this.clock = clock ?? (() => new Date());
   }
 
+  private readonly studioRuns = new Map<string, StudioRun[]>();
+  private readonly studioRequests = new Map<string, StudioRequest>();
+  // No await inside this transition: claims, admission and manual edits are serialized by JS.
+  private readonly studioTransact: StudioTransact = async (topicId, requestId, apply) => {
+    const record = topicId === null ? undefined : this.find(topicId);
+    const state: StudioTransaction = {
+      scope: record ? studioScope(record.topic, record.archived, record.sources, record.claims, record.snapshots, record.revisions) : null,
+      runs: structuredClone(this.studioRuns.get(topicId ?? "") ?? []),
+      request: structuredClone(requestId === null ? null : this.studioRequests.get(requestId) ?? null),
+      newTopic: null, now: this.clock().getTime(),
+    };
+    const result = apply(state);
+    if (state.newTopic) this.insertRecord(state.newTopic);
+    const owner = state.newTopic?.id ?? topicId;
+    if (owner !== null) this.studioRuns.set(owner, state.runs);
+    if (state.request) this.studioRequests.set(state.request.requestId, state.request);
+    return result;
+  };
+  private readonly studio = createStudioStore(this.studioTransact);
+  readonly readStudioScope = this.studio.readStudioScope;
+  readonly startRun = this.studio.startRun;
+  readonly readRun = this.studio.readRun;
+  readonly claimStep = this.studio.claimStep;
+  readonly renewStep = this.studio.renewStep;
+  readonly finishStep = this.studio.finishStep;
+  readonly stopRun = this.studio.stopRun;
+
   async insert(topic: Topic): Promise<Topic> {
+    return this.insertRecord(topic);
+  }
+
+  private insertRecord(topic: Topic): Topic {
     // PostgreSQL rejects a duplicate primary key, so the memory backlog keeps
     // the record accepted first instead of replacing its lookup entry.
     if (this.find(topic.id) !== undefined) {
@@ -381,7 +422,10 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     const record = this.find(id);
     if (!record) return null;
     if ("title" in change) record.topic = { ...record.topic, title: change.title };
-    else record.archived = change.archived;
+    else {
+      record.archived = change.archived;
+      if (change.archived) for (const run of this.studioRuns.get(record.topic.id) ?? []) archiveStudioRun(run);
+    }
     return { ...record.topic };
   }
 

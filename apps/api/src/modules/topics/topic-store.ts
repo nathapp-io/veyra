@@ -41,6 +41,7 @@ import type {
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
+import type { StudioStore } from "./studio-store";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
 
@@ -305,7 +306,7 @@ export type FinishMotionResult =
   | null;
 
 /** The storage contract the topic routes read and write through. */
-export interface TopicStore {
+export interface TopicStore extends StudioStore {
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
