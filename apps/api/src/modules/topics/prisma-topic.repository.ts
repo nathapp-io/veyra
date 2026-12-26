@@ -289,7 +289,7 @@ export class PrismaTopicRepository
     const meta = row.data as unknown as StudioRun;
     const legacy = studioNeedsLift(meta);
     if (!legacy && !full) return meta;
-    const stored = await this.studioBodies(db, row.id);
+    const stored = await this.studioBodies(db, row.id, legacy ? undefined : studioActiveStepBodies(meta));
     if (!legacy) return studioHydrateRun(meta, studioPickBodies(stored, studioActiveStepBodies(meta)));
     const lifted = studioLiftRun(meta, stored);
     for (const [stepKey, body] of lifted.bodies) {
@@ -299,7 +299,7 @@ export class PrismaTopicRepository
     return full ? studioHydrateRun(lifted.run, studioPickBodies(lifted.bodies, studioActiveStepBodies(lifted.run))) : lifted.run;
   }
   private async studioReceiptRun(db: PrismaClient, receipt: StudioRun): Promise<StudioRun> {
-    const bodies = await this.studioBodies(db, receipt.runId);
+    const bodies = await this.studioBodies(db, receipt.runId, studioNeedsLift(receipt) ? undefined : studioActiveStepBodies(receipt));
     return studioHydrateRun(receipt, studioPickBodies(bodies, studioActiveStepBodies(receipt)));
   }
 
@@ -402,6 +402,7 @@ export class PrismaTopicRepository
   readonly readStudioBodies = this.studio.readStudioBodies;
   readonly readStudioJob = this.studio.readStudioJob;
   readonly selectStudioVisuals = this.studio.selectStudioVisuals;
+  readonly rejectStudioVisual = this.studio.rejectStudioVisual;
   readonly claimStep = this.studio.claimStep;
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;

@@ -42,7 +42,10 @@ export interface StudioClaim extends StudioStepInput {
   generation: number;
   consentDigest: string;
 }
+export interface StudioVisualBinding { assetId: string | null; sceneDigest: string }
 export interface StudioStep extends StudioStepInput {
+  /** Small frozen descriptor retained without the media body for lease/rejection checks. */
+  visualBinding?: StudioVisualBinding;
   /** Historical steps remain immutable except for this invalidation marker. */
   invalidated?: boolean;
   consentDigest: string;
@@ -102,6 +105,8 @@ export interface StudioRun {
   sceneSpeeds?: Record<string, number>;
   /** Pinned library footage for the five visual beats, once a run has dispatched one. */
   visualSelection?: StudioVisualSelection;
+  /** Worker rejections apply only to the exact scene content that was attempted. */
+  visualRejections?: { scene: string; sceneDigest: string; assetId: string }[];
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
 }
@@ -132,7 +137,7 @@ export const studioLatestCandidate = (run: StudioRun, output: StudioCandidate["o
  * recorded citations only: the review shows an explicit unmapped state instead
  * of borrowing references it never recorded. Stored bytes are never rewritten.
  */
-export function studioCandidateView(stored: StudioCandidate | null): StudioCandidate | null {
+export function studioCandidateView(stored: StudioCandidate | null, format?: TopicInput["format"]): StudioCandidate | null {
   if (stored === null) return null;
   const raw = stored as unknown as Record<string, unknown>;
   const base = { id: stored.id, runId: stored.runId, version: stored.version, inputDigest: stored.inputDigest,
@@ -150,9 +155,11 @@ export function studioCandidateView(stored: StudioCandidate | null): StudioCandi
   const sceneCitations = raw.sceneCitations;
   const mapped = shortBlocks.length > 0 && Array.isArray(sceneCitations) && sceneCitations.length === 5 &&
     sceneCitations.every(list => Array.isArray(list) && list.length > 0 && list.every(id => typeof id === "string"));
-  return mapped
+  const owner = raw.shortCitationOwner === "Post" || raw.shortCitationOwner === "Video" ? raw.shortCitationOwner :
+    format === "Both" ? "Post" : format === "Video" ? "Video" : null;
+  return mapped && owner !== null
     ? { ...base, shape: 2, output: "Video", storyboard, short, shortBlocks,
-        shortCitationOwner: raw.shortCitationOwner === "Post" ? "Post" : "Video", sceneCitations: sceneCitations as StudioCitationRefs[] }
+        shortCitationOwner: owner, sceneCitations: sceneCitations as StudioCitationRefs[] }
     : { ...base, shape: 1, output: "Video", storyboard, short };
 }
 export interface StudioFinish {
@@ -184,7 +191,9 @@ export interface StudioStore {
   /** Indexed lookup of the run and step that own one dispatched worker job. */
   readStudioJob(jobId: string): Promise<StudioJobOwner | null>;
   /** Atomically pins the scene-specific footage selection of one run. */
-  selectStudioVisuals(topicId: string, runId: string, selection: StudioVisualSelection): Promise<StudioResult>;
+  selectStudioVisuals(topicId: string, runId: string, selection: StudioVisualSelection, expected: StudioVisualSelection | null): Promise<StudioResult>;
+  /** Rejects just one leased scene binding; preserves all other qualifying bindings. */
+  rejectStudioVisual(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   claimStep(topicId: string, runId: string, input: StudioClaim): Promise<StudioStep | null>;
   renewStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   finishStep(topicId: string, runId: string, key: string, finish: StudioFinish): Promise<StudioResult>;
@@ -328,9 +337,19 @@ export function studioLiftRun(run: StudioRun, stored: Map<string, StudioStepBody
   return { run: { ...run, steps }, bodies, lifted };
 }
 
-/** The same five scene bindings for one style; the pinning generation may differ. */
+/** Exact selection identity, including the generation that pinned it. */
 export const studioSameVisuals = (pinned: StudioVisualSelection | undefined, next: StudioVisualSelection): boolean =>
-  pinned !== undefined && pinned.style === next.style && studioCanonical(pinned.beats) === studioCanonical(next.beats);
+  pinned !== undefined && pinned.generation === next.generation && pinned.style === next.style && studioCanonical(pinned.beats) === studioCanonical(next.beats);
+
+/** The scene content a worker evaluated; timing-only changes need no new footage. */
+export const studioVisualSceneDigest = (scene: { line: string; caption: string; note: string }): string =>
+  studioDigest([scene.line, scene.caption, scene.note]);
+/** Read only the descriptor, never duplicate base64 media into scheduling metadata. */
+function visualBinding(inputs: StudioJson): StudioVisualBinding | undefined {
+  const payload = (inputs as { payload?: { scene?: { line: string; caption: string; note: string }; asset?: { inputId?: string } | null } } | null)?.payload;
+  if (!payload?.scene || !(payload.asset === null || typeof payload.asset?.inputId === "string")) return undefined;
+  return { assetId: payload.asset?.inputId?.toLowerCase() ?? null, sceneDigest: studioVisualSceneDigest(payload.scene) };
+}
 
 /** Bodies attach to live steps only; an invalidated generation stays archived. */
 export const studioActiveStepBodies = (run: StudioRun): string[] => studioActiveSteps(run).map(step => step.key);
@@ -534,20 +553,51 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         });
       });
     },
-    async selectStudioVisuals(topicId, runId, selection) {
+    async selectStudioVisuals(topicId, runId, selection, expected) {
       if (!studioUuid(topicId) || !studioUuid(runId)) return null;
       const frozen = structuredClone(selection);
+      const prior = structuredClone(expected);
       return transact(topicId.toLowerCase(), null, { runs: "meta", runId }, state => {
         const run = owned(state, runId);
         if (!run) return null;
-        if (run.status === "stopped" || state.scope?.archived) return conflict;
+        if (!live(run, state.scope, state.now) || frozen.generation !== run.generation ||
+            studioCanonical(run.visualSelection ?? null) !== studioCanonical(prior)) return conflict;
         // Only the run's own effective style may pin footage, and one binding
         // covers the five beats of a storyboard.
         if (frozen.style !== studioRunStyle(run) || frozen.beats.length !== NARRATION_BEATS.length) return conflict;
         if (studioSameVisuals(run.visualSelection, frozen)) return structuredClone(run);
+        // A successful claim pins its asset too. Even a current planner cannot
+        // change it underneath a running worker or a completed qualifying clip.
+        if (studioActiveSteps(run).some(step => {
+          if (step.stage !== "visuals" || !(step.state === "done" || (step.state === "running" && step.leaseExpiresAt > state.now))) return false;
+          const index = NARRATION_BEATS.findIndex(beat => beat === step.scene);
+          const assetId = step.visualBinding ? step.visualBinding.assetId : run.visualSelection?.beats[index];
+          return frozen.beats[index] !== assetId;
+        })) return conflict;
         run.visualSelection = frozen;
+        run.version++;
         state.touch(run);
         return structuredClone(run);
+      });
+    },
+    async rejectStudioVisual(topicId, runId, key, leaseId) {
+      if (!studioUuid(topicId) || !studioUuid(runId)) return false;
+      return transact(topicId.toLowerCase(), null, { runs: "meta", runId, bodies: [key] }, state => {
+        const run = owned(state, runId);
+        const step = run?.steps.find(item => item.key === key);
+        if (!run || !step || step.stage !== "visuals" || !leased(run, step, leaseId, state)) return false;
+        const binding = step.visualBinding ?? visualBinding(state.stepBodies.get(key)?.inputs ?? null);
+        if (!binding || binding.assetId === null || step.scene === null ||
+            run.visualSelection?.beats[NARRATION_BEATS.findIndex(beat => beat === step.scene)] !== binding.assetId) return false;
+        run.visualRejections ??= [];
+        if (!run.visualRejections.some(item => item.scene === step.scene && item.sceneDigest === binding.sceneDigest && item.assetId === binding.assetId)) {
+          run.visualRejections.push({ scene: step.scene, sceneDigest: binding.sceneDigest, assetId: binding.assetId });
+        }
+        step.invalidated = true;
+        run.status = "queued"; run.reason = null; delete run.blocker;
+        run.version++;
+        state.touch(run);
+        return true;
       });
     },
     async claimStep(topicId, runId, input) {
@@ -558,6 +608,14 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         if (!run || run.status === "review" || !live(run, state.scope, state.now)) return null;
         // A plan built from another generation or consent never claims work.
         if (frozen.generation !== run.generation || frozen.consentDigest !== run.consent.inputDigest) return null;
+        const binding = frozen.stage === "visuals" ? visualBinding(frozen.inputs) : undefined;
+        if (frozen.stage === "visuals") {
+          const selection = run.visualSelection;
+          const index = NARRATION_BEATS.findIndex(beat => beat === frozen.scene);
+          if (!binding || !selection || selection.generation !== run.generation || selection.style !== studioRunStyle(run) || index < 0 ||
+              binding.assetId !== selection.beats[index] ||
+              run.visualRejections?.some(item => item.scene === frozen.scene && item.sceneDigest === binding.sceneDigest && item.assetId === binding.assetId)) return null;
+        }
         const key = studioDigest([run.runId, frozen.stage, frozen.scene, frozen.inputDigest]);
         const active = studioActiveSteps(run);
         let step = active.find(item => item.key === key);
@@ -585,6 +643,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         if (!step) {
           step = { stage: frozen.stage, scene: frozen.scene, inputDigest: frozen.inputDigest, dependencies: frozen.dependencies,
             inputs: frozen.inputs, billable: frozen.billable, inputsDigest, key, consentDigest: run.consent.inputDigest,
+            ...(binding ? { visualBinding: binding } : {}),
             generation: run.generation, state: "running", jobId: randomUUID(), attempts: 0, leaseId: "", leaseExpiresAt: 0,
             outputDigest: null, result: null };
           run.steps.push(step);

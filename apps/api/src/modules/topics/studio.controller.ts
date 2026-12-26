@@ -96,7 +96,7 @@ export class StudioController {
       const view = await this.enrich(run, await this.runner.current(topicId, run));
       // The topic's current run — its id and its version — must be the one that
       // was projected, or this view would describe a superseded state.
-      const after = await this.store.readRun(topicId);
+      const after = await this.store.readRunMeta(topicId);
       if (after !== null && after.runId === run.runId && after.version === run.version) return JsonResponse.Ok(view);
       // Never answer an unvalidated projection: a bounded retry, then a conflict the browser can re-read.
       if (attempt >= 2) throw new ConflictException();

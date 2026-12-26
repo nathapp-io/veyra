@@ -94,6 +94,7 @@ test('US-005 AC-14 GET current revalidates the topic run id and version before a
   const path = `/topics/${run.topicId}/studio/current`;
   assert.equal((await h.inject('GET', path)).statusCode, 200);
   const original = h.store.readRun.bind(h.store);
+  const metadata = h.store.readRunMeta.bind(h.store);
   // The topic's current run moves on while the read is in flight.
   let moved = 0;
   h.store.readRun = async (topicId, runId) => {
@@ -108,14 +109,20 @@ test('US-005 AC-14 GET current revalidates the topic run id and version before a
   // A version that keeps moving never yields an unvalidated projection either.
   moved = 0;
   let reads = 0;
-  h.store.readRun = async (topicId, runId) => {
-    const value = await original(topicId, runId);
+  const movingVersion = read => async (topicId, runId) => {
+    const value = await read(topicId, runId);
     return value ? { ...value, version: value.version + (++reads % 2) } : value;
   };
+  h.store.readRun = movingVersion(original);
+  h.store.readRunMeta = movingVersion(metadata);
   assert.equal((await h.inject('GET', path)).statusCode, 409);
   assert.equal(reads, 6, 'three attempts, two reads each, and no unvalidated answer');
-  h.store.readRun = original;
+  let fullReads = 0; let metaReads = 0;
+  h.store.readRun = async (...args) => { fullReads++; return original(...args); };
+  h.store.readRunMeta = async (...args) => { metaReads++; return metadata(...args); };
   assert.equal((await h.inject('GET', path)).statusCode, 200, 'a stable run still answers');
+  assert.equal(fullReads, 1, 'D-3 current hydrates the projected run only once');
+  assert.equal(metaReads, 1, 'D-3 version revalidation reads metadata, not media');
 });
 
 test('Boundary: existing-topic preparation validates supplied details and route ownership', async t => {

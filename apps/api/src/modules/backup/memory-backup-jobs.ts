@@ -22,7 +22,7 @@ import type {
 import type { StoredRevision } from "../topics/brief-view";
 import { storedCutDecision } from "../topics/cut-review-view";
 import type { StoredMotionJob } from "../topics/motion-view";
-import type { StudioRequest, StudioRun, StudioStepBody } from "../topics/studio-store";
+import type { StudioJobOwner, StudioRequest, StudioRun, StudioStepBody } from "../topics/studio-store";
 import type {
   MemoryNarrationTake,
   MemoryPreviewArtifacts,
@@ -67,6 +67,8 @@ export interface MemoryBackupState {
   studioRequests: Map<string, StudioRequest>;
   /** Immutable studio step bytes, discarded with the transient runs they belong to. */
   studioBodies: Map<string, StudioStepBody>;
+  /** Indexed transient job owners, discarded with their runs. */
+  studioJobs: Map<string, StudioJobOwner>;
 }
 
 /** One staged revision and the topic record that holds it. */

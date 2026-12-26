@@ -6,7 +6,7 @@ import type {
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
-import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
+import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
 export class StudioSafeTransientError extends Error {}
@@ -218,16 +218,32 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const library = await this.store.listMedia(run.topicId) ?? [];
     const eligible = this.qualifying(library, style);
     const usable = new Set(eligible.map(asset => asset.id.toLowerCase()));
+    const candidate = latest(run, "Video");
+    if (candidate?.output !== "Video") return footageBlocked;
+    const scenes = candidate.storyboard.scenes;
+    const rejected = (index: number, id: string) => run.visualRejections?.some(item =>
+      item.scene === NARRATION_BEATS[index] && item.sceneDigest === studioVisualSceneDigest(scenes[index]!) && item.assetId === id.toLowerCase()) ?? false;
+    // Imported filenames are the library's content description. Rank those
+    // against the actual scene (including its visual direction), not UUID order.
+    // This is a relevance hint, not proof of observable action: worker validation
+    // may still reject a readable clip and that decision is persisted per scene.
+    const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(word => word.length > 2) ?? []);
+    const relevance = (asset: MediaAsset, index: number) => {
+      const scene = scenes[index]!;
+      const target = words(`${NARRATION_BEATS[index]} ${scene.line} ${scene.caption} ${scene.note}`);
+      return [...words(asset.name)].filter(word => target.has(word)).length;
+    };
     const pinned = run.visualSelection && run.visualSelection.style === style && run.visualSelection.beats.length === NARRATION_BEATS.length ?
       run.visualSelection.beats : null;
     const beats: (string | null)[] = NARRATION_BEATS.map((_, index) => {
       const id = pinned?.[index] ?? null;
-      return id !== null && usable.has(id.toLowerCase()) ? id.toLowerCase() : null;
+      return id !== null && usable.has(id.toLowerCase()) && !rejected(index, id) ? id.toLowerCase() : null;
     });
     const broken = new Set<string>();
     const live = () => eligible.filter(asset => !broken.has(asset.id.toLowerCase()));
     const fill = (index: number): string | null => {
-      const pool = live();
+      const pool = live().filter(asset => !rejected(index, asset.id))
+        .sort((a, b) => relevance(b, index) - relevance(a, index) || a.id.localeCompare(b.id));
       if (style === "Documentary") {
         const taken = new Set(beats.filter((id): id is string => id !== null));
         return pool.find(asset => !taken.has(asset.id.toLowerCase()))?.id.toLowerCase() ?? null;
@@ -256,7 +272,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     }
     const selection: StudioVisualSelection = { generation: run.generation, style: style ?? "Simple", beats };
     if (deliver !== undefined && !studioSameVisuals(run.visualSelection, selection)) {
-      const pinnedRun = await this.store.selectStudioVisuals(run.topicId, run.runId, selection);
+      const pinnedRun = await this.store.selectStudioVisuals(run.topicId, run.runId, selection, run.visualSelection ?? null);
       if (pinnedRun === null || "conflict" in pinnedRun) {
         return { blocked: "The run changed while selecting footage; recheck", nextAction: { kind: "recheck", label: "Recheck progress" } };
       }
@@ -379,6 +395,11 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     if (!found) return false;
     const { run, step } = found;
     if (input.error) {
+      // A worker has positively rejected this scene's footage, not failed the
+      // whole production. Fence and archive that attempt before trying another
+      // asset. The normal planner offers a style change only after exhaustion.
+      if (input.error === "needs-media" && step.stage === "visuals" &&
+          await this.store.rejectStudioVisual(run.topicId, run.runId, step.key, input.leaseId)) return true;
       if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
       const needsMedia = input.error === "needs-media";
       const result = await this.block(run, `Local production: ${input.error}`, needsMedia ?
@@ -448,8 +469,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       }),
       nextAction: status === "stopped" ? { kind: "resume", label: "Resume with current consent or prepare a new preview" } : status === "blocked" ? blocked ?? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
       usage: { completions: usage, remaining: Math.max(0, 8 - usage) },
-      candidates: { brief: studioCandidateView(latest(run, "Brief")), post: studioCandidateView(latest(run, "Post")),
-        video: studioCandidateView(latest(run, "Video")) },
+      candidates: { brief: studioCandidateView(latest(run, "Brief"), run.topic.format), post: studioCandidateView(latest(run, "Post"), run.topic.format),
+        video: studioCandidateView(latest(run, "Video"), run.topic.format) },
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],
       eligibility: { post: blockedByApproval, video: blockedByApproval, both: blockedByApproval },
       worker: run.topic.format === "Post" ? null : { online: !receipt && this.online(), lastHeartbeatAt: receipt || this.lastHeartbeat === null ? null : new Date(this.lastHeartbeat).toISOString() },

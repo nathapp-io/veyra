@@ -54,6 +54,49 @@ export async function completed(store, clock) {
 }
 
 export const sharedStudioCases = [
+  ["D-1", "worker rejection is leased, durable and isolated to exact scene content", async (store, clock, other = store) => {
+    const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic scene', format: 'Video', style: 'Simple' } });
+    const assetId = randomUUID();
+    const selection = { generation: run.generation, style: 'Simple', beats: Array(5).fill(assetId) };
+    await store.selectStudioVisuals(run.topicId, run.runId, selection, null);
+    const claim = (scene, text) => stepInput(run, { stage: 'visuals', scene, billable: false, inputDigest: `${scene}-${text}`,
+      inputs: { payload: { scene: { line: text, caption: text, note: '' }, asset: { inputId: assetId } } } });
+    const hook = await store.claimStep(run.topicId, run.runId, claim('Hook', 'Original scene'));
+    assert.ok(hook);
+    assert.equal(await other.rejectStudioVisual(run.topicId, run.runId, hook.key, randomUUID()), false);
+    assert.equal(await other.rejectStudioVisual(run.topicId, run.runId, hook.key, hook.leaseId), true);
+    assert.equal(await store.rejectStudioVisual(run.topicId, run.runId, hook.key, hook.leaseId), false);
+    const after = await other.readRunMeta(run.topicId);
+    assert.equal(after.visualRejections.length, 1);
+    assert.equal(after.visualRejections[0].assetId, assetId);
+    assert.equal(after.steps[0].invalidated, true);
+    assert.deepEqual(after.visualSelection, selection);
+    assert.equal(await store.claimStep(run.topicId, run.runId, claim('Hook', 'Original scene')), null, 'the exact rejected binding stays excluded');
+    const setup = await other.claimStep(run.topicId, run.runId, claim('Setup', 'Original scene'));
+    assert.ok(setup, 'a scene rejection is not a global asset ban');
+  }],
+  ["D-4", "visual selection fences generation, prior binding and dispatched asset across sessions", async (store, clock, other = store) => {
+    const input = { ...startInput(clock), topic: { title: 'Synthetic footage', format: 'Video', style: 'Documentary' } };
+    const run = await store.startRun(input);
+    const selection = { generation: run.generation, style: 'Documentary', beats: Array.from({ length: 5 }, () => randomUUID()) };
+    assert.deepEqual(await other.selectStudioVisuals(run.topicId, run.runId, { ...selection, generation: run.generation - 1 }, null), conflict);
+    assert.ok((await store.selectStudioVisuals(run.topicId, run.runId, selection, null)).runId);
+    const competing = { ...selection, beats: [randomUUID(), ...selection.beats.slice(1)] };
+    assert.deepEqual(await other.selectStudioVisuals(run.topicId, run.runId, competing, null), conflict, 'a delayed initial selection loses CAS');
+    assert.deepEqual((await store.readRunMeta(run.topicId)).visualSelection, selection);
+    const claim = assetId => stepInput(run, { stage: 'visuals', scene: 'Hook', billable: false, inputDigest: assetId,
+      inputs: { payload: { style: 'Documentary', scene: { line: 'Action', caption: '', note: '', seconds: 4 }, asset: { inputId: assetId } } } });
+    assert.equal(await other.claimStep(run.topicId, run.runId, claim(competing.beats[0])), null, 'claim must match winning selection');
+    const step = await store.claimStep(run.topicId, run.runId, claim(selection.beats[0]));
+    assert.ok(step);
+    assert.deepEqual(await other.selectStudioVisuals(run.topicId, run.runId, competing, selection), conflict, 'a dispatched binding cannot change underneath its lease');
+    const current = await store.readRunMeta(run.topicId);
+    const stopped = await store.stopRun(run.topicId, run.runId, current.version);
+    const resumed = await other.applyStudioAction({ topicId: run.topicId, runId: run.runId, payload: 'resume', action: { kind: 'resume', requestId: randomUUID(), expectedVersion: stopped.version } });
+    assert.ok(resumed.generation > run.generation);
+    assert.deepEqual(await store.selectStudioVisuals(run.topicId, run.runId, competing, selection), conflict, 'stale planner cannot overwrite a new generation');
+    assert.ok((await other.selectStudioVisuals(run.topicId, run.runId, { ...selection, generation: resumed.generation }, selection)).runId);
+  }],
   ["US-008 recovery", "durable stop and resume receipts preserve completed keys across sessions", async (store, clock, other = store) => {
     const { run, saved, claim } = await completed(store, clock);
     const { changes } = await recoveryHarness(store, clock);

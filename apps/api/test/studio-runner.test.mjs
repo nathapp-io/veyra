@@ -496,3 +496,66 @@ test('a candidate stored before assertion mappings projects as an unmapped shape
   assert.equal(view.candidates.post.short, 'Legacy short copy.');
   assert.equal(view.candidates.brief.shape, 2, 'a candidate that recorded its references keeps them');
 });
+
+
+test('D-1 scene content ranks footage ahead of UUID order', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive(); online(h);
+  const clips = [];
+  for (let i = 0; i < 6; i++) clips.push(await importClip(h, `unrelated-${i}.mp4`, 'Synthetic licence'));
+  // Put the matching metadata last in UUID order, regardless of random ids.
+  const ordered = clips.toSorted((a, b) => a.id.localeCompare(b.id));
+  const match = ordered.at(-1);
+  const list = h.store.listMedia.bind(h.store);
+  h.store.listMedia = async id => (await list(id)).map(asset => ({ ...asset, name: asset.id === match.id ? 'One Hook observable-action.mp4' : 'unrelated.mp4' }));
+  await narrate(h);
+  const hook = await h.runner.claimJob();
+  assert.equal(hook.payload.asset.inputId, match.id, 'match the scene, not just file eligibility');
+});
+
+test('D-1 worker needs-media replaces only the rejected scene and survives runner restart', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive(); online(h);
+  for (let i = 0; i < 6; i++) await importClip(h, `clip-${i}.mp4`, 'Synthetic licence');
+  await narrate(h);
+  const hook = await h.runner.claimJob();
+  assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+  const setup = await h.runner.claimJob();
+  const pinned = (await h.read()).visualSelection.beats;
+  const reject = job => h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, error: 'needs-media' });
+  assert.equal(await reject(setup), true);
+  assert.equal(await reject(setup), false, 'late or duplicate rejection is fenced');
+  const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
+  const restarted = new StudioRunner(h.store, h.options);
+  restarted.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  const replacement = await restarted.claimJob();
+  assert.ok(replacement, 'a readable unsuitable clip must not leave the run blocked');
+  assert.equal(replacement.scene, 'Setup');
+  assert.notEqual(replacement.payload.asset.inputId, setup.payload.asset.inputId);
+  const next = (await h.read()).visualSelection.beats;
+  assert.deepEqual([next[0], ...next.slice(2)], [pinned[0], ...pinned.slice(2)], 'qualifying bindings stay pinned');
+  assert.equal(await restarted.finishJob({ version: 1, jobId: replacement.jobId, leaseId: replacement.leaseId, step: replacement.step, inputDigest: replacement.inputDigest, error: 'needs-media' }), true);
+  assert.equal(await restarted.claimJob(), null, 'finite alternatives, no looping on rejected footage');
+  const view = await restarted.current(h.run.topicId);
+  assert.equal(view.status, 'blocked');
+  assert.equal(view.nextAction.kind, 'change-style');
+});
+
+
+test('D-2 current and replay project legacy Both short-copy references as Post-owned', async t => {
+  const h = await runnerFixture(t, 'Both', { writeStage: async input => {
+    const result = await h.writer(input);
+    if (result.candidate?.output === 'Video') {
+      delete result.candidate.shape;
+      delete result.candidate.shortCitationOwner;
+    }
+    return result;
+  } });
+  await h.drive();
+  const run = await h.read();
+  const stored = run.candidates.find(c => c.output === 'Video');
+  assert.equal(stored.shortCitationOwner, undefined);
+  assert.equal((await h.runner.current(run.topicId)).candidates.video.shortCitationOwner, 'Post');
+  assert.equal(h.runner.receipt(run).candidates.video.shortCitationOwner, 'Post');
+  assert.deepEqual((await h.read()).candidates.find(c => c.output === 'Video'), stored);
+});

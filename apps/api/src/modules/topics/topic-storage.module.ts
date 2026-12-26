@@ -199,7 +199,6 @@ import {
   createStudioStore,
   studioActiveStepBodies,
   studioHydrateRun,
-  studioPickBodies,
   studioScope,
   studioStepMeta,
   type StudioJobOwner,
@@ -333,11 +332,12 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   private readonly studioRuns = new Map<string, StudioRun[]>();
   private readonly studioBodies = new Map<string, StudioStepBody>();
   private readonly studioRequests = new Map<string, StudioRequest>();
-  private studioBodiesOf(runId: string): Map<string, StudioStepBody> {
-    const prefix = `${runId.toLowerCase()}:`;
-    const bodies = new Map<string, StudioStepBody>();
-    for (const [key, value] of this.studioBodies) if (key.startsWith(prefix)) bodies.set(key.slice(prefix.length), value);
-    return bodies;
+  private readonly studioJobs = new Map<string, StudioJobOwner>();
+  private studioBodiesOf(runId: string, keys: readonly string[]): Map<string, StudioStepBody> {
+    return new Map(keys.flatMap(key => {
+      const body = this.studioBodies.get(`${runId.toLowerCase()}:${key}`);
+      return body === undefined ? [] : [[key, body] as const];
+    }));
   }
   /** Only the run an operation asked for is cloned; the history is never copied. */
   private studioLoad(runs: StudioRun[], load: StudioLoad): StudioRun[] {
@@ -348,22 +348,14 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       runs.filter(run => run.runId === wanted[0]);
     // Only live steps keep their bodies; an invalidated generation stays archived.
     return selected.map(run => load.runs === "meta" ? structuredClone(run) :
-      structuredClone(studioHydrateRun(run, studioPickBodies(this.studioBodiesOf(run.runId), studioActiveStepBodies(run)))));
+      structuredClone(studioHydrateRun(run, this.studioBodiesOf(run.runId, studioActiveStepBodies(run)))));
   }
   private studioReceiptOf(requestId: string | null): StudioRequest | null {
     const request = requestId === null ? undefined : this.studioRequests.get(requestId);
     if (!request) return null;
     const runs = this.studioRuns.get(request.receipt.topicId.toLowerCase()) ?? [];
-    const bodies = runs.some(run => run.runId === request.receipt.runId) ? this.studioBodiesOf(request.receipt.runId) : new Map<string, StudioStepBody>();
+    const bodies = runs.some(run => run.runId === request.receipt.runId) ? this.studioBodiesOf(request.receipt.runId, studioActiveStepBodies(request.receipt)) : new Map<string, StudioStepBody>();
     return structuredClone({ ...request, receipt: studioHydrateRun(request.receipt, bodies) });
-  }
-  /** The run and step that own one dispatched worker job; memory holds no external index. */
-  private studioJobOwner(jobId: string): StudioJobOwner | null {
-    for (const runs of this.studioRuns.values()) for (const run of runs) {
-      const step = run.steps.find(item => item.jobId.toLowerCase() === jobId);
-      if (step) return { topicId: run.topicId, runId: run.runId, stepKey: step.key };
-    }
-    return null;
   }
   private studioStoreRun(owner: string, run: StudioRun) {
     const meta = studioStepMeta(structuredClone(run));
@@ -385,15 +377,17 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       request: this.studioReceiptOf(requestId),
       newTopic: null, now: this.clock().getTime(),
       stepBodies: load.runs === "meta" && load.bodies?.length ?
-        new Map([...this.studioBodiesOf(load.runId?.toLowerCase() ?? "")].filter(([key]) => load.bodies!.includes(key))) : new Map(),
-      job: load.runs === "none" && load.jobId !== undefined ? this.studioJobOwner(load.jobId) : null,
+        this.studioBodiesOf(load.runId?.toLowerCase() ?? "", load.bodies) : new Map(),
+      job: load.runs === "none" && load.jobId !== undefined ? structuredClone(this.studioJobs.get(load.jobId) ?? null) : null,
       touch: run => { dirty.add(run.runId); },
       writeBody: (runId, key, patch) => {
         const id = `${runId.toLowerCase()}:${key}`;
         const current = { ...(this.studioBodies.get(id) ?? { inputs: null, result: null }), ...bodies.get(id) };
         bodies.set(id, { ...current, ...patch });
       },
-      indexJob: () => { /* the memory store scans its own metadata; nothing to index */ },
+      indexJob: (runId, stepKey, jobId) => {
+        if (topicId !== null) this.studioJobs.set(jobId.toLowerCase(), { topicId, runId, stepKey });
+      },
     };
     const result = apply(state);
     if (state.newTopic) this.insertRecord(state.newTopic);
@@ -412,6 +406,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly readStudioBodies = this.studio.readStudioBodies;
   readonly readStudioJob = this.studio.readStudioJob;
   readonly selectStudioVisuals = this.studio.selectStudioVisuals;
+  readonly rejectStudioVisual = this.studio.rejectStudioVisual;
   readonly claimStep = this.studio.claimStep;
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;
@@ -465,6 +460,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     // Step bodies are immutable values: the draft only adds entries the commit publishes.
     for (const [key, value] of this.studioBodies) draft.studioBodies.set(key, value);
     for (const [key, value] of this.studioRequests) draft.studioRequests.set(key, value);
+    for (const [key, value] of this.studioJobs) draft.studioJobs.set(key, value);
     for (const [key, value] of this.previewArtifacts) draft.previewArtifacts.set(key, copy(value));
     draft.sequences.preview = sequence;
     const result = await apply(draft);
@@ -479,6 +475,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     if (record && before) Object.assign(record, before);
     this.studioRuns.set(topicId, draft.studioRuns.get(topicId) ?? []);
     for (const [key, value] of draft.studioBodies) this.studioBodies.set(key, value);
+    for (const [key, value] of draft.studioJobs) if (value.topicId === topicId) this.studioJobs.set(key, value);
     const receipt = draft.studioRequests.get(requestId); if (receipt) this.studioRequests.set(requestId, receipt);
     for (const job of before?.previewJobs ?? []) {
       const bytes = draft.previewArtifacts.get(job.id.toLowerCase()); if (bytes) this.previewArtifacts.set(job.id.toLowerCase(), bytes);
@@ -1971,6 +1968,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       studioRuns: this.studioRuns,
       studioRequests: this.studioRequests,
       studioBodies: this.studioBodies,
+      studioJobs: this.studioJobs,
     };
   }
 }

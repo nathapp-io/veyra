@@ -42,11 +42,13 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   // An approved library clip the scenes are drawn from, when the case supplies footage.
   const footage = options.footage ? await store.importMedia(topic.id, { name: 'Synthetic footage.mp4', mime: 'video/mp4',
     base64: syntheticMp4().toString('base64'), approved: true, rights: 'Synthetic footage licence' }) : null;
+  run = await store.selectStudioVisuals(topic.id, run.runId, { generation: run.generation, style: 'Simple', beats: Array(5).fill(footage?.id ?? null) }, null);
+  assert.ok(run.runId);
   for (const [i, beat] of ['Hook', 'Setup', 'Change', 'Result', 'Takeaway'].entries()) {
     await step('narration', beat, { payload: { line: board.scenes[i].line, voice: 'Puck', seed: i, speed: 95 } }, { audio: tinyFlacBase64() });
-    await step('visuals', beat, { payload: footage ?
+    await step('visuals', beat, { payload: { style: 'Simple', scene: board.scenes[i], ...(footage ?
       { asset: { inputId: footage.id, mime: 'video/mp4', bytes: footage.size, rights: footage.rights }, label: 'Approved footage' } :
-      { asset: null, label: 'Illustration' } }, { clip: syntheticMp4().toString('base64') });
+      { asset: null, label: 'Illustration' }) } }, { clip: syntheticMp4().toString('base64') });
     await step('alignment', beat, {}, { seconds: 4, cues: [{ start: 0, end: 1, text: board.scenes[i].line }] });
   }
   const timed = { ...board, scenes: board.scenes.map(s => ({ ...s, caption: `[0.00] ${s.line}` })) };

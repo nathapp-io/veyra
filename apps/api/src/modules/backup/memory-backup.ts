@@ -268,6 +268,7 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
   const previousStudioRuns = new Map(state.studioRuns);
   const previousStudioRequests = new Map(state.studioRequests);
   const previousStudioBodies = new Map(state.studioBodies);
+  const previousStudioJobs = new Map(state.studioJobs);
   try {
     state.topics.length = 0;
     for (const record of newestFirst) state.topics.push(record);
@@ -287,6 +288,7 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
     // holds no run, and no late finish can reach the state restored beside it.
     state.studioRuns.clear();
     state.studioRequests.clear();
+    state.studioJobs.clear();
     state.studioBodies.clear();
   } catch (error) {
     state.topics.length = 0;
@@ -303,8 +305,10 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
     for (const [id, runs] of previousStudioRuns) state.studioRuns.set(id, runs);
     state.studioRequests.clear();
     for (const [id, request] of previousStudioRequests) state.studioRequests.set(id, request);
+    state.studioJobs.clear();
     state.studioBodies.clear();
     for (const [id, body] of previousStudioBodies) state.studioBodies.set(id, body);
+    for (const [id, owner] of previousStudioJobs) state.studioJobs.set(id, owner);
     state.sequences.preview = previousSequences.preview;
     state.sequences.motion = previousSequences.motion;
     throw error;

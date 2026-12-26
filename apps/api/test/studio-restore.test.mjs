@@ -272,6 +272,7 @@ test('US-010 AC-4 a successful restore discards transient studio runs and receip
     sequences: { preview: 0, motion: 0 },
     studioRuns: new Map([[h.subject.id, [run]]]),
     studioRequests: new Map([[h.requestId, receipt]]),
+    studioJobs: new Map([[randomUUID(), { topicId: h.subject.id, runId: h.run.runId, stepKey: "fixture" }]]),
     studioBodies: new Map([[`${h.run.runId}:fixture`, { inputs: {}, result: {} }]]),
   };
   const result = await restoreMemoryBackup(iterate(records), state);
@@ -279,6 +280,7 @@ test('US-010 AC-4 a successful restore discards transient studio runs and receip
   assert.equal(state.studioRuns.size, 0, 'the restored installation holds no run of the old generation');
   assert.equal(state.studioRequests.size, 0, 'no frozen receipt of the old installation survives');
   assert.equal(state.studioBodies.size, 0, 'no immutable step body of the old installation survives');
+  assert.equal(state.studioJobs.size, 0, 'no transient job owner survives restore');
   // The editorial rows the archive carried are installed beside the discard.
   assert.deepEqual(state.topics.map(topic => topic.topic.id), [h.subject.id]);
   assert.deepEqual(state.byId.get(h.subject.id).claims.map(claim => [claim.text, claim.status]), [[h.kept.text, 'verified']]);
