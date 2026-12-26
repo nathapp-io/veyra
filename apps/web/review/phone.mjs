@@ -327,6 +327,16 @@ function init() {
   }
 
   function setCaptions(show) {
+    const embedded = trackEl?.track?.cues?.[0]?.id === "veyra-burned-1";
+    captionsButton.disabled = embedded;
+    captionsButton.textContent = embedded ? "Captions embedded" : "Captions";
+    if (embedded) {
+      state.captionsOn = true;
+      captionsButton.setAttribute("aria-label", "Captions embedded in video");
+      captionsButton.setAttribute("aria-pressed", "true");
+      trackEl.track.mode = "hidden";
+      return;
+    }
     state.captionsOn = show;
     captionsButton.setAttribute("aria-pressed", String(show));
     captionsButton.setAttribute("aria-label", show ? "Hide captions" : "Show captions");
@@ -1173,6 +1183,7 @@ function init() {
       return;
     }
     state.media.captionsLoaded = true;
+    setCaptions(state.captionsOn);
     setMediaStatus();
     updateEligibility();
   };

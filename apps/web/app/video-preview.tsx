@@ -2080,6 +2080,17 @@ export function VideoPreview({
                 <track
                   data-role="video-preview-captions"
                   kind="captions"
+                  key={view.lastReady.id}
+                  ref={(element) => {
+                    if (!element) return;
+                    const sync = () => {
+                      const track = element.track;
+                      if (track.cues?.[0]?.id === "veyra-burned-1") track.mode = "hidden";
+                    };
+                    element.addEventListener("load", sync);
+                    sync();
+                    return () => element.removeEventListener("load", sync);
+                  }}
                   default
                   srcLang="en"
                   label="Captions"

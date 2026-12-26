@@ -16,15 +16,16 @@ import os
 import re
 import secrets
 import shutil
-import struct
 import subprocess
 import tempfile
 import time
-import zlib
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from io import BytesIO
 from typing import BinaryIO, Literal, cast
+
+from PIL import Image, ImageDraw, ImageFont
 
 from .still_limits import MAX_STILL_DIMENSION, MAX_STILL_PIXELS, still_within_limits
 
@@ -47,7 +48,6 @@ _DECODE_TIMEOUT_SECONDS = 120.0
 _ENCODE_TIMEOUT_SECONDS = 15 * 60.0
 _POLL_SECONDS = 0.02
 
-_BEAT_NAMES = ("Hook", "Setup", "Change", "Result", "Takeaway")
 _STYLES = ("Color", "Simple", "Documentary")
 
 _UUID = re.compile(
@@ -84,39 +84,6 @@ _FIELD_COLORS: dict[str, tuple[int, int, int]] = {
     "Color": (13, 17, 23),
     "Simple": (244, 241, 234),
     "Documentary": (13, 17, 23),
-}
-
-# A small built-in 5x7 bitmap alphabet renders the fixed beat names, so a build
-# without drawtext or a system font still draws its labels.
-_FONT: dict[str, tuple[str, ...]] = {
-    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    "D": ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
-    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    "N": ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
-    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    "Y": ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-    " ": ("00000",) * 7,
-    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
 }
 
 PreviewErrorCode = Literal["media", "duration", "limit", "tooling", "worker"]
@@ -205,7 +172,7 @@ class _Visual:
 
 
 @dataclass(frozen=True)
-class _Label:
+class _Caption:
     path: str
     x: int
     y: int
@@ -1019,7 +986,7 @@ def _build_vtt(timeline: _Timeline, captions: tuple[str, str, str, str, str]) ->
     blocks = ["WEBVTT"]
     for index in range(5):
         start, end = timeline.cues_ms[index]
-        blocks.append(f"{_timestamp(start)} --> {_timestamp(end)}\n{_escape_caption(captions[index])}")
+        blocks.append(f"veyra-burned-{index + 1}\n{_timestamp(start)} --> {_timestamp(end)}\n{_escape_caption(captions[index])}")
     data = ("\n\n".join(blocks) + "\n").encode("utf-8")
     if len(data) > _MAX_VTT_BYTES:
         raise RenderError("limit", "captions exceed the 64 KiB limit")
@@ -1075,85 +1042,83 @@ def _assemble_audio(
             _write_zeros(output, beat_bytes - take_size, cancel)
 
 
-def _png_rgba(width: int, height: int, pixels: bytearray) -> bytes:
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data))
-            + tag
-            + data
-            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+def _caption_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    configured = os.environ.get("VEYRA_CAPTION_FONT")
+    paths = [configured] if configured else [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ]
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            if configured:
+                raise RenderError("tooling", "configured caption font unavailable") from None
+    return ImageFont.load_default(size=size)
+
+
+def _wrap_caption(text: str, font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> str | None:
+    """Wrap literal text to the phone-safe width, splitting long tokens when needed."""
+    lines: list[str] = []
+    for paragraph in text.splitlines():
+        line = ""
+        for word in paragraph.split():
+            if len(lines) >= 6:
+                return None
+            joined = f"{line} {word}" if line else word
+            if font.getlength(joined) <= 568:
+                line = joined
+                continue
+            if line:
+                lines.append(line)
+            line = ""
+            for char in word:
+                if font.getlength(line + char) > 568:
+                    lines.append(line)
+                    if len(lines) >= 6:
+                        return None
+                    line = ""
+                line += char
+        if line:
+            lines.append(line)
+    return "\n".join(lines) if len(lines) <= 6 else None
+
+
+def _write_caption(style: str, text: str, destination: str, budget: _Budget) -> _Caption:
+    # Draw text as pixels. User captions never become FFmpeg syntax or filenames.
+    for size in (44, 40, 36, 32, 28, 24):
+        font = _caption_font(size)
+        wrapped = _wrap_caption(text, font)
+        if not wrapped:
+            continue
+        spacing = size // 5
+        measure = ImageDraw.Draw(Image.new("L", (1, 1)))
+        left, top, right, bottom = measure.multiline_textbbox(
+            (0, 0), wrapped, font=font, spacing=spacing, align="center",
         )
-
-    raw = bytearray()
-    stride = width * 4
-    for row in range(height):
-        raw.append(0)
-        raw.extend(pixels[row * stride : (row + 1) * stride])
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-        + chunk(b"IEND", b"")
-    )
-
-
-def _label_image(style: str, name: str) -> tuple[bytes, int, int, int, int]:
-    if style == "Color":
-        scale, padding = 6, 18
-        background: tuple[int, int, int, int] | None = (245, 165, 36, 255)
-        foreground: tuple[int, int, int, int] = (13, 17, 23, 255)
-        top = 72
-    elif style == "Simple":
-        scale, padding = 6, 0
-        background = None
-        foreground = (27, 36, 48, 255)
-        top = 96
+        width = int(right - left + 49)
+        height = int(bottom - top + 37)
+        if width <= 624 and height <= 262:
+            break
     else:
-        scale, padding = 4, 10
-        background = (13, 17, 23, 200)
-        foreground = (255, 255, 255, 255)
-        top = 48
-    text = name.upper()
-    glyph_width = (len(text) * 6 - 1) * scale
-    glyph_height = 7 * scale
-    width = glyph_width + 2 * padding
-    height = glyph_height + 2 * padding
-    pixels = bytearray(width * height * 4)
-    if background is not None:
-        row = bytes(background) * width
-        stride = width * 4
-        for y in range(height):
-            pixels[y * stride : (y + 1) * stride] = row
-    fg = bytes(foreground)
-    for index, character in enumerate(text):
-        glyph = _FONT.get(character, _FONT[" "])
-        origin_x = padding + index * 6 * scale
-        origin_y = padding
-        for row_index, bits in enumerate(glyph):
-            for column_index, bit in enumerate(bits):
-                if bit != "1":
-                    continue
-                for dy in range(scale):
-                    for dx in range(scale):
-                        px = origin_x + column_index * scale + dx
-                        py = origin_y + row_index * scale + dy
-                        offset = (py * width + px) * 4
-                        pixels[offset : offset + 4] = fg
-    x = max(0, (_WIDTH - width) // 2)
-    return _png_rgba(width, height, pixels), width, height, x, top
+        raise RenderError("limit", "caption too long for the video frame")
 
-
-def _write_label(
-    style: str,
-    name: str,
-    destination: str,
-    budget: _Budget,
-) -> _Label:
-    data, _width, _height, x, y = _label_image(style, name)
-    budget.reserve(len(data))
+    image = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(image)
+    background = (255, 207, 65, 255) if style == "Color" else (13, 17, 23, 234)
+    foreground = (13, 17, 23) if style == "Color" else (255, 255, 255)
+    draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=17, fill=background)
+    draw.multiline_text(
+        (24 - left, 18 - top), wrapped, font=font, fill=foreground,
+        spacing=spacing, align="center",
+    )
+    encoded = BytesIO()
+    image.save(encoded, format="PNG")
+    budget.reserve(encoded.tell())
     with open(destination, "wb") as handle:
-        handle.write(data)
-    return _Label(path=destination, x=x, y=y)
+        handle.write(encoded.getbuffer())
+    return _Caption(path=destination, x=(_WIDTH - width) // 2, y=1040 - height)
 
 
 def _hex_color(style: str) -> str:
@@ -1182,7 +1147,7 @@ def _scale_pad(style: str) -> str:
 def _encode_video(
     board: _Board,
     visuals: tuple[_Visual | None, _Visual | None, _Visual | None, _Visual | None, _Visual | None],
-    labels: tuple[_Label, _Label, _Label, _Label, _Label],
+    captions: tuple[_Caption, _Caption, _Caption, _Caption, _Caption],
     timeline: _Timeline,
     audio_pcm: str,
     destination: str,
@@ -1234,8 +1199,8 @@ def _encode_video(
                 f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},"
                 f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
             )
-        label = labels[index]
-        label_input = add_input(
+        caption = captions[index]
+        caption_input = add_input(
             [
                 "-protocol_whitelist",
                 "file",
@@ -1248,11 +1213,11 @@ def _encode_video(
                 "-t",
                 f"{duration + 0.2:.3f}",
                 "-i",
-                label.path,
+                caption.path,
             ]
         )
         parts.append(
-            f"[b{index}][{label_input}:v]overlay={label.x}:{label.y}:format=auto,"
+            f"[b{index}][{caption_input}:v]overlay={caption.x}:{caption.y}:format=auto,"
             f"format={_MP4_PIXEL_FORMAT},trim=end_frame={count},setpts=PTS-STARTPTS[v{index}]"
         )
     joined = "".join(f"[v{index}]" for index in range(5))
@@ -1452,26 +1417,26 @@ def render(
             cancel,
         )
 
-        labels: list[_Label] = []
+        captions: list[_Caption] = []
         for index in range(5):
-            label_path = generated(f"label-{index}.png")
-            created.append(label_path)
-            labels.append(
-                _write_label(parsed_board.style, _BEAT_NAMES[index], label_path, budget)
+            caption_path = generated(f"caption-{index}.png")
+            created.append(caption_path)
+            captions.append(
+                _write_caption(parsed_board.style, parsed_board.captions[index], caption_path, budget)
             )
-        label_tuple: tuple[_Label, _Label, _Label, _Label, _Label] = (
-            labels[0],
-            labels[1],
-            labels[2],
-            labels[3],
-            labels[4],
+        caption_tuple: tuple[_Caption, _Caption, _Caption, _Caption, _Caption] = (
+            captions[0],
+            captions[1],
+            captions[2],
+            captions[3],
+            captions[4],
         )
 
         created.append(final_mp4)
         _encode_video(
             parsed_board,
             visuals,
-            label_tuple,
+            caption_tuple,
             timeline,
             audio_pcm,
             final_mp4,
