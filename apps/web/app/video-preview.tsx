@@ -1898,6 +1898,9 @@ export function VideoPreview({
               </select>
             </div>
 
+            {mode === "wav" && view.audioId !== null && revisionNumber > 1 && (
+              <p className="info">Check that the assigned WAV still matches this revision’s words and timing.</p>
+            )}
             {mode === "wav" && view.audioId === null && (
               <div
                 className="alert panel"
@@ -2077,6 +2080,17 @@ export function VideoPreview({
                 <track
                   data-role="video-preview-captions"
                   kind="captions"
+                  key={view.lastReady.id}
+                  ref={(element) => {
+                    if (!element) return;
+                    const sync = () => {
+                      const track = element.track;
+                      if (track.cues?.[0]?.id === "veyra-burned-1") track.mode = "hidden";
+                    };
+                    element.addEventListener("load", sync);
+                    sync();
+                    return () => element.removeEventListener("load", sync);
+                  }}
                   default
                   srcLang="en"
                   label="Captions"

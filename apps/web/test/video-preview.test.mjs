@@ -466,7 +466,7 @@ async function openStudio(t, options = {}) {
             status: 200,
             contentType: "text/vtt; charset=utf-8",
             headers: { "Cache-Control": "no-store" },
-            body: "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nWhy\n",
+            body: "WEBVTT\n\n" + (options.burned ? "veyra-burned-1\n" : "") + "00:00:00.000 --> 00:00:04.000\nWhy\n",
           });
           return;
         }
@@ -1674,6 +1674,18 @@ test("AC-13: a late POST response for a previous revision cannot replace the cur
 });
 
 // --- AC-14 ----------------------------------------------------------------
+
+test("the studio hides duplicate WebVTT cues on a captioned MP4", async (t) => {
+  const ready = job({ id: jobId(81), state: "ready", error: null });
+  const h = await openStudio(t, {
+    previewView: view({ latest: ready, lastReady: ready }),
+    burned: true,
+  });
+  await h.openPreview();
+  const track = h.capture();
+  await track.waitFor({ state: "attached" });
+  await waitUntil(() => track.evaluate((el) => el.track.mode === "hidden"));
+});
 
 test("AC-14: the built player loads matching video and default caption URLs for the ready job", async (t) => {
   const ready = job({ id: jobId(81), state: "ready", error: null });

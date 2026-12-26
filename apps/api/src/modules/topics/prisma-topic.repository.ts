@@ -82,6 +82,7 @@ import {
   NARRATION_LEASE_MS,
   claimableNarrationTake,
   decodeNarrationBoard,
+  inheritedChoices,
   narrationLinesFrom,
   planNarrationFinish,
   isNarrationVoice,
@@ -446,6 +447,9 @@ export class PrismaTopicRepository
           text: true,
         },
       });
+      if (kind === "Video" && input.expectedHeadId !== null) {
+        await this.inheritVideoInputs(db, row.topicId, input.expectedHeadId, row.id, row.text);
+      }
       // The consistent state read under the lock plus our own appended row; no
       // second live read can mix later evidence into the returned view.
       return projectRevisionView({
@@ -453,6 +457,37 @@ export class PrismaTopicRepository
         revisions: [...projection.revisions, { ...row, kind: row.kind as OutputKind }],
       });
     });
+  }
+
+  /** Copy references inside the same topic lock and transaction as the new head. */
+  private async inheritVideoInputs(
+    db: PrismaClient, topicId: string, previousId: string, revisionId: string, text: string,
+  ): Promise<void> {
+    const slots = await db.mediaSlot.findMany({
+      where: { topicId, revisionId: previousId },
+      select: { slot: true, assetId: true },
+    });
+    if (slots.length) {
+      const promoted = await this.promotedProvenance(db, topicId, slots.map((row) => row.assetId));
+      await db.mediaSlot.createMany({
+        data: slots.map(({ slot, assetId }) => ({
+          topicId, revisionId, slot,
+          assetId: promoted.get(assetId.toLowerCase())?.sourceAssetId ?? assetId,
+        })),
+      });
+    }
+    const lines = narrationLinesFrom(text);
+    if (!lines) return;
+    const choices = await this.readNarrationSelections(db, topicId, previousId);
+    if (!choices.length) return;
+    const takes = await db.narrationTake.findMany({
+      where: { topicId, id: { in: choices.map((choice) => choice.takeId) } },
+      select: { id: true, line: true, beat: true, state: true },
+    });
+    const data = inheritedChoices(revisionId, lines, choices, takes.map((take) => ({
+      ...take, beat: storedNarrationBeat(take.beat), state: storedNarrationState(take.state),
+    })));
+    if (data.length) await db.narrationSelection.createMany({ data });
   }
 
   async recordDecision(

@@ -98,6 +98,20 @@ export interface NarrationBoard {
   scenes: NarrationScene[];
 }
 
+/** A new Video revision only inherits choices that still speak its exact saved lines. */
+export function inheritedChoices(
+  revisionId: string,
+  lines: NarrationLines | null,
+  choices: readonly StoredNarrationSelection[],
+  takes: readonly Pick<StoredNarrationTake, "id" | "beat" | "line" | "state">[],
+): StoredNarrationSelection[] {
+  if (!lines) return [];
+  return choices.filter((choice) => takes.some((take) =>
+    take.id === choice.takeId && take.state === "ready" &&
+    take.beat === choice.beat && take.line === lines[choice.beat],
+  )).map((choice) => ({ ...choice, revisionId }));
+}
+
 /** The stored lifecycle states; `interrupted` is a read projection. */
 export type StoredNarrationState = "queued" | "running" | "ready" | "failed";
 

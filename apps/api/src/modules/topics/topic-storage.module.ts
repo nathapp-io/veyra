@@ -69,6 +69,7 @@ import {
   NARRATION_LEASE_MS,
   claimableNarrationTake,
   decodeNarrationBoard,
+  inheritedChoices,
   narrationLinesFrom,
   planNarrationFinish,
   planNarrationQueue,
@@ -422,6 +423,21 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       ...projection,
       revisions: [...projection.revisions, append],
     });
+    const previous = kind === "Video" ? this.head(record, "Video") : undefined;
+    if (previous) {
+      const choices = inheritedChoices(
+        append.id, narrationLinesFrom(append.text),
+        this.revisionSelections(record, previous), record.narrationTakes,
+      );
+      const slots = new Map(record.slots.get(previous.id));
+      // Generated motion belongs to its original revision. Retain the source still.
+      const promoted = this.promotedProvenance(record);
+      for (const [slot, id] of slots) {
+        slots.set(slot, promoted.get(id.toLowerCase())?.sourceAssetId ?? id);
+      }
+      if (slots.size) record.slots.set(append.id, slots);
+      record.narrationSelections.push(...choices);
+    }
     record.revisions.push(append);
     return view;
   }
