@@ -50,7 +50,7 @@ import { prismaOptions } from "../../config/prisma";
 import type { BackupRecord } from "../backup/backup-records";
 import type { BackupStore, RestoreResult } from "../backup/backup-store";
 import { exportMemoryBackup, restoreMemoryBackup } from "../backup/memory-backup";
-import type { MemorySequences } from "../backup/memory-backup-jobs";
+import type { MemoryBackupState, MemorySequences } from "../backup/memory-backup-jobs";
 import {
   evidenceNeedsReview,
   planDecision,
@@ -1863,23 +1863,28 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   }
 
   exportBackup(): AsyncIterable<BackupRecord> {
-    return exportMemoryBackup({
-      topics: this.topics,
-      byId: this.byId,
-      previewArtifacts: this.previewArtifacts,
-      motionCandidates: this.motionCandidates,
-      sequences: this.sequences,
-    });
+    return exportMemoryBackup(this.backupState());
   }
 
   async restoreBackup(records: AsyncIterable<BackupRecord>): Promise<RestoreResult> {
-    return restoreMemoryBackup(records, {
+    return restoreMemoryBackup(records, this.backupState());
+  }
+
+  /**
+   * The store's state as the backup reads and a restore replaces it. The
+   * transient studio maps are handed over too, so a successful restore
+   * discards them with the editorial state they belonged to.
+   */
+  private backupState(): MemoryBackupState {
+    return {
       topics: this.topics,
       byId: this.byId,
       previewArtifacts: this.previewArtifacts,
       motionCandidates: this.motionCandidates,
       sequences: this.sequences,
-    });
+      studioRuns: this.studioRuns,
+      studioRequests: this.studioRequests,
+    };
   }
 }
 
