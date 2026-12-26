@@ -1,8 +1,8 @@
 import { Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type {
-  RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
-  StudioJobStep, StudioStageKey, StudioWorkerHeartbeat,
+  MediaAsset, RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
+  StudioJobStep, StudioNextAction, StudioStageKey, StudioWorkerHeartbeat,
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
@@ -15,12 +15,35 @@ export interface StudioRunnerOptions {
   complete?: StudioCompletion;
   writeStage?: (input: StudioWritingInput) => Promise<StudioWritingResult>;
 }
+/** The runner needs the library bytes to freeze approved media into a claimed job. */
+export interface StudioRunnerStore extends StudioStore {
+  listMedia(topicId: string): Promise<MediaAsset[] | null>;
+  readMediaBytes(topicId: string, assetId: string): Promise<Buffer | null>;
+}
 const json = (value: unknown): StudioJson => JSON.parse(JSON.stringify(value)) as StudioJson;
 const completions = studioCompletions;
 const latest = studioLatestCandidate;
 const writingStages = (run: StudioRun): WritingStage[] => ["evidence", "brief", ...(run.topic.format === "Video" ? [] : ["post" as const]), ...(run.topic.format === "Post" ? [] : ["storyboard" as const])];
 const done = (run: StudioRun, stage: StudioStageKey, scene: string | null = null) => studioActiveSteps(run).find(s => s.stage === stage && s.scene === scene && s.state === "done");
 const workerSteps: StudioJobStep[] = ["narration", "visuals", "alignment", "render"];
+const ILLUSTRATION = "Illustration";
+const FOOTAGE = "Approved footage";
+const styleChangeAction: StudioNextAction = { kind: "change-style", label: "Prepare a style change or add approved footage" };
+/** Poster text policy: the opening of the shared short copy, bounded to 240 code points. */
+export const studioCoverSubtitle = (short: string): string => {
+  const points = Array.from(short.trim());
+  if (points.length <= 240) return points.join("");
+  const clipped = points.slice(0, 240).join("");
+  // Never cut a word in half; fall back to the hard bound when there is no boundary.
+  const boundary = Math.max(clipped.lastIndexOf(". "), clipped.lastIndexOf(" "));
+  return boundary > 120 ? clipped.slice(0, boundary).trimEnd() : clipped.trimEnd();
+};
+type StudioJobPlan = Omit<Extract<StudioJob, { step: "narration" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+  Omit<Extract<StudioJob, { step: "visuals" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+  Omit<Extract<StudioJob, { step: "alignment" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
+  Omit<Extract<StudioJob, { step: "render" }>, "version" | "jobId" | "leaseId" | "inputDigest">;
+/** A plan that cannot be dispatched yet, with the one action it offers. */
+interface StudioPlanBlocked { blocked: string; nextAction?: StudioNextAction }
 
 /** Lifecycle polling only discovers durable work. Claims, attempts and results are store-fenced. */
 export class StudioRunner implements OnModuleInit, OnModuleDestroy {
@@ -32,7 +55,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private readonly writer: (input: StudioWritingInput) => Promise<StudioWritingResult>;
   private readonly logger = new Logger(StudioRunner.name);
 
-  constructor(private readonly store: StudioStore, options: StudioRunnerOptions = {}) {
+  constructor(private readonly store: StudioRunnerStore, options: StudioRunnerOptions = {}) {
     this.now = options.now ?? Date.now;
     this.writer = options.writeStage ?? (input => writeStage(input, options.complete ?? (async () => { throw new Error("AI unavailable"); })));
   }
@@ -44,12 +67,17 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   workerHeartbeatAt = () => this.lastHeartbeat;
   heartbeat(input: StudioWorkerHeartbeat) { this.lastHeartbeat = this.now(); this.capabilities = structuredClone(input.capabilities); }
   private online() { return this.lastHeartbeat !== null && this.now() - this.lastHeartbeat < 45_000; }
+  private consentExpired(run: StudioRun) { return run.consent.expiresAt <= this.now(); }
 
-  private async fenceReason(run: StudioRun): Promise<string | null> {
-    if (run.consent.expiresAt <= this.now()) return "Consent expired; prepare a new preview";
+  /** Inputs changed or the topic archived; consent expiry is a dispatch fence only. */
+  private async inputFence(run: StudioRun): Promise<string | null> {
     const scope = await this.store.readStudioScope(run.topicId);
     if (!scope || scope.archived || scope.digest !== run.scopeDigest || studioCanonical(scope.heads) !== studioCanonical(run.heads)) return "Inputs changed; prepare a new preview";
     return null;
+  }
+  private async fenceReason(run: StudioRun): Promise<string | null> {
+    if (this.consentExpired(run)) return "Consent expired; prepare a new preview";
+    return this.inputFence(run);
   }
   private async block(run: StudioRun, reason: string, blocker?: StudioRun["blocker"]) {
     return this.store.setStudioState(run.topicId, run.runId, run.version, "blocked", reason, blocker);
@@ -70,6 +98,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     if (this.ticking) return;
     this.ticking = true;
     try {
+      // The store enumerates only runs that can still schedule work.
       for (const ref of await this.store.listStudioRuns()) {
         const run = await this.store.readRun(ref.topicId, ref.runId);
         if (!run || !["queued", "running"].includes(run.status)) continue;
@@ -95,7 +124,9 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const inputs = json({ preparation: run.preparation, intermediate, generation: run.generation });
     const inputDigest = studioDigest(inputs);
     const dependencies = studioActiveSteps(run).filter(s => s.state === "done" && s.billable && s.scene === null).map(s => s.key);
-    const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene: null, inputDigest, dependencies, inputs, billable: true });
+    // The claim names the generation and consent this plan was built from.
+    const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene: null, inputDigest, dependencies, inputs, billable: true,
+      generation: run.generation, consentDigest: run.consent.inputDigest });
     if (!step || !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) return;
     // Recheck the durable lease after claim resolves: stop may have won during storage I/O.
     // Heartbeat even while a provider is slow. An expired or fenced lease never commits.
@@ -104,6 +135,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     renewal.unref();
     try {
       const result = await this.writer({ preparation: run.preparation, stage, intermediate,
+        claimExcerptIds: run.preparation.claimExcerptIds,
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
       if (result.state === "blocked") {
@@ -125,8 +157,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     for (const ref of await this.store.listStudioRuns()) {
       const run = await this.store.readRun(ref.topicId, ref.runId);
       if (!run || run.topic.format === "Post" || !["queued", "running"].includes(run.status) || await this.fenceReason(run)) continue;
-      const plan = this.workerPlan(run);
-      if (!plan || typeof plan === "string") continue;
+      const plan = await this.workerPlan(run, true);
+      if (!plan || "blocked" in plan) continue;
       const { step: stage, scene } = plan;
       if (this.workerBlocker(stage)) continue;
       const inputs = json({ ...plan, generation: run.generation });
@@ -135,7 +167,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         stage === "render" ? ["storyboard", "narration", "visuals", "alignment"].includes(s.stage) :
           stage === "alignment" ? s.stage === "narration" && s.scene === scene : s.stage === "storyboard"
       )).map(s => s.key);
-      const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene, inputDigest, inputs, dependencies, billable: false });
+      const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene, inputDigest, inputs, dependencies, billable: false,
+        generation: run.generation, consentDigest: run.consent.inputDigest });
       if (!step || !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) continue;
       const job: StudioJob = { ...plan, version: 1, jobId: step.jobId, leaseId: step.leaseId, inputDigest };
       if (Buffer.byteLength(JSON.stringify(job)) > 128 * 1024 * 1024) {
@@ -148,10 +181,27 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
-  private workerPlan(run: StudioRun): Omit<Extract<StudioJob, { step: "narration" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
-    Omit<Extract<StudioJob, { step: "visuals" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
-    Omit<Extract<StudioJob, { step: "alignment" }>, "version" | "jobId" | "leaseId" | "inputDigest"> |
-    Omit<Extract<StudioJob, { step: "render" }>, "version" | "jobId" | "leaseId" | "inputDigest"> | string | null {
+  /**
+   * Approved library media with recorded rights, chosen deterministically per
+   * scene: five distinct clips for Documentary, stills elsewhere. Original
+   * illustrations are drawn only when the library has nothing suitable.
+   */
+  private async approvedAssets(run: StudioRun, style: string): Promise<{ assets: (MediaAsset | null)[] } | StudioPlanBlocked> {
+    const library = await this.store.listMedia(run.topicId) ?? [];
+    const eligible = library.filter(asset => asset.rights.trim().length > 0 && asset.size > 0)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (style === "Documentary") {
+      const clips = eligible.filter(asset => asset.mime === "video/mp4");
+      if (clips.length < NARRATION_BEATS.length) {
+        return { blocked: "Documentary needs five approved clips with recorded rights; prepare a style change or add footage", nextAction: styleChangeAction };
+      }
+      return { assets: NARRATION_BEATS.map((_, index) => clips[index]!) };
+    }
+    const stills = eligible.filter(asset => asset.mime === "image/png" || asset.mime === "image/jpeg");
+    return { assets: NARRATION_BEATS.map((_, index) => stills.length ? stills[index % stills.length]! : null) };
+  }
+
+  private async workerPlan(run: StudioRun, materialize: boolean): Promise<StudioJobPlan | StudioPlanBlocked | null> {
     const candidate = latest(run, "Video");
     if (candidate?.output !== "Video") return null;
     const board = candidate.storyboard;
@@ -162,6 +212,9 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       const base64 = (stage === "narration" ? result?.audio : result?.clip) ?? "";
       return { source: stage === "narration" ? "take" : "clip", id: step?.jobId ?? "", mime: stage === "narration" ? "audio/flac" : "video/mp4", bytes: Buffer.from(base64, "base64").length, base64 };
     };
+    const visualsPending = NARRATION_BEATS.some(beat => !done(run, "visuals", beat));
+    const assets = visualsPending ? await this.approvedAssets(run, board.style) : null;
+    if (assets && "blocked" in assets) return assets;
     for (const stage of workerSteps) {
       if (stage === "render") {
         if (done(run, stage)) return null;
@@ -171,19 +224,26 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
           const result = done(run, "alignment", NARRATION_BEATS[i]!)?.result as unknown as { seconds: number; cues: { start: number; text: string }[] };
           return { ...scene, seconds: Math.max(scene.seconds, result.seconds), caption: result.cues.map(c => `[${c.start.toFixed(2)}] ${c.text}`).join("\n") };
         }) };
-        if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(timed))) return "Timed storyboard exceeds limits or has invalid cues; revise timing";
+        if (!decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify(timed))) return { blocked: "Timed storyboard exceeds limits or has invalid cues; revise timing", nextAction: { kind: "revise", label: "Prepare a corrected timing revision" } };
         return { step: "render", scene: null, inputs: [...audio, ...visuals], payload: { board: { ...timed, scenes: timed.scenes as typeof board.scenes },
           audio: audio.map((item, i) => ({ inputId: item.id, beat: NARRATION_BEATS[i]!, mime: "audio/flac" as const, bytes: item.bytes })) as Extract<StudioJob, { step: "render" }>["payload"]["audio"],
           visuals: visuals.map(item => item.id) as Extract<StudioJob, { step: "render" }>["payload"]["visuals"],
-          cover: { title: run.topic.title, subtitle: candidate.short, style: board.style } } };
+          // The shared short copy stays unchanged; the poster text is its bounded opening.
+          cover: { title: run.topic.title, subtitle: studioCoverSubtitle(candidate.short), style: board.style } } };
       }
       for (const [index, beat] of NARRATION_BEATS.entries()) {
         if (done(run, stage, beat)) continue;
         const scene = board.scenes[index]!;
         if (stage === "narration") return { step: stage, scene: beat, inputs: [], payload: { line: scene.line, voice: prefs?.voice ?? "Puck", ...((run.sceneSpeeds?.[beat] ?? prefs?.speed) === undefined ? {} : { speed: run.sceneSpeeds?.[beat] ?? prefs?.speed }), seed: index } };
         if (stage === "visuals") {
-          if (board.style === "Documentary") return "Documentary needs five qualifying approved clips; prepare a style change";
-          return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: null, label: "Illustration" } };
+          const asset = assets?.assets[index] ?? null;
+          if (!asset) return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: null, label: ILLUSTRATION } };
+          const descriptor = { inputId: asset.id, mime: asset.mime as "image/png" | "image/jpeg" | "video/mp4", bytes: asset.size, rights: asset.rights };
+          if (!materialize) return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: descriptor, label: FOOTAGE } };
+          const bytes = await this.store.readMediaBytes(run.topicId, asset.id);
+          if (!bytes || bytes.length !== asset.size) return { blocked: "Approved media is unavailable; prepare a new preview", nextAction: { kind: "recheck", label: "Recheck the media library" } };
+          return { step: stage, scene: beat, inputs: [{ source: "media", id: asset.id, mime: descriptor.mime, bytes: asset.size, base64: bytes.toString("base64") }],
+            payload: { style: board.style, scene, asset: descriptor, label: FOOTAGE } };
         }
         return { step: "alignment", scene: beat, inputs: [inputFor("narration", beat)], payload: { line: scene.line, aliases: [], maxCues: 12, fps: 30 } };
       }
@@ -209,7 +269,9 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const { run, step } = found;
     if (input.error) {
       if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
-      const result = await this.block(run, `Local production: ${input.error}`);
+      const needsMedia = input.error === "needs-media";
+      const result = await this.block(run, `Local production: ${input.error}`, needsMedia ?
+        { nextAction: styleChangeAction, citations: [] } : undefined);
       return result !== null && !("conflict" in result);
     }
     if (input.step === "alignment" && input.result && "cues" in input.result) {
@@ -226,27 +288,36 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     return result !== null && !("conflict" in result);
   }
 
-  async current(topicId: string): Promise<RunView> {
-    const run = await this.store.readRun(topicId);
+  /** One immutable run snapshot supplies every projected field, link and eligibility. */
+  async current(topicId: string, snapshot?: StudioRun): Promise<RunView> {
+    const run = snapshot ?? await this.store.readRun(topicId);
     if (!run) throw new NotFoundException();
     let reason = run.reason;
     let status: RunView["status"] = run.status;
-    if (status !== "stopped" && status !== "blocked") {
+    let blocked: StudioNextAction | undefined;
+    if (status !== "stopped" && status !== "blocked" && status !== "review") {
       reason = await this.fenceReason(run);
       if (reason) status = "blocked";
-    }
-    const plan = run.topic.format === "Post" ? null : this.workerPlan(run);
-    if (status !== "stopped" && status !== "blocked" && plan) {
-      reason = typeof plan === "string" ? plan : this.workerBlocker(plan.step);
+    } else if (status === "review") {
+      // Consent gates new dispatches only: a completed review stays reviewable.
+      reason = await this.inputFence(run);
       if (reason) status = "blocked";
     }
-    return this.project(run, status, reason);
+    const plan = run.topic.format === "Post" ? null : await this.workerPlan(run, false);
+    if (status !== "stopped" && status !== "blocked" && plan) {
+      if ("blocked" in plan) { reason = plan.blocked; blocked = plan.nextAction; status = "blocked"; }
+      else {
+        reason = this.workerBlocker(plan.step);
+        if (reason) status = "blocked";
+      }
+    }
+    return this.project(run, status, reason, false, blocked);
   }
 
   /** Stable response-loss receipt, independent of later polling and worker heartbeats. */
   receipt(run: StudioRun): RunView { return this.project(run, run.status, run.reason, true); }
 
-  private project(run: StudioRun, status: RunView["status"], reason: string | null, receipt = false): RunView {
+  private project(run: StudioRun, status: RunView["status"], reason: string | null, receipt = false, blocked?: StudioNextAction): RunView {
     const topicId = run.topicId;
     const stages: StudioStageKey[] = [...writingStages(run), ...(run.topic.format === "Post" ? [] : workerSteps)];
     const blockedByApproval = { eligible: false, blockedBy: "approval" as const };
@@ -261,7 +332,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         return { stage, label: scene > 0 ? `${stage}: scene ${scene} of 5` : stage, completed, total,
           ...(completed >= total ? { state: "done" as const } : status === "blocked" && !done(run, stage) ? { state: "blocked" as const, reason: reason ?? "Renew consent" } : { state: running ? "running" as const : "pending" as const }) };
       }),
-      nextAction: status === "stopped" ? { kind: "resume", label: "Resume with current consent or prepare a new preview" } : status === "blocked" ? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
+      nextAction: status === "stopped" ? { kind: "resume", label: "Resume with current consent or prepare a new preview" } : status === "blocked" ? blocked ?? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
       usage: { completions: usage, remaining: Math.max(0, 8 - usage) },
       candidates: { brief: latest(run, "Brief"), post: latest(run, "Post"), video: latest(run, "Video") },
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],

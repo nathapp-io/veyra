@@ -363,6 +363,12 @@ export interface TopicStore extends StudioStore {
    */
   listMedia(topicId: string): Promise<MediaAsset[] | null>;
   /**
+   * The recorded bytes of one asset of this topic's library, or null for an
+   * absent or foreign asset. Used to freeze studio job inputs; callers never
+   * alias the stored buffer.
+   */
+  readMediaBytes(topicId: string, assetId: string): Promise<Buffer | null>;
+  /**
    * The topic library and six slots of a saved Video revision, else null.
    * Metadata comes from listMedia, so a derived clip keeps its provenance.
    */

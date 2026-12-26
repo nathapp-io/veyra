@@ -662,6 +662,11 @@ export interface StudioPrepare {
   prompts: StudioPrompt[];
   /** Ranked source excerpts limited to 2000 characters each. */
   excerpts: StudioExcerpt[];
+  /**
+   * Excerpt ids that are topic claims, frozen at preparation. Writing binds a
+   * citation to a claim only for these ids; catalog excerpts stay unlinked.
+   */
+  claimExcerptIds: string[];
   preferences: StudioPreferences;
   blockers: StudioBlocker[];
   limits: StudioLimits;
@@ -817,11 +822,22 @@ interface StudioCandidateBase {
   citations: StudioCitation[];
 }
 
-/** One private candidate outside official history, per output. */
+/**
+ * One private candidate outside official history, per output. Typed citation
+ * references travel with the copy they ground, so the review shows the exact
+ * evidence behind every spoken scene and every short-copy assertion.
+ */
 export type StudioCandidate =
   | (StudioCandidateBase & { output: "Brief"; brief: StudioBrief })
-  | (StudioCandidateBase & { output: "Post"; blocks: StudioBlock[]; short: string })
-  | (StudioCandidateBase & { output: "Video"; storyboard: PreviewBoard; short: string });
+  | (StudioCandidateBase & { output: "Post"; blocks: StudioBlock[]; short: string; shortBlocks: StudioBlock[] })
+  | (StudioCandidateBase & {
+      output: "Video";
+      storyboard: PreviewBoard;
+      short: string;
+      shortBlocks: StudioBlock[];
+      /** Citation ids grounding each of the five spoken scenes, in order. */
+      sceneCitations: StudioCitationRefs[];
+    });
 
 /** The latest candidate per output; null before that output has one. */
 export interface StudioCandidates {

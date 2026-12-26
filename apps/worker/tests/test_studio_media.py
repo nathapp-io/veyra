@@ -279,3 +279,23 @@ def test_version_one_finish_accepted_by_strict_api(modules: tuple[Any, Any], tmp
     assert finish["version"] == 1 and finish["inputDigest"] == DIGEST
     assert len(decode_frames(base64.b64decode(finish["result"]["clip"]), tmp_path)) == 30
     assert not api.errors
+
+
+# US-007 AC-7: the API bounds the poster text; the worker accepts that bound and no more.
+def test_cover_accepts_the_api_bounded_subtitle(modules: tuple[Any, Any]) -> None:
+    _, media = modules
+    script = (
+        "Synthetic compression keeps one image intact while the second one drops most of the detail. "
+        "In this synthetic example the same picture shrinks from one thousand kilobytes to six hundred kilobytes. "
+        "Compare quality before choosing a format for your own project."
+    )
+    assert len(script) > 240
+    # The API pins the poster text to the opening of the shared short copy.
+    subtitle = script[: script.rfind(" ", 0, 240)]
+    assert 0 < len(subtitle) <= 240 and script.startswith(subtitle)
+    cover = media.cover({"title": "Synthetic compression", "subtitle": subtitle, "style": "Simple"})
+    with Image.open(io.BytesIO(cover)) as image:
+        image.load()
+        assert image.format == "PNG" and image.size == (1080, 1920)
+    with pytest.raises(media.MediaError):
+        media.cover({"title": "Synthetic compression", "subtitle": "x" * 241, "style": "Simple"})

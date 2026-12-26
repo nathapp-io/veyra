@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { OutputKind, RunView, StudioAction, StudioBlock, StudioChangeTarget, StudioPackageSelection, StudioPrepare } from "@veyra/contracts";
+import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioPackageSelection, StudioPrepare } from "@veyra/contracts";
 import { decodeStoryboard, storyboardSceneName } from "./storyboard";
 
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(v);
 const citation = (v: unknown) => object(v) && [v.id, v.excerptId, v.title, v.citation, v.quote].every(s => typeof s === "string") && (v.claimId === null || uuid(v.claimId));
 const block = (v: unknown) => object(v) && typeof v.text === "string" && (v.kind === "plain" || (v.kind === "factual" && Array.isArray(v.citations) && v.citations.length > 0 && v.citations.every(s => typeof s === "string")));
+/** Citation ids are only unique inside one candidate, so refs must resolve in it. */
+const candidateBlock = (ids: Set<string>) => (v: unknown) =>
+  block(v) && (object(v) && v.kind === "plain" || (object(v) && Array.isArray(v.citations) && v.citations.every(s => typeof s === "string" && ids.has(s))));
+const refList = (ids: Set<string>) => (v: unknown) =>
+  Array.isArray(v) && v.length > 0 && v.every(s => typeof s === "string" && ids.has(s));
+/** Rendered artifacts are addressed by the immutable render job that served them. */
+const RENDER_FILES = new Set(["video.mp4", "captions.vtt", "captions.srt", "cover.png"]);
 
 /** Validate the untrusted review portion before either the run or review renders it. */
 export function validReviewArtifacts(v: Record<string, unknown>): boolean {
@@ -19,13 +26,21 @@ export function validReviewArtifacts(v: Record<string, unknown>): boolean {
     if (c === null) continue;
     if (!object(c) || c.output !== output || c.runId !== v.runId || !uuid(c.id) || !Number.isSafeInteger(c.version) || Number(c.version) < 1 ||
       typeof c.inputDigest !== "string" || !Array.isArray(c.dependencies) || !c.dependencies.every(s => typeof s === "string") || !Array.isArray(c.citations) || !c.citations.every(citation)) return false;
-    if (output === "Post" && (!Array.isArray(c.blocks) || !c.blocks.every(block) || typeof c.short !== "string")) return false;
-    if (output === "Video" && (typeof c.short !== "string" || decodeStoryboard("VeyraStoryboard/1\n" + JSON.stringify(c.storyboard)).kind !== "storyboard")) return false;
-    if (output === "Brief" && (!object(c.brief) || ![c.brief.audience, c.brief.question, c.brief.answer, c.brief.example].every(s => typeof s === "string") || !Array.isArray(c.brief.evidence) || !c.brief.evidence.every(block))) return false;
+    // Every citation reference resolves inside this candidate's own completions.
+    const ids = new Set(c.citations.map(item => (item as StudioCitation).id));
+    const grounded = candidateBlock(ids);
+    if (output === "Post" && (!Array.isArray(c.blocks) || !c.blocks.every(grounded) || typeof c.short !== "string" ||
+      !Array.isArray(c.shortBlocks) || !c.shortBlocks.every(grounded))) return false;
+    if (output === "Video" && (typeof c.short !== "string" || !Array.isArray(c.shortBlocks) || !c.shortBlocks.every(grounded) ||
+      !Array.isArray(c.sceneCitations) || c.sceneCitations.length !== 5 || !c.sceneCitations.every(refList(ids)) ||
+      decodeStoryboard("VeyraStoryboard/1\n" + JSON.stringify(c.storyboard)).kind !== "storyboard")) return false;
+    if (output === "Brief" && (!object(c.brief) || ![c.brief.audience, c.brief.question, c.brief.answer, c.brief.example].every(s => typeof s === "string") || !Array.isArray(c.brief.evidence) || !c.brief.evidence.every(grounded))) return false;
   }
   const names: Record<string, string> = {"post.txt": "text/plain", "short.txt": "text/plain", "video.mp4": "video/mp4", "captions.vtt": "text/vtt", "captions.srt": "application/x-subrip", "cover.png": "image/png", "README.txt": "text/plain"};
   return v.files.every(f => object(f) && typeof f.name === "string" && Object.hasOwn(names, f.name) && f.mime === names[f.name] &&
-    f.href === `/api/topics/${encodeURIComponent(String(v.topicId))}/studio/runs/${encodeURIComponent(String(v.runId))}/files/${f.name}` && Number.isSafeInteger(f.bytes) && Number(f.bytes) >= 0);
+    f.href === `/api/topics/${encodeURIComponent(String(v.topicId))}/studio/runs/${encodeURIComponent(String(v.runId))}/files/${f.name}` +
+      (RENDER_FILES.has(f.name) ? `?render=${encodeURIComponent(String(v.renderJobId))}` : "") &&
+    (!RENDER_FILES.has(f.name) || uuid(v.renderJobId)) && Number.isSafeInteger(f.bytes) && Number(f.bytes) >= 0);
 }
 
 class Refused extends Error {}
@@ -84,13 +99,16 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const [data, setData] = useState<Metadata | null>(null);
   const [confirmed, setConfirmed] = useState<string[]>([]);
   const [text, setText] = useState("");
-  const [target, setTarget] = useState<StudioChangeTarget>(run.format === "Post" ? "brief" : "narration");
+  // A run blocked for missing footage recovers through a style change first.
+  const [target, setTarget] = useState<StudioChangeTarget>(() => run.nextAction?.kind === "change-style" ? "visuals" : run.format === "Post" ? "brief" : "narration");
   const [preview, setPreview] = useState<{value: StudioPrepare; version: number; requestId: string} | null>(null);
   const [pending, setPending] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [locked, setLocked] = useState(false), [uncertain, setUncertain] = useState<StudioAction | null>(null);
   const [cutChecked, setCutChecked] = useState(false), [cutReady, setCutReady] = useState(false);
   const [downloadSelection, setDownloadSelection] = useState<StudioPackageSelection>(run.format);
-  const [openCitation, setOpenCitation] = useState<string | null>(null);
+  // A citation id is only unique inside one candidate completion, so the open
+  // selection names both the candidate version and the local id.
+  const [openCitation, setOpenCitation] = useState<{ candidate: string; id: string } | null>(null);
   const [reload, setReload] = useState(0);
   const busy = useRef(false), mounted = useRef(false), generation = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null), consentHeading = useRef<HTMLHeadingElement>(null);
@@ -162,9 +180,15 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const canSave = snapshot && picked.length > 0 && picked.every(k => k === "Post" ? post : video && run.renderJobId);
   const canApprove = picked.length > 0 && picked.every(k => data?.heads[k] && !["Changes requested", "Recheck evidence"].includes(data.heads[k]!.status));
   const file = (name: string) => run.files.find(f => f.name === name)?.href;
-  const citations = [...(brief?.citations ?? []), ...(post?.citations ?? []), ...(video?.citations ?? []), ...run.citations].filter((c, index, all) => all.findIndex(other => other.id === c.id) === index);
-  function assertions(blocks: StudioBlock[]) {
-    return blocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}><p>{b.text}</p>{b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation(id)}>Show citation {id}</button>)}</div>);
+  const candidateKey = (candidate: { output: OutputKind | "Brief"; version: number }) => `${candidate.output}:${candidate.version}`;
+  const shortCandidate = post ?? video;
+  const openSource = openCitation === null ? null : [brief, post, video]
+    .filter((candidate): candidate is StudioCandidate => candidate !== null && candidateKey(candidate) === openCitation.candidate)
+    .flatMap(candidate => candidate.citations.filter(item => item.id === openCitation.id)
+      .map(item => ({ candidate, citation: item })))[0] ?? null;
+  function assertions(candidate: StudioCandidate, blocks: StudioBlock[]) {
+    const key = candidateKey(candidate);
+    return blocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}><p>{b.text}</p>{b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: key, id})}>Show citation {id}</button>)}</div>);
   }
   async function approveCut() {
     if (!headVideo || !run.renderJobId || !cutChecked || !cutReady || !begin()) return;
@@ -203,22 +227,34 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
     <div className="review-artifacts">
       {kinds.includes("Post") && <section aria-label="Post candidate"><h3>Standalone Post</h3>{post ? <>
         <pre aria-label="Standalone post">{post.blocks.map(b => b.text).join("\n\n")}</pre>
-        <details><summary>Assertions and sources</summary>{assertions(post.blocks)}</details>
+        <details><summary>Assertions and sources</summary>{assertions(post, post.blocks)}</details>
       </> : <p>Post is incomplete: {run.reason ?? "Waiting for writing"}. Next: {run.nextAction?.label ?? "Recheck progress"}.</p>}</section>}
       {kinds.includes("Video") && <section aria-label="Video candidate"><h3>Video</h3>
-        {file("cover.png") && <img src={file("cover.png")} alt="Candidate cover" />}
-        {file("video.mp4") ? <><video aria-label="Candidate video" src={file("video.mp4")} poster={file("cover.png")} controls playsInline preload="metadata" />
+        {file("cover.png") && <img key={file("cover.png")} src={file("cover.png")} alt="Candidate cover" />}
+        {file("video.mp4") ? <><video key={file("video.mp4")} aria-label="Candidate video" src={file("video.mp4")} poster={file("cover.png")} controls playsInline preload="metadata" />
           <p>The video has burned-in captions. No second visible caption overlay is added.</p></> : <p>Video is incomplete: {run.reason ?? "Waiting for the render"}. Next: {run.nextAction?.label ?? "Recheck progress"}. Post review remains available.</p>}
-        {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}><h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p></div>)}</details>}
+        {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}>
+          <h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p>
+          {(video.sceneCitations[i] ?? []).map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(video), id})}>Show citation {id}</button>)}
+        </div>)}</details>}
       </section>}
     </div>
-    {(post || video) && <section aria-label="Short copy"><h3>Short copy · shared once</h3><pre>{post?.short ?? video?.short}</pre></section>}
-    {brief && <details><summary>Draft brief and assertions</summary><p>{brief.brief.audience}</p><p>{brief.brief.question}</p><p>{brief.brief.answer}</p><p>{brief.brief.example}</p>{assertions(brief.brief.evidence)}</details>}
-    {openCitation && <section aria-label={`Citation ${openCitation}`}><h3>Exact cited excerpt</h3>{citations.filter(c => c.id === openCitation).map(c => <div key={c.id}><strong>{c.title}</strong><p>{c.citation}</p><blockquote>{c.quote}</blockquote></div>)}</section>}
+    {shortCandidate && <section aria-label="Short copy"><h3>Short copy · shared once</h3><pre>{shortCandidate.short}</pre>
+      <details><summary>Short copy assertions and sources</summary>{shortCandidate.shortBlocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}>
+        <p>Short copy assertion {i + 1}</p>
+        {b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(shortCandidate), id})}>Show citation {id}</button>)}
+      </div>)}</details>
+    </section>}
+    {brief && <details><summary>Draft brief and assertions</summary><p>{brief.brief.audience}</p><p>{brief.brief.question}</p><p>{brief.brief.answer}</p><p>{brief.brief.example}</p>{assertions(brief, brief.brief.evidence)}</details>}
+    {openCitation && openSource && <section aria-label={`Citation ${openCitation.id}`}><h3>Exact cited excerpt</h3>
+      <p>{openSource.candidate.output} candidate version {openSource.candidate.version}</p>
+      <div><strong>{openSource.citation.title}</strong><p>{openSource.citation.citation}</p><blockquote>{openSource.citation.quote}</blockquote></div>
+    </section>}
     <section aria-label="Request a change"><h3>Request a change</h3>
       <label>Change request<textarea value={text} maxLength={2000} disabled={pending} onChange={e => {setText(e.target.value); setPreview(null);}} /></label>
-      <label>Change target<select value={target} disabled={pending} onChange={e => {setTarget(e.target.value as StudioChangeTarget); setPreview(null);}}><option value="brief">Shared fact (all dependent outputs)</option>{kinds.includes("Video") && <option value="narration">One scene's narration pace</option>}</select></label>
-      <p>For example: “Slow down scene three” or “Change the shared fact to …”. Ambiguous requests need clarification.</p>
+      <label>Change target<select value={target} disabled={pending} onChange={e => {setTarget(e.target.value as StudioChangeTarget); setPreview(null);}}><option value="brief">Shared fact (all dependent outputs)</option>{kinds.includes("Video") && <option value="narration">One scene's narration pace</option>}{kinds.includes("Video") && <option value="visuals">Video style (all scenes)</option>}</select></label>
+      <p>For example: “Slow down scene three”, “Change the shared fact to …” or “Change the style to Simple”. Ambiguous requests need clarification.</p>
+      {run.nextAction?.kind === "change-style" && <p>No qualifying approved footage was found. Offer a style change: choose Video style and write “Change the style to Simple” (or Color). Nothing switches silently.</p>}
       <button className="secondary" type="button" disabled={disabled || !text.trim()} onClick={() => void prepareChange()}>Preview change</button>
       {preview && <section aria-label="Change consent"><h4 ref={consentHeading} tabIndex={-1}>Affected outputs and scenes</h4>
         <p>Destination: {preview.value.provider ? `${preview.value.provider.provider} · ${preview.value.provider.modelId}` : "Not configured"}</p>

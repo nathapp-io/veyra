@@ -57,7 +57,12 @@ export class StudioPackageService {
       return zip(files);
     });
   }
-  async file(topicId: string, runId: string, name: string): Promise<Buffer> {
+  /**
+   * One private file of a run. A rendered artifact is only served to the URL
+   * its immutable render job was given: a superseded render's URL yields no
+   * bytes rather than the bytes of a newer render.
+   */
+  async file(topicId: string, runId: string, name: string, render?: string | null): Promise<Buffer> {
     if (!Object.hasOwn(STUDIO_FILE_TYPES, name)) throw new NotFoundException();
     const run = await this.store.readRun(topicId, runId); if (!run) throw new NotFoundException();
     if (name === "post.txt") {
@@ -70,6 +75,7 @@ export class StudioPackageService {
       if (!candidate || candidate.output === "Brief") throw new NotFoundException(); return Buffer.from(candidate.short);
     }
     const r = reviewedRender(run);
+    if (typeof render !== "string" || render.toLowerCase() !== r.step.jobId.toLowerCase()) throw new NotFoundException();
     const bytes = ({ "video.mp4": r.video, "captions.vtt": r.captions, "captions.srt": r.srt, "cover.png": r.cover } as Record<string, Buffer>)[name];
     if (!bytes) throw new NotFoundException(); return Buffer.from(bytes);
   }

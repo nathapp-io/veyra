@@ -8,6 +8,8 @@ export interface StudioChangePlan {
   preview: StudioChangePreview;
   invalidate: StudioInvalidation[];
   pace?: { scene: string; speed: number };
+  /** Run-local style change; the topic record keeps its own saved style. */
+  style?: "Simple" | "Color" | "Documentary";
 }
 const media: StudioStageKey[] = ["narration", "visuals", "alignment", "render"];
 export const allStudioStages: StudioStageKey[] = ["evidence", "brief", "post", "storyboard", ...media];
@@ -44,6 +46,18 @@ export function planStudioChange(change: StudioChange, run: StudioRun): StudioCh
     if (run.topic.format !== "Video") affected.push({ output: "Post", stages: ["post"], reason: "Depends on the shared claim, including short copy." });
     if (run.topic.format !== "Post") affected.push({ output: "Video", stages: ["storyboard", ...media], reason: "Depends on the shared claim, timing, render and package." });
     return { preview: { change, affected }, invalidate: allStudioStages.map(stage => ({ stage })) };
+  }
+  // A style change restyles this run's storyboard, scenes and cover. The creator
+  // only reaches it when the chosen style has no qualifying approved footage.
+  const restyle = /^change (?:the )?style to (Simple|Color|Documentary)$/i.exec(text);
+  if (restyle && change.targets.length === 1 && change.targets[0] === "visuals" && run.topic.format !== "Post") {
+    const wanted = restyle[1]!.toLowerCase();
+    const style = (["Simple", "Color", "Documentary"] as const).find(item => item.toLowerCase() === wanted);
+    if (!style || style === (run.preparation?.topic.style ?? run.topic.style)) return null;
+    return { preview: { change, affected: [{ output: "Video", stages: ["storyboard", "narration", "visuals", "alignment", "render"],
+      reason: `Style ${style}: the five scenes, their narration, visuals, cover and package are regenerated. Any saved Post stays unchanged.` }] },
+      invalidate: [{ stage: "storyboard" }, { stage: "narration" }, { stage: "visuals" }, { stage: "alignment" }, { stage: "render" }],
+      style };
   }
   // Anything not unambiguously mapped above requires clarification, not a broad rerun.
   return null;

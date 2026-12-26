@@ -382,7 +382,8 @@ model MotionCandidate {
   @@map("motion_candidates")
 }
 
-/// Private aggregate: immutable step inputs, attempts, digests and candidate versions.
+/// Private scheduling aggregate: attempts, leases, digests and candidate versions.
+/// Immutable step bytes live in StudioStepBlob so leases and polling never rewrite media.
 /// Topic-row locking serializes all transitions with manual edits and evidence changes.
 model StudioRun {
   id         String @id @db.Uuid
@@ -390,12 +391,30 @@ model StudioRun {
   topic      Topic  @relation(fields: [topicId], references: [id])
   generation Int
   active     Boolean
+  /// Current status, so polling only enumerates runs that can still schedule work.
+  status     String
   data       Json
   requests   StudioRequest[]
+  stepBlobs  StudioStepBlob[]
 
   @@unique([topicId, generation])
   @@unique([topicId], map: "studio_runs_one_active_topic", where: raw("active = true"))
+  @@index([status])
   @@map("studio_runs")
+}
+
+/// Immutable step inputs and results, stored as canonical JSON text apart from the run.
+model StudioStepBlob {
+  runId   String    @db.Uuid
+  run     StudioRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  stepKey String
+  /// Canonical JSON text of the frozen inputs; null when no body was stored.
+  inputs  String?
+  /// Canonical JSON text of the completed result; null until the step finishes.
+  result  String?
+
+  @@id([runId, stepKey])
+  @@map("studio_step_blobs")
 }
 
 /// Global submission key, including new-topic starts whose response was lost.

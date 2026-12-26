@@ -9,13 +9,17 @@ const TINY_AUDIO = tinyFlacBase64();
 import { syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
 import { studioCover } from './studio-fixtures.mjs';
 
-export async function runnerFixture(t, format = 'Post', overrides = {}) {
+/** A claim names the generation and consent the planner observed. */
+const claimInput = (h, extra) => ({ scene: null, dependencies: [], inputs: {}, billable: true,
+  generation: h.run.generation, consentDigest: h.run.consent.inputDigest, ...extra });
+
+export async function runnerFixture(t, format = 'Post', overrides = {}, style = 'Simple') {
   const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
   let time = Date.parse('2026-01-01T00:00:00Z');
   const now = () => time;
   const store = await openStorage(null, { defer: fn => t.after(fn) }, { now: () => new Date(time) });
   const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, store, { now });
-  const preview = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format, ...(format === 'Post' ? {} : { style: 'Simple' }) } });
+  const preview = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format, ...(format === 'Post' ? {} : { style }) } });
   const consent = await prepare.consumeConsent({ token: preview.token, requestId: randomUUID(), consent: true });
   const run = await store.startRun({ ...consent.start, preparation: consent.preparation });
   const calls = [];
@@ -23,7 +27,8 @@ export async function runnerFixture(t, format = 'Post', overrides = {}) {
   const writer = async input => {
     calls.push(input.stage);
     const base = { ...input.metadata, citations: [] };
-    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.' } : { ...base, output: 'Video', short: 'One two three four five.', storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) } };
+    const board = (text) => ({ style: input.preparation.topic.style ?? 'Simple', scenes: text.map(line => ({ line, seconds: 4, caption: line, note: '' })) });
+    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.', shortBlocks: evidence.assertions } : { ...base, output: 'Video', short: 'One two three four five.', shortBlocks: evidence.assertions, sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']], storyboard: board(['One', 'two', 'three', 'four', 'five.']) };
     return { state: 'done', evidence, candidate };
   };
   const options = { now, writeStage: writer, ...overrides };
@@ -63,7 +68,7 @@ test('AC-7 offline heartbeat blocks narration but paired Post is reviewable', as
 test('AC-8 stops before a ninth completion including previous attempts', async t => {
   const h = await runnerFixture(t);
   for (let i = 0; i < 7; i++) {
-    const step = await h.store.claimStep(h.run.topicId, h.run.runId, { stage: 'evidence', scene: `prior-${i}`, inputDigest: studioDigest(i), dependencies: [], inputs: {}, billable: true });
+    const step = await h.store.claimStep(h.run.topicId, h.run.runId, claimInput(h, { stage: 'evidence', scene: `prior-${i}`, inputDigest: studioDigest(i) }));
     await h.store.finishStep(h.run.topicId, h.run.runId, step.key, { leaseId: step.leaseId, generation: step.generation, inputDigest: step.inputDigest, outputDigest: 'done', result: {} });
   }
   await h.drive();
@@ -75,7 +80,7 @@ test('Safety: a competing poll does not fence the eighth in-flight completion', 
   let release; const pending = new Promise(resolve => { release = resolve; });
   const h = await runnerFixture(t, 'Post', { writeStage: async input => { await pending; return h.writer(input); } });
   for (let i = 0; i < 7; i++) {
-    const step = await h.store.claimStep(h.run.topicId, h.run.runId, { stage: 'evidence', scene: `prior-${i}`, inputDigest: studioDigest(i), dependencies: [], inputs: {}, billable: true });
+    const step = await h.store.claimStep(h.run.topicId, h.run.runId, claimInput(h, { stage: 'evidence', scene: `prior-${i}`, inputDigest: studioDigest(i) }));
     await h.store.finishStep(h.run.topicId, h.run.runId, step.key, { leaseId: step.leaseId, generation: step.generation, inputDigest: step.inputDigest, outputDigest: 'done', result: {} });
   }
   const tick = h.runner.tick();
@@ -222,4 +227,132 @@ test('Safety: worker leases expire and stop fences a known late result', async t
   const second = await h.runner.claimJob(); assert.equal(second.jobId, first.jobId); assert.notEqual(second.leaseId, first.leaseId);
   const current = await h.read(); await h.store.stopRun(current.topicId, current.runId, current.version);
   assert.equal(await h.runner.finishJob({ ...identity, leaseId: second.leaseId, result: { audio: TINY_AUDIO } }), false);
+});
+
+test('US-009 AC-1 writing receives the frozen topic-claim provenance from the preparation', async t => {
+  const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
+  let time = Date.parse('2026-01-01T00:00:00Z');
+  const now = () => time;
+  const store = await openStorage(null, { defer: fn => t.after(fn) }, { now: () => new Date(time) });
+  const topic = { id: randomUUID(), title: 'Synthetic compression', format: 'Post' };
+  await store.insert(topic);
+  const source = await store.addSource(topic.id, { id: randomUUID(), kind: 'citation', value: 'Synthetic source' });
+  const claim = await store.addClaim(topic.id, { id: randomUUID(), sourceId: source.id, text: 'Synthetic compression saves forty percent.', status: 'open' });
+  await store.setClaimStatus(topic.id, claim.id, 'verified');
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, store, { now });
+  const preview = await prepare.prepareStudio({ topicId: topic.id, topic });
+  assert.deepEqual(preview.claimExcerptIds, [claim.id], 'preparation freezes which excerpts are topic claims');
+  const consent = await prepare.consumeConsent({ token: preview.token, requestId: randomUUID(), consent: true }, { topicId: topic.id });
+  const run = await store.startRun({ ...consent.start, preparation: consent.preparation });
+  const seen = [];
+  const runner = new StudioRunner(store, { now, writeStage: async input => {
+    seen.push(input);
+    return { state: 'done', evidence: { assertions: [], citations: [] }, candidate: null };
+  } });
+  await runner.tick();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].claimExcerptIds, [claim.id], 'the runner passes trusted claim ids privately to writing');
+  assert.equal(run.preparation.claimExcerptIds[0], claim.id);
+  // The frozen provenance is part of the consented inputs, never the prompt text.
+  assert.equal(JSON.stringify(preview.prompts).includes('claimExcerptIds'), false);
+});
+
+test('US-006 AC-7 Documentary dispatches approved clips and blocks without footage', async t => {
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive();
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  // No approved footage yet: the run blocks with one style-change action.
+  const blocked = await h.runner.current(h.run.topicId);
+  assert.equal(blocked.status, 'blocked'); assert.match(blocked.reason, /five approved clips/i);
+  assert.equal(blocked.nextAction.kind, 'change-style');
+  assert.equal(await h.runner.claimJob(), null);
+  for (let i = 0; i < 5; i++) {
+    const asset = await h.store.importMedia(h.run.topicId, { name: `clip-${i}.mp4`, mime: 'video/mp4',
+      base64: syntheticMp4().toString('base64'), approved: true, rights: `Synthetic licence ${i}` });
+    assert.ok(asset?.id);
+  }
+  assert.notEqual((await h.runner.current(h.run.topicId)).status, 'blocked');
+  const jobs = [];
+  for (let i = 0; i < 16; i++) {
+    const job = await h.runner.claimJob(); assert.ok(job, `job ${i}`);
+    jobs.push(job);
+    const result = job.step === 'narration' ? { audio: TINY_AUDIO } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : job.step === 'alignment' ? { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] } : { mp4: syntheticMp4().toString('base64'), vtt: Buffer.from(syntheticVtt()).toString('base64'), srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture').toString('base64'), cover: studioCover() };
+    assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result }), true);
+  }
+  const visuals = jobs.filter(job => job.step === 'visuals');
+  assert.equal(visuals.length, 5);
+  assert.deepEqual(visuals.map(job => job.payload.label), Array(5).fill('Approved footage'));
+  for (const job of visuals) {
+    assert.ok(job.payload.asset, 'the approved clip is pinned in the payload');
+    assert.match(job.payload.asset.rights, /Synthetic licence/);
+    assert.equal(job.inputs.length, 1);
+    assert.equal(job.inputs[0].id, job.payload.asset.inputId);
+    assert.equal(job.inputs[0].source, 'media');
+    assert.equal(job.inputs[0].mime, job.payload.asset.mime);
+    assert.equal(Buffer.from(job.inputs[0].base64, 'base64').length, job.payload.asset.bytes);
+  }
+  assert.equal(new Set(visuals.map(job => job.payload.asset.inputId)).size, 5, 'five distinct qualifying clips');
+});
+
+test('US-006 AC-7 a Documentary run with no footage recovers through a fresh style change', async t => {
+  const { StudioChanges } = await import('../dist/modules/topics/studio-changes.js');
+  const h = await runnerFixture(t, 'Video', {}, 'Documentary');
+  await h.drive();
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  assert.equal((await h.runner.current(h.run.topicId)).nextAction.kind, 'change-style');
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, h.store, { now: h.now });
+  const change = { text: 'Change the style to Simple', targets: ['visuals'] };
+  const before = await h.read();
+  const preview = await prepare.prepareStudio({ topicId: h.run.topicId, topic: before.topic, runId: h.run.runId, change });
+  assert.deepEqual(preview.change.affected.map(a => [a.output, a.stages]), [['Video', ['storyboard', 'narration', 'visuals', 'alignment', 'render']]]);
+  assert.equal(preview.topic.style, 'Simple');
+  assert.ok(preview.disclosure.inputs.includes('change-instructions'));
+  assert.deepEqual(await h.read(), before, 'preparing the style change is read only');
+  const changes = new StudioChanges(h.store, prepare);
+  const revised = await changes.action(h.run.topicId, h.run.runId, { kind: 'revise', requestId: randomUUID(),
+    expectedVersion: before.version, token: preview.token, change });
+  assert.equal(revised.status, 'queued');
+  assert.equal(revised.preparation.topic.style, 'Simple');
+  assert.equal(revised.topic.style, 'Simple', 'the style change restyles this run only');
+  // The regenerated storyboard uses the new style and dispatches illustrations.
+  await h.drive();
+  const candidate = (await h.read()).candidates.findLast(c => c.output === 'Video');
+  assert.equal(candidate.storyboard.style, 'Simple');
+  assert.equal((await h.runner.current(h.run.topicId)).nextAction?.kind ?? null, null);
+  const job = await h.runner.claimJob();
+  assert.equal(job.step, 'narration');
+  // The saved topic record keeps the style the topic was created with.
+  assert.equal((await h.store.readStudioScope(h.run.topicId)).topic.style, 'Documentary');
+});
+
+test('US-007 AC-7 the cover subtitle stays inside the worker bound without altering the shared short copy', async t => {
+  const long = 'Synthetic compression keeps one image intact while the second one drops most of the detail. ' +
+    'In this synthetic example the same picture shrinks from one thousand kilobytes to six hundred kilobytes. ' +
+    'Compare quality before choosing a format for your own project.';
+  assert.ok(Array.from(long).length > 240);
+  const lines = ['Hook line.', 'Setup line.', 'Change line.', 'Result line.', 'Takeaway line.'];
+  const h = await runnerFixture(t, 'Video', { writeStage: async input => {
+    const result = await h.writer(input);
+    if (result.candidate?.output === 'Video') {
+      result.candidate.short = long;
+      result.candidate.storyboard.scenes = lines.map(line => ({ line, seconds: 4, caption: line, note: '' }));
+    }
+    return result;
+  } });
+  await h.drive();
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  let render;
+  for (let i = 0; i < 16; i++) {
+    const job = await h.runner.claimJob(); assert.ok(job);
+    if (job.step === 'render') { render = job; break; }
+    const result = job.step === 'narration' ? { audio: TINY_AUDIO } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] };
+    assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result }), true);
+  }
+  assert.ok(render, 'the render is claimed once every scene is aligned');
+  const subtitle = render.payload.cover.subtitle;
+  assert.ok(Array.from(subtitle).length <= 240 && Array.from(subtitle).length > 0);
+  assert.ok(long.startsWith(subtitle), 'the poster text is an opening of the reviewed short copy');
+  assert.equal(long.slice(subtitle.length, subtitle.length + 1), ' ', 'the subtitle never cuts a word in half');
+  const candidate = (await h.read()).candidates.find(c => c.output === 'Video');
+  assert.equal(candidate.short, long, 'the shared short copy is never truncated');
 });

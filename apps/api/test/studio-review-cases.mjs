@@ -15,6 +15,9 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   await store.addSource(topic.id, source);
   const claim = { id: randomUUID(), sourceId: source.id, text: 'Saved forty percent.', status: 'verified' };
   await store.addClaim(topic.id, claim);
+  // A second verified claim from the same source with the identical quote.
+  const duplicate = options.duplicateQuote ? { id: randomUUID(), sourceId: source.id, text: claim.text, status: 'verified' } : null;
+  if (duplicate) await store.addClaim(topic.id, duplicate);
   const snapshot = await freezeBrief(store, topic.id, 'Explain synthetic savings');
   const scope = await store.readStudioScope(topic.id);
   let run = await store.startRun({ requestId: randomUUID(), topicId: topic.id, topic,
@@ -25,7 +28,8 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   const board = { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) };
   const steps = [];
   const step = async (stage, scene, inputs, result, candidate) => {
-    const s = await store.claimStep(topic.id, run.runId, { stage, scene, inputDigest: randomUUID(), dependencies: steps.map(s => s.key), inputs, billable: false });
+    const s = await store.claimStep(topic.id, run.runId, { stage, scene, inputDigest: randomUUID(), dependencies: steps.map(s => s.key), inputs, billable: false,
+      generation: run.generation, consentDigest: run.consent.inputDigest });
     assert.ok(s);
     run = await store.finishStep(topic.id, run.runId, s.key, { leaseId: s.leaseId, generation: s.generation, inputDigest: s.inputDigest, outputDigest: randomUUID(), result,
       ...(candidate ? { candidate: { id: randomUUID(), runId: run.runId, version: candidate.output === 'Post' ? 2 : candidate.output === 'Video' ? 3 : 1,
@@ -33,11 +37,16 @@ export async function reviewFixture(store, competitor = store, options = {}) {
     steps.push(s); return s;
   };
   await step('brief', null, {}, {}, { output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: claim.text, example: 'Lab', evidence: [block] } });
-  await step('post', null, {}, {}, { output: 'Post', blocks: [block], short: 'Reviewed shared short.' });
-  await step('storyboard', null, {}, {}, { output: 'Video', storyboard: board, short: 'Reviewed shared short.' });
+  await step('post', null, {}, {}, { output: 'Post', blocks: [block], short: 'Reviewed shared short.', shortBlocks: [block] });
+  await step('storyboard', null, {}, {}, { output: 'Video', storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
+  // An approved library clip the scenes are drawn from, when the case supplies footage.
+  const footage = options.footage ? await store.importMedia(topic.id, { name: 'Synthetic footage.mp4', mime: 'video/mp4',
+    base64: syntheticMp4().toString('base64'), approved: true, rights: 'Synthetic footage licence' }) : null;
   for (const [i, beat] of ['Hook', 'Setup', 'Change', 'Result', 'Takeaway'].entries()) {
     await step('narration', beat, { payload: { line: board.scenes[i].line, voice: 'Puck', seed: i, speed: 95 } }, { audio: tinyFlacBase64() });
-    await step('visuals', beat, { payload: { asset: null, label: 'Illustration' } }, { clip: syntheticMp4().toString('base64') });
+    await step('visuals', beat, { payload: footage ?
+      { asset: { inputId: footage.id, mime: 'video/mp4', bytes: footage.size, rights: footage.rights }, label: 'Approved footage' } :
+      { asset: null, label: 'Illustration' } }, { clip: syntheticMp4().toString('base64') });
     await step('alignment', beat, {}, { seconds: 4, cues: [{ start: 0, end: 1, text: board.scenes[i].line }] });
   }
   const timed = { ...board, scenes: board.scenes.map(s => ({ ...s, caption: `[0.00] ${s.line}` })) };
@@ -62,7 +71,7 @@ export async function reviewFixture(store, competitor = store, options = {}) {
     ...(kind !== 'Video' ? { postRevisionId: (await head('Post')).revision.id } : {}),
     ...(kind !== 'Post' ? { videoRevisionId: (await head('Video')).revision.id, jobId: render.jobId } : {}) });
   const download = async (kind = 'Both') => packages.download(topic.id, run.runId, await selection(kind));
-  return { store, competitor, review, packages, topic, claim, snapshot, run, render, artifacts, timed, read, action, save, head, approve, approveCut, selection, download };
+  return { store, competitor, review, packages, topic, claim, duplicate, footage, snapshot, run, render, artifacts, timed, read, action, save, head, approve, approveCut, selection, download };
 }
 const conflict = p => assert.rejects(p, e => e.getStatus?.() === 409);
 export const sharedReviewCases = [
@@ -143,8 +152,11 @@ export const sharedReviewCases = [
     await h.save(); await h.approve('Post'); assert.ok(Buffer.isBuffer(await h.download('Post'))); await conflict(h.download());
   }],
   [14, 'traversal file names return no bytes', async h => {
-    for (const name of ['../cover.png', '%2e%2e%2fcover.png', '/etc/passwd', 'unknown.mp4']) await assert.rejects(h.packages.file(h.topic.id, h.run.runId, name), e => e.getStatus?.() === 404);
-    assert.deepEqual(await h.packages.file(h.topic.id, h.run.runId, 'video.mp4'), Buffer.from(h.artifacts.mp4, 'base64'));
+    for (const name of ['../cover.png', '%2e%2e%2fcover.png', '/etc/passwd', 'unknown.mp4']) await assert.rejects(h.packages.file(h.topic.id, h.run.runId, name, h.render.jobId), e => e.getStatus?.() === 404);
+    assert.deepEqual(await h.packages.file(h.topic.id, h.run.runId, 'video.mp4', h.render.jobId), Buffer.from(h.artifacts.mp4, 'base64'));
+    // A rendered artifact URL names its immutable render job: another job yields no bytes.
+    await assert.rejects(h.packages.file(h.topic.id, h.run.runId, 'video.mp4', randomUUID()), e => e.getStatus?.() === 404);
+    await assert.rejects(h.packages.file(h.topic.id, h.run.runId, 'video.mp4'), e => e.getStatus?.() === 404);
   }],
   [15, 'package naming superseded selected head conflicts', async h => {
     await h.save(); await h.approve(); await h.approveCut(); const selected = await h.selection('Post');
@@ -273,6 +285,62 @@ export const reviewEdgeCases = [
     assert.equal(view.history[0].revision.version, 2); assert.equal(view.history[0].editorial, undefined);
     assert.deepEqual(view.history[1], first); assert.equal((await h.store.readRevisions(h.topic.id, 'Video')).history.length, 0);
   }],
+  ['US-009 AC-6 a shared-fact revision invalidates the candidate approval would name', async h => {
+    await h.save();
+    const { StudioChanges } = await import('../dist/modules/topics/studio-changes.js');
+    const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+    const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, h.store, { now: () => Date.now() });
+    const change = { text: 'Change the shared claim to 650 KB', targets: ['brief'] };
+    const preview = await prepare.prepareStudio({ topicId: h.topic.id, topic: h.topic, runId: h.run.runId, change });
+    const changes = new StudioChanges(h.store, prepare);
+    const revised = await changes.action(h.topic.id, h.run.runId, { kind: 'revise', requestId: randomUUID(), expectedVersion: (await h.read()).version, token: preview.token, change });
+    assert.equal(revised.status, 'queued');
+    assert.ok(revised.promoted?.Post, 'the promotion binding stays recorded');
+    const post = await h.head('Post');
+    await conflict(h.review.action(h.topic.id, h.run.runId, { kind: 'approve', requestId: randomUUID(),
+      expectedVersion: (await h.read()).version, selection: 'Post', postRevisionId: post.revision.id }));
+    assert.equal((await h.head('Post')).editorial?.status ?? 'Draft', 'Draft', 'an invalidated candidate receives no official decision');
+    assert.equal(await h.packages.eligibility(await h.read()).then(e => e.post.eligible), false);
+  }],
+  ['US-005 AC-15 approving an independent output never adopts another head or the evidence scope', async h => {
+    await h.save(['Post']);
+    const before = await h.read();
+    await h.competitor.saveRevision(h.topic.id, 'Video', { snapshotId: h.snapshot.id, expectedHeadId: null, text: 'Manual video edit' });
+    const approved = await h.approve('Post');
+    assert.equal(approved.heads.Video, before.heads.Video, 'the manual Video head is never adopted');
+    assert.equal(approved.scopeDigest, before.scopeDigest, 'approval never refreshes the frozen evidence scope');
+    assert.equal(approved.heads.Post, before.heads.Post);
+    // The stale-heads fence that protects the in-flight Video work is intact.
+    assert.notEqual((await h.store.readStudioScope(h.topic.id)).heads.Video, approved.heads.Video);
+  }],
+  ['US-005 AC-15 a changed evidence scope refuses review actions instead of adopting it', async h => {
+    await h.save();
+    await h.competitor.addSource(h.topic.id, { id: randomUUID(), kind: 'citation', value: 'New synthetic source' });
+    await conflict(h.approve('Both', null));
+    await conflict(h.save());
+    assert.equal((await h.head('Post')).editorial, undefined);
+  }],
+  ['US-009 AC-1 a citation bound to a topic claim never bridges to another claim with the same quote', async h => {
+    const twin = await reviewFixture(h.store, h.competitor, { duplicateQuote: true });
+    // Both claims are frozen in the snapshot with the same quote; the candidate
+    // cites the first, so confirming only the second must not freeze a brief.
+    await conflict(twin.save(['Post'], { confirmedClaimIds: [twin.duplicate.id] }));
+    assert.equal((await twin.store.readRevisions(twin.topic.id, 'Post')).history.length, 0);
+    await twin.save(['Post'], { confirmedClaimIds: [twin.claim.id] });
+    assert.equal((await twin.head('Post')).revision.text, twin.claim.text);
+  }],
+  ['US-006 AC-7 approved footage keeps its recorded provenance through promotion', async h => {
+    const supplied = await reviewFixture(h.store, h.competitor, { footage: true });
+    assert.ok(supplied.footage?.id);
+    await supplied.save(['Video']);
+    const media = await supplied.store.listMedia(supplied.topic.id);
+    const promoted = media.filter(asset => asset.name.startsWith('Synthetic footage.mp4 · '));
+    assert.equal(promoted.length, 5, 'every reviewed scene keeps the clip it was drawn from');
+    assert.deepEqual(promoted.map(asset => asset.name.split(' · ')[1]).sort(), ['Change', 'Hook', 'Result', 'Setup', 'Takeaway']);
+    for (const clip of promoted) { assert.equal(clip.mime, 'video/mp4'); assert.match(clip.rights, /Synthetic footage licence/); }
+    assert.equal(media.some(asset => asset.name === 'Studio reviewed cover.png'), true);
+    assert.equal(media.find(asset => asset.name === 'Studio reviewed cover.png').rights, 'Original programmatic cover');
+  }],
   ['foreign ownership and malformed action shapes never mutate state', async h => {
     const before = await h.read();
     await assert.rejects(h.review.action(randomUUID(), h.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion: before.version, snapshotId: h.snapshot.id, confirmedClaimIds: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null }), e => e.getStatus?.() === 404);
@@ -281,10 +349,10 @@ export const reviewEdgeCases = [
   }],
   ['private file reads are detached and require owned runs', async h => {
     for (const name of ['post.txt', 'short.txt', 'video.mp4', 'captions.vtt', 'captions.srt', 'cover.png']) {
-      const bytes = await h.packages.file(h.topic.id, h.run.runId, name); const expected = Buffer.from(bytes); bytes.fill(0);
-      assert.deepEqual(await h.packages.file(h.topic.id, h.run.runId, name), expected);
+      const bytes = await h.packages.file(h.topic.id, h.run.runId, name, h.render.jobId); const expected = Buffer.from(bytes); bytes.fill(0);
+      assert.deepEqual(await h.packages.file(h.topic.id, h.run.runId, name, h.render.jobId), expected);
     }
-    await assert.rejects(h.packages.file(randomUUID(), h.run.runId, 'cover.png'), e => e.getStatus?.() === 404);
+    await assert.rejects(h.packages.file(randomUUID(), h.run.runId, 'cover.png', h.render.jobId), e => e.getStatus?.() === 404);
   }],
   ['archive blocks approval and package without discarding prior decisions', async h => {
     await h.save(); await h.approve(); await h.approveCut(); await h.store.patchTopic(h.topic.id, { archived: true });

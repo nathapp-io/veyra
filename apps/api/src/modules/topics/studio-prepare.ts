@@ -70,13 +70,16 @@ export class StudioPrepareService {
     const saved = preferences(input.preferences === undefined ? run?.preparation?.preferences ?? {} : input.preferences);
     if (run && input.preferences !== undefined && Object.entries(saved).some(([key, value]) => value !== run.preparation?.preferences[key as keyof StudioPreferences])) throw new BadRequestException();
     const prefs = run?.preparation ? { ...run.preparation.preferences, ...saved } : { ...this.defaults, ...saved };
-    const topic = normalizeTopic(input.topic, prefs);
+    const requested = normalizeTopic(input.topic, prefs);
+    // A planned style change restyles this run only; the topic record keeps its
+    // own style, so no shared evidence fence is crossed.
+    const topic = plan?.style !== undefined && requested.format !== "Post" ? { ...requested, style: plan.style } : requested;
     if (topic.format === "Post") delete prefs.style;
     else prefs.style = topic.style;
     if (prefs.speed === 100) delete prefs.speed;
     const topicId = input.topicId?.toLowerCase() ?? null;
     const scope = topicId === null ? null : await this.readScope(topicId);
-    if (scope && studioCanonical(normalizeTopic(scope.topic, prefs)) !== studioCanonical(topic)) {
+    if (scope && plan?.style === undefined && studioCanonical(normalizeTopic(scope.topic, prefs)) !== studioCanonical(topic)) {
       throw new ConflictException();
     }
     const evidence: StudioExcerpt[] = [];
@@ -93,9 +96,13 @@ export class StudioPrepareService {
     const candidates = new Map([...this.catalog, ...evidence].map(item => [item.id, item]));
     const excerpts = rankExcerpts(topic.title, [...candidates.values()]);
     const provider = structuredClone(this.ai.options().pairs[0] ?? null);
+    const claimIds = new Set(evidence.map(item => item.id));
     const prepared: StudioPrepare = {
       token: randomUUID(), expiresAt: new Date(this.now() + 600_000).toISOString(),
       topic, provider, prompts: promptTemplates(topic, prefs), excerpts,
+      // Frozen provenance: only these excerpts are topic claims, and only they
+      // may produce a citation bound to a claim during writing.
+      claimExcerptIds: excerpts.filter(item => claimIds.has(item.id)).map(item => item.id),
       preferences: prefs,
       blockers: provider ? [] : [{ code: "setup-required", message: "Configure VEYRA_AI_PAIRS on the API host, then recheck. Never enter credentials here.", nextAction: { kind: "set-up-ai", label: "Set up AI" } }],
       limits: { previewSeconds: 600, consentSeconds: 3600, excerptCount: 8, excerptChars: 2000,
@@ -112,11 +119,16 @@ export class StudioPrepareService {
     }
     if (run) {
       // Recovery discloses whether current heads/evidence require all work to be regenerated.
-      if (!change && changed) prepared.change = { change: { text: "Recover against current inputs", targets: ["brief"] }, affected: [
-        { output: "Brief", stages: ["evidence", "brief"], reason: "Current inputs changed; regenerate dependent outputs and package, preserving saved heads." },
-        ...(topic.format === "Video" ? [] : [{ output: "Post" as const, stages: ["post" as const], reason: "Current inputs changed." }]),
-        ...(topic.format === "Post" ? [] : [{ output: "Video" as const, stages: ["storyboard" as const, "narration" as const, "visuals" as const, "alignment" as const, "render" as const], reason: "Current inputs changed; regenerate timing, render and package." }]),
-      ] };
+      if (!change && changed) {
+        prepared.change = { change: { text: "Recover against current inputs", targets: ["brief"] }, affected: [
+          { output: "Brief", stages: ["evidence", "brief"], reason: "Current inputs changed; regenerate dependent outputs and package, preserving saved heads." },
+          ...(topic.format === "Video" ? [] : [{ output: "Post" as const, stages: ["post" as const], reason: "Current inputs changed." }]),
+          ...(topic.format === "Post" ? [] : [{ output: "Video" as const, stages: ["storyboard" as const, "narration" as const, "visuals" as const, "alignment" as const, "render" as const], reason: "Current inputs changed; regenerate timing, render and package." }]),
+        ] };
+        // The disclosed recovery scope is what writeStage dispatches, so it is
+        // named as change instructions before consent, never added at dispatch.
+        prepared.disclosure.inputs.push("change-instructions");
+      }
       if ((await this.store.readRun(run.topicId, run.runId))?.version !== run.version) throw new ConflictException();
     }
     const heartbeat = topic.format === "Post" ? null : this.options.workerHeartbeat?.() ?? null;

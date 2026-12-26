@@ -31,7 +31,7 @@ export type StudioCompletion = (request: StudioCompletionRequest) => Promise<unk
 export type StudioWritingReason =
   | "invalid-input" | "completion-unavailable" | "tool-request" | "response-limit" | "malformed-output"
   | "unknown-citation" | "quote-not-found" | "source-decision" | "ungrounded"
-  | "comparison-definitions" | "comparison-example" | "storyboard-invalid" | "storyboard-limit" | "storyboard-ending";
+  | "comparison-definitions" | "comparison-example" | "storyboard-invalid" | "storyboard-limit" | "storyboard-ending" | "post-limit";
 export type StudioWritingResult =
   | { state: "done"; evidence: StudioEvidence; candidate: StudioCandidate | null }
   | { state: "blocked"; reason: StudioWritingReason; nextAction: StudioNextAction; citations: StudioCitation[] };
@@ -43,7 +43,7 @@ export function studioWritingShape(stage: WritingStage, format: TopicInput["form
     '"brief":{"audience":"...","question":"...","answer":"exact evidence block text","example":"exact evidence block text","evidence":[BLOCK]}' : stage === "post" ?
       '"blocks":[BLOCK],"short":[BLOCK]' :
       '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]]' + (format === "Both" ? "" : ',"short":[BLOCK]');
-  return ` JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata. No tools or extra fields. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board.`;
+  return ` JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points." : ""} For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata. No tools or extra fields. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board.`;
 }
 
 class InvalidWriting extends Error {
@@ -216,19 +216,31 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     } else if (stage === "post") {
       const standalone = blocks(parsed.blocks, citations);
       const short = blocks(parsed.short, citations);
+      // Promotion serializes the standalone blocks with one blank line between
+      // them; the exact serialization must fit the 4000-code-point revision limit.
+      if (Array.from(standalone.map(b => b.text).join("\n\n")).length > 4000) invalid("post-limit");
       assertions = [...standalone, ...short, ...comparison];
-      candidate = { ...metadata, output: "Post", citations, blocks: standalone, short: copy(short) };
+      candidate = { ...metadata, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
       if (comparison.some(b => !standalone.some(a => a.text.includes(b.text)))) invalid("comparison-example");
     } else {
       const serialized = STORYBOARD_PREFIX + JSON.stringify(parsed.storyboard);
       if (Array.from(serialized).length > 4000) invalid("storyboard-limit");
       const board = decodeNarrationBoard(serialized);
       if (!board || board.style !== p.topic.style || !Array.isArray(parsed.sceneCitations) || parsed.sceneCitations.length !== 5) invalid("storyboard-invalid");
-      assertions = board.scenes.map((scene, index) => ({ kind: "factual", text: scene.line, citations: refs((parsed.sceneCitations as unknown[])[index], citations) }));
-      const short = p.topic.format === "Both" ? frozen.intermediate.post!.short : copy(blocks(parsed.short, citations));
+      const sceneCitations = (parsed.sceneCitations as unknown[]).map(item => refs(item, citations));
+      assertions = board.scenes.map((scene, index) => ({ kind: "factual", text: scene.line, citations: sceneCitations[index]! }));
+      const shortCopy = p.topic.format === "Both" ? [] : blocks(parsed.short, citations);
+      const short = p.topic.format === "Both" ? frozen.intermediate.post!.short : copy(shortCopy);
+      // Both shares the Post short copy; its typed references travel with it.
+      let shortBlocks: StudioBlock[];
+      if (p.topic.format === "Both") {
+        const shared = frozen.intermediate.post!;
+        shortBlocks = Array.isArray(shared.shortBlocks) && shared.shortBlocks.length ?
+          structuredClone(shared.shortBlocks) : [{ kind: "plain", text: shared.short }];
+      } else shortBlocks = shortCopy;
       if (board.scenes.map(s => s.line).join(" ") !== short) invalid("storyboard-ending");
       // decodeNarrationBoard has already enforced the five-element tuple.
-      candidate = { ...metadata, output: "Video", citations, storyboard: board as PreviewBoard, short };
+      candidate = { ...metadata, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks, sceneCitations };
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {

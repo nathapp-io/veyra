@@ -12,10 +12,20 @@ const quote = "The synthetic PNG is 1000 KB and the WebP is 600 KB.";
 const citation = { id: "ref", excerptId: "local", claimId, title: "Synthetic comparison table", citation: "Operator fixture, row 1", quote };
 const board = { style: "Simple", scenes: ["Hook", "Setup", "Change", "Result", "Takeaway"].map(line => ({seconds: 2, line, caption: "[0.00] " + line, note: "Original illustration"})) };
 const candidate = { id: id(126), runId, version: 2, inputDigest: "a".repeat(64), dependencies: [], citations: [citation] };
-const post = { ...candidate, output: "Post", blocks: [{kind: "plain", text: standalone.split("\n\n")[0]}, {kind: "factual", text: standalone.split("\n\n")[1], citations: ["ref"]}], short };
-const video = { ...candidate, id: id(127), output: "Video", storyboard: board, short };
+const post = { ...candidate, output: "Post", blocks: [{kind: "plain", text: standalone.split("\n\n")[0]}, {kind: "factual", text: standalone.split("\n\n")[1], citations: ["ref"]}], short,
+  shortBlocks: [{kind: "factual", text: short, citations: ["ref"]}] };
+const video = { ...candidate, id: id(127), output: "Video", storyboard: board, short,
+  shortBlocks: [{kind: "factual", text: short, citations: ["ref"]}], sceneCitations: [["ref"], ["ref"], ["ref"], ["ref"], ["ref"]] };
+// A Brief completion that reuses the same local citation id for a different quote.
+const briefCitation = { ...citation, quote: "The synthetic brief excerpt is a different sentence." };
+const brief = { ...candidate, id: id(128), output: "Brief", citations: [briefCitation],
+  brief: { audience: "Synthetic readers", question: "Which format is smaller?", answer: briefCitation.quote, example: briefCitation.quote,
+    evidence: [{kind: "factual", text: briefCitation.quote, citations: ["ref"]}] } };
 const blocked = {eligible: false, blockedBy: "approval"}, eligible = {eligible: true, blockedBy: null};
 const fileBase = `/api/topics/${topic.id}/studio/runs/${runId}/files/`;
+const renderFile = name => ["video.mp4", "cover.png", "captions.vtt", "captions.srt"].includes(name);
+/** A rendered artifact URL names the immutable render job that served it. */
+const fileHref = (name, job = jobId) => fileBase + name + (renderFile(name) ? `?render=${job}` : "");
 // Original silent navy color card, 108x192, 30 frames over two seconds.
 // Generated with FFmpeg lavfi color, libx264 and filter_units=remove_types=6;
 // embedded so browser tests need no FFmpeg installation or external media.
@@ -51,10 +61,14 @@ before(() => {
   files = new Map([["post.txt", Buffer.from(standalone)], ["short.txt", Buffer.from(short)], ["video.mp4", mp4], ["cover.png", cover], ["captions.vtt", Buffer.from("WEBVTT\n\n00:00.000 --> 00:01.000\nFixture\n")], ["captions.srt", Buffer.from("1\n00:00:00,000 --> 00:00:01,000\nFixture\n")], ["README.txt", Buffer.from("Private fixture. Video has burned captions; do not overlay captions again.\n")]]);
   archive = zip(files);
 });
+function fileLinks(job) {
+  return ["video.mp4", "cover.png", "captions.vtt"].map(name => ({name, href: fileHref(name, job),
+    mime: name.endsWith("mp4") ? "video/mp4" : name.endsWith("png") ? "image/png" : "text/vtt", bytes: files.get(name).length}));
+}
 function run(overrides = {}) {
   return {topicId: topic.id, runId, version: 9, format: "Both", status: "review", stages: [{stage: "render", label: "Render complete", state: "done", completed: 1, total: 1}], reason: null, nextAction: {kind: "save", label: "Review and save candidates"}, usage: {completions: 4, remaining: 4}, worker: null,
     candidates: {brief: null, post, video}, citations: [citation], renderJobId: jobId,
-    files: ["video.mp4", "cover.png", "captions.vtt"].map(name => ({name, href: fileBase + name, mime: name.endsWith("mp4") ? "video/mp4" : name.endsWith("png") ? "image/png" : "text/vtt", bytes: files.get(name).length})),
+    files: fileLinks(jobId),
     eligibility: {post: blocked, video: blocked, both: blocked}, ...overrides};
 }
 function preparation(change = null) {
@@ -62,7 +76,8 @@ function preparation(change = null) {
 }
 async function setup(t, options = {}) {
   const selectedTopic = options.postOnly ? {...topic, format: "Post", style: undefined} : topic;
-  const state = {current: options.start ? null : run(options.postOnly ? {format: "Post", candidates: {brief: null, post, video: null}, files: [], renderJobId: null} : {}), saved: false, approved: false, cut: false, ...options};
+  const state = {current: options.start ? null : run(options.postOnly ? {format: "Post", candidates: {brief: null, post, video: null}, files: [], renderJobId: null}
+    : options.brief ? {candidates: {brief, post, video}} : {}), saved: false, approved: false, cut: false, ...options};
   const views = {};
   for (const kind of options.postOnly ? ["Post"] : ["Post", "Video"]) views[`${topic.id}:${kind}`] = revisionView(topic.id, kind, {choices: [choice(120)], history: []});
   const h = await studio(t, {width: options.width ?? 1440, active: [selectedTopic], views, async intercept({route, url, request, fixture}) {
@@ -88,6 +103,10 @@ async function setup(t, options = {}) {
         }
       }
       state.current = {...state.current, version: state.current.version + 1, eligibility: {post: state.approved ? eligible : blocked, video: state.cut ? eligible : blocked, both: state.approved && state.cut ? eligible : blocked}};
+      if (state.secondRender && body.kind === "save") {
+        // The same run now serves a newer render under a new bound URL.
+        state.current = {...state.current, renderJobId: id(129), files: fileLinks(id(129))};
+      }
       if (body.kind === "save" && state.loseCommittedSave) {
         state.loseCommittedSave = false; state.lostBody = body; state.receipt = structuredClone(state.current);
         state.current = {...state.current, version: state.current.version + 1};
@@ -151,7 +170,7 @@ test("AC-4 returned cover decodes and the returned video actually plays", async 
   const h = await setup(t); const image = h.review.getByRole("img", {name: "Candidate cover"});
   await image.evaluate(el => el.decode()); assert.ok(await image.evaluate(el => el.naturalWidth > 0));
   const player = h.review.getByLabel("Candidate video", {exact: true});
-  assert.equal(await player.getAttribute("src"), fileBase + "video.mp4");
+  assert.equal(await player.getAttribute("src"), fileHref("video.mp4"));
   await player.evaluate(async el => { el.muted = true; await el.play(); });
   await h.page.waitForFunction(() => document.querySelector('video[aria-label="Candidate video"]').currentTime > 0);
 });
@@ -341,3 +360,62 @@ function unzip(bytes) {
   }
   assert.equal(bytes.readUInt32LE(offset), 0x02014b50); return entries;
 }
+
+test("US-012 AC-2 a shared citation id resolves inside its own candidate completion", async t => {
+  const h = await setup(t, {brief: true});
+  const postSection = h.review.getByRole("region", {name: "Post candidate"});
+  await postSection.getByText("Assertions and sources", {exact: true}).click();
+  await postSection.getByRole("button", {name: "Show citation ref"}).first().click();
+  const card = h.review.getByRole("region", {name: "Citation ref"});
+  assert.equal(await card.locator("blockquote").innerText(), quote);
+  assert.match(await card.innerText(), /Post candidate version 2/);
+  const briefDetails = h.review.locator("details", {hasText: "Draft brief and assertions"});
+  await h.review.getByText("Draft brief and assertions", {exact: true}).click();
+  await briefDetails.getByRole("button", {name: "Show citation ref"}).first().click();
+  const briefCard = h.review.getByRole("region", {name: "Citation ref"});
+  assert.equal(await briefCard.locator("blockquote").innerText(), briefCitation.quote);
+  assert.match(await briefCard.innerText(), /Brief candidate version 2/);
+  assert.notEqual(await briefCard.locator("blockquote").innerText(), quote);
+});
+
+test("US-012 AC-2 the spoken scenes and shared short copy expose the exact evidence behind them", async t => {
+  const h = await setup(t);
+  const videoSection = h.review.getByRole("region", {name: "Video candidate"});
+  await videoSection.getByText("Five scene script", {exact: true}).click();
+  await videoSection.getByRole("button", {name: "Show citation ref"}).first().click();
+  assert.equal(await h.review.getByRole("region", {name: "Citation ref"}).locator("blockquote").innerText(), quote);
+  const shortSection = h.review.getByRole("region", {name: "Short copy"});
+  await shortSection.getByText("Short copy assertions and sources", {exact: true}).click();
+  assert.equal(await shortSection.getByText("Short copy assertion 1", {exact: true}).count(), 1);
+  await shortSection.getByRole("button", {name: "Show citation ref"}).first().click();
+  const card = h.review.getByRole("region", {name: "Citation ref"});
+  assert.equal(await card.locator("blockquote").innerText(), quote);
+  assert.match(await card.innerText(), /candidate version 2/);
+});
+
+test("US-012 AC-4 a newer render changes the media URL and remounts the element", async t => {
+  const h = await setup(t, {secondRender: true});
+  const player = h.review.getByLabel("Candidate video", {exact: true});
+  assert.equal(await player.getAttribute("src"), fileHref("video.mp4"));
+  await player.evaluate(el => { el.dataset.marker = "first-render"; });
+  await save(h);
+  const next = id(129);
+  await h.page.waitForFunction(job => document.querySelector('video[aria-label="Candidate video"]').getAttribute("src").includes(job), next);
+  const replaced = h.review.getByLabel("Candidate video", {exact: true});
+  assert.equal(await replaced.getAttribute("src"), fileHref("video.mp4", next));
+  assert.equal(await replaced.evaluate(el => el.dataset.marker ?? null), null, "the element is remounted for the new render");
+});
+
+test("US-006 AC-7 a run blocked for missing footage offers a freshly consented style change", async t => {
+  const h = await setup(t, {current: run({status: "blocked", reason: "Documentary needs five approved clips with recorded rights",
+    nextAction: {kind: "change-style", label: "Prepare a style change or add approved footage"}})});
+  assert.match(await h.review.innerText(), /No qualifying approved footage was found/);
+  assert.equal(await h.review.getByLabel("Change target").inputValue(), "visuals", "the offered recovery is preselected");
+  await h.review.getByLabel("Change target").selectOption("visuals");
+  await changeField(h).fill("Change the style to Simple");
+  await h.button("Preview change").click();
+  await h.review.getByRole("region", {name: "Change consent"}).waitFor();
+  const sent = h.page.waitForResponse(r => r.url().endsWith("/actions"));
+  await h.button("Confirm change").click(); await sent;
+  assert.deepEqual(h.action("revise")[0].change, {text: "Change the style to Simple", targets: ["visuals"]});
+});

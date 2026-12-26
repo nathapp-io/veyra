@@ -36,7 +36,7 @@ async function http(t) {
   const h = await reviewFixture(app.get(TOPIC_STORE));
   const base = `/topics/${h.topic.id}/studio/runs/${h.run.runId}`;
   const inject = (method, url, payload) => app.getHttpAdapter().getInstance().inject({ method, url, payload });
-  return { ...h, base, inject };
+  return { ...h, app, base, inject };
 }
 test('US-012 review projection identifies the exact completed render for promotion', async t => {
   const h = await http(t);
@@ -102,18 +102,76 @@ test('US-009 AC-11 HTTP package rechecks eligibility and refuses extra or stale 
 });
 test('US-009 AC-14 HTTP private files allow exact names and never traversal bytes', async t => {
   const h = await http(t);
-  const good = await h.inject('GET', h.base + '/files/video.mp4'); assert.equal(good.statusCode, 200, good.body);
+  const job = '?render=' + h.render.jobId;
+  const good = await h.inject('GET', h.base + '/files/video.mp4' + job); assert.equal(good.statusCode, 200, good.body);
   assert.equal(good.headers['cache-control'], 'no-store'); assert.deepEqual(good.rawPayload, Buffer.from(h.artifacts.mp4, 'base64'));
   for (const name of ['..%2Fcover.png', '%252e%252e%252fcover.png', 'unknown.mp4']) {
-    const r = await h.inject('GET', h.base + '/files/' + name); assert.equal(r.statusCode, 404, r.body);
+    const r = await h.inject('GET', h.base + '/files/' + name + job); assert.equal(r.statusCode, 404, r.body);
     assert.notEqual(r.headers['content-type'], 'video/mp4');
   }
+  // The artifact URL is bound to its immutable render job.
+  assert.equal((await h.inject('GET', h.base + '/files/video.mp4')).statusCode, 404);
+  assert.equal((await h.inject('GET', h.base + '/files/video.mp4?render=' + crypto.randomUUID())).statusCode, 404);
   const foreign = h.base.replace(h.topic.id, crypto.randomUUID());
-  assert.equal((await h.inject('GET', foreign + '/files/video.mp4')).statusCode, 404);
+  assert.equal((await h.inject('GET', foreign + '/files/video.mp4' + job)).statusCode, 404);
 });
 test('browser rewrites include review files and package but never worker routes', async () => {
   const config = (await import('../../web/next.config.mjs')).default;
   const rules = await config.rewrites();
   for (const path of ['studio/prepare', 'studio/runs', 'studio/current', 'studio/runs/:runId/actions', 'studio/runs/:runId/files/:file', 'studio/runs/:runId/package']) assert.ok(rules.some(r => r.source === `/api/topics/:id/${path}`));
   assert.equal(rules.some(r => r.source.includes('studio-jobs')), false);
+});
+
+test('US-005 AC-14 GET current projects one immutable snapshot and revalidates after its live reads', async t => {
+  const h = await http(t);
+  const original = h.store.readRun.bind(h.store);
+  let raced = false;
+  h.store.readRun = async (...args) => {
+    const run = await original(...args);
+    // A concurrent transition lands between the snapshot and its live eligibility reads.
+    if (!raced && args[1] === undefined && run) { raced = true; await h.store.stopRun(run.topicId, run.runId, run.version); }
+    return run;
+  };
+  try {
+    const response = await h.inject('GET', `/topics/${h.topic.id}/studio/current`);
+    assert.equal(response.statusCode, 200, response.body);
+    const view = response.json().data;
+    assert.equal(raced, true);
+    const stored = await original(h.topic.id);
+    assert.equal(view.version, stored.version, 'the projection is revalidated against the stored run version');
+    assert.equal(view.status, 'stopped');
+    assert.equal(view.nextAction.kind, 'resume');
+    assert.equal(view.renderJobId, h.render.jobId, 'links, render id and version come from one run');
+  } finally { h.store.readRun = original; }
+});
+
+test('US-008 AC-7 an accepted revision receipt keeps its queued status and active eligibility', async t => {
+  const h = await http(t);
+  const { AiService } = await import('../dist/modules/ai/ai.service.js');
+  h.app.get(AiService).options = () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] });
+  await h.save(); await h.approve('Both', null); await h.approveCut();
+  const approved = await h.inject('GET', `/topics/${h.topic.id}/studio/current`);
+  assert.equal(approved.json().data.status, 'approved', approved.body);
+  const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+  const prepare = h.app.get(StudioPrepareService);
+  const scope = await h.store.readStudioScope(h.topic.id);
+  const change = { text: 'Slow down scene three', targets: ['narration'] };
+  const preview = await prepare.prepareStudio({ topicId: h.topic.id, topic: scope.topic, runId: h.run.runId, change });
+  const revised = await h.inject('POST', h.base + '/actions', { kind: 'revise', requestId: crypto.randomUUID(),
+    expectedVersion: approved.json().data.version, token: preview.token, change });
+  assert.equal(revised.statusCode, 200, revised.body);
+  assert.equal(revised.json().data.status, 'queued', 'a historical approval never overrides the new generation');
+  // The independent approved Post stays eligible; the replaced render does not.
+  assert.equal(revised.json().data.eligibility.post.eligible, true);
+  assert.equal(revised.json().data.eligibility.video.eligible, false);
+  assert.equal(revised.json().data.eligibility.video.blockedBy, 'artifacts');
+  // A shared-fact revision supersedes the recorded promotion itself.
+  const shared = { text: 'Change the shared claim to 650 KB', targets: ['brief'] };
+  const sharedPreview = await prepare.prepareStudio({ topicId: h.topic.id, topic: scope.topic, runId: h.run.runId, change: shared });
+  const superseded = await h.inject('POST', h.base + '/actions', { kind: 'revise', requestId: crypto.randomUUID(),
+    expectedVersion: revised.json().data.version, token: sharedPreview.token, change: shared });
+  assert.equal(superseded.statusCode, 200, superseded.body);
+  assert.equal(superseded.json().data.status, 'queued');
+  assert.equal(superseded.json().data.eligibility.post.eligible, false);
+  assert.equal(superseded.json().data.eligibility.post.blockedBy, 'superseded');
 });

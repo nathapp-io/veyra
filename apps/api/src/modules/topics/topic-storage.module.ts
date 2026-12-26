@@ -197,9 +197,13 @@ import {
 import {
   archiveStudioRun,
   createStudioStore,
+  studioHydrateRun,
   studioScope,
+  studioStepMeta,
+  type StudioLoad,
   type StudioRun,
   type StudioRequest,
+  type StudioStepBody,
   type StudioTransact,
   type StudioTransaction,
 } from "./studio-store";
@@ -322,22 +326,65 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     this.clock = clock ?? (() => new Date());
   }
 
+  /** Scheduling metadata only; immutable step bodies live in studioBodies. */
   private readonly studioRuns = new Map<string, StudioRun[]>();
+  private readonly studioBodies = new Map<string, StudioStepBody>();
   private readonly studioRequests = new Map<string, StudioRequest>();
+  private studioBodiesOf(runId: string): Map<string, StudioStepBody> {
+    const prefix = `${runId.toLowerCase()}:`;
+    const bodies = new Map<string, StudioStepBody>();
+    for (const [key, value] of this.studioBodies) if (key.startsWith(prefix)) bodies.set(key.slice(prefix.length), value);
+    return bodies;
+  }
+  /** Only the run an operation asked for is cloned; the history is never copied. */
+  private studioLoad(runs: StudioRun[], load: StudioLoad): StudioRun[] {
+    const wanted = load.runs === "meta" ? [load.runId?.toLowerCase()] : load.runs === "full" ? [load.runId?.toLowerCase()] : [];
+    if (load.runs !== "meta" && load.runs !== "full") return [];
+    const selected = wanted[0] === undefined ?
+      [runs.toSorted((a, b) => a.generation - b.generation).at(-1)].filter((run): run is StudioRun => run !== undefined) :
+      runs.filter(run => run.runId === wanted[0]);
+    return selected.map(run => load.runs === "meta" ? structuredClone(run) :
+      structuredClone(studioHydrateRun(run, this.studioBodiesOf(run.runId))));
+  }
+  private studioReceiptOf(requestId: string | null): StudioRequest | null {
+    const request = requestId === null ? undefined : this.studioRequests.get(requestId);
+    if (!request) return null;
+    const runs = this.studioRuns.get(request.receipt.topicId.toLowerCase()) ?? [];
+    const bodies = runs.some(run => run.runId === request.receipt.runId) ? this.studioBodiesOf(request.receipt.runId) : new Map<string, StudioStepBody>();
+    return structuredClone({ ...request, receipt: studioHydrateRun(request.receipt, bodies) });
+  }
+  private studioStoreRun(owner: string, run: StudioRun) {
+    const meta = studioStepMeta(structuredClone(run));
+    const runs = this.studioRuns.get(owner) ?? [];
+    const index = runs.findIndex(row => row.runId === meta.runId);
+    if (index === -1) runs.push(meta); else runs[index] = meta;
+    this.studioRuns.set(owner, runs);
+  }
   // No await inside this transition: claims, admission and manual edits are serialized by JS.
-  private readonly studioTransact: StudioTransact = async (topicId, requestId, apply) => {
+  private readonly studioTransact: StudioTransact = async (topicId, requestId, load, apply) => {
     const record = topicId === null ? undefined : this.find(topicId);
+    const runs = topicId === null ? [] : this.studioRuns.get(topicId) ?? [];
+    const dirty = new Set<string>();
+    const bodies = new Map<string, StudioStepBody>();
     const state: StudioTransaction = {
       scope: record ? studioScope(record.topic, record.archived, record.sources, record.claims, record.snapshots, record.revisions) : null,
-      runs: structuredClone(this.studioRuns.get(topicId ?? "") ?? []),
-      request: structuredClone(requestId === null ? null : this.studioRequests.get(requestId) ?? null),
+      runs: this.studioLoad(runs, load),
+      summaries: runs.map(({ runId, generation, status }) => ({ runId, generation, status })),
+      request: this.studioReceiptOf(requestId),
       newTopic: null, now: this.clock().getTime(),
+      touch: run => { dirty.add(run.runId); },
+      writeBody: (runId, key, patch) => {
+        const id = `${runId.toLowerCase()}:${key}`;
+        const current = { ...(this.studioBodies.get(id) ?? { inputs: null, result: null }), ...bodies.get(id) };
+        bodies.set(id, { ...current, ...patch });
+      },
     };
     const result = apply(state);
     if (state.newTopic) this.insertRecord(state.newTopic);
     const owner = state.newTopic?.id ?? topicId;
-    if (owner !== null) this.studioRuns.set(owner, state.runs);
-    if (state.request) this.studioRequests.set(state.request.requestId, state.request);
+    if (owner !== null) for (const run of state.runs) if (dirty.has(run.runId)) this.studioStoreRun(owner, run);
+    for (const [key, value] of bodies) this.studioBodies.set(key, value);
+    if (state.request) this.studioRequests.set(state.request.requestId, structuredClone(state.request));
     return result;
   };
   private readonly studio = createStudioStore(this.studioTransact);
@@ -350,11 +397,13 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly finishStep = this.studio.finishStep;
   readonly stopRun = this.studio.stopRun;
   readonly readStudioAction = this.studio.readStudioAction;
+  readonly readStudioStart = this.studio.readStudioStart;
   readonly applyStudioAction = this.studio.applyStudioAction;
   readonly setStudioState = this.studio.setStudioState;
   readonly retryStudioStep = this.studio.retryStudioStep;
+  /** Only runs that can still schedule local or model work are enumerated. */
   async listStudioRuns() {
-    return [...this.studioRuns.values()].flat().filter(run => run.status !== "stopped")
+    return [...this.studioRuns.values()].flat().filter(run => run.status === "queued" || run.status === "running")
       .map(({ topicId, runId }) => ({ topicId, runId }));
   }
 
@@ -389,8 +438,13 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     // A final synchronous compare-and-swap publishes every selected output together.
     const draft = new MemoryTopicStore(this.clock);
     if (before) { draft.topics.push(before); draft.byId.set(topicId, before); }
-    for (const [key, value] of this.studioRuns) draft.studioRuns.set(key, copy(value));
-    for (const [key, value] of this.studioRequests) draft.studioRequests.set(key, copy(value));
+    // Only this topic's scheduling metadata is copied; other topics stay shared
+    // because one review transaction can never write them.
+    draft.studioRuns.set(topicId, copy(this.studioRuns.get(topicId) ?? []));
+    for (const [key, value] of this.studioRuns) if (key !== topicId) draft.studioRuns.set(key, value);
+    // Step bodies are immutable values: the draft only adds entries the commit publishes.
+    for (const [key, value] of this.studioBodies) draft.studioBodies.set(key, value);
+    for (const [key, value] of this.studioRequests) draft.studioRequests.set(key, value);
     for (const [key, value] of this.previewArtifacts) draft.previewArtifacts.set(key, copy(value));
     draft.sequences.preview = sequence;
     const result = await apply(draft);
@@ -404,6 +458,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     for (const job of before?.previewJobs ?? []) if (!existingJobs.has(job.id)) job.seq = ++this.sequences.preview;
     if (record && before) Object.assign(record, before);
     this.studioRuns.set(topicId, draft.studioRuns.get(topicId) ?? []);
+    for (const [key, value] of draft.studioBodies) this.studioBodies.set(key, value);
     const receipt = draft.studioRequests.get(requestId); if (receipt) this.studioRequests.set(requestId, receipt);
     for (const job of before?.previewJobs ?? []) {
       const bytes = draft.previewArtifacts.get(job.id.toLowerCase()); if (bytes) this.previewArtifacts.set(job.id.toLowerCase(), bytes);
@@ -416,7 +471,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     if (!record || !this.videoRevision(record, revisionId) || this.findPreviewJob(p.jobId)) throw new ConflictException();
     const slots = new Map<string, string>();
     for (const s of p.scenes) {
-      record.media.push({ meta: { id: s.assetId, name: `${s.beat} illustration.mp4`, mime: "video/mp4", size: s.clip.length, rights: "Original programmatic illustration" }, bytes: Buffer.from(s.clip) });
+      record.media.push({ meta: { id: s.assetId, name: s.name, mime: "video/mp4", size: s.clip.length, rights: s.rights }, bytes: Buffer.from(s.clip) });
       slots.set(s.beat, s.assetId);
       record.narrationTakes.push({ id: s.takeId, topicId, revisionId, beat: s.beat, line: s.line, voice: s.voice, seed: s.seed, speed: s.speed,
         state: "ready", lease: null, leaseExpiresAt: null, queuedAt: this.clock(), audio: Buffer.from(s.audio) });
@@ -614,6 +669,17 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     return record.media.map(({ meta }) =>
       projectMediaAsset(meta, promoted.get(meta.id.toLowerCase()) ?? null),
     );
+  }
+
+  /**
+   * The bytes of one recorded-rights asset of this topic, for the studio runner
+   * to freeze into a claimed job. Detached so callers never alias stored bytes.
+   */
+  async readMediaBytes(topicId: string, assetId: string): Promise<Buffer | null> {
+    const record = this.find(topicId);
+    const wanted = assetId.toLowerCase();
+    const asset = record?.media.find(({ meta }) => meta.id.toLowerCase() === wanted);
+    return asset ? Buffer.from(asset.bytes) : null;
   }
 
   /** The derived provenance of every promoted clip of one topic, by asset id. */
@@ -1884,6 +1950,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       sequences: this.sequences,
       studioRuns: this.studioRuns,
       studioRequests: this.studioRequests,
+      studioBodies: this.studioBodies,
     };
   }
 }

@@ -214,8 +214,12 @@ import {
 import {
   archiveStudioRun,
   createStudioStore,
+  studioHydrateRun,
   studioScope,
+  studioStepMeta,
+  type StudioJson,
   type StudioRun,
+  type StudioStepBody,
   type StudioTransact,
   type StudioTransaction,
 } from "./studio-store";
@@ -259,7 +263,24 @@ export class PrismaTopicRepository
     return this.clock === undefined ? new Date() : this.clock();
   }
 
-  private readonly studioTransact: StudioTransact = (topicId, requestId, apply) => this.tx.run(async () => {
+  /** Step bodies by step key for one run; never loaded by a scheduling transition. */
+  private async studioBodies(db: PrismaClient, runId: string): Promise<Map<string, StudioStepBody>> {
+    const rows = await db.studioStepBlob.findMany({ where: { runId } });
+    return new Map(rows.map(row => [row.stepKey, {
+      inputs: row.inputs === null ? null : JSON.parse(row.inputs) as StudioJson,
+      result: row.result === null ? null : JSON.parse(row.result) as StudioJson,
+    }]));
+  }
+  private async studioRunRow(db: PrismaClient, row: { id: string; data: Prisma.JsonValue }, bodies: boolean): Promise<StudioRun> {
+    const meta = row.data as unknown as StudioRun;
+    return bodies ? studioHydrateRun(meta, await this.studioBodies(db, row.id)) : meta;
+  }
+  private async studioReceiptRun(db: PrismaClient, receipt: StudioRun): Promise<StudioRun> {
+    const bodies = await this.studioBodies(db, receipt.runId);
+    return studioHydrateRun(receipt, bodies);
+  }
+
+  private readonly studioTransact: StudioTransact = (topicId, requestId, load, apply) => this.tx.run(async () => {
     const db = this.tx.getClient<PrismaClient>();
     // Global request keys also serialize new-topic starts before a topic row exists.
     // Lock order is always request -> topic, never the reverse.
@@ -271,8 +292,19 @@ export class PrismaTopicRepository
       where: { id: topicId }, include: { sources: { include: { claims: true } }, briefSnapshots: true },
     });
     const revisions = topicId === null ? [] : await db.outputRevision.findMany({ where: { topicId }, select: { id: true, kind: true, version: true } });
-    const rows = topicId === null ? [] : await db.studioRun.findMany({ where: { topicId }, orderBy: { generation: "asc" } });
+    // Scheduling metadata of every generation is cheap; step bodies never travel with it.
+    const summaries = topicId === null ? [] : (await db.studioRun.findMany({
+      where: { topicId }, orderBy: { generation: "asc" }, select: { id: true, generation: true, status: true },
+    })).map(row => ({ runId: row.id, generation: row.generation, status: row.status as StudioRun["status"] }));
+    const runs: StudioRun[] = [];
+    if (load.runs === "meta" || load.runs === "full") {
+      const wanted = load.runId?.toLowerCase() ?? summaries.at(-1)?.runId;
+      const row = wanted === undefined ? null : await db.studioRun.findUnique({ where: { id: wanted }, select: { id: true, topicId: true, data: true } });
+      if (row && row.topicId === topicId) runs.push(await this.studioRunRow(db, row, load.runs === "full"));
+    }
     const request = requestId === null ? null : await db.studioRequest.findUnique({ where: { requestId } });
+    const dirty = new Set<string>();
+    const bodies = new Map<string, { runId: string; stepKey: string; inputs?: StudioJson; result?: StudioJson }>();
     // These JSON aggregates are private, written only by the typed transitions below.
     const state: StudioTransaction = {
       scope: topic ? studioScope(this.toDomain(topic), topic.archived,
@@ -280,17 +312,36 @@ export class PrismaTopicRepository
         topic.sources.flatMap(s => s.claims.map(c => ({ id: c.id, sourceId: c.sourceId, text: c.text, status: c.status as Claim["status"], verificationLosses: c.verificationLosses }))),
         topic.briefSnapshots.map(s => ({ ...s, evidence: storedEvidence(s.evidence) })),
         revisions.map(r => ({ ...r, kind: r.kind as OutputKind }))) : null,
-      runs: rows.map(row => row.data as unknown as StudioRun),
-      request: request ? { requestId: request.requestId, payload: request.payload, receipt: request.receipt as unknown as StudioRun } : null,
+      runs,
+      summaries,
+      request: request ? { requestId: request.requestId, payload: request.payload,
+        receipt: await this.studioReceiptRun(db, request.receipt as unknown as StudioRun) } : null,
       newTopic: null, now: this.now().getTime(),
+      touch: run => { dirty.add(run.runId); },
+      writeBody: (runId, stepKey, patch) => {
+        const key = `${runId.toLowerCase()}:${stepKey}`;
+        bodies.set(key, { ...(bodies.get(key) ?? { runId: runId.toLowerCase(), stepKey }), ...patch });
+      },
     };
-    const before = state.runs.map(run => JSON.stringify(run));
     const result = apply(state);
     if (state.newTopic) await db.topic.create({ data: this.toPersistenceCreate(state.newTopic) });
-    for (const [index, run] of state.runs.entries()) {
-      if (JSON.stringify(run) === before[index]) continue;
-      const data = { topicId: run.topicId, generation: run.generation, active: run.status !== "stopped", data: JSON.parse(JSON.stringify(run)) as Prisma.InputJsonObject };
-      await db.studioRun.upsert({ where: { id: run.runId }, create: { id: run.runId, ...data }, update: data });
+    for (const runId of dirty) {
+      const run = state.runs.find(row => row.runId === runId);
+      if (!run) continue;
+      // Only the scheduling aggregate is written; step bytes stay in their own rows.
+      const meta = studioStepMeta(run);
+      const data = { topicId: meta.topicId, generation: meta.generation, active: meta.status !== "stopped",
+        status: meta.status, data: JSON.parse(JSON.stringify(meta)) as Prisma.InputJsonObject };
+      await db.studioRun.upsert({ where: { id: meta.runId }, create: { id: meta.runId, ...data }, update: data });
+    }
+    for (const body of bodies.values()) {
+      const inputs = body.inputs === undefined ? undefined : JSON.stringify(body.inputs);
+      const stepResult = body.result === undefined ? undefined : JSON.stringify(body.result);
+      await db.studioStepBlob.upsert({
+        where: { runId_stepKey: { runId: body.runId, stepKey: body.stepKey } },
+        create: { runId: body.runId, stepKey: body.stepKey, inputs: inputs ?? null, result: stepResult ?? null },
+        update: { ...(inputs === undefined ? {} : { inputs }), ...(stepResult === undefined ? {} : { result: stepResult }) },
+      });
     }
     if (!request && state.request) await db.studioRequest.create({ data: {
       requestId: state.request.requestId, runId: state.request.receipt.runId,
@@ -308,12 +359,16 @@ export class PrismaTopicRepository
   readonly finishStep = this.studio.finishStep;
   readonly stopRun = this.studio.stopRun;
   readonly readStudioAction = this.studio.readStudioAction;
+  readonly readStudioStart = this.studio.readStudioStart;
   readonly applyStudioAction = this.studio.applyStudioAction;
   readonly setStudioState = this.studio.setStudioState;
   readonly retryStudioStep = this.studio.retryStudioStep;
+  /** Only runs that can still schedule local or model work are enumerated. */
   async listStudioRuns() {
     return this.tx.run(async () => {
-      const rows = await this.tx.getClient<PrismaClient>().studioRun.findMany({ where: { active: true }, select: { topicId: true, id: true } });
+      const rows = await this.tx.getClient<PrismaClient>().studioRun.findMany({
+        where: { status: { in: ["queued", "running"] } }, select: { topicId: true, id: true },
+      });
       return rows.map(({ topicId, id }) => ({ topicId, runId: id }));
     });
   }
@@ -333,7 +388,7 @@ export class PrismaTopicRepository
   async attachStudioProduction(topicId: string, revisionId: string, p: StudioProduction): Promise<void> {
     const db = this.tx.getClient<PrismaClient>();
     for (const s of p.scenes) {
-      await db.mediaAsset.create({ data: { id: s.assetId, topicId, name: `${s.beat} illustration.mp4`, mime: "video/mp4", size: s.clip.length, rights: "Original programmatic illustration", bytes: new Uint8Array(s.clip) } });
+      await db.mediaAsset.create({ data: { id: s.assetId, topicId, name: s.name, mime: "video/mp4", size: s.clip.length, rights: s.rights, bytes: new Uint8Array(s.clip) } });
       await db.mediaSlot.upsert({ where: { topicId_revisionId_slot: { topicId, revisionId, slot: s.beat } },
         create: { topicId, revisionId, slot: s.beat, assetId: s.assetId }, update: { assetId: s.assetId } });
       await db.narrationTake.create({ data: { id: s.takeId, topicId, revisionId, beat: s.beat, line: s.line, voice: s.voice, seed: s.seed, speed: s.speed, audio: new Uint8Array(s.audio), state: "ready" } });
@@ -506,7 +561,7 @@ export class PrismaTopicRepository
           const run = row.data as unknown as StudioRun;
           archiveStudioRun(run);
           await db.studioRun.update({ where: { id: row.id }, data: {
-            active: false, data: JSON.parse(JSON.stringify(run)) as Prisma.InputJsonObject,
+            active: false, status: run.status, data: JSON.parse(JSON.stringify(run)) as Prisma.InputJsonObject,
           } });
         }
       }
@@ -657,6 +712,19 @@ export class PrismaTopicRepository
       });
       return { ...row, mime: row.mime as MediaAsset["mime"] };
     });
+  }
+
+  /**
+   * The recorded bytes of one asset of this topic's library, or null for an
+   * absent or foreign asset. Frozen into a claimed studio job, never aliased.
+   */
+  async readMediaBytes(topicId: string, assetId: string): Promise<Buffer | null> {
+    const row = await this.tx.getClient<PrismaClient>().mediaAsset.findUnique({
+      where: { id: assetId },
+      select: { topicId: true, bytes: true },
+    });
+    if (!row || row.topicId.toLowerCase() !== topicId.toLowerCase()) return null;
+    return Buffer.from(row.bytes);
   }
 
   async listMedia(topicId: string): Promise<MediaAsset[] | null> {

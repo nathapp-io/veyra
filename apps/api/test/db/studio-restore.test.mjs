@@ -85,6 +85,7 @@ async function runningFixture(store) {
     const claimed = await store.claimStep(subject.id, run.runId, {
       stage, scene, inputDigest: randomUUID(), dependencies: steps.map(step => step.key),
       inputs: { payload: { instruction: 'Synthetic stage input' } }, billable: false,
+      generation: run.generation, consentDigest: run.consent.inputDigest,
     });
     assert.ok(claimed, `the ${stage} step must be claimable`);
     steps.push(claimed);
@@ -212,6 +213,7 @@ test('US-010 AC-4 a studio finish after a successful restore cannot change resto
   }), null);
   assert.equal(await target.store.claimStep(h.topic.id, h.run.runId, {
     stage: 'post', scene: null, inputDigest: 'late-input', dependencies: [], inputs: {}, billable: false,
+    generation: h.run.generation, consentDigest: h.run.consent.inputDigest,
   }), null);
   assert.equal(await target.store.stopRun(h.topic.id, h.run.runId, (await h.read()).version), null);
   assert.deepEqual(await read(), before, 'no late finish changed a restored row');

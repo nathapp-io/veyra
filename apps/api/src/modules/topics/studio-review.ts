@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioSaveAction } from "@veyra/contracts";
+import type { MediaAsset, NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioSaveAction } from "@veyra/contracts";
 import type { TopicStore } from "./topic-store";
 import { studioActiveSteps, studioCanonical, studioDigest, studioLatestCandidate, studioUuid, type StudioPromotion, type StudioRun } from "./studio-store";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
@@ -13,7 +13,12 @@ export interface StudioProduction {
   board: PreviewBoard;
   visuals: PreviewVisualIds;
   takeIds: PreviewNarrationTakeIds;
-  scenes: { beat: typeof NARRATION_BEATS[number]; assetId: string; clip: Buffer; takeId: string; audio: Buffer; line: string; voice: NarrationVoice; seed: number; speed: number }[];
+  scenes: {
+    beat: typeof NARRATION_BEATS[number]; assetId: string; clip: Buffer; takeId: string; audio: Buffer;
+    /** Provenance of the reviewed visual: the approved source asset or the original illustration. */
+    name: string; rights: string;
+    line: string; voice: NarrationVoice; seed: number; speed: number;
+  }[];
   video: Buffer;
   captions: Buffer;
 }
@@ -88,10 +93,19 @@ export class StudioReview {
       if (replay) return required(replay);
       const scope = await store.readStudioScope(topicId);
       if (run.version !== action.expectedVersion || !scope || scope.archived || run.status === "stopped") return reviewConflict();
+      // The run's frozen inputs must still be the current ones. Approving one
+      // output never renews the consent of an independent output's work.
+      if (scope.digest !== run.scopeDigest) return reviewConflict();
       if (action.kind === "save") await this.save(store, run, action);
       else await this.approve(store, run, action);
       const current = required(await store.readStudioScope(topicId));
-      run.scopeDigest = current.digest; run.heads = current.heads; run.version++;
+      // Advance only the heads this promotion created; every other head and the
+      // frozen evidence scope stay as they were, so stale generation fences hold.
+      for (const kind of ["Post", "Video"] as const) {
+        const promoted = run.promoted?.[kind];
+        if (promoted && current.heads[kind] === promoted.revisionId) run.heads[kind] = promoted.revisionId;
+      }
+      run.version++;
       return required(await store.commitStudioReview(run, action.requestId, payload));
     });
   }
@@ -134,7 +148,7 @@ export class StudioReview {
       const view = required(await store.saveRevision(run.topicId, out.output, { snapshotId: action.snapshotId, expectedHeadId: out.expectedHeadId, text }));
       const revisionId = view.history[0]!.revision.id;
       if (render) {
-        await store.attachStudioProduction(run.topicId, revisionId, production(run, render));
+        await store.attachStudioProduction(run.topicId, revisionId, production(run, render, await store.listMedia(run.topicId) ?? []));
         required(await store.importMedia(run.topicId, { name: "Studio reviewed cover.png", mime: "image/png", rights: "Original programmatic cover", approved: true, base64: render.cover.toString("base64") }));
       }
       run.promoted ??= {};
@@ -148,12 +162,22 @@ export class StudioReview {
       const p = run.promoted?.[kind];
       const id = kind === "Post" ? action.postRevisionId : action.videoRevisionId;
       if (!p || p.revisionId !== id || studioDigest(p.short) !== p.shortDigest) return reviewConflict();
+      // Only a live candidate may receive an official editorial decision: a
+      // shared-fact revision invalidates candidates without clearing promotions.
+      const candidate = studioLatestCandidate(run, kind);
+      if (!candidate || candidate.output === "Brief" || studioDigest(candidate) !== p.candidateDigest || candidate.short !== p.short) return reviewConflict();
       const view = required(await store.readRevisions(run.topicId, kind)); const head = view.history[0];
       if (!head || head.revision.id !== id || head.needsReview || studioDigest(head.revision.text) !== p.textDigest || head.editorial?.status === "Changes requested") return reviewConflict();
-      if (kind === "Video" && action.jobId !== null) {
-        const render = reviewedRender(run);
-        if (action.jobId !== p.jobId || action.jobId !== render.step.jobId || studioDigest(render.cover.toString("base64")) !== p.coverDigest) return reviewConflict();
-        await checkRights(store, run.topicId, p.revisionId);
+      if (kind === "Video") {
+        // The bound render must still be the reviewed one, whichever job the action names.
+        if (p.jobId !== null) {
+          const render = reviewedRender(run);
+          if (render.step.jobId !== p.jobId || studioDigest(render.cover.toString("base64")) !== p.coverDigest) return reviewConflict();
+        }
+        if (action.jobId !== null) {
+          if (action.jobId !== p.jobId) return reviewConflict();
+          await checkRights(store, run.topicId, p.revisionId);
+        }
       }
       const status = head.editorial?.status ?? "Draft";
       if (status === "Draft") required(await store.recordDecision(run.topicId, kind, { revisionId: id!, status: "In review" }));
@@ -170,16 +194,22 @@ export class StudioReview {
     }
   }
 }
-function production(run: StudioRun, render: ReturnType<typeof reviewedRender>): StudioProduction {
+function production(run: StudioRun, render: ReturnType<typeof reviewedRender>, library: MediaAsset[]): StudioProduction {
   const steps = studioActiveSteps(run);
   const scenes = NARRATION_BEATS.map((beat, i) => {
     const voice = steps.findLast(s => s.stage === "narration" && s.scene === beat && s.state === "done");
     const visual = steps.findLast(s => s.stage === "visuals" && s.scene === beat && s.state === "done");
-    if (!voice || !visual || !object(voice.result) || !object(visual.result) || typeof voice.result.audio !== "string" || typeof visual.result.clip !== "string" || !object(voice.inputs) || !object(voice.inputs.payload) || !object(visual.inputs) || !object(visual.inputs.payload) || visual.inputs.payload.asset !== null) return reviewConflict();
-    // The current producer only supplies original programmatic illustrations.
-    // Imported/documentary paths remain blocked rather than inventing rights.
+    if (!voice || !visual || !object(voice.result) || !object(visual.result) || typeof voice.result.audio !== "string" || typeof visual.result.clip !== "string" || !object(voice.inputs) || !object(voice.inputs.payload) || !object(visual.inputs) || !object(visual.inputs.payload)) return reviewConflict();
+    // Approved library footage keeps its recorded rights and name through
+    // promotion; an original illustration is recorded as a programmatic cover.
+    const supplied = visual.inputs.payload.asset;
+    const inputId = object(supplied) && typeof supplied.inputId === "string" ? supplied.inputId.toLowerCase() : null;
+    const source = supplied === null ? null : inputId === null ? undefined : library.find(asset => asset.id.toLowerCase() === inputId);
+    if (supplied !== null && (!source || !source.rights.trim())) return reviewConflict();
     const audio = decodeNarrationAudio(voice.result.audio); if (!audio) return reviewConflict();
     return { beat, assetId: randomUUID(), clip: Buffer.from(visual.result.clip, "base64"), takeId: randomUUID(), audio,
+      name: source ? `${source.name} · ${beat}` : `${beat} illustration.mp4`,
+      rights: source ? `Approved library footage: ${source.rights}` : "Original programmatic illustration",
       line: render.board.scenes[i]!.line, voice: voice.inputs.payload.voice as NarrationVoice,
       seed: voice.inputs.payload.seed as number, speed: (voice.inputs.payload.speed as number | undefined) ?? 100 };
   });

@@ -141,6 +141,8 @@ test("AC-11 writeStage returns standalone and one short copy for Post", async ()
   const f = await fixture("post"); const result = await f.writeStage(f.input, complete(f.value));
   assert.equal(result.state, "done"); assert.equal(result.candidate.output, "Post");
   assert.deepEqual(result.candidate.blocks, f.value.blocks); assert.equal(result.candidate.short, short);
+  // The typed references of the short copy travel with the candidate.
+  assert.deepEqual(result.candidate.shortBlocks, f.value.short);
 });
 test("AC-12 writeStage rejects a six-scene storyboard", async () => {
   const f = await fixture("storyboard", "Video"); f.value.storyboard.scenes.push(f.value.storyboard.scenes[0]);
@@ -156,12 +158,45 @@ test("Video returns five scenes and Both reuses Post short copy without regenera
   const result = await f.writeStage(f.input, complete(f.value));
   assert.equal(result.state, "done"); assert.equal(result.candidate.short, short);
   assert.equal(result.candidate.storyboard.scenes.length, 5);
+  // Every spoken scene keeps the typed evidence behind its line.
+  assert.deepEqual(result.candidate.sceneCitations, f.value.sceneCitations);
+  assert.deepEqual(result.candidate.shortBlocks, f.value.short);
   const both = await fixture("storyboard", "Both"); delete both.value.short;
-  both.input.intermediate.post = { ...result.candidate, output: "Post", blocks: [fact(quote)], short };
+  both.input.intermediate.post = { ...result.candidate, output: "Post", blocks: [fact(quote)], short, shortBlocks: [fact(short)] };
   const shared = await both.writeStage(both.input, complete(both.value));
   assert.equal(shared.state, "done"); assert.equal(shared.candidate.short, short);
+  assert.deepEqual(shared.candidate.shortBlocks, [fact(short)], "Both shares the Post short copy and its references");
   both.value.storyboard.scenes[4].line = "Truncated";
   await blocked(both, "storyboard-ending");
+});
+
+test("US-004 AC-11 a standalone Post above the 4000 code point serialization blocks before review", async () => {
+  const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
+  const writing = await import("../dist/modules/ai/studio-writing.js");
+  const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, {
+    catalog: [{ id: "source-1", title: "Synthetic methods", citation: "Fixture 1", text: quote }], workerHeartbeat: () => Date.now(),
+  });
+  const preparation = await service.prepareStudio({ topic: { title: "Synthetic storage methods", format: "Post" } });
+  assert.match(preparation.prompts.find(prompt => prompt.stage === "post").template, /4000 code points/);
+  const input = { stage: "post", preparation, metadata: { id: "candidate-1", runId: "run-1", version: 1, inputDigest: "digest-1", dependencies: ["evidence-step"] }, intermediate: {} };
+  const value = { citations: [{ id: "c1", excerptId: "source-1", quote }], conflicts: [], comparison: null, blocks: [], short: [fact(short)] };
+  const length = blocks => Array.from(blocks.map(block => block.text).join("\n\n")).length;
+  // Exactly 4000 code points including the one blank line between blocks.
+  value.blocks = [fact("a".repeat(2000)), fact("b".repeat(4000 - 2000 - 2))];
+  assert.equal(length(value.blocks), 4000);
+  const ok = await writing.writeStage(input, complete(value));
+  assert.equal(ok.state, "done"); assert.equal(ok.candidate.shortBlocks[0].text, short);
+  value.blocks = [fact("a".repeat(2000)), fact("b".repeat(4000 - 2000 - 1))];
+  assert.equal(length(value.blocks), 4001);
+  const tooLong = await writing.writeStage(input, complete(value));
+  assert.equal(tooLong.state, "blocked"); assert.equal(tooLong.reason, "post-limit");
+  // The bound counts code points, so astral emoji do not double.
+  value.blocks = [fact("😀".repeat(1998)), fact("😀".repeat(1998))];
+  assert.equal(length(value.blocks), 3998);
+  assert.equal((await writing.writeStage(input, complete(value))).state, "done");
+  value.blocks = [fact("😀".repeat(2000)), fact("😀".repeat(2000))];
+  assert.equal(length(value.blocks), 4002);
+  assert.equal((await writing.writeStage(input, complete(value))).reason, "post-limit");
 });
 
 test("malformed output, duplicate IDs, ungrounded brief answer and hidden fields fail closed", async () => {

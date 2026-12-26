@@ -82,6 +82,7 @@ async function runningFixture(store) {
     const claimed = await store.claimStep(subject.id, run.runId, {
       stage, scene, inputDigest: randomUUID(), dependencies: steps.map(step => step.key),
       inputs: { payload: { instruction: 'Synthetic stage input' } }, billable: false,
+      generation: run.generation, consentDigest: run.consent.inputDigest,
     });
     assert.ok(claimed, `the ${stage} step must be claimable`);
     steps.push(claimed);
@@ -241,10 +242,12 @@ test('US-010 AC-4 a studio finish after a successful restore cannot change resto
   }), null);
   assert.equal(await target.claimStep(h.topic.id, h.run.runId, {
     stage: 'render', scene: null, inputDigest: render.inputDigest, dependencies: [], inputs: {}, billable: false,
+    generation: h.run.generation, consentDigest: h.run.consent.inputDigest,
   }), null);
   // A new dispatch for the restored topic cannot invent a run either.
   assert.equal(await target.claimStep(h.topic.id, h.run.runId, {
     stage: 'post', scene: null, inputDigest: 'new-input', dependencies: [], inputs: {}, billable: false,
+    generation: h.run.generation, consentDigest: h.run.consent.inputDigest,
   }), null);
   assert.equal(await target.stopRun(h.topic.id, h.run.runId, (await h.read()).version), null);
   assert.deepEqual({
@@ -269,11 +272,13 @@ test('US-010 AC-4 a successful restore discards transient studio runs and receip
     sequences: { preview: 0, motion: 0 },
     studioRuns: new Map([[h.subject.id, [run]]]),
     studioRequests: new Map([[h.requestId, receipt]]),
+    studioBodies: new Map([[`${h.run.runId}:fixture`, { inputs: {}, result: {} }]]),
   };
   const result = await restoreMemoryBackup(iterate(records), state);
   assert.equal('conflict' in result, false, 'the empty installation accepted the archive');
   assert.equal(state.studioRuns.size, 0, 'the restored installation holds no run of the old generation');
   assert.equal(state.studioRequests.size, 0, 'no frozen receipt of the old installation survives');
+  assert.equal(state.studioBodies.size, 0, 'no immutable step body of the old installation survives');
   // The editorial rows the archive carried are installed beside the discard.
   assert.deepEqual(state.topics.map(topic => topic.topic.id), [h.subject.id]);
   assert.deepEqual(state.byId.get(h.subject.id).claims.map(claim => [claim.text, claim.status]), [[h.kept.text, 'verified']]);

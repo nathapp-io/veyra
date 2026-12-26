@@ -242,3 +242,66 @@ test('Recovery safety: stopped progress offers one resume action and malformed a
   const view = (await h.inject('GET', `${h.base}/current`)).json().data;
   assert.equal(view.nextAction.kind, 'resume');
 });
+
+test('US-008 AC-9 recovery after changed inputs dispatches the real writing adapter', async t => {
+  const { writeStage } = await import('../dist/modules/ai/studio-writing.js');
+  const h = await fixture(t, 'Post');
+  await h.drive();
+  await h.action('stop');
+  // A manual edit changes the saved head, so recovery needs a fresh preview.
+  const head = (await h.store.readRevisions(h.topic.id, 'Post')).history[0].revision;
+  await h.store.saveRevision(h.topic.id, 'Post', { snapshotId: head.snapshotId, expectedHeadId: head.id, text: 'Manual edit before recovery.' });
+  const preview = await h.preview();
+  assert.ok(preview.change?.affected.length, 'the synthetic recovery scope is disclosed');
+  assert.deepEqual(preview.change.affected[0].output, 'Brief');
+  assert.ok(preview.disclosure.inputs.includes('change-instructions'), 'recovery instructions are disclosed before consent');
+  const resumed = await h.action('resume', { token: preview.token });
+  assert.equal(resumed.statusCode, 200, resumed.body);
+  assert.equal(resumed.json().data.status, 'queued');
+  // The real writer validates the disclosed recovery instructions instead of
+  // refusing the dispatched step as an unconsented change.
+  const claim = (await h.store.research(h.topic.id)).claims[0];
+  const quote = claim.text;
+  const fact = text => ({ kind: 'factual', text, citations: ['c1'] });
+  const envelope = { citations: [{ id: 'c1', excerptId: claim.id, quote }], conflicts: [], comparison: null };
+  const prompts = [];
+  h.runner.writer = async input => {
+    const value = input.stage === 'evidence' ? { ...envelope, assertions: [fact(quote)] }
+      : input.stage === 'brief' ? { ...envelope, brief: { audience: 'Readers', question: 'Does it save space?', answer: quote, example: quote, evidence: [fact(quote)] } }
+        : { ...envelope, blocks: [fact(quote)], short: [fact(quote)] };
+    return writeStage(input, async request => { prompts.push({ stage: input.stage, prompt: request.prompt }); return { text: JSON.stringify(value), stopReason: 'stop' }; });
+  };
+  await h.drive();
+  assert.deepEqual(prompts.map(item => item.stage), ['evidence', 'brief', 'post']);
+  assert.match(prompts[0].prompt, /Recover against current inputs/);
+  const run = await h.read();
+  assert.equal(run.status, 'review');
+  assert.ok(run.candidates.some(candidate => candidate.output === 'Post'));
+  assert.equal(run.reason, null);
+});
+
+test('US-012 AC-4 two renders of one run never share a candidate file URL', async t => {
+  const h = await fixture(t); await h.drive(); await h.media();
+  const first = (await h.inject('GET', `${h.base}/current`)).json().data;
+  const firstRender = first.renderJobId;
+  assert.ok(firstRender);
+  const firstVideo = first.files.find(f => f.name === 'video.mp4');
+  assert.equal(firstVideo.href, `/api/topics/${h.topic.id}/studio/runs/${h.runId}/files/video.mp4?render=${firstRender}`);
+  assert.equal((await h.inject('GET', `/topics/${h.topic.id}/studio/runs/${h.runId}/files/video.mp4?render=${firstRender}`)).statusCode, 200);
+  // A pace revision replaces the active render inside the same run.
+  await h.revise(pace);
+  const jobs = await h.media();
+  const render = jobs.find(job => job.step === 'render');
+  assert.ok(render);
+  assert.notEqual(render.jobId, firstRender);
+  const second = (await h.inject('GET', `${h.base}/current`)).json().data;
+  assert.equal(second.renderJobId, render.jobId);
+  const secondVideo = second.files.find(f => f.name === 'video.mp4');
+  assert.notEqual(secondVideo.href, firstVideo.href, 'the URL names the new render, not the same bytes location');
+  assert.equal((await h.inject('GET', `/topics/${h.topic.id}/studio/runs/${h.runId}/files/video.mp4?render=${render.jobId}`)).statusCode, 200);
+  // An old review page asking for its URL receives no bytes, never the newest render.
+  for (const name of ['video.mp4', 'cover.png', 'captions.vtt', 'captions.srt']) {
+    assert.equal((await h.inject('GET', `/topics/${h.topic.id}/studio/runs/${h.runId}/files/${name}?render=${firstRender}`)).statusCode, 404, name);
+    assert.equal((await h.inject('GET', `/topics/${h.topic.id}/studio/runs/${h.runId}/files/${name}?render=${render.jobId}`)).statusCode, 200, name);
+  }
+});

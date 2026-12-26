@@ -120,6 +120,7 @@ const prepare: StudioPrepare = {
   provider: { provider: "nax", modelId: "nax-writing-1" },
   prompts: [prompt],
   excerpts: [excerpt],
+  claimExcerptIds: ["K1"],
   preferences,
   blockers: [],
   limits,
@@ -136,6 +137,7 @@ const prepareKeys: Expect<
     | "provider"
     | "prompts"
     | "excerpts"
+    | "claimExcerptIds"
     | "preferences"
     | "blockers"
     | "limits"
@@ -471,12 +473,15 @@ const postCandidate: StudioCandidate = {
   output: "Post",
   blocks: [factualBlock, plainBlock],
   short: "Try one grounded claim today.",
+  shortBlocks: [factualBlock],
 };
 const videoCandidate: StudioCandidate = {
   ...candidateFields,
   output: "Video",
   storyboard: studioBoard,
   short: "Try one grounded claim today.",
+  shortBlocks: [factualBlock],
+  sceneCitations: [["C1"], ["C1"], ["C1"], ["C1"], ["C1"]],
 };
 const candidates: StudioCandidates = {
   brief: briefCandidate,
@@ -508,6 +513,7 @@ const postCandidateKeys: Expect<
     | "output"
     | "blocks"
     | "short"
+    | "shortBlocks"
   >
 > = true;
 const videoCandidateKeys: Expect<
@@ -522,6 +528,8 @@ const videoCandidateKeys: Expect<
     | "output"
     | "storyboard"
     | "short"
+    | "shortBlocks"
+    | "sceneCitations"
   >
 > = true;
 
@@ -542,6 +550,7 @@ const ungroundedCandidate: StudioCandidate = {
   // @ts-expect-error Candidate blocks cannot contain an ungrounded factual block.
   blocks: [{ kind: "factual", text: "An ungrounded claim." }],
   short: "Short copy.",
+  shortBlocks: [factualBlock],
 };
 const ungroundedBrief: StudioCandidate = {
   ...candidateFields,
@@ -567,12 +576,15 @@ const videoWithoutBoard: StudioCandidate = {
   ...candidateFields,
   output: "Video",
   short: "Short copy.",
+  shortBlocks: [factualBlock],
+  sceneCitations: [["C1"], ["C1"], ["C1"], ["C1"], ["C1"]],
 };
 // @ts-expect-error A Post candidate needs its short copy.
 const postWithoutShort: StudioCandidate = {
   ...candidateFields,
   output: "Post",
   blocks: [factualBlock],
+  shortBlocks: [factualBlock],
 };
 
 const actionRequestId = "00000000-0000-4000-8000-000000000002";

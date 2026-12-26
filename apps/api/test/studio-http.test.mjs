@@ -68,7 +68,7 @@ test('AC-14 GET current during recording reports claimed scene number', async t 
   const p = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format: 'Video', style: 'Simple' } });
   const c = await prepare.consumeConsent({ token: p.token, requestId: randomUUID(), consent: true });
   const run = await h.store.startRun({ ...c.start, preparation: c.preparation });
-  const step = await h.store.claimStep(run.topicId, run.runId, { stage: 'storyboard', scene: null, inputDigest: 'board', dependencies: [], inputs: {}, billable: true });
+  const step = await h.store.claimStep(run.topicId, run.runId, { stage: 'storyboard', scene: null, inputDigest: 'board', dependencies: [], inputs: {}, billable: true, generation: run.generation, consentDigest: run.consent.inputDigest });
   await h.store.finishStep(run.topicId, run.runId, step.key, { leaseId: step.leaseId, generation: step.generation, inputDigest: 'board', outputDigest: 'board-out', result: {}, candidate: { id: randomUUID(), runId: run.runId, version: 1, inputDigest: 'board', dependencies: [step.key], citations: [], output: 'Video', short: 'One two three four five.', storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, caption: line, seconds: 4, note: '' })) } } });
   await h.inject('POST', '/studio-jobs/heartbeat', { version: 1, workerId: 'fixture', capabilities: { voice: true } });
   const claimed = await h.inject('POST', '/studio-jobs/claim', {});
@@ -123,4 +123,48 @@ test('Boundary: finish validates dimensions and exact result and lease shapes', 
   ];
   for (const payload of invalid) assert.equal((await h.inject('POST', '/studio-jobs/finish', payload)).statusCode, 400);
   assert.equal(calls, 0);
+});
+
+test('US-002 AC-1 an identical start retry replays its durable receipt after a restart', async t => {
+  const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+  const h = await httpFixture(t);
+  const request = { token: h.token, requestId: randomUUID(), consent: true };
+  const first = await h.inject('POST', '/studio/runs', request);
+  assert.equal(first.statusCode, 200, first.body);
+  // A restarted process holds a fresh preview map: the durable receipt answers.
+  h.app.get(StudioPrepareService).previews = new Map();
+  const replay = await h.inject('POST', '/studio/runs', request);
+  assert.equal(replay.statusCode, 200, replay.body);
+  assert.deepEqual(replay.json(), first.json());
+  assert.equal(replay.json().data.runId, first.json().data.runId);
+  // The same lost token cannot start a different submission, and a different
+  // payload under the same request id conflicts.
+  assert.equal((await h.inject('POST', '/studio/runs', { ...request, requestId: randomUUID() })).statusCode, 409);
+  assert.equal((await h.inject('POST', '/studio/runs', { ...request, token: randomUUID() })).statusCode, 409);
+  assert.equal((await h.inject('GET', `/topics/${first.json().data.topicId}/studio/current`)).json().data.runId, first.json().data.runId);
+});
+
+test('US-002 AC-1 a durable start receipt answers identical retries after its consent elapsed', async t => {
+  const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+  const h = await httpFixture(t);
+  // The store clock advances relative to the process clock, so consent expiries
+  // computed by the prepare service stay comparable with the store's now.
+  let offset = 0;
+  h.store.clock = () => new Date(Date.now() + offset);
+  const request = { token: h.token, requestId: randomUUID(), consent: true };
+  const first = await h.inject('POST', '/studio/runs', request);
+  assert.equal(first.statusCode, 200, first.body);
+  // The ten minute preview token expired; the one hour start consent is still valid.
+  offset += 600_001;
+  assert.deepEqual((await h.inject('POST', '/studio/runs', request)).json(), first.json());
+  assert.equal((await h.inject('POST', '/studio/runs', { ...request, requestId: randomUUID() })).statusCode, 409, 'an expired preview never admits a new start');
+  // After the receipt's consent elapsed the identical retry still returns it.
+  offset += 3_000_000;
+  assert.deepEqual((await h.inject('POST', '/studio/runs', request)).json(), first.json());
+  assert.equal((await h.inject('POST', '/studio/runs', { ...request, requestId: randomUUID() })).statusCode, 409);
+  assert.equal((await h.inject('POST', '/studio/runs', { token: h.token, requestId: request.requestId, consent: false })).statusCode, 400);
+  // The restarted process cannot start anything new from the lost token either.
+  h.app.get(StudioPrepareService).previews = new Map();
+  assert.equal((await h.inject('POST', '/studio/runs', { ...request, requestId: randomUUID() })).statusCode, 409);
+  assert.deepEqual((await h.inject('POST', '/studio/runs', request)).json(), first.json());
 });

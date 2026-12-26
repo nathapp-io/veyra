@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sharedStudioCases, completed } from "../studio-store-cases.mjs";
+import { sharedStudioCases, completed, started, stepInput } from "../studio-store-cases.mjs";
 import { cleanBrief } from "../save-revision-cases.mjs";
 import { createClock } from "../render-store-cases.mjs";
 import { openStorage } from "../storage-context.mjs";
@@ -61,4 +61,35 @@ test("AC-10 completed step digests survive reconnect in a second PostgreSQL sess
   assert.equal(read.steps[0].state, "done");
   const rows = await fixture.query('SELECT "data" FROM studio_runs WHERE "id" = $1', [data.run.runId]);
   assert.equal(rows.rows[0].data.steps[0].outputDigest, data.finish.outputDigest);
+});
+
+test("scheduling metadata stays small beside immutable step bodies", { skip: databaseSkipReason() }, async (t) => {
+  const fixture = await createTopicFixture();
+  t.after(() => fixture.close());
+  const clock = createClock();
+  const store = await openStorage(fixture.url, { defer: fn => t.after(fn) }, { now: clock.now });
+  const { run } = await started(store, clock);
+  const media = "A".repeat(4 * 1024 * 1024);
+  const claim = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: "render", scene: null, inputDigest: "render-input", billable: false }));
+  await store.finishStep(run.topicId, run.runId, claim.key, { leaseId: claim.leaseId, generation: claim.generation,
+    inputDigest: claim.inputDigest, outputDigest: "render-out", result: { mp4: media } });
+  const row = await fixture.query('SELECT length("data"::text) AS size, "status" FROM studio_runs WHERE "id" = $1', [run.runId]);
+  assert.ok(row.rows[0].size < 64 * 1024, `the scheduling aggregate stays small, got ${row.rows[0].size}`);
+  assert.equal(row.rows[0].status, "running");
+  const blob = await fixture.query('SELECT length("result") AS size FROM studio_step_blobs WHERE "runId" = $1 AND "stepKey" = $2', [run.runId, claim.key]);
+  assert.ok(blob.rows[0].size > 4 * 1024 * 1024, "the media lives in its own row");
+  // A lease renewal never rewrites the stored media.
+  const before = await fixture.query('SELECT "result" FROM studio_step_blobs WHERE "runId" = $1 AND "stepKey" = $2', [run.runId, claim.key]);
+  const later = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: "evidence", inputDigest: "later", billable: false }));
+  assert.equal(await store.renewStep(run.topicId, run.runId, later.key, later.leaseId), true);
+  const after = await fixture.query('SELECT "result" FROM studio_step_blobs WHERE "runId" = $1 AND "stepKey" = $2', [run.runId, claim.key]);
+  assert.equal(after.rows[0].result, before.rows[0].result);
+  assert.deepEqual(await store.listStudioRuns(), [{ topicId: run.topicId, runId: run.runId }], "only schedulable runs are enumerated");
+  // The full run still returns its stored bytes.
+  assert.equal((await store.readRun(run.topicId, run.runId)).steps.find(step => step.key === claim.key).result.mp4, media);
+  // A completed review leaves the polling list without losing its media.
+  const current = await store.readRun(run.topicId, run.runId);
+  assert.equal((await store.setStudioState(run.topicId, run.runId, current.version, "review", null)).status, "review");
+  assert.deepEqual(await store.listStudioRuns(), []);
+  assert.equal((await store.readRun(run.topicId, run.runId)).steps.find(step => step.key === claim.key).result.mp4, media);
 });
