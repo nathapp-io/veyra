@@ -1427,7 +1427,33 @@ async function continuousTake(store) {
   assert.deepEqual((await store.readNarration(subject.id, newer)).takes, []);
 }
 
+async function inheritVideoInputs(store) {
+  const f = await narrationSeed(store);
+  const id = f.subject.id;
+  const audio = await store.importMedia(id, {
+    name: "test.wav", mime: "audio/wav", base64: "UklGRgAAAABXQVZF", rights: "Synthetic", approved: true,
+  });
+  await store.setMedia(id, f.revisionId, { slot: "Audio", assetId: audio.id });
+  const selected = {};
+  for (const beat of BEATS) {
+    const take = await readyTake(store, f, beat);
+    await store.selectTake(id, f.revisionId, { beat, takeId: take.id, expected: null });
+    selected[beat] = take.id;
+  }
+  const changed = { ...f.lines, Setup: f.lines.Setup + " " };
+  const next = await saveNewVideoHead(store, f, { lines: changed });
+  assert.deepEqual((await store.readNarration(id, next)).selected, { ...selected, Setup: null });
+  assert.equal((await store.readMedia(id, next)).slots.Audio, audio.id);
+  await store.setMedia(id, next, { slot: "Audio", assetId: null });
+  const third = await saveNewVideoHead(store, f);
+  assert.deepEqual((await store.readNarration(id, third)).selected, { ...selected, Setup: null });
+  assert.equal((await store.readMedia(id, third)).slots.Audio, null);
+  assert.deepEqual((await store.readNarration(id, f.revisionId)).selected, selected);
+  assert.equal((await store.readMedia(id, f.revisionId)).slots.Audio, audio.id);
+}
+
 export const sharedNarrationCases = [
+  ["Inheritance", "copy current slots and retain only unchanged chosen lines", inheritVideoInputs],
   ["Continuous", "freeze all five lines and keep tempo through delivery", continuousTake],
   ["AC-1", "queueTake returns a view with one queued take on an unapproved board without media", firstQueuedTake],
   ["AC-2", "queueTake is null for an absent, foreign or Post revision", missingRevision],

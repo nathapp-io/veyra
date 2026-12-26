@@ -773,15 +773,11 @@ async function rejectsGenericAssignmentOfADerivedAsset(store) {
       );
     }
     assert.deepEqual(await store.readMedia(seed.subject.id, revisionId).then((view) => view.slots), {
-      Hook: null,
-      Setup: null,
-      Change: null,
-      Result: null,
-      Takeaway: null,
-      Audio: null,
+      ...seed.stills,
+      Audio: used.slots.Audio,
     });
   }
-  // Nothing was assigned anywhere and the library is unchanged.
+  // The original choices and the library are unchanged.
   assert.deepEqual(snap(await store.readMedia(seed.subject.id, seed.revisionId)), before);
   assert.deepEqual(snap(await store.listMedia(seed.subject.id)), library);
 }
