@@ -14,7 +14,7 @@ A creator who likes four performances should be able to redo the ending without 
 
 Treat audition as private drafting before editorial approval. Give each generation a source Video revision and beat. Use the exact saved line including whitespace. Only a current saved storyboard can queue or change selections. No visual assignments required. Each confirmation gets a fresh request UUID used as take ID. A retry after uncertain delivery uses the same ID and payload. A deliberate new audition uses a new ID and seed.
 
-The selection belongs to one revision and beat. Show that revision's own takes plus ready takes from the same topic with the same beat and identical line. A new revision starts unselected. The creator can choose an unchanged earlier performance without synthesis. A changed Takeaway cannot inherit the old words. Preserve all old selections. A selection never overwrites the uploaded Audio slot or changes editorial status.
+The selection belongs to one revision and beat. Show that revision's own takes plus ready takes from the same topic with the same beat and identical line. Each new Video inherits the previous head’s selected ready takes only when the same beat still has the exact saved line. An unchosen alternative stays unchosen. The creator can choose an unchanged earlier performance without synthesis. A changed Takeaway cannot inherit the old words. Preserve all old selections. A selection never overwrites the uploaded Audio slot or changes editorial status.
 
 ### Storage integration (US-002, US-003)
 
@@ -214,7 +214,7 @@ US-001 uses erased types. US-004 tests store calls through HTTP. US-005 exercise
 - [integration] Reusing J for a different input or scope conflicts even across concurrent topic inserts.
 - [integration] readNarration returns the ordered visible set for a historical revision after PostgreSQL reconnect.
 - [integration] readNarration excludes other revisions' takes unless ready with identical topic, beat and line.
-- [integration] readNarration shows five null choices for a new revision even when reusable takes exist.
+- [integration] readNarration preserves only unchanged choices from the previous head. Reusable takes alone never imply selection.
 - [integration] selectTake switches one beat to a matching earlier ready take while preserving the other four choices.
 - [integration] selectTake rejects a foreign, mismatched or unfinished candidate.
 - [integration] selectTake conflicts on a historical head.

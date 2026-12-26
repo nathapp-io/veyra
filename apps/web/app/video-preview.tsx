@@ -1898,6 +1898,9 @@ export function VideoPreview({
               </select>
             </div>
 
+            {mode === "wav" && view.audioId !== null && revisionNumber > 1 && (
+              <p className="info">Check that the assigned WAV still matches this revision’s words and timing.</p>
+            )}
             {mode === "wav" && view.audioId === null && (
               <div
                 className="alert panel"
