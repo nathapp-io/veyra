@@ -11,6 +11,8 @@ import { StudioPrepareService, loadStudioPrepareOptions } from "./modules/topics
 import { TOPIC_STORE, type TopicStore } from "./modules/topics/topic-store";
 import { StudioRunner } from "./modules/topics/studio-runner";
 import { StudioChanges } from "./modules/topics/studio-changes";
+import { StudioReview } from "./modules/topics/studio-review";
+import { StudioPackageService } from "./modules/topics/studio-package";
 import { StudioController } from "./modules/topics/studio.controller";
 import { StudioJobsController } from "./modules/topics/studio-jobs.controller";
 import { createStudioCompletion } from "./modules/ai/studio-writing";
@@ -35,6 +37,10 @@ class StatusController {
   ],
   controllers: [StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
+    provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
+  }, {
+    provide: StudioPackageService, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioPackageService(store),
+  }, {
     provide: StudioChanges,
     inject: [TOPIC_STORE, StudioPrepareService],
     useFactory: (store: TopicStore, prepare: StudioPrepareService) => new StudioChanges(store, prepare),

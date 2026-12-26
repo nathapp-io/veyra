@@ -1,5 +1,6 @@
 /// <reference lib="es2024.string" />
 import { randomUUID } from "node:crypto";
+import type { StudioProduction } from "./studio-review";
 import { Inject, Injectable, Optional, type OnModuleInit } from "@nestjs/common";
 import {
   TRANSACTION_MANAGER,
@@ -298,6 +299,7 @@ export class PrismaTopicRepository
     return result;
   });
   private readonly studio = createStudioStore(this.studioTransact);
+  readonly commitStudioReview = this.studio.commitStudioReview;
   readonly readStudioScope = this.studio.readStudioScope;
   readonly startRun = this.studio.startRun;
   readonly readRun = this.studio.readRun;
@@ -314,6 +316,37 @@ export class PrismaTopicRepository
       const rows = await this.tx.getClient<PrismaClient>().studioRun.findMany({ where: { active: true }, select: { topicId: true, id: true } });
       return rows.map(({ topicId, id }) => ({ topicId, runId: id }));
     });
+  }
+
+  async studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T> {
+    return this.tx.run(async () => {
+      const db = this.tx.getClient<PrismaClient>();
+      if (requestId !== null) await db.$queryRawUnsafe(
+        "SELECT true AS locked FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS submission", `${this.schema ?? "public"}:studio:${requestId}`);
+      await this.lockTopic(db, topicId);
+      // Nested store calls join this transaction; an exception rolls back all
+      // revisions, media, decisions and the durable replay receipt together.
+      return apply(this);
+    });
+  }
+
+  async attachStudioProduction(topicId: string, revisionId: string, p: StudioProduction): Promise<void> {
+    const db = this.tx.getClient<PrismaClient>();
+    for (const s of p.scenes) {
+      await db.mediaAsset.create({ data: { id: s.assetId, topicId, name: `${s.beat} illustration.mp4`, mime: "video/mp4", size: s.clip.length, rights: "Original programmatic illustration", bytes: new Uint8Array(s.clip) } });
+      await db.mediaSlot.upsert({ where: { topicId_revisionId_slot: { topicId, revisionId, slot: s.beat } },
+        create: { topicId, revisionId, slot: s.beat, assetId: s.assetId }, update: { assetId: s.assetId } });
+      await db.narrationTake.create({ data: { id: s.takeId, topicId, revisionId, beat: s.beat, line: s.line, voice: s.voice, seed: s.seed, speed: s.speed, audio: new Uint8Array(s.audio), state: "ready" } });
+      await db.narrationSelection.upsert({ where: { topicId_revisionId_beat: { topicId, revisionId, beat: s.beat } },
+        create: { topicId, revisionId, beat: s.beat, takeId: s.takeId }, update: { takeId: s.takeId } });
+    }
+    const soundtrack = { kind: "narration" as const, takeIds: p.takeIds };
+    await db.previewJob.create({ data: { id: p.jobId, topicId, revisionId,
+      rendererVersion: PREVIEW_RENDERER_VERSION, board: JSON.parse(JSON.stringify(p.board)) as Prisma.InputJsonObject,
+      dedupeKey: previewKey(topicId, revisionId, PREVIEW_RENDERER_VERSION, p.visuals, soundtrack),
+      hookVisualId: p.visuals[0], setupVisualId: p.visuals[1], changeVisualId: p.visuals[2], resultVisualId: p.visuals[3], takeawayVisualId: p.visuals[4],
+      soundtrackKind: "narration", hookTakeId: p.takeIds[0], setupTakeId: p.takeIds[1], changeTakeId: p.takeIds[2], resultTakeId: p.takeIds[3], takeawayTakeId: p.takeIds[4], state: "ready", attempts: 1 } });
+    await db.previewArtifact.createMany({ data: [{ topicId, jobId: p.jobId, kind: "video", bytes: new Uint8Array(p.video) }, { topicId, jobId: p.jobId, kind: "captions", bytes: new Uint8Array(p.captions) }] });
   }
 
   async onModuleInit() {

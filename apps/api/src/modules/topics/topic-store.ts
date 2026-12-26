@@ -307,6 +307,10 @@ export type FinishMotionResult =
 
 /** The storage contract the topic routes read and write through. */
 export interface TopicStore extends StudioStore {
+  /** All selected output writes and the action receipt commit or roll back together. */
+  studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T>;
+  /** Trusted promotion only: installs the reviewed ready production under that transaction. */
+  attachStudioProduction(topicId: string, revisionId: string, production: import("./studio-review").StudioProduction): Promise<void>;
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;

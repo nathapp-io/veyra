@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { serialize, deserialize } from "node:v8";
+import { isDeepStrictEqual } from "node:util";
+import { ConflictException } from "@nestjs/common";
+import type { StudioProduction } from "./studio-review";
 import { Module, Optional, Inject, type DynamicModule } from "@nestjs/common";
 import { PrismaModule } from "@nathapp/nestjs-prisma";
 import type {
@@ -337,6 +341,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     return result;
   };
   private readonly studio = createStudioStore(this.studioTransact);
+  readonly commitStudioReview = this.studio.commitStudioReview;
   readonly readStudioScope = this.studio.readStudioScope;
   readonly startRun = this.studio.startRun;
   readonly readRun = this.studio.readRun;
@@ -351,6 +356,78 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   async listStudioRuns() {
     return [...this.studioRuns.values()].flat().filter(run => run.status !== "stopped")
       .map(({ topicId, runId }) => ({ topicId, runId }));
+  }
+
+  private readonly pendingReviewRequests = new Map<string, Promise<void>>();
+  async studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T> {
+    if (requestId === null) return this.applyStudioReview(topicId, null, apply);
+    const previous = this.pendingReviewRequests.get(requestId) ?? Promise.resolve();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    this.pendingReviewRequests.set(requestId, pending);
+    await previous;
+    try { return await this.applyStudioReview(topicId, requestId, apply); }
+    finally {
+      release();
+      if (this.pendingReviewRequests.get(requestId) === pending) this.pendingReviewRequests.delete(requestId);
+    }
+  }
+  private async applyStudioReview<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T> {
+    const record = this.find(topicId);
+    const copy = <V>(v: V): V => deserialize(serialize(v)) as V;
+    const before = copy(record);
+    const baseline = requestId === null ? before : copy(record);
+    const runs = copy(this.studioRuns.get(topicId));
+    const request = copy(requestId === null ? undefined : this.studioRequests.get(requestId));
+    const sequence = this.sequences.preview;
+    if (requestId === null) {
+      const result = await apply(this);
+      if (!isDeepStrictEqual(record, before) || !isDeepStrictEqual(this.studioRuns.get(topicId), runs)) throw new ConflictException();
+      return result;
+    }
+    // Copy-on-write keeps async shared orchestration invisible to manual edits.
+    // A final synchronous compare-and-swap publishes every selected output together.
+    const draft = new MemoryTopicStore(this.clock);
+    if (before) { draft.topics.push(before); draft.byId.set(topicId, before); }
+    for (const [key, value] of this.studioRuns) draft.studioRuns.set(key, copy(value));
+    for (const [key, value] of this.studioRequests) draft.studioRequests.set(key, copy(value));
+    for (const [key, value] of this.previewArtifacts) draft.previewArtifacts.set(key, copy(value));
+    draft.sequences.preview = sequence;
+    const result = await apply(draft);
+    // Compare with a separate baseline, not the edited draft.
+    if (!isDeepStrictEqual(this.find(topicId), baseline) ||
+        !isDeepStrictEqual(this.studioRuns.get(topicId), runs) ||
+        !isDeepStrictEqual(this.studioRequests.get(requestId), request)) throw new ConflictException();
+    // Allocate installation-wide ordering only at publication, so an unrelated
+    // topic's preview admission cannot invalidate this topic's transaction.
+    const existingJobs = new Set(baseline?.previewJobs.map(job => job.id));
+    for (const job of before?.previewJobs ?? []) if (!existingJobs.has(job.id)) job.seq = ++this.sequences.preview;
+    if (record && before) Object.assign(record, before);
+    this.studioRuns.set(topicId, draft.studioRuns.get(topicId) ?? []);
+    const receipt = draft.studioRequests.get(requestId); if (receipt) this.studioRequests.set(requestId, receipt);
+    for (const job of before?.previewJobs ?? []) {
+      const bytes = draft.previewArtifacts.get(job.id.toLowerCase()); if (bytes) this.previewArtifacts.set(job.id.toLowerCase(), bytes);
+    }
+    return result;
+  }
+
+  async attachStudioProduction(topicId: string, revisionId: string, p: StudioProduction): Promise<void> {
+    const record = this.find(topicId);
+    if (!record || !this.videoRevision(record, revisionId) || this.findPreviewJob(p.jobId)) throw new ConflictException();
+    const slots = new Map<string, string>();
+    for (const s of p.scenes) {
+      record.media.push({ meta: { id: s.assetId, name: `${s.beat} illustration.mp4`, mime: "video/mp4", size: s.clip.length, rights: "Original programmatic illustration" }, bytes: Buffer.from(s.clip) });
+      slots.set(s.beat, s.assetId);
+      record.narrationTakes.push({ id: s.takeId, topicId, revisionId, beat: s.beat, line: s.line, voice: s.voice, seed: s.seed, speed: s.speed,
+        state: "ready", lease: null, leaseExpiresAt: null, queuedAt: this.clock(), audio: Buffer.from(s.audio) });
+      record.narrationSelections.push({ topicId, revisionId, beat: s.beat, takeId: s.takeId });
+    }
+    record.slots.set(revisionId, slots);
+    const soundtrack = { kind: "narration" as const, takeIds: p.takeIds };
+    record.previewJobs.push({ id: p.jobId, topicId, revisionId, board: p.board, visuals: p.visuals, soundtrack,
+      rendererVersion: PREVIEW_RENDERER_VERSION, key: previewKey(topicId, revisionId, PREVIEW_RENDERER_VERSION, p.visuals, soundtrack),
+      seq: ++this.sequences.preview, state: "ready", error: null, lease: null, leaseExpiresAt: null, attempts: 1 });
+    this.previewArtifacts.set(p.jobId.toLowerCase(), { video: Buffer.from(p.video), captions: Buffer.from(p.captions) });
   }
 
   async insert(topic: Topic): Promise<Topic> {

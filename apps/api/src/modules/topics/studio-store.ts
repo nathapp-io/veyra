@@ -40,7 +40,20 @@ export interface StudioStep extends StudioStepInput {
   outputDigest: string | null;
   result: StudioJson;
 }
+export interface StudioPromotion {
+  revisionId: string;
+  candidateDigest: string;
+  textDigest: string;
+  short: string;
+  shortDigest: string;
+  jobId: string | null;
+  coverDigest: string | null;
+  approvedDigest?: string;
+  cutApproved?: boolean;
+}
 export interface StudioRun {
+  /** Reviewed selection bindings; older receipts retain earlier decisions. */
+  promoted?: Partial<Record<"Post" | "Video", StudioPromotion>>;
   topicId: string;
   runId: string;
   version: number;
@@ -88,6 +101,7 @@ export interface StudioFinish {
 export interface StudioConflict { conflict: true }
 export type StudioResult = StudioRun | StudioConflict | null;
 export interface StudioStore {
+  commitStudioReview(run: StudioRun, requestId: string, payload: string): Promise<StudioResult>;
   readStudioAction(topicId: string, runId: string, requestId: string, payload: string): Promise<StudioResult>;
   applyStudioAction(input: StudioActionInput): Promise<StudioResult>;
   listStudioRuns(): Promise<{ topicId: string; runId: string }[]>;
@@ -179,6 +193,16 @@ export function archiveStudioRun(run: StudioRun): void {
 /** Shared transitions: adapters serialize them with the same topic lock as manual edits. */
 export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "listStudioRuns"> {
   return {
+    async commitStudioReview(run, requestId, payload) {
+      return transact(run.topicId, requestId, state => {
+        const current = owned(state, run.runId);
+        if (!current) return null;
+        if (state.request || current.version + 1 !== run.version) return conflict;
+        state.runs[state.runs.indexOf(current)] = structuredClone(run);
+        state.request = { requestId, payload, receipt: structuredClone(run) };
+        return structuredClone(run);
+      });
+    },
     async readStudioAction(topicId, runId, requestId, payload) {
       return transact(topicId, requestId, state => {
         if (!owned(state, runId)) return null;
