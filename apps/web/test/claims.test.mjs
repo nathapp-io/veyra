@@ -46,7 +46,7 @@ for (const width of [360, 1280]) {
     }
     assert(
       await page
-        .locator("dialog[open]")
+        .locator('[data-role="topic-detail"]')
         .evaluate((el) => el.scrollWidth <= el.clientWidth),
     );
     control.reject = true;

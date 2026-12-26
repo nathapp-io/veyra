@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  captionTranscript,
   storyboardSceneName,
   validSceneSeconds,
   type Storyboard,
@@ -26,7 +27,7 @@ export function StoryboardPreview({
   const scene = storyboard.scenes[sceneIndex];
   const beat = storyboardSceneName(sceneIndex);
   const style = storyboard.style;
-  const caption = scene?.caption ?? "";
+  const caption = scene ? captionTranscript(scene) : "";
   const hasCaption = caption.trim().length > 0;
   const seconds = scene?.seconds;
   const counted = validSceneSeconds(seconds);

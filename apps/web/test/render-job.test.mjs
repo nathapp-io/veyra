@@ -363,14 +363,9 @@ async function openStudio(t, options = {}) {
 
   /** Close any open topic, then open the Outputs panel and its media. */
   async function open(topicId) {
-    if (await detail.evaluate((element) => element.hasAttribute("open"))) {
+    if (await detail.isVisible()) {
       await detail.getByRole("button", { name: "Close", exact: true }).click();
-      await page.waitForFunction(
-        () =>
-          !document
-            .querySelector('[data-role="topic-detail"]')
-            ?.hasAttribute("open"),
-      );
+      await detail.waitFor({ state: "hidden" });
     }
     await page
       .locator(`[data-topic-id="${topicId}"]`)

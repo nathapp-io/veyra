@@ -1438,7 +1438,7 @@ test("AC-13: a delayed POST response cannot change another topic's editor", asyn
     await page.keyboard.press("Escape");
     await page.waitForFunction(
       () =>
-        !document.querySelector('[data-role="topic-detail"]')?.open,
+        !document.querySelector('[data-role="topic-detail"]'),
     );
     assert.equal(dialogs.messages.length, 1, "closing asked before discarding");
 
