@@ -22,6 +22,7 @@ import type {
 import type { StoredRevision } from "../topics/brief-view";
 import { storedCutDecision } from "../topics/cut-review-view";
 import type { StoredMotionJob } from "../topics/motion-view";
+import type { StudioJobOwner, StudioRequest, StudioRun, StudioStepBody } from "../topics/studio-store";
 import type {
   MemoryNarrationTake,
   MemoryPreviewArtifacts,
@@ -55,6 +56,19 @@ export interface MemoryBackupState {
   motionCandidates: Map<string, Buffer>;
   /** The insertion counters a restore raises past every restored job. */
   sequences: MemorySequences;
+  /**
+   * The transient studio runs, keyed by the canonical topic id their steps
+   * lease against. No record of an archive ever carries one: the export
+   * ignores this half of the state and a successful restore discards it, so no
+   * lease a run handed out outlives the editorial state that replaced it.
+   */
+  studioRuns: Map<string, StudioRun[]>;
+  /** Frozen studio submission receipts, keyed by the canonical request id. */
+  studioRequests: Map<string, StudioRequest>;
+  /** Immutable studio step bytes, discarded with the transient runs they belong to. */
+  studioBodies: Map<string, StudioStepBody>;
+  /** Indexed transient job owners, discarded with their runs. */
+  studioJobs: Map<string, StudioJobOwner>;
 }
 
 /** One staged revision and the topic record that holds it. */

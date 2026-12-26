@@ -41,6 +41,7 @@ import type {
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
+import type { StudioStore } from "./studio-store";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
 
@@ -305,7 +306,11 @@ export type FinishMotionResult =
   | null;
 
 /** The storage contract the topic routes read and write through. */
-export interface TopicStore {
+export interface TopicStore extends StudioStore {
+  /** All selected output writes and the action receipt commit or roll back together. */
+  studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T>;
+  /** Trusted promotion only: installs the reviewed ready production under that transaction. */
+  attachStudioProduction(topicId: string, revisionId: string, production: import("./studio-review").StudioProduction): Promise<void>;
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
@@ -357,6 +362,12 @@ export interface TopicStore {
    * import reports exactly the fields it was stored with.
    */
   listMedia(topicId: string): Promise<MediaAsset[] | null>;
+  /**
+   * The recorded bytes of one asset of this topic's library, or null for an
+   * absent or foreign asset. Used to freeze studio job inputs; callers never
+   * alias the stored buffer.
+   */
+  readMediaBytes(topicId: string, assetId: string): Promise<Buffer | null>;
   /**
    * The topic library and six slots of a saved Video revision, else null.
    * Metadata comes from listMedia, so a derived clip keeps its provenance.

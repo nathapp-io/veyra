@@ -825,6 +825,7 @@ test("AC-12: a delayed recovery Reload blocks retry and dismissal until it appli
     intercept: async ({ route, request, url }) => {
       if (
         request.method() === "GET" &&
+        url.pathname === "/api/topics" &&
         url.searchParams.get("archived") !== "true"
       ) {
         activeGets += 1;

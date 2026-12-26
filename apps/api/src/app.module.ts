@@ -7,6 +7,15 @@ import security from "./config/security";
 import { TopicsModule } from "./modules/topics/topics.module";
 import { AiController } from "./modules/ai/ai.controller";
 import { AiService } from "./modules/ai/ai.service";
+import { StudioPrepareService, loadStudioPrepareOptions } from "./modules/topics/studio-prepare";
+import { TOPIC_STORE, type TopicStore } from "./modules/topics/topic-store";
+import { StudioRunner } from "./modules/topics/studio-runner";
+import { StudioChanges } from "./modules/topics/studio-changes";
+import { StudioReview } from "./modules/topics/studio-review";
+import { StudioPackageService } from "./modules/topics/studio-package";
+import { StudioController } from "./modules/topics/studio.controller";
+import { StudioJobsController } from "./modules/topics/studio-jobs.controller";
+import { createStudioCompletion } from "./modules/ai/studio-writing";
 
 @Controller()
 class StatusController {
@@ -26,8 +35,25 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [StatusController, AiController],
-  providers: [AiService],
+  controllers: [StatusController, AiController, StudioController, StudioJobsController],
+  providers: [AiService, {
+    provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
+  }, {
+    provide: StudioPackageService, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioPackageService(store),
+  }, {
+    provide: StudioChanges,
+    inject: [TOPIC_STORE, StudioPrepareService],
+    useFactory: (store: TopicStore, prepare: StudioPrepareService) => new StudioChanges(store, prepare),
+  }, {
+    provide: StudioRunner,
+    inject: [AiService, TOPIC_STORE],
+    useFactory: (ai: AiService, store: TopicStore) => new StudioRunner(store, { complete: createStudioCompletion(ai) }),
+  }, {
+    provide: StudioPrepareService,
+    inject: [AiService, TOPIC_STORE, StudioRunner],
+    useFactory: (ai: AiService, store: TopicStore, runner: StudioRunner) => new StudioPrepareService(ai, store,
+      { ...loadStudioPrepareOptions(), workerHeartbeat: runner.workerHeartbeatAt }),
+  }],
 })
 export class AppModule {
   static register() {

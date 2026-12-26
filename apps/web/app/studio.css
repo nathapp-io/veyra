@@ -1390,6 +1390,13 @@ dialog.outputting { width: min(1040px, 94vw); }
 .topic-tabs button { color: #c3c5df; }
 .topic-tabs button[aria-current] { background: #312858; color: #e3dbff; }
 .generate-area, .studio-files { display: grid; gap: 14px; min-width: 0; }
+.studio-run { overflow-wrap: anywhere; }
+.studio-run pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--ink); }
+.run-consent { display: grid; gap: 14px; min-width: 0; }
+.studio-run .run-id { font-size: 12px; }
+.dialog:has(.studio-run) .dialog-actions { flex-wrap: wrap; }
+.studio-run button, .studio-run select { min-height: 44px; }
+.studio-run :focus-visible { outline: 2px solid var(--mist); outline-offset: 3px; }
 .studio-files { padding: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 16px; }
 .studio-files > button { justify-self: start; }
 .topic-page .outputs[data-tool] .outputs-panels { grid-template-columns: minmax(0,1fr); }
@@ -1436,3 +1443,18 @@ dialog.outputting { width: min(1040px, 94vw); }
 .next-step .timing-warning { color: #ffcc81; }
 .next-step audio { width: 100%; min-width: 0; }
 .next-step button { white-space: normal; }
+.studio-review, .studio-review section { display: grid; gap: 14px; min-width: 0; }
+.studio-review { border-top: 1px solid var(--border); padding-top: 20px; }
+.studio-review :is(pre, blockquote) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.studio-review :is(p, strong, label) { overflow-wrap: anywhere; }
+.studio-review fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 12px; min-width: 0; }
+.studio-review label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.studio-review label:has(textarea), .studio-review label:has(select) { display: grid; }
+.studio-review :is(textarea, select) { width: 100%; min-width: 0; }
+.studio-review textarea { min-height: 110px; }
+.studio-review input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--accent); }
+.studio-review button { white-space: normal; }
+.review-artifacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.studio-review :is(video, img) { width: 100%; max-width: 320px; max-height: 480px; object-fit: contain; border-radius: 10px; background: #101126; }
+.studio-review summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
+@media (max-width: 700px) { .review-artifacts { grid-template-columns: minmax(0, 1fr); } }

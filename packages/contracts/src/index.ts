@@ -499,3 +499,693 @@ export interface MotionFinish {
   lease: string;
   clipBase64: string | null;
 }
+
+/** The outputs one guided run can present before any promotion. */
+export type StudioOutput = "Brief" | "Post" | "Video";
+
+/** The ordered stages a guided run reports; Post skips the media stages. */
+export type StudioStageKey =
+  | "evidence"
+  | "brief"
+  | "post"
+  | "storyboard"
+  | "narration"
+  | "visuals"
+  | "alignment"
+  | "render";
+
+/** The one next action a blocked or incomplete output offers. */
+export type StudioNextActionKind =
+  | "set-up-ai"
+  | "recheck"
+  | "confirm"
+  | "resume"
+  | "revise"
+  | "change-style"
+  | "clarify"
+  | "save"
+  | "approve"
+  | "download";
+
+export interface StudioNextAction {
+  kind: StudioNextActionKind;
+  /** Accessible button text for the single offered action. */
+  label: string;
+}
+
+/** Why a run or an output is not ready; secrets and URLs never appear here. */
+export type StudioBlockerCode =
+  | "setup-required"
+  | "worker-offline"
+  | "media"
+  | "rights"
+  | "evidence"
+  | "clarification";
+
+export interface StudioBlocker {
+  code: StudioBlockerCode;
+  message: string;
+  nextAction: StudioNextAction;
+}
+
+/** A category of text disclosed before consent; secrets never leave the API. */
+export type StudioOutgoingInput =
+  | "topic"
+  | "source-excerpts"
+  | "preferences"
+  | "intermediate-text"
+  | "change-instructions";
+
+/**
+ * What one confirmation authorizes at the one server-configured Nax-AI pair.
+ * The disclosure names the destination, outgoing text, budget and change scope.
+ */
+export interface StudioDisclosure {
+  /** Where disclosed text goes; null until an operator configures a pair. */
+  destination: AiPair | null;
+  /** Every category of text that leaves the API, including intermediate text. */
+  inputs: StudioOutgoingInput[];
+  /** Maximum completions one consent purchases, including retries. */
+  completions: 8;
+  /** Maximum characters accepted from one response before schema validation. */
+  responseChars: 16000;
+  /** A change may only rerun the outputs it names and their dependents. */
+  changeScope: "named-outputs";
+}
+
+/** The fixed consent, evidence and artifact limits a preparation states. */
+export interface StudioLimits {
+  /** Ten minutes a preparation token stays valid. */
+  previewSeconds: 600;
+  /** One hour before consent stops authorizing new dispatches. */
+  consentSeconds: 3600;
+  /** At most eight ranked excerpts are included. */
+  excerptCount: 8;
+  /** At most 2000 UTF-8 characters per included excerpt. */
+  excerptChars: 2000;
+  /** At most eight completions per consent, including retries. */
+  completions: 8;
+  /** At most 16000 response characters before schema validation. */
+  responseChars: 16000;
+  /** At most 4000 code points in a serialized storyboard. */
+  boardCodePoints: 4000;
+}
+
+/** One UTF-8 excerpt of untrusted source text a candidate may cite. */
+export interface StudioExcerpt {
+  /** Catalog entry or topic evidence id the excerpt came from. */
+  id: string;
+  title: string;
+  /** Citation text displayed beside any assertion the excerpt supports. */
+  citation: string;
+  /** At most 2000 characters of source text; never dereferenced as a URL. */
+  text: string;
+}
+
+/** One numbered prompt template shown before the creator consents. */
+export interface StudioPrompt {
+  /** One-based position in the numbered template list. */
+  number: number;
+  stage: StudioStageKey;
+  template: string;
+}
+
+/** Local preferences echoed into consent; credentials are never preferences. */
+export interface StudioPreferences {
+  /** Default local voice for first Video preparation. */
+  voice: NarrationVoice;
+  /** Percent of preset tempo, 75-125. Omitted at 100. */
+  speed?: number;
+  /** Saved default style for a video topic. */
+  style?: Style;
+}
+
+/** A validated change target; free text can never name anything else. */
+export type StudioChangeTarget =
+  | "brief"
+  | "post"
+  | "short"
+  | "storyboard"
+  | "narration"
+  | "visuals"
+  | "cover";
+
+/** Plain-language change instructions constrained to validated targets. */
+export interface StudioChange {
+  text: string;
+  targets: StudioChangeTarget[];
+}
+
+/** One output a previewed change would invalidate, and why. */
+export interface StudioAffectedOutput {
+  output: StudioOutput;
+  stages: StudioStageKey[];
+  reason: string;
+}
+
+/** The validated change scope shown before consenting to a revision. */
+export interface StudioChangePreview {
+  change: StudioChange;
+  affected: StudioAffectedOutput[];
+}
+
+/** A read-only preparation with its expiring ten-minute consent token. */
+export interface StudioPrepare {
+  /** Opaque token bound to every displayed input; never a credential. */
+  token: string;
+  /** ISO-8601 instant the token expires, ten minutes after preparation. */
+  expiresAt: string;
+  topic: TopicInput;
+  /** Selected provider and model, or null until a pair is configured. */
+  provider: AiPair | null;
+  /** Numbered prompt templates shown before consenting. */
+  prompts: StudioPrompt[];
+  /** Ranked source excerpts limited to 2000 characters each. */
+  excerpts: StudioExcerpt[];
+  /**
+   * Excerpt ids that are topic claims, frozen at preparation. Writing binds a
+   * citation to a claim only for these ids; catalog excerpts stay unlinked.
+   */
+  claimExcerptIds: string[];
+  preferences: StudioPreferences;
+  blockers: StudioBlocker[];
+  limits: StudioLimits;
+  disclosure: StudioDisclosure;
+  /** Present only when previewing a change to an active run. */
+  change: StudioChangePreview | null;
+}
+
+/**
+ * The explicit confirmation that starts one run. Consent is the literal true
+ * and is bound to every displayed input and output head; it is never inferred.
+ */
+export interface StudioStart {
+  /** UUID identifying the submission even after response loss. */
+  requestId: string;
+  /** The expiring token the preparation returned. */
+  token: string;
+  consent: true;
+}
+
+/** The public status of a guided run; it is never inferred from a click. */
+export type StudioRunStatus =
+  | "queued"
+  | "running"
+  | "blocked"
+  | "stopped"
+  | "failed"
+  | "review"
+  | "approved";
+
+/** The stage lifecycle states reported to the creator. */
+export type StudioStageState =
+  | "pending"
+  | "running"
+  | "done"
+  | "skipped"
+  | "blocked"
+  | "failed";
+
+interface StudioStageBase {
+  stage: StudioStageKey;
+  /** Human-readable stage label the live region announces. */
+  label: string;
+  /** Completed units within this stage. */
+  completed: number;
+  /** Total units the stage needs. */
+  total: number;
+}
+
+/** One stage's progress; a blocked or failed stage always states why. */
+export type StudioStage =
+  | (StudioStageBase & { state: "pending" | "running" | "done" | "skipped"; reason?: never })
+  | (StudioStageBase & { state: "blocked" | "failed"; reason: string });
+
+/** Consent budget usage so far. */
+export interface StudioUsage {
+  /** Completions dispatched under the current consent, including retries. */
+  completions: number;
+  /** Completions still available before renewed consent is needed. */
+  remaining: number;
+}
+
+/** The latest worker heartbeat and whether the worker is still online. */
+export interface StudioWorkerStatus {
+  /** Last heartbeat instant, null before any worker reported. */
+  lastHeartbeatAt: string | null;
+  /** False once 45 seconds pass without a heartbeat. */
+  online: boolean;
+}
+
+/** The allowlisted private files a studio run can stream. */
+export type StudioFileName =
+  | "post.txt"
+  | "short.txt"
+  | "video.mp4"
+  | "captions.vtt"
+  | "captions.srt"
+  | "cover.png"
+  | "README.txt";
+
+export type StudioFileMime =
+  | "text/plain"
+  | "video/mp4"
+  | "text/vtt"
+  | "application/x-subrip"
+  | "image/png";
+
+/** One allowlisted private file link; bytes are served with no-store. */
+export interface StudioFileLink {
+  name: StudioFileName;
+  /** Same-origin route that streams the private bytes. */
+  href: string;
+  mime: StudioFileMime;
+  bytes: number;
+}
+
+/** Why an output or package is not currently eligible to download. */
+export type StudioEligibilityBlocker = CutBlocker | "approval" | "changes-requested";
+
+export interface StudioEligibleOutput {
+  eligible: boolean;
+  blockedBy: StudioEligibilityBlocker | null;
+}
+
+/** Current eligibility for each output and for the combined ZIP. */
+export interface StudioEligibility {
+  post: StudioEligibleOutput;
+  video: StudioEligibleOutput;
+  both: StudioEligibleOutput;
+}
+
+/** One resolved claim-to-quote reference grounding candidate assertions. */
+export interface StudioCitation {
+  /** Citation id grounded blocks reference. */
+  id: string;
+  /** Excerpt id the quote was verified against. */
+  excerptId: string;
+  /** Topic claim this grounds, null when the excerpt maps to no claim. */
+  claimId: string | null;
+  title: string;
+  citation: string;
+  /** Exact quote verified to occur in the excerpt. */
+  quote: string;
+}
+
+/** At least one citation id; empty references never ground a factual block. */
+export type StudioCitationRefs = [string, ...string[]];
+
+/** One piece of candidate copy; a factual block must cite at least one source. */
+export type StudioBlock =
+  | { kind: "factual"; text: string; citations: StudioCitationRefs }
+  | { kind: "plain"; text: string; citations?: never };
+
+/** The draft brief: audience, question, answer, example and evidence. */
+export interface StudioBrief {
+  audience: string;
+  question: string;
+  answer: string;
+  example: string;
+  evidence: StudioBlock[];
+}
+
+interface StudioCandidateBase {
+  id: string;
+  runId: string;
+  /** Candidate version inside the run; a candidate is never rewritten in place. */
+  version: number;
+  /** Digest of the immutable inputs this candidate was produced from. */
+  inputDigest: string;
+  /** Step keys whose outputs this candidate depends on. */
+  dependencies: string[];
+  /** Resolved claim-to-quote references cited by grounded blocks. */
+  citations: StudioCitation[];
+}
+
+/**
+ * One private candidate outside official history, per output. Typed citation
+ * references travel with the copy they ground, so the review shows the exact
+ * evidence behind every spoken scene and every short-copy assertion.
+ *
+ * `shape` versions that representation: a shape 1 candidate was written before
+ * per-block and per-scene references were recorded, so its assertions stay
+ * unmapped instead of borrowing evidence they never recorded.
+ */
+export type StudioCandidate =
+  | (StudioCandidateBase & { shape: 2; output: "Brief"; brief: StudioBrief })
+  | (StudioCandidateBase & { shape: 1; output: "Post"; blocks: StudioBlock[]; short: string })
+  | (StudioCandidateBase & { shape: 2; output: "Post"; blocks: StudioBlock[]; short: string; shortBlocks: StudioBlock[] })
+  | (StudioCandidateBase & { shape: 1; output: "Video"; storyboard: PreviewBoard; short: string })
+  | (StudioCandidateBase & {
+      shape: 2;
+      output: "Video";
+      storyboard: PreviewBoard;
+      short: string;
+      shortBlocks: StudioBlock[];
+      /**
+       * Completion whose citations `shortBlocks` reference. Both mode copies
+       * the Post short copy unchanged, so those references are Post-local and
+       * never Video-local ids that could name unrelated evidence.
+       */
+      shortCitationOwner: "Post" | "Video";
+      /** Citation ids grounding each of the five spoken scenes, in order. */
+      sceneCitations: StudioCitationRefs[];
+    });
+
+/** The latest candidate per output; null before that output has one. */
+export interface StudioCandidates {
+  brief: StudioCandidate | null;
+  post: StudioCandidate | null;
+  video: StudioCandidate | null;
+}
+
+/** Everything the creator observes about one private run. */
+export interface RunView {
+  topicId: string;
+  runId: string;
+  /** Run version every action must name as its expectedVersion. */
+  version: number;
+  format: Format;
+  status: StudioRunStatus;
+  stages: StudioStage[];
+  nextAction: StudioNextAction | null;
+  /** Why the run is not ready; null for a healthy run. */
+  reason: string | null;
+  usage: StudioUsage;
+  candidates: StudioCandidates;
+  citations: StudioCitation[];
+  files: StudioFileLink[];
+  /** Exact completed render to attach on save; absent/null before rendering. */
+  renderJobId?: string | null;
+  eligibility: StudioEligibility;
+  worker: StudioWorkerStatus | null;
+}
+
+interface StudioActionBase {
+  /** UUID identifying the submission across response loss and retries. */
+  requestId: string;
+  /** Run version the creator decided against. */
+  expectedVersion: number;
+}
+
+/** Stop the active run; already saved work remains. */
+export interface StudioStopAction extends StudioActionBase {
+  kind: "stop";
+}
+
+/** Resume a stopped run; a fresh token is required after expiry or input change. */
+export interface StudioResumeAction extends StudioActionBase {
+  kind: "resume";
+  token?: string;
+}
+
+/** Ask for a scoped change under freshly prepared consent. */
+export interface StudioReviseAction extends StudioActionBase {
+  kind: "revise";
+  /** Fresh preparation token bound to this change and its targets. */
+  token: string;
+  change: StudioChange;
+}
+
+/** One output chosen for save against its current saved head. */
+export interface StudioSaveOutput {
+  output: "Post" | "Video";
+  /** Candidate version the creator reviewed and chose. */
+  candidateVersion: number;
+  /** Saved head the new draft follows; null before the first draft. */
+  expectedHeadId: string | null;
+}
+
+/** Save reviewed drafts; only human-confirmed claims are recorded. */
+export interface StudioSaveAction extends StudioActionBase {
+  kind: "save";
+  /** Current brief snapshot the drafts attach to. */
+  snapshotId: string;
+  /** Claim ids the creator explicitly confirmed; never inferred. */
+  confirmedClaimIds: string[];
+  outputs: StudioSaveOutput[];
+  /** Reviewed render preview attached to its exact Video revision, if any. */
+  jobId: string | null;
+}
+
+/** Approve a saved Post draft head. */
+export interface StudioApprovePostAction extends StudioActionBase {
+  kind: "approve";
+  selection: "Post";
+  postRevisionId: string;
+  videoRevisionId?: never;
+  jobId?: never;
+}
+
+/** Approve a saved Video script and, independently, its ready cut when named. */
+export interface StudioApproveVideoAction extends StudioActionBase {
+  kind: "approve";
+  selection: "Video";
+  postRevisionId?: never;
+  videoRevisionId: string;
+  /** Ready render job whose cut is approved; null approves the script only. */
+  jobId: string | null;
+}
+
+/** Approve both saved output heads and the ready job in one explicit action. */
+export interface StudioApproveBothAction extends StudioActionBase {
+  kind: "approve";
+  selection: "Both";
+  postRevisionId: string;
+  videoRevisionId: string;
+  jobId: string | null;
+}
+
+/** Independent explicit approval naming precise saved heads per selection. */
+export type StudioApproveAction =
+  | StudioApprovePostAction
+  | StudioApproveVideoAction
+  | StudioApproveBothAction;
+
+/** Every studio review action: stop, resume, revise, save or approve. */
+export type StudioAction =
+  | StudioStopAction
+  | StudioResumeAction
+  | StudioReviseAction
+  | StudioSaveAction
+  | StudioApproveAction;
+
+/** The worker steps a claimed studio job can ask for. */
+export type StudioJobStep = "narration" | "visuals" | "alignment" | "render";
+
+/** Local readiness a supervised worker advertises on every heartbeat. */
+export interface StudioWorkerCapabilities {
+  /** Present only when a local voice model is ready. */
+  voice?: true;
+  /** Present only when the offline aligner is ready. */
+  aligner?: true;
+  /** Present only when local Pillow graphics are ready. */
+  graphics?: true;
+  /** Present only when FFmpeg and ffprobe are ready. */
+  ffmpeg?: true;
+}
+
+/** The version 1 heartbeat advertising currently available capabilities. */
+export interface StudioWorkerHeartbeat {
+  version: 1;
+  workerId: string;
+  capabilities: StudioWorkerCapabilities;
+}
+
+/** One frozen input a claimed job returns as canonical base64. */
+export interface StudioJobInput {
+  source: "media" | "take" | "clip";
+  id: string;
+  mime: PreviewInputMime | "video/mp4";
+  /** Decoded byte length, under the existing per-asset limits. */
+  bytes: number;
+  /** Canonical base64 bytes under the same per-asset limits. */
+  base64: string;
+}
+
+/** One explicit pronunciation alias applied before alignment. */
+export interface StudioPronunciationAlias {
+  /** Display word kept in the caption. */
+  word: string;
+  /** Spoken form matched in the decoded audio. */
+  say: string;
+}
+
+/** Work for one narration take. */
+export interface StudioNarrationPayload {
+  line: string;
+  voice: NarrationVoice;
+  /** Percent of preset tempo, 75-125. Omitted at 100. */
+  speed?: number;
+  seed: number;
+}
+
+/** Approved matching material; rights are rechecked before promotion and export. */
+export interface StudioVisualAsset {
+  /** Matching input id in StudioJob.inputs. */
+  inputId: string;
+  mime: PreviewVisualMime;
+  bytes: number;
+  rights: string;
+}
+
+/** Work for one visual scene: approved material or an original illustration. */
+export interface StudioVisualsPayload {
+  style: Style;
+  /** Frozen scene text and caption used to draw or label the visual. */
+  scene: PreviewBoardScene;
+  /** Approved matching material, or null to draw an original illustration. */
+  asset: StudioVisualAsset | null;
+  /** Short label drawn beside an original illustration. */
+  label: string;
+}
+
+/** Work for one scene's word-level alignment. */
+export interface StudioAlignmentPayload {
+  line: string;
+  /** Explicit pronunciation aliases; empty when none apply. */
+  aliases: StudioPronunciationAlias[];
+  /** At most twelve cues per scene; more speech must pause. */
+  maxCues: 12;
+  /** Cue boundaries rounded to 30 fps. */
+  fps: 30;
+}
+
+/** One narration take descriptor supplied to a render. */
+export interface StudioAudioDescriptor {
+  /** Input id matching an entry in StudioJob.inputs. */
+  inputId: string;
+  beat: NarrationBeat;
+  mime: "audio/flac";
+  bytes: number;
+}
+
+/** Poster text drawn into the 1080 by 1920 PNG cover. */
+export interface StudioCover {
+  title: string;
+  subtitle: string;
+  style: Style;
+}
+
+/** Work for one whole-video render; audio names five ordered takes. */
+export interface StudioRenderPayload {
+  board: PreviewBoard;
+  /** Five ordered narration takes, Hook through Takeaway. */
+  audio: PreviewSlots<StudioAudioDescriptor>;
+  /** Five ordered visual input ids compatible with the board style. */
+  visuals: PreviewVisualIds;
+  cover: StudioCover;
+}
+
+interface StudioJobBase {
+  version: 1;
+  jobId: string;
+  leaseId: string;
+  /** Digest pinning the frozen inputs through rendering and promotion. */
+  inputDigest: string;
+  /** Frozen base64 inputs returned on claim; empty on renew. */
+  inputs: StudioJobInput[];
+}
+
+/** The version 1 claimed job: one typed payload per worker step. */
+export type StudioJob =
+  | (StudioJobBase & { step: "narration"; scene: NarrationBeat; payload: StudioNarrationPayload })
+  | (StudioJobBase & { step: "visuals"; scene: NarrationBeat; payload: StudioVisualsPayload })
+  | (StudioJobBase & { step: "alignment"; scene: NarrationBeat; payload: StudioAlignmentPayload })
+  | (StudioJobBase & { step: "render"; scene: null; payload: StudioRenderPayload });
+
+/** Lease identity echoed on renewal and finish. */
+export interface StudioJobLease {
+  version: 1;
+  jobId: string;
+  leaseId: string;
+  step: StudioJobStep;
+  inputDigest: string;
+}
+
+/** Renew one leased job; heartbeats every ten seconds hold a 45-second lease. */
+export type StudioJobRenew = StudioJobLease;
+
+/** One aligned scene cue in scene-local seconds. */
+export interface StudioCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface StudioNarrationResult {
+  /** Canonical base64 FLAC audio for the scene line. */
+  audio: string;
+}
+
+export interface StudioVisualsResult {
+  /** Canonical base64 MP4 clip for the scene. */
+  clip: string;
+}
+
+export interface StudioAlignmentResult {
+  cues: StudioCue[];
+  /** Whole seconds the scene extends to cover decoded speech. */
+  seconds: number;
+}
+
+export interface StudioRenderResult {
+  /** Canonical base64 MP4. */
+  mp4: string;
+  /** Canonical base64 WebVTT. */
+  vtt: string;
+  /** Canonical base64 SRT. */
+  srt: string;
+  /** Canonical base64 1080 by 1920 PNG cover. */
+  cover: string;
+}
+
+/** Sanitized failure a worker may report instead of a result. */
+export type StudioJobFailure =
+  | "media"
+  | "needs-media"
+  | "rights"
+  | "duration"
+  | "limit"
+  | "tooling"
+  | "worker"
+  | "alignment"
+  | "speech";
+
+/** One result per job: video and VTT together, clips separately, or a failure. */
+export type StudioJobFinish =
+  | (StudioJobLease & { step: "render"; result: StudioRenderResult; error?: never })
+  | (StudioJobLease & { step: "narration"; result: StudioNarrationResult; error?: never })
+  | (StudioJobLease & { step: "visuals"; result: StudioVisualsResult; error?: never })
+  | (StudioJobLease & { step: "alignment"; result: StudioAlignmentResult; error?: never })
+  | (StudioJobLease & { result?: never; error: StudioJobFailure });
+
+/** What one private package download includes. */
+export type StudioPackageSelection = "Post" | "Video" | "Both";
+
+/**
+ * One package request naming the exact approved heads it includes. Extra or
+ * stale ids are declined rather than inferred from the current selection.
+ */
+export type StudioPackage =
+  | {
+      selection: "Post";
+      expectedVersion: number;
+      postRevisionId: string;
+      videoRevisionId?: never;
+      jobId?: never;
+    }
+  | {
+      selection: "Video";
+      expectedVersion: number;
+      postRevisionId?: never;
+      videoRevisionId: string;
+      jobId: string;
+    }
+  | {
+      selection: "Both";
+      expectedVersion: number;
+      postRevisionId: string;
+      videoRevisionId: string;
+      jobId: string;
+    };

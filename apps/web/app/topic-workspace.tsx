@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { AiOptions, BriefView, RevisionView, Topic } from "@veyra/contracts";
 import { captionCues, decodeStoryboard, storyboardSceneName, type Storyboard } from "./storyboard";
 
-export type Destination = "view" | "research" | "brief" | "outputs" | "post" | "video" | "media" | "narration" | "preview" | "generate";
+export type Destination = "studio" | "view" | "research" | "brief" | "outputs" | "post" | "video" | "media" | "narration" | "preview" | "generate";
 export type Go = (target: Destination) => void;
 
 const sections = [

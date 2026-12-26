@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
 import { BriefPanel } from "./brief";
+import { StudioRun } from "./studio-run";
+import type { TopicInput } from "@veyra/contracts";
 import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
 import { SuggestionPanel } from "./suggestion-panel";
@@ -18,6 +20,7 @@ type LoadState =
   | { status: "error" }
   | { status: "ready"; rows: Topic[] };
 type DetailMode =
+  | "studio"
   | "generate"
   | "research"
   | "brief"
@@ -294,6 +297,7 @@ export default function Studio() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  const [newStudio, setNewStudio] = useState<TopicInput | null>(null);
   const draftTitleRef = useRef("");
   const [draftFormat, setDraftFormat] = useState<Format>("Post");
   const [draftStyle, setDraftStyle] = useState<Style>("Color");
@@ -443,7 +447,7 @@ export default function Studio() {
         openTopic(match, false, false);
         const target = params.get("section");
         if (target === "research" || target === "brief" || target === "outputs" ||
-            (target === "generate" && which === "active") ||
+            ((target === "generate" || target === "studio") && which === "active") ||
             (target === "post" && match.format !== "Video") ||
             (match.format !== "Post" && (target === "video" || target === "media" || target === "narration" || target === "preview"))) {
           navigate(target);
@@ -491,7 +495,7 @@ export default function Studio() {
     if (pendingRef.current || !confirmOutputsDiscard()) return;
     setResearchReturn("view");
     setDestination(target);
-    setDetailMode(target === "brief" || target === "research" || target === "generate" || target === "view" ? target : "outputs");
+    setDetailMode(target === "brief" || target === "research" || target === "generate" || target === "studio" || target === "view" ? target : "outputs");
   }
 
   function applyDetail(topic: Topic | null) {
@@ -649,6 +653,7 @@ export default function Studio() {
   }
 
   function openDialog() {
+    setNewStudio(null);
     draftTitleRef.current = "";
     setDraftTitle("");
     setDraftFormat("Post");
@@ -926,7 +931,7 @@ export default function Studio() {
           if (!saving) setDialogOpen(false);
         }}
       >
-        <form
+        <form hidden={newStudio !== null}
           onSubmit={(event) => {
             event.preventDefault();
             void create();
@@ -997,9 +1002,19 @@ export default function Studio() {
             >
               {saving ? "Creating…" : "Create topic"}
             </button>
+            <button type="button" className="primary" disabled={saving || !validDraftTitle(draftTitle)}
+              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Create draft</button>
           </div>
         </form>
-        {dialogOpen && <SuggestionPanel kind="topic" disabled={saving} applyDisabled={draftTitle.trim() !== ""} onApply={(text) => {
+        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onStarted={run => {
+          const created: Topic = {...newStudio, id: run.topicId};
+          setDialogOpen(false);
+          setNewStudio(null);
+          setCollection("active");
+          void load("active");
+          openTopic(created);
+        }} />}
+        {dialogOpen && !newStudio && <SuggestionPanel kind="topic" disabled={saving} applyDisabled={draftTitle.trim() !== ""} onApply={(text) => {
           if (!saving && draftTitleRef.current.trim() === "") {
             draftTitleRef.current = text;
             setDraftTitle(text);
@@ -1022,16 +1037,19 @@ export default function Studio() {
                 <p className="eyebrow" data-part="detail-meta">{topicSummary(detail)}</p>
                 <h1 id="topic-detail-heading" data-part="detail-title" tabIndex={-1}>{detail.title}</h1>
               </div>
+              {collection === "active" && <button className="primary" type="button" onClick={() => navigate("studio")} disabled={pending !== null}>Create draft</button>}
               {collection === "active" && detailMode !== "generate" && <button className="primary generate-button" type="button"
                 onClick={() => navigate("generate")} disabled={pending !== null}>
                 <span aria-hidden="true">✦</span> Generate
               </button>}
             </div>
             {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
-            {(["view","research","brief","outputs","generate"] as string[]).includes(detailMode) &&
+            {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
+            {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
+              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>

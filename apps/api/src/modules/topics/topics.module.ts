@@ -12,7 +12,7 @@ import { TopicStorageModule } from "./topic-storage.module";
 @Module({
   controllers: [TopicsController, RenderWorkerController, NarrationController, NarrationJobsController, PreviewController, PreviewJobsController, MotionController, MotionJobsController, BackupController],
   providers: [TopicsService],
-  exports: [TopicsService],
+  exports: [TopicsService, TopicStorageModule],
 })
 export class TopicsModule {
   static register() {
