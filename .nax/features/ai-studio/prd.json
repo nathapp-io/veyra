@@ -3,7 +3,7 @@
   "feature": "ai-studio",
   "branchName": "feat/ai-studio",
   "createdAt": "2026-12-26T07:47:19.498Z",
-  "updatedAt": "2026-12-26T09:34:49.557Z",
+  "updatedAt": "2026-12-26T09:51:34.181Z",
   "userStories": [
     {
       "id": "US-001",
@@ -542,14 +542,20 @@
       "dependencies": [
         "US-005"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 11 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 11 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "powerful",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "powerful",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/worker/src/veyra_worker/narration.py",
@@ -614,7 +620,8 @@
         },
         "costUsd": 0.00004235700000000001,
         "decidedAt": "2026-12-26T08:07:39.089Z"
-      }
+      },
+      "storyGitRef": "e854fb4ed29589c7a1b2848edf847bd018658534dec91460e40e1566dd96da0c"
     },
     {
       "id": "US-007",
