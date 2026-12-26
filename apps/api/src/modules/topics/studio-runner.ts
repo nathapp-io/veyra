@@ -235,6 +235,11 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     };
     const pinned = run.visualSelection && run.visualSelection.style === style && run.visualSelection.beats.length === NARRATION_BEATS.length ?
       run.visualSelection.beats : null;
+    // A claimed null is an illustration input, not an empty library slot.
+    // Preserve it just like a claimed asset; only unclaimed scenes may pick up
+    // late imports. The store still fences concurrent selection/claim changes.
+    const claimedScenes = new Set(studioActiveSteps(run).filter(step => step.stage === "visuals" &&
+      (step.state === "done" || (step.state === "running" && step.leaseExpiresAt > this.now()))).map(step => step.scene));
     const beats: (string | null)[] = NARRATION_BEATS.map((_, index) => {
       const id = pinned?.[index] ?? null;
       return id !== null && usable.has(id.toLowerCase()) && !rejected(index, id) ? id.toLowerCase() : null;
@@ -253,7 +258,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     let bytes: Buffer | null = null;
     for (;;) {
       for (const [index, id] of beats.entries()) {
-        if (id !== null) continue;
+        if (id !== null || (pinned?.[index] === null && claimedScenes.has(NARRATION_BEATS[index]!))) continue;
         const next = fill(index);
         // Documentary needs five distinct clips; stills fall back to an illustration.
         if (next === null) { if (style === "Documentary") return footageBlocked; continue; }

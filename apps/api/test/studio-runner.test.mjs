@@ -393,6 +393,53 @@ test('US-006 AC-7 Documentary pins five distinct scene clips that library additi
   assert.deepEqual((await h.read()).visualSelection.beats, pinned.beats, 'the persisted binding is stable');
 });
 
+for (const style of ['Simple', 'Color']) {
+  for (const completed of [true, false]) {
+    test(`late image import preserves ${completed ? 'completed' : 'running'} ${style} illustration and production continues`, async t => {
+      const h = await runnerFixture(t, 'Video', {}, style);
+      await h.drive(); online(h);
+      await narrate(h);
+      const hook = await h.runner.claimJob();
+      assert.equal(hook.step, 'visuals'); assert.equal(hook.scene, 'Hook');
+      assert.equal(hook.payload.asset, null);
+      assert.equal(hook.payload.label, 'Illustration');
+      if (completed) assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+      const hookStep = (await h.read()).steps.find(step => step.jobId === hook.jobId);
+      const image = await h.store.importMedia(h.run.topicId, { name: 'late.png', mime: 'image/png',
+        base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64'), approved: true, rights: 'Original synthetic image' });
+      assert.ok(image.id);
+      if (!completed) {
+        assert.equal(await h.runner.claimJob(), null, 'the in-flight illustration still owns its lease');
+        assert.equal((await h.read()).visualSelection.beats[0], null);
+        assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+      }
+      for (const beat of ['Setup', 'Change', 'Result', 'Takeaway']) {
+        const job = await h.runner.claimJob();
+        assert.ok(job, 'late imports must not stall remaining visuals');
+        assert.equal(job.step, 'visuals'); assert.equal(job.scene, beat);
+        assert.equal(job.payload.asset.inputId, image.id, 'unclaimed scenes can use the late image');
+        assert.equal(job.inputs[0].base64, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64'));
+        assert.equal(await settle(h, job, { clip: clipBase64() }), true);
+      }
+      const run = await h.read();
+      assert.deepEqual(run.visualSelection.beats, [null, image.id, image.id, image.id, image.id]);
+      if (completed) assert.deepEqual(run.steps.find(step => step.jobId === hook.jobId), hookStep, 'completed illustration stays unchanged');
+      for (let i = 0; i < 5; i++) {
+        const job = await h.runner.claimJob();
+        assert.equal(job.step, 'alignment');
+        assert.equal(await settle(h, job, { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] }), true);
+      }
+      const render = await h.runner.claimJob();
+      assert.equal(render.step, 'render');
+      assert.equal(render.inputs.find(input => input.id === hook.jobId).base64, clipBase64(), 'render uses the original illustration');
+      assert.equal(await settle(h, render, { mp4: clipBase64(), vtt: Buffer.from(syntheticVtt()).toString('base64'),
+        srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture').toString('base64'), cover: studioCover() }), true);
+      await h.runner.tick();
+      assert.equal((await h.runner.current(h.run.topicId)).status, 'review');
+    });
+  }
+}
+
 test('US-006 AC-7 an unsuitable pinned clip is replaced explicitly by a qualifying alternative', async t => {
   const h = await runnerFixture(t, 'Video', {}, 'Documentary');
   await h.drive(); online(h);
