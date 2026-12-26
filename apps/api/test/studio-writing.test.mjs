@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const pair = { provider: "synthetic", modelId: "fixture-v1" };
+const names = ["Aster", "Birch", "Cedar"];
+const quote = "Aster, Birch and Cedar are synthetic storage methods. On the same box, Aster stores 10 units, Birch stores 20 units, and Cedar stores 30 units.";
+const fact = text => ({ kind: "factual", text, citations: ["c1"] });
+const comparison = () => ({
+  items: [...names],
+  definitions: names.map(item => ({ item, block: fact(`${item} is a synthetic storage method.`) })),
+  example: "the same box",
+  outcomes: names.map((item, i) => ({ item, example: "the same box", block: fact(`${item} stores ${(i + 1) * 10} units.`) })),
+});
+const envelope = () => ({ citations: [{ id: "c1", excerptId: "source-1", quote }], conflicts: [], comparison: comparison() });
+const short = "Compare the box. Aster stores 10 units. Birch stores 20 units. Cedar stores 30 units. Choose for your box.";
+const board = () => ({ style: "Simple", scenes: short.split(/(?<=\.) /).map(line => ({ seconds: 4, line, caption: line, note: "Original diagram" })) });
+const brief = () => ({ audience: "Synthetic learners", question: "Which method fits?", answer: "Cedar stores 30 units.", example: "On the same box, Aster stores 10 units.", evidence: [fact("Cedar stores 30 units."), fact("On the same box, Aster stores 10 units.")] });
+const output = stage => ({ ...envelope(), ...(stage === "evidence" ? { assertions: [fact(quote)] } : stage === "brief" ? { brief: brief() } : stage === "post" ? { blocks: [fact(quote), ...comparison().definitions.map(d => d.block), ...comparison().outcomes.map(o => o.block)], short: [fact(short)] } : { storyboard: board(), sceneCitations: Array.from({ length: 5 }, () => ["c1"]), short: [fact(short)] }) });
+
+async function fixture(stage = "brief", format = "Post") {
+  const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
+  const writing = await import("../dist/modules/ai/studio-writing.js");
+  const service = new StudioPrepareService({ options: () => ({ pairs: [pair], prompt: "Reply with OK" }) }, {}, {
+    catalog: [{ id: "source-1", title: "Synthetic methods", citation: "Fixture 1", text: quote }], workerHeartbeat: () => Date.now(),
+  });
+  const preparation = await service.prepareStudio({ topic: { title: "Compare Aster, Birch and Cedar", format, ...(format === "Post" ? {} : { style: "Simple" }) } });
+  const input = { stage, preparation, metadata: { id: "candidate-1", runId: "run-1", version: 1, inputDigest: "digest-1", dependencies: ["evidence-step"] }, intermediate: {} };
+  return { ...writing, input, value: output(stage) };
+}
+const complete = value => async () => ({ text: JSON.stringify(value), stopReason: "stop" });
+async function blocked(f, reason) {
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "blocked");
+  assert.equal(result.reason, reason);
+  assert.ok(result.nextAction.label.length > 0);
+  assert.equal(result.candidate, undefined);
+  return result;
+}
+
+test("AC-1 writeStage sends only consented text inputs to the completion spy", async () => {
+  const f = await fixture();
+  f.input.secret = "NEVER-SEND";
+  f.input.preparation.secret = "NEVER-SEND";
+  f.input.intermediate = { evidence: { assertions: [fact(quote)], citations: [{ id: "c1", excerptId: "source-1", claimId: null, title: "Synthetic methods", citation: "Fixture 1", quote }] }, secret: "NEVER-SEND" };
+  const calls = [];
+  const result = await f.writeStage(f.input, async request => { calls.push(request); return complete(f.value)(); });
+  assert.equal(result.state, "done");
+  assert.deepEqual(calls, [{ ...pair, prompt: f.input.preparation.prompts.find(p => p.stage === "brief").template + "\n\n" + JSON.stringify({ topic: f.input.preparation.topic, preferences: f.input.preparation.preferences, excerpts: f.input.preparation.excerpts, intermediate: { evidence: f.input.intermediate.evidence }, change: null }) }]);
+  assert.doesNotMatch(calls[0].prompt, /NEVER-SEND|candidate-1|run-1|digest-1|evidence-step/);
+  assert.match(f.input.preparation.prompts.find(p => p.stage === "brief").template, /JSON schema|JSON shape/);
+});
+
+test("AC-2 writeStage refuses an unknown citation ID", async () => {
+  const f = await fixture(); f.value.brief.evidence[0].citations = ["invented"];
+  await blocked(f, "unknown-citation");
+  const g = await fixture(); g.value.citations[0].excerptId = "invented-source";
+  await blocked(g, "unknown-citation");
+});
+test("AC-3 writeStage rejects a quote absent from the selected excerpt", async () => {
+  const f = await fixture(); f.value.citations[0].quote = "Invented quote";
+  await blocked(f, "quote-not-found");
+});
+test("AC-4 conflicting evidence yields a source decision with exact source links", async () => {
+  const f = await fixture("evidence");
+  f.input.preparation.excerpts.push({ id: "source-2", title: "Contradiction", citation: "Fixture 2", text: "Aster stores 99 units." });
+  f.value.citations.push({ id: "c2", excerptId: "source-2", quote: "Aster stores 99 units." });
+  f.value.conflicts = [{ citations: ["c1", "c2"], reason: "Incompatible Aster outcomes" }];
+  const result = await blocked(f, "source-decision");
+  assert.equal(result.nextAction.kind, "clarify");
+  assert.match(result.nextAction.label, /Choose sources/);
+  assert.deepEqual(result.citations.map(c => c.quote), [quote, "Aster stores 99 units."]);
+});
+test("AC-5 writeStage without a cited premise blocks a factual paragraph", async () => {
+  for (const block of [{ kind: "factual", text: "An unsupported fact", citations: [] }, { kind: "plain", text: "A fact disguised as plain copy" }]) {
+    const f = await fixture("post"); f.value.blocks = [block]; await blocked(f, "ungrounded");
+  }
+});
+test("AC-6 writeStage tool requests never invoke an external action", async t => {
+  const f = await fixture();
+  const fetch = t.mock.method(globalThis, "fetch", () => { throw new Error("Must not fetch"); });
+  let actions = 0;
+  const result = await f.writeStage(f.input, async () => ({ text: JSON.stringify(f.value), stopReason: "toolUse", toolCalls: [{ name: "fetch", arguments: { url: "https://example.invalid" } }], execute: () => actions++ }));
+  assert.equal(result.reason, "tool-request");
+  assert.equal(actions, 0); assert.equal(fetch.mock.callCount(), 0);
+  f.value.toolCalls = [{ name: "shell" }]; await blocked(f, "tool-request");
+});
+test("AC-7 writeStage refuses a 16001-character completion before JSON validation", async () => {
+  const f = await fixture();
+  assert.equal((await f.writeStage(f.input, async () => ({ text: "x".repeat(16001), stopReason: "stop" }))).reason, "response-limit");
+  assert.equal((await f.writeStage(f.input, async () => ({ text: "x".repeat(16000), stopReason: "stop" }))).reason, "malformed-output");
+});
+test("AC-8 writeStage rejects a comparison missing the third definition", async () => {
+  const f = await fixture(); f.value.comparison.definitions.pop(); await blocked(f, "comparison-definitions");
+  const g = await fixture(); g.value.comparison.items.pop(); g.value.comparison.definitions.pop(); g.value.comparison.outcomes.pop(); await blocked(g, "comparison-definitions");
+});
+test("AC-9 writeStage rejects a comparison without a shared contrasting example", async () => {
+  const f = await fixture(); f.value.comparison.outcomes[2].example = "another box"; await blocked(f, "comparison-example");
+  const g = await fixture(); g.value.comparison.outcomes.forEach(o => { o.block.text = "The same outcome"; }); await blocked(g, "comparison-example");
+});
+test("AC-10 writeStage returns a brief with evidence links and immutable candidate identity", async () => {
+  const f = await fixture(); const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done"); assert.equal(result.candidate.output, "Brief");
+  assert.deepEqual(result.candidate.brief.audience, f.value.brief.audience);
+  assert.deepEqual(result.candidate.brief.evidence.slice(0, 2), f.value.brief.evidence);
+  assert.deepEqual(result.candidate.citations, [{ id: "c1", excerptId: "source-1", claimId: null, title: "Synthetic methods", citation: "Fixture 1", quote }]);
+  for (const [key, value] of Object.entries(f.input.metadata)) assert.deepEqual(result.candidate[key], value);
+  f.value.brief.evidence[0].text = "mutated"; f.input.metadata.dependencies.push("mutated");
+  assert.notEqual(result.candidate.brief.evidence[0].text, "mutated"); assert.deepEqual(result.candidate.dependencies, ["evidence-step"]);
+});
+test("AC-11 writeStage returns standalone and one short copy for Post", async () => {
+  const f = await fixture("post"); const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done"); assert.equal(result.candidate.output, "Post");
+  assert.deepEqual(result.candidate.blocks, f.value.blocks); assert.equal(result.candidate.short, short);
+});
+test("AC-12 writeStage rejects a six-scene storyboard", async () => {
+  const f = await fixture("storyboard", "Video"); f.value.storyboard.scenes.push(f.value.storyboard.scenes[0]);
+  await blocked(f, "storyboard-invalid");
+});
+test("AC-13 writeStage rejects a serialized storyboard above 4000 code points including prefix", async () => {
+  const f = await fixture("storyboard", "Video"); f.value.storyboard.scenes[0].note = "😀".repeat(4000);
+  await blocked(f, "storyboard-limit");
+});
+
+test("Video returns five scenes and Both reuses Post short copy without regeneration or truncating ending", async () => {
+  const f = await fixture("storyboard", "Video");
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done"); assert.equal(result.candidate.short, short);
+  assert.equal(result.candidate.storyboard.scenes.length, 5);
+  const both = await fixture("storyboard", "Both"); delete both.value.short;
+  both.input.intermediate.post = { ...result.candidate, output: "Post", blocks: [fact(quote)], short };
+  const shared = await both.writeStage(both.input, complete(both.value));
+  assert.equal(shared.state, "done"); assert.equal(shared.candidate.short, short);
+  both.value.storyboard.scenes[4].line = "Truncated";
+  await blocked(both, "storyboard-ending");
+});
+
+test("malformed output, duplicate IDs, ungrounded brief answer and hidden fields fail closed", async () => {
+  const f = await fixture();
+  for (const text of ["not JSON", "null", "[]", JSON.stringify({ ...f.value, extra: "hidden" }), JSON.stringify({ ...f.value, citations: [...f.value.citations, f.value.citations[0]] })]) {
+    assert.equal((await f.writeStage(f.input, async () => ({ text, stopReason: "stop" }))).state, "blocked");
+  }
+  f.value.brief.answer = "An unsupported answer"; await blocked(f, "ungrounded");
+});
+
+test("grounding preserves local claim links and snapshots inputs before awaiting the provider", async () => {
+  const f = await fixture();
+  f.input.claimExcerptIds = ["source-1"];
+  const result = await f.writeStage(f.input, async request => {
+    assert.doesNotMatch(request.prompt, /claimExcerptIds/);
+    f.input.preparation.excerpts[0].text = "Changed during dispatch";
+    f.input.metadata.dependencies.push("late-step");
+    return complete(f.value)();
+  });
+  assert.equal(result.state, "done");
+  assert.equal(result.candidate.citations[0].claimId, "source-1");
+  assert.equal(result.candidate.citations[0].quote, quote);
+  assert.deepEqual(result.candidate.dependencies, ["evidence-step"]);
+});
+
+test("writer rejects unavailable stages before dispatch and never retries a failed completion", async () => {
+  const f = await fixture("storyboard", "Post");
+  let calls = 0;
+  const unavailable = await f.writeStage(f.input, async () => { calls++; });
+  assert.equal(unavailable.reason, "invalid-input"); assert.equal(calls, 0);
+  const g = await fixture();
+  const failed = await g.writeStage(g.input, async () => { calls++; throw new Error("SECRET provider diagnostics"); });
+  assert.equal(failed.reason, "completion-unavailable"); assert.equal(calls, 1);
+  assert.doesNotMatch(JSON.stringify(failed), /SECRET/);
+  for (const response of [null, {}, { text: "{}", stopReason: "length" }, { text: "\ud800", stopReason: "stop" }, { text: JSON.stringify(g.value), stopReason: "tool_use" }, { text: JSON.stringify(g.value), stopReason: "stop", toolCalls: [{ name: "fetch" }] }]) {
+    assert.equal((await g.writeStage(g.input, async () => response)).state, "blocked");
+  }
+});
+
+test("storyboard enforces selected style, cited scenes, exact size boundary and unchanged Both short copy", async () => {
+  const f = await fixture("storyboard", "Video");
+  const base = structuredClone(f.value);
+  const prefix = "VeyraStoryboard/1\n";
+  const size = value => Array.from(prefix + JSON.stringify(value)).length;
+  const remaining = 4000 - size(f.value.storyboard);
+  f.value.storyboard.scenes[0].note += "x".repeat(remaining);
+  assert.equal(size(f.value.storyboard), 4000);
+  assert.equal((await f.writeStage(f.input, complete(f.value))).state, "done");
+  f.value.storyboard.scenes[0].note += "x"; await blocked(f, "storyboard-limit");
+  f.value = structuredClone(base); f.value.storyboard.style = "Color"; await blocked(f, "storyboard-invalid");
+  f.value = structuredClone(base); f.value.sceneCitations[4] = []; await blocked(f, "ungrounded");
+  f.value = structuredClone(base); f.value.storyboard.scenes[0].seconds = 0; await blocked(f, "storyboard-invalid");
+  const both = await fixture("storyboard", "Both");
+  both.input.intermediate.post = { output: "Post", blocks: [fact(quote)], short, citations: [] };
+  await blocked(both, "malformed-output"); // Both must not generate another short.
+});
+
+test("Nax adapter deadlines fence late SDK setup and clear timers", async () => {
+  const { createStudioCompletion } = await import("../dist/modules/ai/studio-writing.js");
+  let deadline, resolveSdk, cleared = 0, providers = 0;
+  const ai = {
+    options: () => ({ pairs: [pair] }),
+    scheduleDeadline: (ms, callback) => { assert.equal(ms, 30000); deadline = callback; return () => cleared++; },
+    loadSdk: () => new Promise(resolve => { resolveSdk = resolve; }),
+  };
+  const pending = createStudioCompletion(ai)({ ...pair, prompt: "Consented" });
+  deadline();
+  await assert.rejects(pending, e => e.message === "Studio completion unavailable");
+  resolveSdk({ piProviders: () => { providers++; } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(providers, 0); assert.equal(cleared, 1);
+});
+
+test("a non-comparison topic with and in its title does not require comparison metadata", async () => {
+  const f = await fixture();
+  f.input.preparation.topic.title = "Facts and figures";
+  f.value.comparison = null;
+  assert.equal((await f.writeStage(f.input, complete(f.value))).state, "done");
+});
+
+test("comparison item lists accept an Oxford comma without losing the third item", async () => {
+  const f = await fixture();
+  f.input.preparation.topic.title = "Compare Aster, Birch, and Cedar";
+  assert.equal((await f.writeStage(f.input, complete(f.value))).state, "done");
+});
+
+test("Nax adapter uses the first configured pair, disables retries, and refuses tools and diagnostics", async () => {
+  const { createStudioCompletion } = await import("../dist/modules/ai/studio-writing.js");
+  const calls = [];
+  let response = { text: "{}", stopReason: "stop" };
+  const ai = {
+    options: () => ({ pairs: [pair, { provider: "other", modelId: "no-fallback" }] }),
+    scheduleDeadline: () => () => {},
+    loadSdk: async () => ({ piProviders: async p => { calls.push(["providers", p]); return p; }, piProtocols: () => [], createClient: options => { calls.push(["client", options]); return { model: async (...args) => { calls.push(["model", args]); return "model"; }, complete: async (...args) => { calls.push(["complete", args]); return response; } }; } }),
+  };
+  const send = createStudioCompletion(ai);
+  assert.deepEqual(await send({ ...pair, prompt: "Consented prompt" }), response);
+  assert.deepEqual(calls[0], ["providers", [pair.provider]]); assert.equal(calls[1][1].transportRetries, 0);
+  assert.deepEqual(calls[2], ["model", [pair.provider, pair.modelId]]);
+  assert.deepEqual(calls[3], ["complete", ["model", { messages: [{ role: "user", content: "Consented prompt" }] }]]);
+  await assert.rejects(send({ provider: "other", modelId: "no-fallback", prompt: "no" }), /Studio completion unavailable/);
+  response = { text: "{}", stopReason: "toolUse", toolCalls: [{ name: "fetch" }] };
+  assert.equal((await send({ ...pair, prompt: "prompt" })).stopReason, "toolUse");
+  ai.loadSdk = async () => { throw new Error("SECRET diagnostics"); };
+  await assert.rejects(send({ ...pair, prompt: "prompt" }), e => e.message === "Studio completion unavailable");
+});
