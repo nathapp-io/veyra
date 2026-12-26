@@ -305,6 +305,8 @@ export class PrismaTopicRepository
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;
   readonly stopRun = this.studio.stopRun;
+  readonly readStudioAction = this.studio.readStudioAction;
+  readonly applyStudioAction = this.studio.applyStudioAction;
   readonly setStudioState = this.studio.setStudioState;
   readonly retryStudioStep = this.studio.retryStudioStep;
   async listStudioRuns() {

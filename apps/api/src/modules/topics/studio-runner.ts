@@ -1,12 +1,12 @@
 import { Logger, NotFoundException, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type {
-  RunView, StudioCandidate, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
+  RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
   StudioJobStep, StudioStageKey, StudioWorkerHeartbeat,
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
-import { studioCanonical, studioDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore } from "./studio-store";
+import { studioActiveSteps, studioCanonical, studioCompletions, studioDigest, studioLatestCandidate, type StudioJson, type StudioRun, type StudioStep, type StudioStore } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
 export class StudioSafeTransientError extends Error {}
@@ -16,10 +16,10 @@ export interface StudioRunnerOptions {
   writeStage?: (input: StudioWritingInput) => Promise<StudioWritingResult>;
 }
 const json = (value: unknown): StudioJson => JSON.parse(JSON.stringify(value)) as StudioJson;
-const completions = (run: StudioRun) => run.steps.filter(s => s.billable).reduce((n, s) => n + s.attempts, 0);
-const latest = (run: StudioRun, output: StudioCandidate["output"]) => run.candidates.findLast(c => c.output === output) ?? null;
+const completions = studioCompletions;
+const latest = studioLatestCandidate;
 const writingStages = (run: StudioRun): WritingStage[] => ["evidence", "brief", ...(run.topic.format === "Video" ? [] : ["post" as const]), ...(run.topic.format === "Post" ? [] : ["storyboard" as const])];
-const done = (run: StudioRun, stage: StudioStageKey, scene: string | null = null) => run.steps.find(s => s.stage === stage && s.scene === scene && s.state === "done");
+const done = (run: StudioRun, stage: StudioStageKey, scene: string | null = null) => studioActiveSteps(run).find(s => s.stage === stage && s.scene === scene && s.state === "done");
 const workerSteps: StudioJobStep[] = ["narration", "visuals", "alignment", "render"];
 
 /** Lifecycle polling only discovers durable work. Claims, attempts and results are store-fenced. */
@@ -54,6 +54,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private async block(run: StudioRun, reason: string, blocker?: StudioRun["blocker"]) {
     return this.store.setStudioState(run.topicId, run.runId, run.version, "blocked", reason, blocker);
   }
+  private async blockWriting(run: StudioRun, step: StudioStep, reason: string, blocker?: StudioRun["blocker"]) {
+    const current = await this.store.readRun(run.topicId, run.runId);
+    if (!current || current.generation !== step.generation ||
+        !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) return;
+    await this.block(current, reason, blocker);
+  }
   private workerBlocker(stage: StudioJobStep): string | null {
     if (!this.online()) return "Waiting for local worker";
     const required = stage === "narration" ? "voice" : stage === "visuals" ? "graphics" : stage === "alignment" ? "aligner" : "ffmpeg";
@@ -86,11 +92,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       ...(evidenceStep ? { evidence: (evidenceStep.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };
-    const inputs = json({ preparation: run.preparation, intermediate });
+    const inputs = json({ preparation: run.preparation, intermediate, generation: run.generation });
     const inputDigest = studioDigest(inputs);
-    const dependencies = run.steps.filter(s => s.state === "done" && s.billable && s.scene === null).map(s => s.key);
+    const dependencies = studioActiveSteps(run).filter(s => s.state === "done" && s.billable && s.scene === null).map(s => s.key);
     const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene: null, inputDigest, dependencies, inputs, billable: true });
-    if (!step) return;
+    if (!step || !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) return;
+    // Recheck the durable lease after claim resolves: stop may have won during storage I/O.
     // Heartbeat even while a provider is slow. An expired or fenced lease never commits.
     const renewal = setInterval(() => { void this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)
       .catch(() => this.logger.error("Studio lease renewal unavailable")); }, 10_000);
@@ -100,8 +107,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
       if (result.state === "blocked") {
-        const current = await this.store.readRun(run.topicId, run.runId);
-        if (current) await this.block(current, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" : result.reason,
+        await this.blockWriting(run, step, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" : result.reason,
           { nextAction: result.nextAction, citations: result.citations });
         return;
       }
@@ -109,10 +115,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         inputDigest, outputDigest: studioDigest(result), result: json(result), ...(result.candidate ? { candidate: result.candidate } : {}) });
     } catch (error) {
       if (error instanceof StudioSafeTransientError) await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId);
-      else {
-        const current = await this.store.readRun(run.topicId, run.runId);
-        if (current) await this.block(current, "Uncertain billable result; renew consent");
-      }
+      else await this.blockWriting(run, step, "Uncertain billable result; renew consent");
     } finally { clearInterval(renewal); }
   }
 
@@ -126,11 +129,14 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       if (!plan || typeof plan === "string") continue;
       const { step: stage, scene } = plan;
       if (this.workerBlocker(stage)) continue;
-      const inputs = json(plan);
+      const inputs = json({ ...plan, generation: run.generation });
       const inputDigest = studioDigest(inputs);
-      const dependencies = run.steps.filter(s => s.state === "done").map(s => s.key);
+      const dependencies = studioActiveSteps(run).filter(s => s.state === "done" && (
+        stage === "render" ? ["storyboard", "narration", "visuals", "alignment"].includes(s.stage) :
+          stage === "alignment" ? s.stage === "narration" && s.scene === scene : s.stage === "storyboard"
+      )).map(s => s.key);
       const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene, inputDigest, inputs, dependencies, billable: false });
-      if (!step) continue;
+      if (!step || !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) continue;
       const job: StudioJob = { ...plan, version: 1, jobId: step.jobId, leaseId: step.leaseId, inputDigest };
       if (Buffer.byteLength(JSON.stringify(job)) > 128 * 1024 * 1024) {
         const current = await this.store.readRun(run.topicId, run.runId);
@@ -174,7 +180,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       for (const [index, beat] of NARRATION_BEATS.entries()) {
         if (done(run, stage, beat)) continue;
         const scene = board.scenes[index]!;
-        if (stage === "narration") return { step: stage, scene: beat, inputs: [], payload: { line: scene.line, voice: prefs?.voice ?? "Puck", ...(prefs?.speed === undefined ? {} : { speed: prefs.speed }), seed: index } };
+        if (stage === "narration") return { step: stage, scene: beat, inputs: [], payload: { line: scene.line, voice: prefs?.voice ?? "Puck", ...((run.sceneSpeeds?.[beat] ?? prefs?.speed) === undefined ? {} : { speed: run.sceneSpeeds?.[beat] ?? prefs?.speed }), seed: index } };
         if (stage === "visuals") {
           if (board.style === "Documentary") return "Documentary needs five qualifying approved clips; prepare a style change";
           return { step: stage, scene: beat, inputs: [], payload: { style: board.style, scene, asset: null, label: "Illustration" } };
@@ -188,7 +194,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private async findJob(input: StudioJobLease): Promise<{ run: StudioRun; step: StudioStep } | null> {
     for (const ref of await this.store.listStudioRuns()) {
       const run = await this.store.readRun(ref.topicId, ref.runId);
-      const step = run?.steps.find(s => s.jobId === input.jobId && s.leaseId === input.leaseId && s.stage === input.step && s.inputDigest === input.inputDigest && !s.billable && s.state === "running");
+      const step = run && studioActiveSteps(run).find(s => s.jobId === input.jobId && s.leaseId === input.leaseId && s.stage === input.step && s.inputDigest === input.inputDigest && !s.billable && s.state === "running");
       if (run && step) return { run, step };
     }
     return null;
@@ -247,7 +253,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const usage = completions(run);
     return { topicId, runId: run.runId, version: run.version, format: run.topic.format, status, reason,
       stages: stages.map(stage => {
-        const steps = run.steps.filter(s => s.stage === stage);
+        const steps = studioActiveSteps(run).filter(s => s.stage === stage);
         const running = steps.find(s => s.state === "running");
         const total = workerSteps.includes(stage as StudioJobStep) && stage !== "render" ? 5 : 1;
         const completed = steps.filter(s => s.state === "done" && (s.scene === null || NARRATION_BEATS.includes(s.scene as typeof NARRATION_BEATS[number]))).length;
@@ -255,7 +261,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         return { stage, label: scene > 0 ? `${stage}: scene ${scene} of 5` : stage, completed, total,
           ...(completed >= total ? { state: "done" as const } : status === "blocked" && !done(run, stage) ? { state: "blocked" as const, reason: reason ?? "Renew consent" } : { state: running ? "running" as const : "pending" as const }) };
       }),
-      nextAction: status === "blocked" ? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
+      nextAction: status === "stopped" ? { kind: "resume", label: "Resume with current consent or prepare a new preview" } : status === "blocked" ? run.blocker?.nextAction ?? { kind: reason?.startsWith("Waiting for local worker") ? "recheck" : "revise", label: reason?.startsWith("Waiting for local worker") ? "Recheck local worker" : "Prepare a new preview" } : status === "review" ? { kind: "save", label: "Review and save candidates" } : null,
       usage: { completions: usage, remaining: Math.max(0, 8 - usage) },
       candidates: { brief: latest(run, "Brief"), post: latest(run, "Post"), video: latest(run, "Video") },
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],

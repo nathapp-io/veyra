@@ -2,12 +2,13 @@ import { BadRequestException, ConflictException, NotFoundException, ServiceUnava
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import type {
-  AiOptions, StudioExcerpt, StudioPreferences, StudioPrepare, StudioPrompt, StudioStart, TopicInput,
+  AiOptions, StudioChange, StudioExcerpt, StudioPreferences, StudioPrepare, StudioPrompt, StudioStart, TopicInput,
 } from "@veyra/contracts";
 import { isNarrationVoice } from "./narration-view";
 import { studioWritingShape, type WritingStage } from "../ai/studio-writing";
 import { studioCanonical, studioDigest, studioUuid, type StudioScope, type StudioStartInput } from "./studio-store";
 import type { TopicStore } from "./topic-store";
+import { allStudioStages, planStudioChange, studioChange, type StudioChangePlan } from "./studio-changes";
 
 export interface StudioPrepareOptions {
   /** Parsed operator-owned JSON, never a URL or a model-selected path. */
@@ -20,6 +21,8 @@ export interface StudioPrepareOptions {
 export interface StudioPrepareInput {
   topicId?: string | null;
   topic: TopicInput;
+  runId?: string;
+  change?: StudioChange;
   /** Installation-local saved preferences, not credentials. */
   preferences?: Partial<StudioPreferences>;
 }
@@ -28,12 +31,14 @@ export interface StudioConsent {
   start: StudioStartInput;
   /** Only these frozen bytes and numbered templates were consented to. */
   preparation: StudioPrepare;
+  recovery?: { invalidate: StudioChangePlan["invalidate"]; pace?: StudioChangePlan["pace"] };
 }
 interface PreviewBinding {
   topicId: string | null;
   scope: StudioScope | null;
   preparation: StudioPrepare;
   receipt?: StudioConsent;
+  run?: { runId: string; version: number; kind: "resume" | "revise"; plan: StudioChangePlan | null; changed: boolean };
 }
 
 /** Read-only preparation: options() is the only AI boundary used here. */
@@ -46,7 +51,7 @@ export class StudioPrepareService {
 
   constructor(
     private readonly ai: { options(): AiOptions },
-    private readonly store: Pick<TopicStore, "readStudioScope" | "research">,
+    private readonly store: Pick<TopicStore, "readStudioScope" | "research" | "readRun">,
     private readonly options: StudioPrepareOptions = {},
   ) {
     this.catalog = validateCatalog(options.catalog === undefined ? [] : options.catalog);
@@ -56,8 +61,15 @@ export class StudioPrepareService {
 
   async prepareStudio(input: StudioPrepareInput): Promise<StudioPrepare> {
     if (!record(input) || (input.topicId !== undefined && input.topicId !== null && typeof input.topicId !== "string")) throw new BadRequestException();
-    const saved = preferences(input.preferences === undefined ? {} : input.preferences);
-    const prefs = { ...this.defaults, ...saved };
+    if ((input.runId !== undefined && (typeof input.runId !== "string" || !studioUuid(input.runId) || !input.topicId)) ||
+        (input.change !== undefined && input.runId === undefined)) throw new BadRequestException();
+    const run = input.runId === undefined ? null : await this.store.readRun(input.topicId!, input.runId);
+    if (input.runId !== undefined && !run) throw new NotFoundException();
+    const change = input.change === undefined ? null : studioChange(input.change);
+    const plan = change && run ? planStudioChange(change, run) : null;
+    const saved = preferences(input.preferences === undefined ? run?.preparation?.preferences ?? {} : input.preferences);
+    if (run && input.preferences !== undefined && Object.entries(saved).some(([key, value]) => value !== run.preparation?.preferences[key as keyof StudioPreferences])) throw new BadRequestException();
+    const prefs = run?.preparation ? { ...run.preparation.preferences, ...saved } : { ...this.defaults, ...saved };
     const topic = normalizeTopic(input.topic, prefs);
     if (topic.format === "Post") delete prefs.style;
     else prefs.style = topic.style;
@@ -92,6 +104,21 @@ export class StudioPrepareService {
         completions: 8, responseChars: 16000, changeScope: "named-outputs" },
       change: null,
     };
+    const changed = run !== null && (run.scopeDigest !== scope?.digest || studioCanonical(run.heads) !== studioCanonical(scope?.heads));
+    if (change) {
+      prepared.change = plan?.preview ?? null;
+      prepared.disclosure.inputs.push("change-instructions");
+      if (!plan || changed) prepared.blockers.push({ code: "clarification", message: changed ? "Inputs changed; preview recovery before requesting a targeted change." : "Name one scene and its pace (for example: Slow down scene three), or Change the shared claim to … with brief selected.", nextAction: { kind: "clarify", label: "Clarify change scope" } });
+    }
+    if (run) {
+      // Recovery discloses whether current heads/evidence require all work to be regenerated.
+      if (!change && changed) prepared.change = { change: { text: "Recover against current inputs", targets: ["brief"] }, affected: [
+        { output: "Brief", stages: ["evidence", "brief"], reason: "Current inputs changed; regenerate dependent outputs and package, preserving saved heads." },
+        ...(topic.format === "Video" ? [] : [{ output: "Post" as const, stages: ["post" as const], reason: "Current inputs changed." }]),
+        ...(topic.format === "Post" ? [] : [{ output: "Video" as const, stages: ["storyboard" as const, "narration" as const, "visuals" as const, "alignment" as const, "render" as const], reason: "Current inputs changed; regenerate timing, render and package." }]),
+      ] };
+      if ((await this.store.readRun(run.topicId, run.runId))?.version !== run.version) throw new ConflictException();
+    }
     const heartbeat = topic.format === "Post" ? null : this.options.workerHeartbeat?.() ?? null;
     if (topic.format !== "Post" && (heartbeat === null || this.now() - heartbeat >= 45_000)) {
       prepared.blockers.push({ code: "worker-offline", message: "Waiting for local worker",
@@ -102,7 +129,8 @@ export class StudioPrepareService {
       if (expiry <= this.now()) this.previews.delete(key);
     }
     if (this.previews.size >= 1000) throw new ServiceUnavailableException("Preparation capacity reached; try again after previews expire");
-    this.previews.set(prepared.token, structuredClone({ topicId, scope, preparation: prepared }));
+    this.previews.set(prepared.token, structuredClone({ topicId, scope, preparation: prepared,
+      ...(run ? { run: { runId: run.runId, version: run.version, kind: change ? "revise" as const : "resume" as const, plan, changed } } : {}) }));
     return prepared;
   }
 
@@ -113,13 +141,19 @@ export class StudioPrepareService {
    * Identical retries reuse the first receipt, leaving startRun's durable
    * requestId receipt authoritative even after a lost response.
    */
-  async consumeConsent(request: StudioStart, context: { topicId?: string | null; preparation?: StudioPrepare } = {}): Promise<StudioConsent> {
+  async consumeConsent(request: StudioStart, context: { topicId?: string | null; preparation?: StudioPrepare; runId?: string; expectedVersion?: number; kind?: "resume" | "revise"; change?: StudioChange } = {}): Promise<StudioConsent> {
     if (!record(request) || Object.keys(request).sort().join(",") !== "consent,requestId,token" ||
         request.consent !== true || typeof request.requestId !== "string" || !studioUuid(request.requestId) ||
         typeof request.token !== "string") throw new BadRequestException();
     const binding = this.previews.get(request.token);
     if (!binding) throw new ConflictException();
     if (binding.topicId !== (context.topicId?.toLowerCase() ?? null)) throw new NotFoundException();
+    if (binding.run?.runId !== context.runId) throw new BadRequestException();
+    if (binding.run) {
+      if (binding.run.kind !== context.kind || binding.preparation.blockers.some(b => b.code === "clarification") ||
+          (context.kind === "revise" && studioCanonical(context.change) !== studioCanonical(binding.run.plan?.preview.change))) throw new BadRequestException();
+      if (binding.run.version !== context.expectedVersion) throw new ConflictException();
+    }
     if (context.preparation && studioCanonical(context.preparation) !== studioCanonical(binding.preparation)) throw new ConflictException();
     const replay = () => {
       if (!binding.receipt) return null;
@@ -129,6 +163,7 @@ export class StudioPrepareService {
     const previous = replay();
     if (previous) return previous;
     if (binding.topicId !== null && studioCanonical(await this.readScope(binding.topicId)) !== studioCanonical(binding.scope)) throw new ConflictException();
+    if (binding.run && (await this.store.readRun(binding.topicId!, binding.run.runId))?.version !== binding.run.version) throw new ConflictException();
     // Recheck after the awaited read: concurrent confirmations may have won.
     const concurrent = replay();
     if (concurrent) return concurrent;
@@ -140,7 +175,9 @@ export class StudioPrepareService {
       expectedScopeDigest: binding.scope?.digest ?? null,
       consent: { inputDigest: studioDigest(binding), expiresAt: this.now() + 3_600_000 },
     };
-    binding.receipt = { start, preparation: structuredClone(binding.preparation) };
+    binding.receipt = { start, preparation: structuredClone(binding.preparation),
+      ...(binding.run ? { recovery: { invalidate: binding.run.changed ? allStudioStages.map(stage => ({ stage })) : binding.run.plan?.invalidate ?? [],
+        ...(binding.run.plan?.pace ? { pace: binding.run.plan.pace } : {}) } } : {}) };
     return structuredClone(binding.receipt);
   }
 

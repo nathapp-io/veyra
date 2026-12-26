@@ -10,6 +10,7 @@ import { AiService } from "./modules/ai/ai.service";
 import { StudioPrepareService, loadStudioPrepareOptions } from "./modules/topics/studio-prepare";
 import { TOPIC_STORE, type TopicStore } from "./modules/topics/topic-store";
 import { StudioRunner } from "./modules/topics/studio-runner";
+import { StudioChanges } from "./modules/topics/studio-changes";
 import { StudioController } from "./modules/topics/studio.controller";
 import { StudioJobsController } from "./modules/topics/studio-jobs.controller";
 import { createStudioCompletion } from "./modules/ai/studio-writing";
@@ -34,6 +35,10 @@ class StatusController {
   ],
   controllers: [StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
+    provide: StudioChanges,
+    inject: [TOPIC_STORE, StudioPrepareService],
+    useFactory: (store: TopicStore, prepare: StudioPrepareService) => new StudioChanges(store, prepare),
+  }, {
     provide: StudioRunner,
     inject: [AiService, TOPIC_STORE],
     useFactory: (ai: AiService, store: TopicStore) => new StudioRunner(store, { complete: createStudioCompletion(ai) }),

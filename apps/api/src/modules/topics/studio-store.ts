@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Claim, ResearchSource, StudioCandidate, StudioCitation, StudioNextAction, StudioPrepare, StudioStageKey, Topic, TopicInput,
+  Claim, ResearchSource, StudioCandidate, StudioCitation, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction, Topic, TopicInput,
 } from "@veyra/contracts";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
 
@@ -27,6 +27,9 @@ export interface StudioStepInput {
   billable: boolean;
 }
 export interface StudioStep extends StudioStepInput {
+  /** Historical steps remain immutable except for this invalidation marker. */
+  invalidated?: boolean;
+  consentDigest?: string;
   key: string;
   generation: number;
   state: "running" | "done" | "retry";
@@ -53,7 +56,27 @@ export interface StudioRun {
   steps: StudioStep[];
   /** Append-only versions, never the official output histories. */
   candidates: StudioCandidate[];
+  sceneSpeeds?: Record<string, number>;
 }
+export interface StudioInvalidation { stage: StudioStageKey; scene?: string }
+export interface StudioActionInput {
+  topicId: string;
+  runId: string;
+  payload: string;
+  action: StudioStopAction | StudioResumeAction | StudioReviseAction;
+  renewal?: {
+    start: StudioStartInput;
+    preparation: StudioPrepare;
+    invalidate: StudioInvalidation[];
+    pace?: { scene: string; speed: number };
+  };
+}
+/** Historical bytes stay available privately; scheduling and review use only live dependencies. */
+export const studioActiveSteps = (run: StudioRun): StudioStep[] => run.steps.filter(s => !s.invalidated);
+export const studioCompletions = (run: StudioRun): number => run.steps.filter(s => s.billable &&
+  (s.consentDigest === undefined || s.consentDigest === run.consent.inputDigest)).reduce((n, s) => n + s.attempts, 0);
+export const studioLatestCandidate = (run: StudioRun, output: StudioCandidate["output"]): StudioCandidate | null =>
+  run.candidates.findLast(c => c.output === output && !c.dependencies.some(key => run.steps.some(s => s.key === key && s.invalidated))) ?? null;
 export interface StudioFinish {
   leaseId: string;
   generation: number;
@@ -65,6 +88,8 @@ export interface StudioFinish {
 export interface StudioConflict { conflict: true }
 export type StudioResult = StudioRun | StudioConflict | null;
 export interface StudioStore {
+  readStudioAction(topicId: string, runId: string, requestId: string, payload: string): Promise<StudioResult>;
+  applyStudioAction(input: StudioActionInput): Promise<StudioResult>;
   listStudioRuns(): Promise<{ topicId: string; runId: string }[]>;
   setStudioState(topicId: string, runId: string, expectedVersion: number, status: "blocked" | "review", reason: string | null, blocker?: StudioRun["blocker"]): Promise<StudioResult>;
   retryStudioStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
@@ -134,13 +159,13 @@ export function studioScope(topic: Topic, archived: boolean, sources: ResearchSo
   }) };
 }
 const owned = (state: StudioTransaction, runId?: string) => state.scope === null ? undefined :
-  runId === undefined ? state.runs.at(-1) : state.runs.find(run => run.runId === runId.toLowerCase());
+  runId === undefined ? state.runs.toSorted((a, b) => a.generation - b.generation).at(-1) : state.runs.find(run => run.runId === runId.toLowerCase());
 const live = (run: StudioRun, scope: StudioScope | null, now: number) =>
   scope !== null && !scope.archived && run.status !== "stopped" && run.status !== "blocked" &&
   run.scopeDigest === scope.digest && studioCanonical(run.heads) === studioCanonical(scope.heads) &&
   run.consent.expiresAt > now;
 const leased = (run: StudioRun, step: StudioStep | undefined, lease: string, state: StudioTransaction) =>
-  step !== undefined && step.state === "running" && step.leaseId === lease &&
+  step !== undefined && !step.invalidated && step.state === "running" && step.leaseId === lease &&
   step.leaseExpiresAt > state.now && step.generation === run.generation && live(run, state.scope, state.now);
 
 /** Archiving permanently fences dispatched work, even if the topic is later reopened. */
@@ -154,6 +179,51 @@ export function archiveStudioRun(run: StudioRun): void {
 /** Shared transitions: adapters serialize them with the same topic lock as manual edits. */
 export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "listStudioRuns"> {
   return {
+    async readStudioAction(topicId, runId, requestId, payload) {
+      return transact(topicId, requestId, state => {
+        if (!owned(state, runId)) return null;
+        if (!state.request) return null;
+        return state.request.payload === payload && state.request.receipt.topicId === topicId && state.request.receipt.runId === runId ? structuredClone(state.request.receipt) : conflict;
+      });
+    },
+    async applyStudioAction(input) {
+      const { topicId, runId, action, payload, renewal } = structuredClone(input);
+      return transact(topicId, action.requestId, state => {
+        const run = owned(state, runId);
+        if (!run) return null;
+        if (state.request) return state.request.payload === payload && state.request.receipt.topicId === topicId && state.request.receipt.runId === runId ? structuredClone(state.request.receipt) : conflict;
+        if (run.version !== action.expectedVersion || !state.scope || state.scope.archived) return conflict;
+        if (action.kind === "stop") {
+          if (run.status === "stopped") return conflict;
+          run.status = "stopped"; run.reason = "Stopped by creator";
+        } else {
+          if (action.kind === "resume" && !["stopped", "blocked"].includes(run.status)) return conflict;
+          if (state.runs.some(other => other.runId !== runId && other.status !== "stopped")) return conflict;
+          const changed = run.scopeDigest !== state.scope.digest || studioCanonical(run.heads) !== studioCanonical(state.scope.heads);
+          const uncertain = studioActiveSteps(run).some(s => s.billable && s.state === "running");
+          if (renewal) {
+            if (renewal.start.topicId !== topicId || renewal.start.expectedScopeDigest !== state.scope.digest ||
+                studioCanonical(renewal.start.expectedHeads) !== studioCanonical(state.scope.heads) ||
+                renewal.start.consent.expiresAt <= state.now || renewal.start.consent.expiresAt > state.now + 3_600_000) return conflict;
+          } else if (action.kind === "revise" || changed || uncertain || run.consent.expiresAt <= state.now || run.status === "blocked") return conflict;
+          // All late leases are fenced by generation. Complete unaffected steps retain their
+          // keys and bytes; abandoned in-flight steps are retained but never replayed blindly.
+          for (const step of studioActiveSteps(run)) {
+            if (step.state !== "done" || (renewal && (changed || renewal.invalidate.some(i => i.stage === step.stage && (i.scene === undefined || i.scene === step.scene))))) step.invalidated = true;
+          }
+          if (renewal) {
+            run.consent = renewal.start.consent; run.preparation = renewal.preparation;
+            run.heads = renewal.start.expectedHeads; run.scopeDigest = state.scope.digest; run.topic = topicInput(state.scope.topic);
+            if (renewal.pace) run.sceneSpeeds = { ...run.sceneSpeeds, [renewal.pace.scene]: renewal.pace.speed };
+          }
+          run.generation = Math.max(...state.runs.map(r => r.generation)) + 1;
+          run.status = "queued"; run.reason = null; delete run.blocker;
+        }
+        run.version++;
+        state.request = { requestId: action.requestId, payload, receipt: structuredClone(run) };
+        return structuredClone(run);
+      });
+    },
     async setStudioState(topicId, runId, expectedVersion, status, reason, blocker) {
       return transact(topicId, null, state => {
         const run = owned(state, runId);
@@ -222,10 +292,11 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         const run = owned(state, runId);
         if (!run || run.status === "review" || !live(run, state.scope, state.now)) return null;
         const key = studioDigest([run.runId, frozen.stage, frozen.scene, frozen.inputDigest]);
-        let step = run.steps.find(step => step.key === key);
+        const active = studioActiveSteps(run);
+        let step = active.find(step => step.key === key);
         if (step?.state === "done" || (step && step.leaseExpiresAt > state.now)) return null;
         // A timeout may have incurred a charge. Block the whole run, not just that key.
-        if (run.steps.some(s => s.state === "running" && s.leaseExpiresAt <= state.now && s.billable)) {
+        if (active.some(s => s.state === "running" && s.leaseExpiresAt <= state.now && s.billable)) {
           run.status = "blocked"; run.reason = "Uncertain billable result; renew consent"; run.version++;
           return null;
         }
@@ -237,14 +308,14 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           stage: step.stage, scene: step.scene, inputDigest: step.inputDigest,
           dependencies: step.dependencies, inputs: step.inputs, billable: step.billable,
         }))) return null;
-        if (run.steps.some(item => item.state === "running" && item.leaseExpiresAt > state.now)) return null;
-        if (frozen.dependencies.some(key => !run.steps.some(item => item.key === key && item.state === "done"))) return null;
-        if (frozen.billable && run.steps.filter(s => s.billable).reduce((sum, s) => sum + s.attempts, 0) >= 8) {
+        if (active.some(item => item.state === "running" && item.leaseExpiresAt > state.now)) return null;
+        if (frozen.dependencies.some(key => !active.some(item => item.key === key && item.state === "done"))) return null;
+        if (frozen.billable && studioCompletions(run) >= 8) {
           run.status = "blocked"; run.reason = "Completion budget exhausted; renew consent"; run.version++;
           return null;
         }
         if (!step) {
-          step = { ...frozen, key, generation: run.generation, state: "running", jobId: randomUUID(), attempts: 0,
+          step = { ...frozen, key, consentDigest: run.consent.inputDigest, generation: run.generation, state: "running", jobId: randomUUID(), attempts: 0,
             leaseId: "", leaseExpiresAt: 0, outputDigest: null, result: null };
           run.steps.push(step);
         }
@@ -275,7 +346,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
             frozen.inputDigest !== step.inputDigest || !frozen.outputDigest) return conflict;
         const candidate = frozen.candidate;
         if (candidate && (candidate.runId !== run.runId || candidate.inputDigest !== step.inputDigest ||
-            candidate.dependencies.some(dep => dep !== key && !run.steps.some(s => s.key === dep && s.state === "done")) ||
+            candidate.dependencies.some(dep => dep !== key && !studioActiveSteps(run).some(s => s.key === dep && s.state === "done")) ||
             run.candidates.some(c => c.id === candidate.id || (c.output === candidate.output && c.version >= candidate.version)))) return conflict;
         step.state = "done"; step.outputDigest = frozen.outputDigest; step.result = frozen.result;
         if (candidate) run.candidates.push(candidate);

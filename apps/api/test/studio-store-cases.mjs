@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { cleanBrief } from "./save-revision-cases.mjs";
+import { StudioPrepareService } from "../dist/modules/topics/studio-prepare.js";
+import { StudioChanges } from "../dist/modules/topics/studio-changes.js";
+
+async function recoveryHarness(store, clock) {
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: "fixture", modelId: "one" }] }) }, store, { now: () => clock.now().getTime() });
+  return { prepare, changes: new StudioChanges(store, prepare) };
+}
 
 export const conflict = { conflict: true };
 export const startInput = (clock, topicId = null) => ({
@@ -42,6 +49,53 @@ export async function completed(store, clock) {
 }
 
 export const sharedStudioCases = [
+  ["US-008 recovery", "durable stop and resume receipts preserve completed keys across sessions", async (store, clock, other = store) => {
+    const { run, saved, claim } = await completed(store, clock);
+    const { changes } = await recoveryHarness(store, clock);
+    const second = await recoveryHarness(other, clock);
+    const action = { kind: "stop", requestId: randomUUID(), expectedVersion: saved.version };
+    const stopped = await changes.action(run.topicId, run.runId, action);
+    assert.deepEqual(await second.changes.action(run.topicId, run.runId, action), stopped);
+    const resumed = await second.changes.action(run.topicId, run.runId, { kind: "resume", requestId: randomUUID(), expectedVersion: stopped.version });
+    assert.equal(resumed.status, "queued"); assert.ok(resumed.generation > run.generation);
+    assert.deepEqual(resumed.steps[0], saved.steps[0]);
+    assert.deepEqual(await store.readRun(run.topicId), resumed);
+    assert.deepEqual(await store.finishStep(run.topicId, run.runId, claim.key, completion(run, claim)), conflict);
+    await assert.rejects(changes.action(run.topicId, run.runId, { ...action, kind: "resume" }), e => e.getStatus() === 409);
+  }],
+  ["US-008 recovery", "fresh scoped revision invalidates only selected keys across sessions", async (store, clock, other = store) => {
+    const { prepare, changes } = await recoveryHarness(store, clock);
+    const p = await prepare.prepareStudio({ topic: { title: "Synthetic studio", format: "Both", style: "Simple" } });
+    const consent = await prepare.consumeConsent({ token: p.token, requestId: randomUUID(), consent: true });
+    const run = await store.startRun({ ...consent.start, preparation: consent.preparation });
+    for (const [stage, scene] of [["post", null], ...["Hook", "Setup", "Change", "Result", "Takeaway"].map(scene => ["narration", scene]), ["alignment", "Change"], ["render", null]]) {
+      const claim = await store.claimStep(run.topicId, run.runId, { stage, scene, inputDigest: `${stage}-${scene}`, dependencies: [], inputs: {}, billable: stage === "post" });
+      assert.ok(claim);
+      const result = await store.finishStep(run.topicId, run.runId, claim.key, { leaseId: claim.leaseId, generation: claim.generation, inputDigest: claim.inputDigest, outputDigest: `${stage}-${scene}-out`, result: {} });
+      assert.ok(result.runId);
+    }
+    const prior = await other.readRun(run.topicId, run.runId);
+    const change = { text: "Slow down scene three", targets: ["narration"] };
+    const preview = await prepare.prepareStudio({ topicId: run.topicId, topic: run.topic, runId: run.runId, change });
+    const action = { kind: "revise", requestId: randomUUID(), expectedVersion: prior.version, token: preview.token, change };
+    const revised = await changes.action(run.topicId, run.runId, action);
+    assert.deepEqual(revised.steps.filter(s => s.invalidated).map(s => [s.stage, s.scene]), [["narration", "Change"], ["alignment", "Change"], ["render", null]]);
+    for (const step of revised.steps.filter(s => !s.invalidated)) assert.deepEqual(step, prior.steps.find(s => s.key === step.key));
+    assert.deepEqual(await other.readRun(run.topicId), revised);
+    const second = await recoveryHarness(other, clock);
+    assert.deepEqual(await second.changes.action(run.topicId, run.runId, action), revised, "receipt replays without the original process preview");
+  }],
+  ["US-008 recovery", "resuming an older stopped run makes it current without violating one-active fencing", async (store, clock, other = store) => {
+    const { run, saved } = await completed(store, clock);
+    const { changes } = await recoveryHarness(store, clock);
+    const stopped = await changes.action(run.topicId, run.runId, { kind: "stop", requestId: randomUUID(), expectedVersion: saved.version });
+    const newer = await other.startRun(await existingInput(other, clock, run.topicId));
+    await assert.rejects(changes.action(run.topicId, run.runId, { kind: "resume", requestId: randomUUID(), expectedVersion: stopped.version }), e => e.getStatus() === 409);
+    await other.stopRun(newer.topicId, newer.runId, newer.version);
+    const resumed = await changes.action(run.topicId, run.runId, { kind: "resume", requestId: randomUUID(), expectedVersion: stopped.version });
+    assert.equal((await other.readRun(run.topicId)).runId, resumed.runId);
+    assert.deepEqual((await other.readRun(run.topicId)).candidates, saved.candidates);
+  }],
   ["Safety", "start atomically compares the prepared evidence scope", async (store, clock, other = store) => {
     const { subject, kept } = await cleanBrief(store, "Post", "Synthetic studio");
     const input = await existingInput(store, clock, subject.id);

@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { createApp } from '../dist/app-wiring.js';
+import { TOPIC_STORE } from '../dist/modules/topics/topic-store.js';
+import { AiService } from '../dist/modules/ai/ai.service.js';
+import { StudioRunner } from '../dist/modules/topics/studio-runner.js';
+import { StudioPrepareService } from '../dist/modules/topics/studio-prepare.js';
+import { freezeBrief } from './revision-cases.mjs';
+import { tinyFlacBase64 } from './narration-flac.mjs';
+import { syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
+import { studioCover } from './studio-fixtures.mjs';
+
+const pace = { text: 'Slow down scene three', targets: ['narration'] };
+const shared = { text: 'Change the shared claim to 650 KB', targets: ['brief'] };
+const active = run => run.steps.filter(s => !s.invalidated);
+async function fixture(t, format = 'Both') {
+  delete process.env.VEYRA_DATABASE_URL;
+  const app = await createApp(); await app.init(); t.after(() => app.close());
+  const runner = app.get(StudioRunner); runner.onModuleDestroy();
+  app.get(AiService).options = () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] });
+  const store = app.get(TOPIC_STORE);
+  let time = Date.now();
+  store.clock = () => new Date(time); runner.now = () => time; app.get(StudioPrepareService).now = () => time;
+  const inject = (method, url, payload, headers = {}) => app.getHttpAdapter().getInstance().inject({ method, url, payload, headers: { 'content-type': 'application/json', ...headers } });
+  const topic = { id: randomUUID(), title: 'Synthetic compression', format, ...(format === 'Post' ? {} : { style: 'Simple' }) };
+  await store.insert(topic);
+  const source = await store.addSource(topic.id, { id: randomUUID(), kind: 'citation', value: 'Synthetic source' });
+  const claim = await store.addClaim(topic.id, { id: randomUUID(), sourceId: source.id, text: 'Synthetic compression saves space.', status: 'open' });
+  await store.setClaimStatus(topic.id, claim.id, 'verified');
+  const brief = await freezeBrief(store, topic.id, 'Synthetic direction');
+  if (format !== 'Video') {
+    const saved = await store.saveRevision(topic.id, 'Post', { snapshotId: brief.id, expectedHeadId: null, text: 'Human-edited paired Post.' });
+    assert.equal(saved.history[0].revision.text, 'Human-edited paired Post.');
+  }
+  const base = `/topics/${topic.id}/studio`;
+  const p = await inject('POST', `${base}/prepare`, {}); assert.equal(p.statusCode, 200, p.body);
+  const started = await inject('POST', `${base}/runs`, { requestId: randomUUID(), token: p.json().data.token, consent: true });
+  assert.equal(started.statusCode, 200, started.body);
+  const runId = started.json().data.runId;
+  const read = () => store.readRun(topic.id, runId);
+  const calls = [];
+  runner.writer = async input => {
+    calls.push(input);
+    const evidence = { assertions: [{ kind: 'factual', text: 'Fixture fact.', citations: ['c1'] }], citations: [] };
+    const base = { ...input.metadata, citations: [] };
+    const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.' } : { ...base, output: 'Video', short: 'One two three four five.', storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) } };
+    return { state: 'done', evidence, candidate };
+  };
+  const drive = async (n = 5) => { for (let i = 0; i < n; i++) await runner.tick(); };
+  runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  const finish = async job => {
+    const result = job.step === 'narration' ? { audio: tinyFlacBase64() } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : job.step === 'alignment' ? { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] } : { mp4: syntheticMp4().toString('base64'), vtt: Buffer.from(syntheticVtt()).toString('base64'), srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture').toString('base64'), cover: studioCover() };
+    assert.equal(await runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result }), true);
+  };
+  const media = async () => { const jobs = []; for (let i = 0; i < 20; i++) { const j = await runner.claimJob(); if (!j) break; jobs.push(j); await finish(j); } await drive(1); return jobs; };
+  const preview = async change => {
+    const r = await inject('POST', `${base}/prepare`, { runId, ...(change ? { change } : {}) });
+    assert.equal(r.statusCode, 200, r.body); return r.json().data;
+  };
+  const action = async (kind, extra = {}, version) => inject('POST', `${base}/runs/${runId}/actions`, { kind, requestId: randomUUID(), expectedVersion: version ?? (await read()).version, ...extra });
+  const revise = async change => { const p = await preview(change); const r = await action('revise', { token: p.token, change }); assert.equal(r.statusCode, 200, r.body); return r; };
+  return { app, runner, store, topic, base, runId, read, calls, inject, drive, finish, media, preview, action, revise, advance: ms => { time += ms; } };
+}
+
+test('US-008 AC-1 pace preview names only scene three, timing, render and package', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); const before = await h.read();
+  const p = await h.preview(pace);
+  assert.deepEqual(p.change.change, pace);
+  assert.deepEqual(p.change.affected.map(a => [a.output, a.stages]), [['Video', ['narration', 'alignment', 'render']]]);
+  assert.match(p.change.affected[0].reason, /scene 3.*timing.*render.*package/i);
+  assert.ok(p.disclosure.inputs.includes('change-instructions'));
+  assert.deepEqual(await h.read(), before, 'preparation is read only');
+});
+test('US-008 AC-2 ambiguous text asks for clarification without dispatch', async t => {
+  const h = await fixture(t); const p = await h.preview({ text: 'Make it better', targets: ['narration'] });
+  assert.equal(p.change, null); assert.ok(p.blockers.some(b => b.code === 'clarification' && b.nextAction.kind === 'clarify'));
+  assert.equal((await h.action('revise', { token: p.token, change: { text: 'Make it better', targets: ['narration'] } })).statusCode, 400);
+  await h.action('stop'); await h.drive(); assert.equal(h.calls.length, 0);
+});
+test('US-008 AC-3 StudioChanges rejects targets beyond prepared scope', async t => {
+  const h = await fixture(t); await h.drive(); const p = await h.preview(pace); const before = await h.read();
+  const r = await h.action('revise', { token: p.token, change: { ...pace, targets: ['narration', 'post'] } });
+  assert.equal(r.statusCode, 400, r.body); assert.deepEqual(await h.read(), before);
+});
+test('US-008 AC-4 revise without fresh consent is 400', async t => {
+  const h = await fixture(t); const r = await h.action('revise', { change: pace });
+  assert.equal(r.statusCode, 400, r.body);
+});
+test('US-008 AC-5 pace reruns only named audio and dependents, preserving four digests', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); const before = await h.read();
+  await h.revise(pace); const jobs = await h.media();
+  assert.deepEqual(jobs.map(j => [j.step, j.scene]), [['narration', 'Change'], ['alignment', 'Change'], ['render', null]]);
+  assert.equal(jobs[0].payload.speed, 90);
+  const after = await h.read();
+  for (const old of before.steps.filter(s => s.stage === 'narration' && s.scene !== 'Change')) {
+    assert.deepEqual(active(after).find(s => s.key === old.key), old);
+    assert.equal(active(after).find(s => s.key === old.key).outputDigest, old.outputDigest);
+  }
+  assert.deepEqual(after.candidates, before.candidates, 'pace never replaces the writing candidates');
+  assert.ok(after.steps.some(s => s.key === before.steps.find(s => s.stage === 'render').key && s.invalidated));
+  assert.equal((await h.runner.current(h.topic.id)).stages.find(s => s.stage === 'narration').completed, 5);
+});
+test('US-008 AC-6 pace preserves the human paired Post head and candidate', async t => {
+  const h = await fixture(t); await h.drive(); const head = await h.store.readRevisions(h.topic.id, 'Post');
+  const post = (await h.read()).candidates.find(c => c.output === 'Post');
+  await h.revise(pace); await h.drive();
+  assert.deepEqual(await h.store.readRevisions(h.topic.id, 'Post'), head);
+  assert.deepEqual((await h.runner.current(h.topic.id)).candidates.post, post);
+  assert.equal(h.calls.filter(c => c.stage === 'post').length, 1);
+});
+test('US-008 AC-7 a shared claim invalidates both dependent outputs, retaining history', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); const before = await h.read();
+  const p = await h.preview(shared); assert.deepEqual(p.change.affected.map(a => a.output), ['Brief', 'Post', 'Video']);
+  const r = await h.action('revise', { token: p.token, change: shared }); assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().data.candidates.post, null); assert.equal(r.json().data.candidates.video, null);
+  assert.equal(active(await h.read()).length, 0);
+  await h.drive(); assert.deepEqual(h.calls.map(c => c.stage), ['evidence', 'brief', 'post', 'storyboard', 'evidence', 'brief', 'post', 'storyboard']);
+  assert.deepEqual((await h.read()).candidates.slice(0, before.candidates.length), before.candidates);
+  assert.deepEqual(h.calls.at(-1).preparation.change.change, shared);
+});
+test('US-008 AC-8 stale action expectedVersion is 409, with no mutation', async t => {
+  const h = await fixture(t); await h.drive(1); const before = await h.read();
+  const r = await h.action('stop', {}, before.version - 1); assert.equal(r.statusCode, 409, r.body);
+  assert.deepEqual(await h.read(), before);
+});
+test('US-008 AC-9 stop/resume with valid consent skips completed step keys', async t => {
+  const h = await fixture(t, 'Post'); await h.drive(1); const first = (await h.read()).steps[0];
+  assert.equal((await h.action('stop')).statusCode, 200);
+  const resumed = await h.action('resume'); assert.equal(resumed.statusCode, 200, resumed.body); assert.equal(resumed.json().data.status, 'queued');
+  await h.drive(); assert.deepEqual(h.calls.map(c => c.stage), ['evidence', 'brief', 'post']);
+  assert.deepEqual(active(await h.read())[0], first);
+});
+test('US-008 AC-10 no new worker or model jobs after stop; late finish is fenced', async t => {
+  const h = await fixture(t); await h.drive(); const job = await h.runner.claimJob(); assert.ok(job);
+  const stopped = await h.action('stop'); assert.equal(stopped.statusCode, 200, stopped.body);
+  const before = await h.read(); const count = h.calls.length;
+  await h.drive(); assert.equal(await h.runner.claimJob(), null); assert.equal(h.calls.length, count);
+  assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result: { audio: tinyFlacBase64() } }), false);
+  assert.deepEqual(await h.read(), before);
+});
+test('US-008 AC-10 stop racing a claimed model attempt prevents dispatch', async t => {
+  const h = await fixture(t, 'Post'); const original = h.store.claimStep.bind(h.store);
+  h.store.claimStep = async (...args) => {
+    const step = await original(...args); const run = await h.read();
+    await h.store.stopRun(run.topicId, run.runId, run.version); return step;
+  };
+  await h.drive(1); assert.equal(h.calls.length, 0);
+});
+test('US-008 AC-10 stop racing a worker claim returns no new job', async t => {
+  const h = await fixture(t); await h.drive(); const original = h.store.claimStep.bind(h.store);
+  h.store.claimStep = async (...args) => {
+    const step = await original(...args); const run = await h.read();
+    await h.store.stopRun(run.topicId, run.runId, run.version); return step;
+  };
+  assert.equal(await h.runner.claimJob(), null);
+});
+test('US-008 AC-11 current and actions cannot access a foreign topic run', async t => {
+  const h = await fixture(t); const foreign = randomUUID();
+  await h.store.insert({ id: foreign, title: 'Other synthetic topic', format: 'Post' });
+  assert.equal((await h.inject('GET', `/topics/${foreign}/studio/current`)).statusCode, 404);
+  const r = await h.inject('POST', `/topics/${foreign}/studio/runs/${h.runId}/actions`, { kind: 'stop', requestId: randomUUID(), expectedVersion: 1 });
+  assert.equal(r.statusCode, 404, r.body);
+});
+test('US-008 AC-12 finish rejects browser Origin before runner dispatch', async t => {
+  const h = await fixture(t); let finishes = 0; h.runner.finishJob = async () => { finishes++; return true; };
+  const r = await h.inject('POST', '/studio-jobs/finish', {}, { origin: 'http://localhost:3000' });
+  assert.equal(r.statusCode, 403, r.body); assert.equal(finishes, 0);
+});
+test('US-008 AC-13 revise before confirmed scope makes zero model calls', async t => {
+  const h = await fixture(t); await h.drive(); const count = h.calls.length;
+  const p = await h.preview(pace); assert.equal(h.calls.length, count);
+  const r = await h.action('revise', { token: p.token, change: shared }); assert.equal(r.statusCode, 400, r.body);
+  await h.drive(); assert.equal(h.calls.length, count);
+});
+
+test('Recovery safety: receipts replay, changed payload conflicts, and previews bind run version', async t => {
+  const h = await fixture(t); const before = await h.read();
+  const payload = { kind: 'stop', requestId: randomUUID(), expectedVersion: before.version };
+  const url = `${h.base}/runs/${h.runId}/actions`;
+  const first = await h.inject('POST', url, payload); assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual((await h.inject('POST', url, payload)).json(), first.json());
+  assert.equal((await h.inject('POST', url, { ...payload, kind: 'resume' })).statusCode, 409);
+  const p = await h.preview(pace); await h.action('resume');
+  assert.equal((await h.action('revise', { token: p.token, change: pace })).statusCode, 409);
+});
+test('Recovery safety: changed inputs need a fresh preview and fence old steps and edited heads', async t => {
+  const h = await fixture(t, 'Post'); await h.drive(); await h.action('stop');
+  const revisions = await h.store.readRevisions(h.topic.id, 'Post'); const old = revisions.history[0].revision;
+  const saved = await h.store.saveRevision(h.topic.id, 'Post', { snapshotId: old.snapshotId, expectedHeadId: old.id, text: 'New human edit.' });
+  assert.equal((await h.action('resume')).statusCode, 409);
+  const p = await h.preview(); const r = await h.action('resume', { token: p.token }); assert.equal(r.statusCode, 200, r.body);
+  assert.equal(active(await h.read()).length, 0);
+  assert.equal((await h.read()).heads.Post, saved.history[0].revision.id);
+  await h.drive(); assert.equal((await h.runner.current(h.topic.id)).status, 'review');
+});
+
+test('Recovery safety: expired consent requires fresh preview, preserving completed digests', async t => {
+  const h = await fixture(t, 'Post'); await h.drive(1); const first = (await h.read()).steps[0];
+  await h.action('stop'); h.advance(3600000);
+  assert.equal((await h.action('resume')).statusCode, 409);
+  const expired = await h.preview(); h.advance(600000);
+  assert.equal((await h.action('resume', { token: expired.token })).statusCode, 409);
+  const p = await h.preview(); assert.equal((await h.action('resume', { token: p.token })).statusCode, 200);
+  await h.drive(); assert.deepEqual(active(await h.read())[0], first);
+  assert.equal((await h.runner.current(h.topic.id)).usage.completions, 2, 'fresh consent counts only new completions');
+});
+test('Recovery safety: unrecognized compound instructions and preference widening need clarification', async t => {
+  const h = await fixture(t); await h.drive();
+  const p = await h.preview({ text: 'Slow down scene three and rewrite the Post', targets: ['narration'] });
+  assert.equal(p.change, null); assert.ok(p.blockers.some(b => b.code === 'clarification'));
+  const r = await h.inject('POST', `${h.base}/prepare`, { runId: h.runId, change: pace, preferences: { voice: 'Heart' } });
+  assert.equal(r.statusCode, 400, r.body);
+});
+test('Recovery safety: late model failures cannot block a freshly revised generation', async t => {
+  const h = await fixture(t, 'Post');
+  let release; const waiting = new Promise(resolve => { release = resolve; });
+  h.runner.writer = async () => { await waiting; throw new Error('synthetic uncertain result'); };
+  const pending = h.runner.tick(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await h.action('stop')).statusCode, 200);
+  assert.equal((await h.action('resume')).statusCode, 409, 'in-flight billable work needs renewed consent');
+  const p = await h.preview(); assert.equal((await h.action('resume', { token: p.token })).statusCode, 200);
+  const renewed = await h.read(); release(); await pending;
+  assert.deepEqual(await h.read(), renewed);
+});
+test('Recovery safety: tokens cannot start or revise a different scope; retries survive later polls', async t => {
+  const h = await fixture(t); await h.drive(); const p = await h.preview(pace);
+  assert.equal((await h.inject('POST', `${h.base}/runs`, { token: p.token, requestId: randomUUID(), consent: true })).statusCode, 400);
+  const payload = { kind: 'revise', expectedVersion: (await h.read()).version, requestId: randomUUID(), token: p.token, change: pace };
+  const url = `${h.base}/runs/${h.runId}/actions`; const first = await h.inject('POST', url, payload);
+  assert.equal(first.statusCode, 200, first.body); await h.media();
+  assert.deepEqual((await h.inject('POST', url, payload)).json(), first.json());
+  assert.equal((await h.inject('POST', url, { ...payload, change: shared })).statusCode, 409);
+});
+test('Recovery safety: stopped progress offers one resume action and malformed actions never dispatch', async t => {
+  const h = await fixture(t); const before = await h.read();
+  for (const extra of [{ expectedVersion: 0 }, { expectedVersion: 1.5 }, { requestId: 'bad' }, { kind: 'save' }, { extra: true }, { kind: 'revise', token: 'bad', change: pace }]) {
+    const r = await h.action('stop', extra); assert.equal(r.statusCode, 400, r.body);
+  }
+  assert.deepEqual(await h.read(), before);
+  assert.equal((await h.action('stop')).statusCode, 200);
+  const view = (await h.inject('GET', `${h.base}/current`)).json().data;
+  assert.equal(view.nextAction.kind, 'resume');
+});
