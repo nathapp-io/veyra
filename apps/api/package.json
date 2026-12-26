@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@fastify/helmet": "^13.2.1",
-    "@nathapp/nax-ai": "0.96.15",
+    "@nathapp/nax-ai": "0.96.23",
     "@nathapp/nestjs-app": "^4.18.0",
     "@nathapp/nestjs-auth": "^4.18.0",
     "@nathapp/nestjs-common": "^4.18.0",

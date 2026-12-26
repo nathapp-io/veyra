@@ -3,6 +3,7 @@ import type {
   StudioNextAction, StudioPrepare, TopicInput,
 } from "@veyra/contracts";
 import type { AiService } from "./ai.service";
+import { createAiClient } from "./ai-gateway";
 import { decodeNarrationBoard, STORYBOARD_PREFIX } from "../topics/narration-view";
 
 export type WritingStage = "evidence" | "brief" | "post" | "storyboard";
@@ -271,7 +272,7 @@ export function createStudioCompletion(ai: Pick<AiService, "options" | "loadSdk"
     const run = async () => {
       const sdk = await ai.loadSdk(); check();
       const providers = await sdk.piProviders([pair.provider]); check();
-      const client = sdk.createClient({ providers, protocols: sdk.piProtocols(), transportRetries: 0 });
+      const client = await createAiClient(sdk, providers, pair.provider); check();
       const model = await client.model(pair.provider, pair.modelId); check();
       const result = await client.complete(model, { messages: [{ role: "user", content: request.prompt }] });
       check();
