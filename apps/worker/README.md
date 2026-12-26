@@ -56,3 +56,16 @@ approve and import the file, assign it to Audio and select **Supplied WAV audio*
 in Preview. This uses saved scene durations. Check the timing against the
 captions before approval. No beat selection or Audio assignment changes
 automatically. Limits are 4 MiB per FLAC take and 10 MiB per imported WAV.
+
+## Embedded preview captions
+
+Run `uv sync --locked` in `apps/worker` before starting the updated worker.
+Update the worker and API together. Renderer 2 burns the saved caption into
+each scene and still produces a five-cue WebVTT file. Existing MP4s retain
+their original playback behavior. Queue a new preview to embed captions.
+
+Pillow looks for Arial Bold or DejaVu Sans Bold and falls back to its built-in
+font. Set `VEYRA_CAPTION_FONT` to a readable local font file for other scripts.
+Check glyph coverage in a preview before approval. Shorten a caption if it
+cannot fit in six lines. Scene timing follows the storyboard, including with
+a continuous WAV.

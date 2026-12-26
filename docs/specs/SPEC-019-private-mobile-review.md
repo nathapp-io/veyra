@@ -263,7 +263,7 @@ Read prior story modules under apps/web/review as they land. US-002 uses target.
 - [integration] **`phone.mjs`** — A 401 from pairing leaves a generic retry state without exposing target data.
 - [integration] **`phone.mjs`** — At 390, 768 and 1440 px long IDs and multiline Post text fit without horizontal scrolling. Markup in text and feedback renders literally.
 - [integration] **`phone.mjs`** — Keyboard traversal exposes visible focus and named touch controls. Revision, script, cut and blocker states use text.
-- [integration] **`phone.mjs`** — The Video view requests the pinned launch video and captions and presents inline 9:16 playback before decisions with seek, mute, captions and autoplay off.
+- [integration] **`phone.mjs`** — The Video view requests the pinned launch video and captions and presents inline 9:16 playback before decisions with seek, mute, captions and autoplay off. For a first cue ID of `veyra-burned-1`, hide the WebVTT layer and label captions as embedded.
 - [integration] **`phone.mjs`** — Video actions stay disabled until media is loaded and on playback failure or blocked review.
 - [integration] **`phone.mjs`** — Opening feedback at 12.340 seconds pauses playback and freezes 00:12.340. Recapture updates the displayed and submitted milliseconds.
 - [integration] **`phone.mjs`** — Both formats show a target-specific confirmation. Cancel sends nothing and double confirmation sends only one matching launch decision.

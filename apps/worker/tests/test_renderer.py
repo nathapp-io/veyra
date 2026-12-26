@@ -737,10 +737,10 @@ def test_ac1_anamorphic_clip_retains_display_aspect_ratio(
     assert abs((min_y + max_y) / 2 - (HEIGHT - 1) / 2) <= 2
 
 
-def test_ac2_simple_draws_a_heading_over_a_solid_field_when_a_slot_is_empty(
+def test_ac2_simple_burns_the_saved_caption_when_a_slot_is_empty(
     tmp_path: Path,
 ) -> None:
-    """AC-2: Simple permits empty visual slots and draws a heading on its field."""
+    """AC-2: Simple permits empty visual slots and draws the caption on its field."""
     board = _board("Simple", [1, 1, 1, 1, 1])
     assets = _assets((None, None, None, None, None))
     mp4, _vtt = renderer.render(board, _silent(), assets, tmp_path, None)
@@ -749,16 +749,24 @@ def test_ac2_simple_draws_a_heading_over_a_solid_field_when_a_slot_is_empty(
     # The solid field covers the frame.
     field = _mean_pixel(frame, WIDTH // 2, HEIGHT // 2, 10)
     assert _is_light(*field)
-    # A dark plain heading sits in the top band.
-    heading_pixels = _count_matching(frame, 0, 60, WIDTH, 200, _is_dark)
-    assert heading_pixels > 100
-    # Nothing else dark is drawn on the empty solid field.
-    body_dark = _count_matching(frame, 0, 240, WIDTH, HEIGHT, _is_dark)
-    assert body_dark == 0
+    assert _count_matching(frame, 0, 60, WIDTH, 200, _is_dark) == 0
+    assert _count_matching(frame, 0, 800, WIDTH, 1040, _is_dark) > 500
+    assert _count_matching(frame, 0, 1050, WIDTH, HEIGHT, _is_dark) == 0
+    # Identical words on different beats must render the same ink. A text
+    # change must be visible even without a WebVTT player.
+    other = tmp_path / "changed"
+    other.mkdir()
+    changed = _board("Simple", [1] * 5, ["Same", "Same", "40% saved", "Four", "Five"])
+    video, _ = renderer.render(changed, _silent(), assets, other, None)
+    first, second, third = (_extract_frame(Path(video), t) for t in (0.5, 1.5, 2.5))
+    def dark_pixels(data: bytes) -> int:
+        return _count_matching(data, 0, 800, WIDTH, 1040, _is_dark)
+    assert abs(dark_pixels(first) - dark_pixels(second)) < 100
+    assert dark_pixels(third) > dark_pixels(first) + 1000
 
 
-def test_ac3_color_draws_a_colored_beat_label_against_a_dark_field(media: Media, tmp_path: Path) -> None:
-    """AC-3: Color keeps a dark field and paints a colored beat label."""
+def test_ac3_color_draws_a_colored_caption_against_a_dark_field(media: Media, tmp_path: Path) -> None:
+    """AC-3: Color keeps a dark field and paints a colored caption."""
     board = _board("Color", [1, 1, 1, 1, 1])
     assets = _assets(
         (
@@ -774,7 +782,7 @@ def test_ac3_color_draws_a_colored_beat_label_against_a_dark_field(media: Media,
     frame = _extract_frame(Path(mp4), 0.5)
     for x, y in ((8, 8), (WIDTH - 9, 8), (8, HEIGHT - 9), (WIDTH - 9, HEIGHT - 9)):
         assert _is_dark(*_mean_pixel(frame, x, y, 1))
-    label_pixels = _count_matching(frame, 0, 40, WIDTH, 210, _is_accent)
+    label_pixels = _count_matching(frame, 0, 800, WIDTH, 1040, _is_accent)
     assert label_pixels > 500
 
 
@@ -1156,7 +1164,8 @@ def test_ac14_five_adjacent_webvtt_cues_follow_cumulative_frame_boundaries(
         "00:00:03.033 --> 00:00:04.033",
         "00:00:04.033 --> 00:00:05.033",
     ]
-    assert [block.splitlines()[0] for block in cue_blocks] == expected_timings
+    assert [block.splitlines()[0] for block in cue_blocks] == [f"veyra-burned-{i}" for i in range(1, 6)]
+    assert [block.splitlines()[1] for block in cue_blocks] == expected_timings
     first_payload = cue_blocks[0]
     assert "&lt;b&gt;Hook&lt;/b&gt;" in first_payload
     assert "next &amp; final" in first_payload
@@ -1502,3 +1511,20 @@ def test_missing_h264_or_aac_encoder_fails_as_tooling(
         renderer.render(board, _silent(), assets, tmp_path, None)
     assert caught.value.code == "tooling"
     assert _remaining_files(tmp_path) == []
+
+
+def test_caption_wrap_preserves_long_tokens_and_respects_line_budget() -> None:
+    font = renderer._caption_font(32)
+    token = "W" * 40
+    wrapped = renderer._wrap_caption("First line\n" + token, font)
+    assert wrapped is not None
+    assert wrapped.startswith("First line\n")
+    assert wrapped.split("\n", 1)[1].replace("\n", "") == token
+    assert all(font.getlength(line) <= 568 for line in wrapped.splitlines())
+    assert renderer._wrap_caption("word\n" * 7, font) is None
+
+
+def test_missing_configured_caption_font(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("VEYRA_CAPTION_FONT", str(tmp_path / "missing.ttf"))
+    with pytest.raises(renderer.RenderError, match="font unavailable"):
+        renderer._caption_font(32)

@@ -22,7 +22,7 @@ import type { StoredNarrationSelection } from "./narration-view";
  * part of a job's identity, so a renderer change never shares a frozen job
  * with an earlier one.
  */
-export const PREVIEW_RENDERER_VERSION = 1;
+export const PREVIEW_RENDERER_VERSION = 2;
 
 /** The persisted preview lifecycle states; `interrupted` is a read projection. */
 export type StoredPreviewState = "queued" | "running" | "ready" | "failed";
