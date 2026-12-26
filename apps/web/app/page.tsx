@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Generate, TopicSections, type Destination } from "./topic-workspace";
 import { BriefPanel } from "./brief";
 import { OutputsPanel } from "./outputs";
 import { ResearchPanel } from "./research";
@@ -17,6 +18,7 @@ type LoadState =
   | { status: "error" }
   | { status: "ready"; rows: Topic[] };
 type DetailMode =
+  | "generate"
   | "research"
   | "brief"
   | "outputs"
@@ -325,7 +327,7 @@ export default function Studio() {
     archived: 0,
   });
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const detailRef = useRef<HTMLDialogElement>(null);
+  const [destination, setDestination] = useState<Destination>("view");
   // The Outputs draft lives inside the panel, so the panel reports whether it
   // holds unsaved text and the navigation below asks before dropping it.
   const outputsDirty = useRef(false);
@@ -411,25 +413,104 @@ export default function Studio() {
     if (!dialogOpen && dialog.open) dialog.close();
   }, [dialogOpen]);
 
+  function address(topic: Topic, which: Collection) {
+    return "?topic=" + encodeURIComponent(topic.id) + (which === "archived" ? "&archive=1" : "");
+  }
+
+  const restorePage = useEffectEvent(() => {
+    const params = new URLSearchParams(location.search);
+    const id = params.get("topic");
+    const which = params.has("archive") ? "archived" : "active";
+    if (detail) {
+      if (id === detail.id) return;
+      if (pendingRef.current || !confirmOutputsDiscard()) {
+        history.pushState(null, "", address(detail, collection));
+        return;
+      }
+      applyDetail(null);
+      resetDirection();
+      resetBriefView();
+    }
+    if (!id) return;
+    const list = collections[which];
+    if (list.status === "idle") {
+      setCollection(which);
+      void load(which);
+    } else if (list.status === "ready") {
+      const match = list.rows.find(t => t.id === id);
+      setCollection(which);
+      if (match) {
+        openTopic(match, false, false);
+        const target = params.get("section");
+        if (target === "research" || target === "brief" || target === "outputs" ||
+            (target === "generate" && which === "active") ||
+            (target === "post" && match.format !== "Video") ||
+            (match.format !== "Post" && (target === "video" || target === "media" || target === "narration" || target === "preview"))) {
+          navigate(target);
+        }
+      } else history.replaceState(null, "", location.pathname);
+    }
+  });
+
   useEffect(() => {
-    const dialog = detailRef.current;
-    if (!dialog) return;
-    if (detail !== null && !dialog.open) dialog.showModal();
-    if (detail === null && dialog.open) dialog.close();
-  }, [detail]);
+    if (!detailTopicRef.current) restorePage();
+  }, [collections]);
+
+  const onEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (detail && !aiOpen && !dialogOpen && event.key === "Escape" && !event.defaultPrevented) closeDetail();
+  });
+
+  useEffect(() => {
+    const back = () => restorePage();
+    const escape = (e: KeyboardEvent) => onEscape(e);
+    const preventLoss = (e: BeforeUnloadEvent) => {
+      if (outputsDirty.current) e.preventDefault();
+    };
+    window.addEventListener("popstate", back);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("beforeunload", preventLoss);
+    return () => {
+      window.removeEventListener("popstate", back);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("beforeunload", preventLoss);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.title = detail ? detail.title + " · Veyra" : "Veyra · Topic studio";
+    if (detail) {
+      const section = detailMode === "outputs" ? destination : detailMode;
+      const url = address(detail, collection) + (["view","rename","confirm-archive","confirm-restore"].includes(section) ? "" : "&section="+section);
+      if (location.search !== url) history.replaceState(null, "", url);
+      window.scrollTo(0,0);
+      document.getElementById("topic-detail-heading")?.focus({preventScroll:true});
+    }
+  }, [detail, detailMode, destination, collection]);
+
+  function navigate(target: Destination) {
+    if (pendingRef.current || !confirmOutputsDiscard()) return;
+    setResearchReturn("view");
+    setDestination(target);
+    setDetailMode(target === "brief" || target === "research" || target === "generate" || target === "view" ? target : "outputs");
+  }
 
   function applyDetail(topic: Topic | null) {
+    if (!topic && new URLSearchParams(location.search).has("topic")) {
+      history.replaceState(null, "", location.pathname);
+    }
     detailTopicRef.current = topic;
     setDetail(topic);
   }
 
-  function openTopic(topic: Topic) {
+  function openTopic(topic: Topic, generate = false, push = true) {
     if (!confirmOutputsDiscard()) return;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
+    if (push) history.pushState(null, "", address(topic, collection));
     applyDetail(topic);
-    setDetailMode("view");
+    setDestination("view");
+    setDetailMode(generate ? "generate" : "view");
     setRenameTitle(topic.title);
     setWriteError("");
     resetDirection();
@@ -628,7 +709,7 @@ export default function Studio() {
   const state = current.status === "idle" ? "loading" : current.status;
 
   return (
-    <div className="studio">
+    <div className={detail ? "studio topic-open" : "studio"}>
       <aside id="studio-rail" className={drawerOpen ? "open" : undefined}>
         <div className="brand">
           <img src="/icon.svg" width={36} height={36} alt="" />
@@ -819,6 +900,7 @@ export default function Studio() {
                   key={topic.id}
                   topic={topic}
                   seed={index}
+                  active={collection === "active"}
                   onOpen={openTopic}
                 />
               ))}
@@ -925,51 +1007,31 @@ export default function Studio() {
         }} />}
       </dialog>
 
-      <dialog
-        ref={detailRef}
-        className={
-          detailMode === "research"
-            ? "dialog detail-dialog researching"
-            : detailMode === "brief"
-              ? "dialog detail-dialog briefing"
-              : detailMode === "outputs"
-                ? "dialog detail-dialog outputting"
-                : "dialog detail-dialog"
-        }
-        data-role="topic-detail"
-        aria-labelledby="topic-detail-heading"
-        onCancel={(event) => {
-          event.preventDefault();
-          closeDetail();
-        }}
-      >
-        {detail !== null && (
+      {detail !== null && (
+        <main className={"topic-page dialog " + (detailMode === "outputs" ? "outputting" : "mode-" + detailMode)}
+          data-role="topic-detail" aria-labelledby="topic-detail-heading">
           <div className="detail">
-            <div className="detail-heading">
-              <h2 id="topic-detail-heading">
-                {detailMode === "research"
-                  ? "Research"
-                  : detailMode === "brief"
-                    ? "Brief"
-                    : detailMode === "outputs"
-                      ? "Outputs"
-                      : "Topic details"}
-              </h2>
-              <button
-                type="button"
-                className="secondary"
-                onClick={closeDetail}
-                disabled={pending !== null}
-              >
-                Close
+            <div className="topic-bar">
+              <button type="button" aria-label="Close" title="Back to library" onClick={closeDetail} disabled={pending !== null}>
+                ← {collection === "archived" ? "Archive" : "Topics"}
               </button>
+              <span className="topic-brand"><img src="/icon.svg" width={24} height={24} alt="" />Veyra</span>
             </div>
-            <div className="detail-body">
-              <h3 data-part="detail-title">{detail.title}</h3>
-              <p className="info" data-part="detail-meta">
-                {topicSummary(detail)}
-              </p>
+            <div className="topic-header">
+              <div>
+                <p className="eyebrow" data-part="detail-meta">{topicSummary(detail)}</p>
+                <h1 id="topic-detail-heading" data-part="detail-title" tabIndex={-1}>{detail.title}</h1>
+              </div>
+              {collection === "active" && detailMode !== "generate" && <button className="primary generate-button" type="button"
+                onClick={() => navigate("generate")} disabled={pending !== null}>
+                <span aria-hidden="true">✦</span> Generate
+              </button>}
             </div>
+            {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
+            {(["view","research","brief","outputs","generate"] as string[]).includes(detailMode) &&
+              <TopicSections topic={detail} go={navigate} disabled={pending !== null}
+                current={detailMode === "outputs" ? destination : detailMode as Destination} />}
+            {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>
@@ -1011,7 +1073,9 @@ export default function Studio() {
             )}
             {detailMode === "outputs" && (
               <OutputsPanel
-                key={`outputs-${detailSession}`}
+                key={`outputs-${detailSession}-${destination}`}
+                start={destination}
+                go={navigate}
                 topicId={detail.id}
                 format={detail.format}
                 style={detail.style}
@@ -1021,34 +1085,9 @@ export default function Studio() {
               />
             )}
             {detailMode === "view" && (
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={pending !== null}
-                  onClick={() => {
-                    setResearchReturn("view");
-                    setDetailMode("research");
-                  }}
-                >
-                  Research
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={pending !== null}
-                  onClick={() => setDetailMode("brief")}
-                >
-                  Brief
-                </button>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={pending !== null}
-                  onClick={() => setDetailMode("outputs")}
-                >
-                  Outputs
-                </button>
+              <div className="topic-management">
+                <button type="button" className="secondary" disabled={pending !== null}
+                  onClick={() => navigate("outputs")}>Outputs</button>
                 {collection === "active" ? (
                   <>
                     <button
@@ -1064,7 +1103,7 @@ export default function Studio() {
                     </button>
                     <button
                       type="button"
-                      className="primary"
+                      className="secondary"
                       onClick={() => setDetailMode("confirm-archive")}
                       disabled={pending !== null}
                     >
@@ -1171,8 +1210,8 @@ export default function Studio() {
               </div>
             )}
           </div>
-        )}
-      </dialog>
+        </main>
+      )}
       {aiOpen && <AiDialog onClose={() => setAiOpen(false)} />}
     </div>
   );
@@ -1181,11 +1220,13 @@ export default function Studio() {
 function TopicCard({
   topic,
   seed,
+  active,
   onOpen,
 }: {
   topic: Topic;
   seed: number;
-  onOpen: (topic: Topic) => void;
+  active: boolean;
+  onOpen: (topic: Topic, generate?: boolean) => void;
 }) {
   const summary = topicSummary(topic);
   return (
@@ -1198,6 +1239,7 @@ function TopicCard({
         <p className="info" data-part="meta">
           {summary}
         </p>
+        <div className="topic-links">
         <button
           type="button"
           className="secondary open-topic"
@@ -1206,6 +1248,10 @@ function TopicCard({
         >
           Open
         </button>
+        {active && <button type="button" className="primary" onClick={() => onOpen(topic, true)}>
+          <span aria-hidden="true">✦</span> Generate
+        </button>}
+        </div>
       </div>
     </article>
   );

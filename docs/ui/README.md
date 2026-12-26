@@ -6,6 +6,18 @@
 
 ![Topic grid showing an approved post alongside a video awaiting review](topics.png)
 
+## Connected studio
+
+Each topic has a full page with a stable `?topic=<id>` address. Section links
+add `&section=generate`, `&section=media` or another workspace section.
+Archive addresses also include `&archive=1`. The library filters stay mounted
+while a topic is open. Browser Back returns to the library after opening a
+topic from a card. Protect unsaved output text when changing sections.
+
+The Generate button opens the actions available for that saved topic. See
+[Topic pages](../../README.md#topic-pages) for the implemented behavior.
+The static prototype below still illustrates the earlier navigation.
+
 ## Walk through a project
 
 1. Open **How much space does WebP save?** Two file sizes are verified. The quality claim stays open. Compare Research with Brief.

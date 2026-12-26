@@ -982,11 +982,41 @@ def _escape_caption(text: str) -> str:
     return "\n".join(kept)
 
 
-def _build_vtt(timeline: _Timeline, captions: tuple[str, str, str, str, str]) -> bytes:
+@dataclass(frozen=True)
+class _Cue:
+    start: int  # Scene-relative frames, end exclusive.
+    end: int
+    text: str
+
+
+def _scene_cues(caption: str, frames: int) -> list[_Cue]:
+    """Opt in with [0.00] on line one. Preserve ordinary multiline captions."""
+    if not caption.startswith("[0.00]"):
+        return [_Cue(0, frames, caption)]
+    starts: list[int] = []
+    texts: list[str] = []
+    for line in caption.strip().splitlines():
+        match = re.fullmatch(r"\[([0-9]{1,3})\.([0-9]{2})\]\s+(.+)", line)
+        if not match or not match[3].strip():
+            raise RenderError("limit", "expected [seconds.xx] and caption text on each line")
+        ticks = int(match[1]) * 100 + int(match[2])
+        start = (ticks * _FPS + 50) // 100
+        if start >= frames or (starts and start <= starts[-1]):
+            raise RenderError("limit", "caption times must increase within the scene")
+        if len(starts) >= 12:
+            raise RenderError("limit", "more than 12 captions in one scene")
+        starts.append(start)
+        texts.append(match[3].strip())
+    return [_Cue(a, b, t) for a, b, t in zip(starts, [*starts[1:], frames], texts, strict=True)]
+
+
+def _build_vtt(timeline: _Timeline, scenes: list[list[_Cue]]) -> bytes:
     blocks = ["WEBVTT"]
-    for index in range(5):
-        start, end = timeline.cues_ms[index]
-        blocks.append(f"veyra-burned-{index + 1}\n{_timestamp(start)} --> {_timestamp(end)}\n{_escape_caption(captions[index])}")
+    for offset, cues in zip(timeline.starts, scenes, strict=True):
+        for cue in cues:
+            start = _timestamp(round((offset + cue.start) * 1000 / _FPS))
+            end = _timestamp(round((offset + cue.end) * 1000 / _FPS))
+            blocks.append(f"veyra-burned-{len(blocks)}\n{start} --> {end}\n{_escape_caption(cue.text)}")
     data = ("\n\n".join(blocks) + "\n").encode("utf-8")
     if len(data) > _MAX_VTT_BYTES:
         raise RenderError("limit", "captions exceed the 64 KiB limit")
@@ -1147,7 +1177,7 @@ def _scale_pad(style: str) -> str:
 def _encode_video(
     board: _Board,
     visuals: tuple[_Visual | None, _Visual | None, _Visual | None, _Visual | None, _Visual | None],
-    captions: tuple[_Caption, _Caption, _Caption, _Caption, _Caption],
+    captions: list[list[tuple[_Cue, _Caption]]],
     timeline: _Timeline,
     audio_pcm: str,
     destination: str,
@@ -1199,26 +1229,21 @@ def _encode_video(
                 f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},"
                 f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
             )
-        caption = captions[index]
-        caption_input = add_input(
-            [
-                "-protocol_whitelist",
-                "file",
-                "-format_whitelist",
-                _DEMUXER_WHITELIST,
-                "-loop",
-                "1",
-                "-framerate",
-                str(_FPS),
-                "-t",
-                f"{duration + 0.2:.3f}",
-                "-i",
-                caption.path,
-            ]
-        )
+        base = f"b{index}"
+        for number, (cue, caption) in enumerate(captions[index]):
+            # Overlay holds the single decoded PNG until its last enabled frame.
+            source = add_input([
+                "-protocol_whitelist", "file", "-format_whitelist", _DEMUXER_WHITELIST,
+                "-threads", "1", "-framerate", str(_FPS), "-i", caption.path,
+            ])
+            target = f"sub{index}_{number}"
+            parts.append(
+                f"[{base}][{source}:v]overlay={caption.x}:{caption.y}:format=auto:"
+                f"enable='between(n,{cue.start},{cue.end - 1})'[{target}]"
+            )
+            base = target
         parts.append(
-            f"[b{index}][{caption_input}:v]overlay={caption.x}:{caption.y}:format=auto,"
-            f"format={_MP4_PIXEL_FORMAT},trim=end_frame={count},setpts=PTS-STARTPTS[v{index}]"
+            f"[{base}]format={_MP4_PIXEL_FORMAT},trim=end_frame={count},setpts=PTS-STARTPTS[v{index}]"
         )
     joined = "".join(f"[v{index}]" for index in range(5))
     parts.append(f"{joined}concat=n=5:v=1:a=0,format={_MP4_PIXEL_FORMAT},setsar=1[vout]")
@@ -1403,7 +1428,11 @@ def render(
             parsed_soundtrack,
             tuple(sample_counts),
         )
-        vtt_bytes = _build_vtt(timeline, parsed_board.captions)
+        scene_cues = [
+            _scene_cues(text, frames)
+            for text, frames in zip(parsed_board.captions, timeline.frames, strict=True)
+        ]
+        vtt_bytes = _build_vtt(timeline, scene_cues)
 
         audio_pcm = generated("mix.pcm")
         created.append(audio_pcm)
@@ -1417,26 +1446,20 @@ def render(
             cancel,
         )
 
-        captions: list[_Caption] = []
-        for index in range(5):
-            caption_path = generated(f"caption-{index}.png")
-            created.append(caption_path)
-            captions.append(
-                _write_caption(parsed_board.style, parsed_board.captions[index], caption_path, budget)
-            )
-        caption_tuple: tuple[_Caption, _Caption, _Caption, _Caption, _Caption] = (
-            captions[0],
-            captions[1],
-            captions[2],
-            captions[3],
-            captions[4],
-        )
+        captions: list[list[tuple[_Cue, _Caption]]] = []
+        for index, cues in enumerate(scene_cues):
+            captions.append([])
+            for number, cue in enumerate(cues):
+                path = generated(f"caption-{index}-{number}.png")
+                created.append(path)
+                image = _write_caption(parsed_board.style, cue.text, path, budget)
+                captions[index].append((cue, image))
 
         created.append(final_mp4)
         _encode_video(
             parsed_board,
             visuals,
-            caption_tuple,
+            captions,
             timeline,
             audio_pcm,
             final_mp4,

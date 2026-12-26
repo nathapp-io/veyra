@@ -6,6 +6,27 @@ Add a topic, choose Post, Video or Both, and select Color, Simple or Documentary
 
 Open a topic and choose **Research** to attach an HTTP(S) URL or manual citation. Veyra stores each citation as text without visiting the site. Select a source, add a claim and change its status from Open to Verified or Disputed. Archived topics also accept research. Apply migration `0003_research` before using this feature on an existing PostgreSQL installation.
 
+## Topic pages
+
+Choose **Open** on a topic to see its full page. Use the section links for
+Research, Brief, Post, Storyboard, Media, Narration and Preview. The sections
+match the chosen format. Copy the address to reopen a particular topic and
+section in the same installation. **Outputs** keeps the combined editor and
+revision history available.
+
+**Generate** appears on each active topic card and near the page title. It
+checks the saved inputs without starting a worker job or contacting a model.
+For a saved storyboard, play the silent timing preview, generate a caption
+file or script, or open the narration and rendering controls. The direct
+Narration section starts with all five scenes selected. Jobs still require a
+running worker. The timing preview uses script text and placeholder timing,
+without footage or audio. The caption file is a draft from the saved script.
+Approved cut downloads stay in Preview.
+
+AI post suggestions require a configured provider and an eligible brief.
+Generate reports when the writing model is unavailable. Automatic research,
+scripting and end-to-end production are not available yet.
+
 ## Run locally
 
 Use Node.js 24 and Bun 1.4.5. Run `bun run type-check` to check the API, web app and contracts with the root TypeScript 7 compiler. The API keeps TypeScript 5.9 locally because Nest CLI build and watch require its compiler API.
