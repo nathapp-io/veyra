@@ -21,6 +21,7 @@ export async function runnerFixture(t, format = 'Post', overrides = {}, style = 
   const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, store, { now });
   const preview = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format, ...(format === 'Post' ? {} : { style }) } });
   const consent = await prepare.consumeConsent({ token: preview.token, requestId: randomUUID(), consent: true });
+  overrides.prepared?.(consent.preparation);
   const run = await store.startRun({ ...consent.start, preparation: consent.preparation });
   const calls = [];
   const evidence = { assertions: [{ kind: 'factual', text: 'Fixture fact.', citations: ['c1'] }], citations: [] };
@@ -206,6 +207,29 @@ test('the word hint names invented things, not everyday words or unspaced script
   assert.deepEqual(hint('A 50MB file filled with zeros is compressed to 49 KB, then zipped again.', source), []);
   assert.deepEqual(hint('把文件夹里的照片再压缩一次', source), []);
   assert.deepEqual(hint('A file.', source, 'a photo album'), ['photo', 'album']);
+});
+test('the creator can name the example, even one turned down before', async t => {
+  const shared = { seen: [] }; const h = shared.h = await exampleRun(t, shared);
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'another');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  assert.equal((await h.read()).rejectedExamples.length, 1);
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'wish', 'holiday photos');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const run = await h.read(); const briefs = shared.seen.filter(input => input.stage === 'brief');
+  assert.equal(run.wantedExample, 'holiday photos');
+  assert.deepEqual(run.rejectedExamples, ['A text file of zeros'], 'naming a thing brings it back');
+  assert.deepEqual([briefs[1].intermediate.wantedExample, briefs[2].intermediate.wantedExample], [undefined, 'holiday photos']);
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(view.nextAction.kind, 'approve-example', 'a named example is still shown first'); assert.equal(view.example.wanted, 'holiday photos');
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'another');
+  assert.equal((await h.read()).wantedExample, undefined, 'asking for any other drops the wish');
+});
+test('typed words never leave under a consent that did not name them', async t => {
+  const h = await runnerFixture(t, 'Post'); assert.ok((await h.read()).preparation.disclosure.inputs.includes('example-wish'));
+  const plain = await runnerFixture(t, 'Post', { prepared: p => { p.disclosure.inputs = p.disclosure.inputs.filter(i => i !== 'example-wish'); } });
+  await plain.runner.tick(); await plain.runner.tick();
+  assert.deepEqual(await decideExample(plain.store, plain.run.topicId, plain.run.runId, 'wish', 'a parcel'), { conflict: true });
 });
 test('the finished copy gets a spelling hint against the sources', async () => {
   const { studioWordCheck } = await import('../dist/modules/topics/studio-example.js');

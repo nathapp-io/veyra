@@ -22,10 +22,10 @@ export function studioCover(width = 1080, height = 1920) {
 }
 
 /** Decides the drafted example as a creator would, when the run is waiting for one. */
-export async function decideExample(store, topicId, runId, decision = 'use') {
+export async function decideExample(store, topicId, runId, decision = 'use', wish = undefined) {
   const run = await store.readRun(topicId, runId);
   const pending = run && ['queued', 'running'].includes(run.status) ? studioPendingExample(run) : null;
   if (!pending) return null;
-  const action = { kind: 'example', requestId: randomUUID(), expectedVersion: run.version, decision, candidateId: pending.id };
+  const action = { kind: 'example', requestId: randomUUID(), expectedVersion: run.version, decision, candidateId: pending.id, ...(wish === undefined ? {} : { wish }) };
   return store.applyStudioAction({ topicId: run.topicId, runId: run.runId, action, payload: JSON.stringify(action) });
 }

@@ -22,6 +22,8 @@ export interface StudioWritingInput {
   metadata: CandidateMetadata;
   intermediate: {
     evidence?: StudioEvidence;
+    /** The example the creator asked for by name. */
+    wantedExample?: string;
     /** Examples the creator turned down; no later text may tell them again. */
     rejectedExamples?: readonly string[];
     brief?: Extract<StudioCandidate, { output: "Brief" }>;
@@ -182,7 +184,7 @@ function lifted(answer: unknown, stage: WritingStage): unknown {
 function outgoing(input: StudioWritingInput): object {
   const { preparation: p, intermediate: i } = input;
   const projectCitation = ({ id, excerptId, claimId, title, citation, quote }: StudioCitation) => ({ id, excerptId, claimId, title, citation, quote });
-  const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), i.brief?.brief.example ?? "", i.brief?.brief.comparedOn ?? ""];
+  const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), i.brief?.brief.example ?? "", i.brief?.brief.comparedOn ?? "", i.wantedExample ?? ""];
   // A comparison needs the facts for every item, whatever its example was about.
   const refused = (value: string) => input.stage !== "evidence" && namedItems(p.topic.title).length === 0 && Boolean(i.rejectedExamples?.length) && mentionsRejected(value, i.rejectedExamples!, shared);
   const kept = (block: StudioBlock) => !refused(block.text);
@@ -206,6 +208,7 @@ function outgoing(input: StudioWritingInput): object {
     excerpts: readable.length > 0 ? readable : p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
     intermediate: {
       ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(kept).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
+      ...(input.stage === "brief" && i.wantedExample ? { wantedExample: i.wantedExample } : {}),
       ...(input.stage !== "evidence" && i.rejectedExamples?.length ? { rejectedExamples: [...i.rejectedExamples] } : {}),
       ...((input.stage === "post" || input.stage === "storyboard") && i.brief ? { brief: { brief: brief(i.brief.brief), citations: quotes(i.brief.citations, i.brief.brief.evidence) } } : {}),
       ...(input.stage === "storyboard" && p.topic.format === "Both" && i.post ? { post: { blocks: i.post.blocks.map(projectBlock), short: i.post.short,
@@ -276,7 +279,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     const rejected = frozen.intermediate.rejectedExamples ?? [];
     const settled = frozen.intermediate.brief?.brief;
     // Copy has to repeat its definitions and outcomes word for word, so their words are never held against it.
-    const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? ""] : [])];
+    const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), frozen.intermediate.wantedExample ?? "", ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? ""] : [])];
     const retold = (value: string) => rejected.length > 0 && mentionsRejected(value, rejected, shared);
     let candidate: StudioCandidate | null = null;
     let assertions: FactualBlock[];
@@ -291,7 +294,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       if (!text(b.audience) || !text(b.question)) invalid("malformed-output", "brief audience or question is blank");
       const answer = block(b.answer, citations, "brief answer");
       const example = block(b.example, citations, "brief example");
-      if (retold(example.text) || retold(answer.text) || (subject !== undefined && retold(subject)) || (comparedOn !== undefined && rejected.length > 0 && mentionsRejected(comparedOn, rejected, [p.topic.title]))) invalid("rejected-example", "the brief repeats an example that was turned down");
+      if (retold(example.text) || retold(answer.text) || (subject !== undefined && retold(subject)) || (comparedOn !== undefined && rejected.length > 0 && mentionsRejected(comparedOn, rejected, [p.topic.title, frozen.intermediate.wantedExample ?? ""]))) invalid("rejected-example", "the brief repeats an example that was turned down");
       // The answer and example are cited evidence too, so the list itself may be
       // empty; one already listed is not repeated.
       const listed = Array.isArray(b.evidence) && b.evidence.length === 0 ? [] : blocks(b.evidence, citations, "brief evidence");

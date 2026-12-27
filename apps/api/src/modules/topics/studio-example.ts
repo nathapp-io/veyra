@@ -17,7 +17,7 @@ export function studioExampleCheck(brief: Extract<StudioCandidate, { output: "Br
   const { example, evidence, comparedOn } = brief.brief;
   const cited = evidence.find(block => block.text === example);
   const ids = new Set(cited?.kind === "factual" ? cited.citations : []);
-  return { candidateId: brief.id, text: example, subject: brief.brief.subject ?? null, comparedOn: comparedOn ?? null,
+  return { candidateId: brief.id, text: example, wanted: run.wantedExample ?? null, subject: brief.brief.subject ?? null, comparedOn: comparedOn ?? null,
     sources: brief.citations.filter(item => ids.has(item.id)).map(({ title, citation, quote }) => ({ title, citation, quote })),
     unfamiliar: missingWords(`${example} ${comparedOn ?? ""}`, sourceWords(run)) };
 }

@@ -145,7 +145,7 @@ test("AC-7 prepareStudio discloses the selected model and outgoing intermediate 
   const prepared = await service.prepareStudio({ topic: { ...video, format: "Both" } });
   assert.deepEqual(prepared.provider, pair);
   assert.deepEqual(prepared.disclosure.destination, pair);
-  assert.deepEqual(prepared.disclosure.inputs, ["topic", "source-excerpts", "preferences", "intermediate-text"]);
+  assert.deepEqual(prepared.disclosure.inputs, ["topic", "source-excerpts", "preferences", "intermediate-text", "example-wish"]);
   assert.deepEqual(prepared.prompts.map(p => p.number), [1, 2, 3, 4]);
   assert.deepEqual(prepared.prompts.map(p => p.stage), ["evidence", "brief", "post", "storyboard"]);
   assert.match(JSON.stringify(prepared.prompts), /untrusted/i);

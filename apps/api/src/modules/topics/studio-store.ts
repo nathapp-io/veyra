@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { overlaps } from "./studio-terms";
 import type {
   Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
@@ -109,6 +110,8 @@ export interface StudioRun {
   visualRejections?: { scene: string; sceneDigest: string; assetId: string }[];
   /** Brief candidate whose example the creator accepted. */
   acceptedExample?: string;
+  /** The example the creator asked for by name; they still decide whether the next brief got it right. */
+  wantedExample?: string;
   /** What each example the creator turned down was about, so later text avoids it. */
   rejectedExamples?: string[];
   /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
@@ -465,7 +468,15 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           if (action.decision === "use") run.acceptedExample = pending.id;
           else {
             if (studioCompletions(run) >= 8) return conflict;
-            run.rejectedExamples = [...run.rejectedExamples ?? [], ...new Set([pending.brief.subject ?? pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])])];
+            const refused = [pending.brief.subject ?? pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])];
+            if (action.decision === "wish") {
+              // Typed words only leave with a consent that named them.
+              if (!run.preparation?.disclosure.inputs.includes("example-wish")) return conflict;
+              run.wantedExample = action.wish;
+            } else delete run.wantedExample;
+            // Naming a thing brings it back, even one that was turned down before.
+            const wanted = run.wantedExample;
+            run.rejectedExamples = [...new Set([...run.rejectedExamples ?? [], ...refused])].filter(item => wanted === undefined || !overlaps(item, wanted));
             for (const step of studioActiveSteps(run)) if (step.stage === "brief") step.invalidated = true;
             // A new generation gives the next brief its own step.
             run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;

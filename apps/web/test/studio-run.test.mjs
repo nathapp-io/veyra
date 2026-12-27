@@ -229,7 +229,7 @@ test("the drafted example is shown with its quotes and words no source contains"
 });
 test("asking for another example states its cost and needs room for the writing", async t => {
   const { page, button, requests } = await setup(t, { current: waiting({ unfamiliar: [], sources: [] }) });
-  await page.getByText("Asking for another uses one more completion and keeps this one out of the post and the video.").waitFor();
+  await page.getByText("Either way, asking again uses one more completion and keeps this one out of the post and the video.").waitFor();
   assert.equal(await page.getByText(/Not in the sources/).count(), 0);
   await page.getByText(/names no source/).waitFor();
   await button("Ask for another").click();
@@ -271,6 +271,21 @@ test("an example from an API that does not name its subject still opens", async 
   const { page, button } = await setup(t, { current: waiting({ subject: undefined }) });
   await button("Use this example").waitFor();
   assert.equal(await page.getByText(/^About:/).count(), 0);
+});
+test("the creator can type the example they want", async t => {
+  const { page, button, requests } = await setup(t, { current: waiting() });
+  const field = page.getByLabel("Or name the example you want");
+  assert.equal(await button("Ask for this one").isDisabled(), true);
+  await page.getByText(/These words are sent to the AI/).waitFor();
+  await field.fill("   "); assert.equal(await button("Ask for this one").isDisabled(), true);
+  await field.fill("  a   Word document "); await field.press("Enter");
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const { requestId, ...body } = requests.find(r => r.body?.kind === "example").body; assert.ok(requestId);
+  assert.deepEqual(body, { kind: "example", decision: "wish", wish: "a Word document", candidateId, expectedVersion: 7 });
+  const asked = await setup(t, { current: waiting({ wanted: "a Word document" }) });
+  await asked.page.getByText("You asked for: a Word document").waitFor();
+  const low = await setup(t, { current: waiting({}, { usage: { completions: 6, remaining: 2 } }) });
+  assert.equal(await low.page.getByLabel("Or name the example you want").isDisabled(), true);
 });
 test("an incomplete example fails closed", async t => {
   const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });

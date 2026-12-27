@@ -136,6 +136,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const brief = latest(run, "Brief"); const post = latest(run, "Post");
     const intermediate: StudioWritingInput["intermediate"] = {
       ...(evidenceStep && evidence ? { evidence: (evidence.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
+      ...(run.wantedExample ? { wantedExample: run.wantedExample } : {}),
       ...(run.rejectedExamples?.length ? { rejectedExamples: run.rejectedExamples } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };

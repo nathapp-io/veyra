@@ -90,3 +90,11 @@ export function mentionsRejected(passage: string, rejected: readonly string[], s
     return own.filter(root => said.has(root)).length >= Math.max(2, Math.ceil(own.length * (own.length > 6 ? 0.3 : 0.5)));
   });
 }
+
+/** Whether two short names share a telling word, so asking for one must not leave the other refused. */
+export function overlaps(a: string, b: string): boolean {
+  if (UNSPACED.test(a + b)) return plainText(a).includes(plainText(b)) || plainText(b).includes(plainText(a));
+  const own = (text: string) => terms(text).filter(word => !COMMON.has(word)).map(stem).filter(root => !PLAIN.has(root));
+  const first = new Set(own(a));
+  return plainText(a) === plainText(b) || own(b).some(root => first.has(root));
+}

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Format, StudioExampleAction, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Absent or null unless the run waits for this decision; anything else must be complete. */
 export function validExample(value: unknown): boolean {
   return value === undefined || value === null || (record(value) && typeof value.candidateId === "string" && typeof value.text === "string" &&
-    (value.subject === undefined || value.subject === null || typeof value.subject === "string") && (value.comparedOn === null || typeof value.comparedOn === "string") &&
+    (value.wanted === undefined || value.wanted === null || typeof value.wanted === "string") && (value.subject === undefined || value.subject === null || typeof value.subject === "string") && (value.comparedOn === null || typeof value.comparedOn === "string") &&
     Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.sources) && value.sources.every(s => record(s) && [s.title, s.citation, s.quote].every(text => typeof text === "string")));
 }
@@ -35,15 +35,18 @@ export function StudioExample({ example, format, remaining, pending, onDecide }:
   format: Format;
   remaining: number;
   pending: boolean;
-  onDecide: (decision: StudioExampleAction["decision"]) => void;
+  onDecide: (decision: StudioExampleAction["decision"], wish?: string) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const [wish, setWish] = useState("");
+  const wanted = wish.trim().replace(/\s+/g, " ");
   useEffect(() => { heading.current?.focus(); }, [example.candidateId]);
   // Another brief still has to leave room for the writing that follows it.
   const another = remaining >= (format === "Both" ? 3 : 2);
   return <section aria-label="Check the example" className="run-consent">
     <h3 ref={heading} tabIndex={-1}>Is this example right?</h3>
     <p>Everything after this is built on it. Nothing has been written or recorded yet.</p>
+    {example.wanted && <p>You asked for: <strong>{example.wanted}</strong></p>}
     {example.subject && <p>About: <strong>{example.subject}</strong></p>}
     <blockquote>{example.text}</blockquote>
     {example.comparedOn !== null && <p>Everything is compared on: <strong>{example.comparedOn}</strong></p>}
@@ -55,6 +58,12 @@ export function StudioExample({ example, format, remaining, pending, onDecide }:
       <button type="button" className="primary" disabled={pending} onClick={() => onDecide("use")}>Use this example</button>
       <button type="button" className="secondary" disabled={pending || !another} onClick={() => onDecide("another")}>Ask for another</button>
     </div>
-    <p>{another ? "Asking for another uses one more completion and keeps this one out of the post and the video." : "Too few completions remain to ask for another. Stop and resume to approve more."}</p>
+    <form onSubmit={event => { event.preventDefault(); if (another && !pending && wanted) onDecide("wish", wanted); }}>
+      <label>Or name the example you want
+        <input value={wish} maxLength={80} disabled={pending || !another} placeholder="a Word document" onChange={event => setWish(event.target.value)} /></label>
+      <button type="submit" className="secondary" disabled={pending || !another || !wanted}>Ask for this one</button>
+      <p>These words are sent to the AI. You will see its new example here before anything is made.</p>
+    </form>
+    <p>{another ? "Either way, asking again uses one more completion and keeps this one out of the post and the video." : "Too few completions remain to ask for another. Stop and resume to approve more."}</p>
   </section>;
 }

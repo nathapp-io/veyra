@@ -555,6 +555,8 @@ export type StudioOutgoingInput =
   | "source-excerpts"
   | "preferences"
   | "intermediate-text"
+  /** A few words the creator may type to name the example they want. */
+  | "example-wish"
   | "change-instructions";
 
 /**
@@ -888,6 +890,8 @@ export interface StudioExampleCheck {
   /** Brief candidate this decision is about. */
   candidateId: string;
   text: string;
+  /** The example the creator asked for by name, to compare with this one. */
+  wanted?: string | null;
   /** What the example is about; turning it down keeps this out. Null on briefs that never named it. */
   subject: string | null;
   /** The situation every compared item is judged on; null when nothing is compared. */
@@ -958,13 +962,16 @@ export interface StudioReviseAction extends StudioActionBase {
   change: StudioChange;
 }
 
-/** Accept the drafted example, or ask the AI once more for a different one. */
-export interface StudioExampleAction extends StudioActionBase {
+interface StudioExampleDecision extends StudioActionBase {
   kind: "example";
-  decision: "use" | "another";
   /** Brief candidate the creator read. */
   candidateId: string;
 }
+
+/** Accept the drafted example, or ask the AI once more: for a different one, or for the one the creator names. */
+export type StudioExampleAction =
+  | (StudioExampleDecision & { decision: "use" | "another"; wish?: never })
+  | (StudioExampleDecision & { decision: "wish"; /** At most 80 characters, on one line. */ wish: string });
 
 /** One output chosen for save against its current saved head. */
 export interface StudioSaveOutput {

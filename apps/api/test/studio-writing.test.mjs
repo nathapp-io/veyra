@@ -688,6 +688,20 @@ test("source paragraphs about a refused thing are not sent again, and the rest s
   assert.equal((await send("brief")).length, 1, "the AI is never left without any source");
 });
 
+test("the named example reaches the brief only, and never costs a retry", async () => {
+  const f = await fixture(); const sent = []; f.input.intermediate.wantedExample = "a Word document";
+  // The creator judges the match, so other words for the same thing are never refused.
+  assert.equal((await f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(f.value)(); })).state, "done");
+  assert.match(sent[0], /"wantedExample":"a Word document"/); assert.match(sent[0], /creator asked for that thing by name/);
+  const post = await fixture("post"); post.input.intermediate.wantedExample = "a Word document";
+  assert.equal((await post.writeStage(post.input, async request => { sent.push(request.prompt); return complete(post.value)(); })).state, "done");
+  assert.doesNotMatch(sent.at(-1).slice(sent.at(-1).lastIndexOf("\n\n{")), /wantedExample/);
+  const compared = await fixture(); Object.assign(compared.input.intermediate, { wantedExample: "the same box", rejectedExamples: ["a scanned box"] });
+  assert.equal((await compared.writeStage(compared.input, complete(compared.value))).state, "done");
+  const { overlaps } = await import("../dist/modules/topics/studio-terms.js");
+  for (const [a, b, same] of [["holiday photos", "my phone's photos", true], ["a PDF", "the PDFs", true], ["a scanned Word document", "a Word document", true], ["a PDF", "a photo", false], ["it", "that", false], ["手机照片", "照片", true]]) assert.equal(overlaps(a, b), same, `${a} ${b}`);
+});
+
 test("a brief names what its example is about", async () => {
   const f = await fixture(); f.value.brief.subject = " a synthetic box ";
   assert.equal((await f.writeStage(f.input, complete(f.value))).candidate.brief.subject, "a synthetic box");
