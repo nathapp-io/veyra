@@ -77,21 +77,34 @@ jobs. It remains loopback-only and does not change the manual workers.
 FFmpeg/ffprobe are required. Missing local voice or alignment tooling is
 omitted from the heartbeat; Post work remains usable independently.
 
-For word timestamps, provision a separate Python environment with
-`faster-whisper` and an already downloaded, complete CTranslate2 Whisper model
-directory (including `model.bin`, config, tokenizer and vocabulary files).
-Set explicit absolute local paths; model names and remote URLs are refused.
-Nothing installs or downloads a model when the worker runs.
+For word timestamps, provision a separate Python environment with one of these
+runtimes and an already downloaded, complete Whisper model directory:
+
+- `faster-whisper` with a CTranslate2 model (`model.bin`, config, tokenizer and
+  vocabulary files). Runs on the CPU.
+- `mlx-whisper` with an MLX model (`config.json` and `weights.npz` or
+  `weights.safetensors`). Apple silicon only.
+
+The files in the directory pick the runtime. Set explicit absolute local paths;
+model names and remote URLs are refused. Nothing installs or downloads a model
+when the worker runs.
 
 ```sh
 export VEYRA_ALIGNER_PYTHON=/path/to/aligner-env/bin/python
 export VEYRA_ALIGNER_MODEL=/path/to/local/whisper-model
 ```
 
-Readiness loads that local model on CPU with `int8` and `local_files_only`.
+Readiness loads that local model offline (`int8` for `faster-whisper`).
 Recognition receives decoded audio, **not** the script or a prompt hint.
-Every recognized word must cover the requested line in order (including the
-ending), with confidence at least 0.8. Explicit `{word, say}` pronunciation
+Every recognized letter and digit must match the requested line in order,
+including the ending; letter spacing is ignored, so "V L M" may be heard as
+"VLM". Decimal points, ranges and percent signs must match: 3.5 is never 35 or
+3-5. Minus signs and currency symbols are not compared, so listen for those.
+Average confidence must be at least 0.8, the last word and every number at
+least 0.5, and any other word at least 0.1. Whisper can fill in a missing word
+from context with high confidence, so each word also needs sound for at least
+half of its time. A short word cut out without leaving a gap can still go
+unnoticed; listen before approving. Explicit `{word, say}` pronunciation
 aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.

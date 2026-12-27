@@ -1,8 +1,8 @@
 """Offline complete-speech alignment and pinned timed-board composition.
 
 Recognition is independent of the requested script (no forced text/prompt that
-could hallucinate a missing ending). Only exact, ordered, confident words or
-explicit pronunciation aliases can support a cue. Nothing downloads a model.
+could hallucinate a missing ending). Only exact, ordered words from a confident
+scene or explicit pronunciation aliases can support a cue. Nothing downloads a model.
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import tempfile
 import threading
 import unicodedata
 import wave
+from array import array
 from pathlib import Path
 from typing import Any
 
@@ -32,10 +33,15 @@ from .studio_media import (
     record,
     text,
 )
+from .studio_transcribe import model_format
 
 BEATS = ("Hook", "Setup", "Change", "Result", "Takeaway")
 PREFIX = "VeyraStoryboard/1\n"
 _MIN_CONFIDENCE = 0.8
+_MIN_KEY_CONFIDENCE = 0.5  # The last word and every number.
+_MIN_WORD_CONFIDENCE = 0.1
+_MIN_LOUD = 480 * 100 ** 2  # Speech below about -50 dBFS counts as none.
+_FRAME = 480  # 10 ms at 48 kHz.
 
 
 def _number(value: object) -> float:
@@ -48,11 +54,35 @@ def _tokens(value: str) -> list[str]:
     return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", value).casefold())
 
 
+def _characters(parts: list[str]) -> tuple[str, list[int]]:
+    """Comparable speech, and which part each character came from.
+
+    Letter spacing is ignored, but a break between two digits is kept: "." for a
+    decimal point and " " for any other, so 3.5 never equals 35 or 3-5. Only a thousands comma is dropped: 1,500 equals 1500.
+    """
+    parts = [unicodedata.normalize("NFKC", part).casefold() for part in parts]
+    source = " ".join(parts)
+    part_of = [index for index, part in enumerate(parts) for _ in range(len(part) + 1)]
+    characters, owners, last_end = "", [], 0
+    for match in re.finditer(r"[^\W_]+|%", source):
+        token = "%" if match[0] == "percent" else match[0]
+        gap = source[last_end:match.start()]
+        if (characters[-1:].isdigit() and token[0].isdigit()
+                and not (gap.lstrip() == "," and re.match(r"\d{3}(?!\d)", token))):
+            token = ("." if gap.lstrip() == "." else " ") + token
+        characters += token
+        owners.extend([part_of[match.start()]] * len(token))
+        last_end = match.end()
+    return characters, owners
+
+
 def align_scene(line: object, timestamps: object, duration: float, *, aliases: object = ()) -> dict[str, Any]:
     """Check every recorded word before producing up to twelve readable cues.
 
     Display spelling, punctuation and case come only from the original line.
-    ASR confidence is deliberately conservative: below .8 pauses for review.
+    Recognition never sees the script, so an exact ordered match is the main
+    evidence. A scene averaging below .8, a last word or number below .5, or any
+    word below .1 still pauses. See _characters for what counts as equal.
     Sentence boundaries, seven-word phrases and 42-character phrases require a
     new cue; we never merge excess phrases just to bypass the twelve-cue cap.
     """
@@ -73,19 +103,25 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         pronunciations[key] = _tokens(say)
     if not isinstance(timestamps, list) or not 0 < len(timestamps) <= 2000:
         raise MediaError("speech")
-    recognized: list[str] = []
-    starts: list[float] = []
+    heard: list[str] = []
+    times: list[tuple[float, float]] = []
+    confidences: list[float] = []
     last_end = 0.0
     for raw in timestamps:
         w = record(raw, {"word", "start", "end", "confidence"})
-        tokens = _tokens(text(w["word"], 200))
+        word = text(w["word"], 200)
         start, end, confidence = (_number(w[k]) for k in ("start", "end", "confidence"))
-        if (not tokens or start < last_end or end <= start or end > duration
-                or not _MIN_CONFIDENCE <= confidence <= 1):
+        minimum = _MIN_KEY_CONFIDENCE if re.search(r"\d", word) else _MIN_WORD_CONFIDENCE
+        if (not re.search(r"[^\W_]|%", word) or start < last_end or end <= start or end > duration
+                or not minimum <= confidence <= 1):
             raise MediaError("alignment")
-        recognized.extend(tokens)
-        starts.extend([start] * len(tokens))
+        heard.append(word)
+        times.append((start, end))
+        confidences.append(confidence)
         last_end = end
+    if sum(confidences) / len(confidences) < _MIN_CONFIDENCE or confidences[-1] < _MIN_KEY_CONFIDENCE:
+        raise MediaError("alignment")
+    recognized, heard_in = _characters(heard)
 
     # Detached punctuation has no spoken timestamp of its own. Keep it with
     # its neighbouring display word instead of creating an unalignable cue.
@@ -100,14 +136,18 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         else:
             display.append(prefix + chunk)
             prefix = ""
-    expected: list[str] = []
-    offsets: list[int] = []
-    for word in display:
-        offsets.append(len(expected))
-        tokens = _tokens(word)
-        expected.extend(pronunciations.get(tuple(tokens), tokens))
+    expected, shown_in = _characters([
+        " ".join(pronunciations[key]) if (key := tuple(_tokens(word))) in pronunciations else word
+        for word in display])
     if not expected or recognized != expected:
         raise MediaError("speech")
+
+    def spoken_at(index: int) -> float:
+        """When a display word starts, estimated if one heard word covers several."""
+        character = shown_in.index(index)
+        first = heard_in.index(heard_in[character])
+        start, end = times[heard_in[character]]
+        return start + (end - start) * (character - first) / heard_in.count(heard_in[character])
 
     phrases: list[tuple[int, str]] = []
     phrase: list[str] = []
@@ -126,7 +166,7 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         phrases.append((first, " ".join(phrase)))
     if len(phrases) > 12:
         raise MediaError("alignment")
-    frames = [0 if i == 0 else math.floor(starts[offsets[index]] * 30 + 0.5)
+    frames = [0 if i == 0 else math.floor(spoken_at(index) * 30 + 0.5)
               for i, (index, _) in enumerate(phrases)]
     if any(b <= a for a, b in itertools.pairwise(frames)):
         raise MediaError("alignment")
@@ -141,6 +181,32 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         for a, b, (_, phrase_text) in zip(frames, ends, phrases, strict=True)]}
     validate_result(result)
     return result
+
+
+def check_sound(timestamps: object, pcm: Path) -> None:
+    """Block a word that recognition reports where the recording is silent.
+
+    Whisper can fill in a missing word from context with high confidence, so
+    each word needs sound for at least half of its time. A 10 ms frame is
+    silent when it is 40 dB below the loud speech inside the reported words.
+    """
+    samples = array("h", pcm.read_bytes())
+    if sys.byteorder != "little":
+        samples.byteswap()
+    power = [sum(value * value for value in samples[i:i + _FRAME])
+             for i in range(0, len(samples) - _FRAME + 1, _FRAME)]
+    if not isinstance(timestamps, list):
+        raise MediaError("speech")
+    spans = []
+    for raw in timestamps:
+        word = record(raw, {"word", "start", "end", "confidence"})
+        first = int(_number(word["start"]) * 100)
+        spans.append(power[first:max(first + 1, math.ceil(_number(word["end"]) * 100 - 1e-6))])
+    levels = sorted(itertools.chain.from_iterable(spans))
+    loud = levels[len(levels) * 9 // 10] if levels else 0
+    if loud < _MIN_LOUD or any(
+            not frames or sum(value * 10_000 < loud for value in frames) * 2 > len(frames) for frames in spans):
+        raise MediaError("speech")
 
 
 def validate_result(value: object) -> None:
@@ -163,7 +229,7 @@ def validate_result(value: object) -> None:
 def _adapter() -> list[str]:
     model = os.environ.get("VEYRA_ALIGNER_MODEL", "")
     path = Path(model)
-    if not model or not path.is_absolute() or not path.is_dir() or not (path / "model.bin").is_file():
+    if not model or model_format(path) is None:
         raise MediaError("tooling")
     return [os.environ.get("VEYRA_ALIGNER_PYTHON", sys.executable),
             str(Path(__file__).with_name("studio_transcribe.py")), str(path)]
@@ -218,7 +284,10 @@ def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> d
         target.setsampwidth(2)
         target.setframerate(48000)
         target.writeframes(pcm.read_bytes())
-    return align_scene(p["line"], transcribe(wav, work, cancel), samples / 48000, aliases=p["aliases"])
+    timestamps = transcribe(wav, work, cancel)
+    result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
+    check_sound(timestamps, pcm)
+    return result
 
 
 def canonical_board(value: object) -> str:

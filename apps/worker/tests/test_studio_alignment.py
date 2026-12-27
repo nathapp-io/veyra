@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import threading
+import wave
+from array import array
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,30 @@ BEATS = ("Hook", "Setup", "Change", "Result", "Takeaway")
 @pytest.fixture
 def alignment() -> Any:
     return importlib.import_module("veyra_worker.studio_alignment")
+
+
+class FakeArray(list[float]):
+    def astype(self, _: object) -> FakeArray:
+        return self
+
+    def reshape(self, _: int, width: int) -> FakeArray:
+        return FakeArray([sum(self[i:i + width]) / width for i in range(0, len(self), width)])
+
+    def mean(self, axis: int) -> FakeArray:
+        assert axis == 1
+        return self
+
+    def __truediv__(self, value: float) -> FakeArray:
+        return FakeArray([item / value for item in self])
+
+
+class FakeNumpy:
+    float32 = "float32"
+
+    @staticmethod
+    def frombuffer(data: bytes, kind: str) -> FakeArray:
+        assert kind == "<i2"
+        return FakeArray([float(int.from_bytes(data[i:i + 2], "little", signed=True)) for i in range(0, len(data), 2)])
 
 
 def words(line: str, *, start: float = 0, spacing: float = 0.4) -> list[dict[str, object]]:
@@ -43,6 +69,119 @@ def test_ac2_uncertain_match_blocks(alignment: Any) -> None:
     timestamps[-1]["confidence"] = 0.49
     with pytest.raises(studio_media.MediaError, match="alignment"):
         alignment.align_scene("Keep the ending.", timestamps, 2.0)
+
+
+def test_one_unsure_short_word_passes_but_an_unsure_scene_blocks(alignment: Any) -> None:
+    line = "Ask what is under the mug and it can say a blue book."
+    timestamps = words(line)
+    timestamps[10]["confidence"] = 0.15
+    assert alignment.align_scene(line, timestamps, 6)["cues"]
+    for word in timestamps:
+        word["confidence"] = 0.79
+    with pytest.raises(studio_media.MediaError, match="alignment"):
+        alignment.align_scene(line, timestamps, 6)
+
+
+def test_spelled_letters_match_however_they_are_grouped(alignment: Any) -> None:
+    for line, heard in (("A V L M reads pictures.", "A VLM reads pictures."),
+                        ("Here vLLM serves models.", "Here VLL, M serves models."),
+                        ("Here vLLM serves models.", "Here v l l m serves models.")):
+        result = alignment.align_scene(line, words(heard), 4)
+        assert " ".join(cue["text"] for cue in result["cues"]) == line
+    # A later phrase still starts at its own first word.
+    timed = alignment.align_scene("A V L M. It reads.", words("A VLM. It reads."), 4)
+    assert timed["cues"][1] == {"start": 24 / 30, "end": 4, "text": "It reads."}
+    for heard in ("A VLLM reads pictures.", "A VL reads pictures."):
+        with pytest.raises(studio_media.MediaError, match="speech"):
+            alignment.align_scene("A VLM reads pictures.", words(heard), 4)
+
+
+@pytest.mark.parametrize(("line", "heard"), [
+    ("Use version 3.5 now.", "Use version 35 now."),
+    ("It costs $1.20 today.", "It costs $120 today."),
+    ("It costs $120 today.", "It costs $1 .20 today."),
+    ("Pages 10-20 only.", "Pages 1020 only."),
+    ("Wait 3-5 hours.", "Wait 3.5 hours."),
+    ("Add 1/2 cup.", "Add 1.2 cup."),
+    ("Try 3. 5 more help.", "Try 3.5 more help."),
+    ("Try 1, 500 times.", "Try 1,500 times."),
+    ("Now 75% smaller.", "Now 75 smaller."),
+])
+def test_a_different_number_blocks(alignment: Any, line: str, heard: str) -> None:
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.align_scene(line, words(heard), 4)
+
+
+@pytest.mark.parametrize(("line", "heard"), [
+    ("Use version 3.5 now.", "Use version 3 .5 now."),
+    ("It costs $1,500 today.", "It costs $1 ,500 today."),
+    ("Save 1,000 files.", "Save 1000 files."),
+    ("Now 75% smaller.", "Now 75 % smaller."),
+    ("Now 75 percent smaller.", "Now 75% smaller."),
+    ("Add 24 GB now.", "Add 24GB now."),
+])
+def test_the_same_number_passes_however_it_is_written(alignment: Any, line: str, heard: str) -> None:
+    assert " ".join(cue["text"] for cue in alignment.align_scene(line, words(heard), 4)["cues"]) == line
+
+
+def test_an_unsure_number_or_a_guess_blocks(alignment: Any) -> None:
+    line = "Ask what is under the mug and it can say 3 blue books."
+    for index, confidence in ((10, 0.45), (5, 0.05)):
+        timestamps = words(line)
+        timestamps[index]["confidence"] = confidence
+        with pytest.raises(studio_media.MediaError, match="alignment"):
+            alignment.align_scene(line, timestamps, 6)
+
+
+def test_a_cue_inside_one_heard_word_starts_partway_through_it(alignment: Any) -> None:
+    heard = [{"word": "nowhere", "start": 1.0, "end": 2.4, "confidence": 0.99}]
+    assert alignment.align_scene("Now. Here.", heard, 3)["cues"][1]["start"] == pytest.approx(1.6)
+
+
+def pcm_file(path: Path, spoken: list[tuple[float, float]], seconds: float, *, noise: int = 0) -> Path:
+    samples = array("h", [noise, -noise]) * int(seconds * 24000)
+    for start, end in spoken:
+        for i in range(int(start * 48000), int(end * 48000)):
+            samples[i] = 8000 if i // 100 % 2 else -8000
+    path.write_bytes(samples.tobytes())
+    return path
+
+
+def test_a_word_reported_over_silence_blocks_however_certain(alignment: Any, tmp_path: Path) -> None:
+    timestamps = words("Keep the complete ending.")
+    spoken = [(float(str(w["start"])), float(str(w["end"]))) for w in timestamps]
+    alignment.check_sound(timestamps, pcm_file(tmp_path / "whole.pcm", spoken, 2))
+    # A short pause inside a word's reported time is normal speech.
+    alignment.check_sound(timestamps, pcm_file(tmp_path / "pause.pcm", [*spoken[:3], (1.2, 1.32)], 2))
+    for index in range(4):
+        gap = [span for i, span in enumerate(spoken) if i != index]
+        with pytest.raises(studio_media.MediaError, match="speech"):
+            alignment.check_sound(timestamps, pcm_file(tmp_path / "gap.pcm", gap, 2))
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.check_sound(timestamps, pcm_file(tmp_path / "silent.pcm", [], 2))
+
+
+def test_silence_check_ignores_how_much_of_the_scene_is_quiet(alignment: Any, tmp_path: Path) -> None:
+    timestamps = words("Keep the complete ending.")
+    spoken = [(float(str(w["start"])), float(str(w["end"]))) for w in timestamps]
+    alignment.check_sound(timestamps, pcm_file(tmp_path / "long.pcm", spoken, 12))
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.check_sound(timestamps, pcm_file(tmp_path / "noise.pcm", spoken[:3], 12, noise=20))
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.check_sound(timestamps, pcm_file(tmp_path / "only-noise.pcm", [], 12, noise=20))
+
+
+def test_alignment_job_blocks_a_word_reported_over_silence(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    line = "Keep the complete ending."
+    spoken = [(float(str(w["start"])), float(str(w["end"]))) for w in words(line)]
+    monkeypatch.setattr(alignment, "transcribe", lambda *_: words(line))
+    claimed = {"payload": {"line": line, "aliases": [], "maxCues": 12, "fps": 30}, "inputs": [{}]}
+    pcm = pcm_file(tmp_path / "take.pcm", spoken, 2)
+    monkeypatch.setattr(alignment, "_decode", lambda *_: (pcm, 96000))
+    assert alignment.alignment_job(claimed, tmp_path, threading.Event())["seconds"] == 2
+    pcm_file(pcm, [*spoken[:1], *spoken[2:]], 2)
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.alignment_job(claimed, tmp_path, threading.Event())
 
 
 def test_ac3_alias_normalizes_and_preserves_display_case(alignment: Any) -> None:
@@ -388,6 +527,69 @@ def test_real_adapter_entrypoint_is_offline_and_has_no_script_hint(tmp_path: Pat
     assert studio_transcribe.main() == 0
     monkeypatch.setattr(sys, "argv", ["studio_transcribe.py", "remote-model-name"])
     assert studio_transcribe.main() == 1
+
+
+def mlx_model(tmp_path: Path) -> Path:
+    model = tmp_path / "mlx-model"
+    model.mkdir()
+    (model / "config.json").write_text("{}")
+    (model / "weights.npz").write_bytes(b"synthetic")
+    return model
+
+
+def write_wav(path: Path, *, rate: int = 48000) -> None:
+    with wave.open(str(path), "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(rate)
+        target.writeframes(b"\x00\x40" * 4800)
+
+
+def test_mlx_adapter_reads_decoded_audio_offline_without_a_script_hint(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
+    from veyra_worker import studio_transcribe
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "0")
+    model, wav = mlx_model(tmp_path), tmp_path / "decoded.wav"
+    write_wav(wav)
+    calls: list[Any] = []
+
+    def transcribe(samples: Any, **options: object) -> dict[str, object]:
+        calls.append((samples, options))
+        return {"segments": [{"words": [{"word": " Fixture", "start": 0.0, "end": 0.1, "probability": 0.99}]}, {}]}
+    monkeypatch.setitem(sys.modules, "mlx_whisper", SimpleNamespace(transcribe=transcribe))
+    monkeypatch.setitem(sys.modules, "mlx_whisper.load_models",
+                        SimpleNamespace(load_model=lambda path: calls.append(path)))
+    monkeypatch.setitem(sys.modules, "numpy", FakeNumpy)
+    monkeypatch.setattr(sys, "argv", ["studio_transcribe.py", str(model), str(wav)])
+    assert studio_transcribe.main() == 0
+    assert json.loads(capsys.readouterr().out) == [{"word": " Fixture", "start": 0.0, "end": 0.1, "confidence": 0.99}]
+    samples, options = calls.pop()
+    # 48 kHz speech becomes the 16 kHz signal Whisper expects.
+    assert len(samples) == 1600 and samples[0] == 0.5
+    assert options == {"path_or_hf_repo": str(model), "word_timestamps": True, "temperature": 0.0,
+                       "condition_on_previous_text": False}
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+    monkeypatch.setattr(sys, "argv", ["studio_transcribe.py", str(model)])
+    assert studio_transcribe.main() == 0
+    assert capsys.readouterr().out.strip() == "true"
+    assert calls == [str(model)]
+    write_wav(wav, rate=44100)
+    monkeypatch.setattr(sys, "argv", ["studio_transcribe.py", str(model), str(wav)])
+    assert studio_transcribe.main() == 1
+
+
+def test_alignment_accepts_either_local_model_format(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = mlx_model(tmp_path)
+    monkeypatch.setenv("VEYRA_ALIGNER_MODEL", str(model))
+    assert alignment._adapter()[-1] == str(model)
+    (model / "weights.npz").rename(model / "weights.safetensors")
+    assert alignment._adapter()[-1] == str(model)
+    (model / "config.json").unlink()
+    with pytest.raises(studio_media.MediaError, match="tooling"):
+        alignment._adapter()
 
 
 def test_offline_adapter_failure_guards(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
