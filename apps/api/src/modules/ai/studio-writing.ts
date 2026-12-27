@@ -57,7 +57,7 @@ export function studioWritingShape(stage: WritingStage, { format, title }: Pick<
   const named = stage === "evidence" ? [] : compared;
   const items = compared.length === 0 ? "" : stage === "evidence" ? ` The topic compares exactly ${JSON.stringify(compared)}; collect facts about each one. Names that differ only in capitalization are different items.` : ` For this topic comparison.items must be exactly ${JSON.stringify(named)}, with the same spelling and capitalization; names that differ only in capitalization are different items.`;
   return ` Return one complete, valid JSON object with every key shown; only conflicts may be an empty list. JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Citation ids belong only in the citations fields, never inside text. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. A conflict means two quotes make incompatible statements about the same thing; different things with similar names is not a conflict. Otherwise return "conflicts":[]. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points." + (named.length ? " Repeat the text of every definition and outcome block word for word inside blocks." : "") + " Write for a general reader in plain, natural sentences that read as one finished post: open with why it matters, tell the brief's example as a concrete story, and close with a takeaway. Never say the same thing twice. Every text must read naturally there without labels such as Definition, Outcome or Example." + READER_VOICE
-    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. Write them as one person talking to a friend: everyday words, contractions, and one idea per sentence. The first scene opens with a question or a surprise, the middle scenes follow the brief's example, and the last gives one thing to remember." + (named.length ? " It may summarize the definitions and outcomes; only blocks must repeat them word for word." : "") : "") : ""}${named.length === 0 ? (stage === "evidence" ? " Collect facts only: return \"comparison\":null; any comparison comes later." : " This topic is not a comparison: return \"comparison\":null.") : COMPARISON}${items} No tools or extra fields.${stage === "storyboard" ? " For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." + (format === "Both" ? "" : READER_VOICE) + STUDIO_GRAPHICS_GUIDE : ""}`;
+    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. Write them as one person talking to a friend: everyday words, contractions, and one idea per sentence. The first scene opens with a question or a surprise, the middle scenes follow the brief's example, and the last gives one thing to remember." + (named.length ? " It may summarize the definitions and outcomes; only blocks must repeat them word for word." : "") : "") : ""}${named.length === 0 ? (stage === "evidence" ? " Collect facts only: return \"comparison\":null; any comparison comes later." : " This topic is not a comparison: return \"comparison\":null.") : COMPARISON}${items} No tools or extra fields.${stage === "storyboard" ? " sceneCitations and sceneGraphics sit beside storyboard, never inside it. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." + (format === "Both" ? "" : READER_VOICE) + STUDIO_GRAPHICS_GUIDE : ""}`;
 }
 
 class InvalidWriting extends Error {
@@ -158,6 +158,25 @@ function comparisonBlocks(answer: unknown, title: string, citations: StudioCitat
   return [...definitions.values(), ...outcomes.values()];
 }
 
+/** Reads a complete answer that closes a bracket or two too many. Nothing but surplus closing brackets is ever dropped. */
+function parseAnswer(answer: string): unknown {
+  let rest = answer.trimEnd();
+  for (let surplus = 0; ; surplus++) {
+    try { return JSON.parse(rest); } catch (error) {
+      if (surplus === 2 || !/[}\]]$/.test(rest)) throw error;
+      rest = rest.slice(0, -1).trimEnd();
+    }
+  }
+}
+/** Models often nest the scene lists in the storyboard they belong to. Moved out, they are checked like any other. */
+function lifted(answer: unknown, stage: WritingStage): unknown {
+  if (stage !== "storyboard" || !record(answer) || !record(answer.storyboard)) return answer;
+  const misplaced = ["sceneCitations", "sceneGraphics", "short"].filter(key => Object.hasOwn(answer.storyboard as object, key) && !Object.hasOwn(answer, key));
+  const { storyboard } = answer;
+  return { ...answer, storyboard: Object.fromEntries(Object.entries(storyboard).filter(([key]) => !misplaced.includes(key))),
+    ...Object.fromEntries(misplaced.map(key => [key, storyboard[key]])) };
+}
+
 /** Whitelist every outgoing field, including nested intermediate text. */
 function outgoing(input: StudioWritingInput): object {
   const { preparation: p, intermediate: i } = input;
@@ -216,7 +235,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
   if (response.text.length > 16000) return blocked("response-limit");
   if (response.stopReason !== "stop" || !text(response.text)) return blocked("malformed-output");
   let parsed: unknown;
-  try { parsed = JSON.parse(response.text); } catch { return blocked("malformed-output", [], "the answer is not valid JSON"); }
+  try { parsed = lifted(parseAnswer(response.text), stage); } catch { return blocked("malformed-output", [], "the answer is not valid JSON"); }
   let citations: StudioCitation[] = [];
   try {
     if (record(parsed) && hasTools(parsed)) invalid("tool-request");

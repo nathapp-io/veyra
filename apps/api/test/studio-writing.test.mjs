@@ -598,6 +598,28 @@ test("examples are asked for from the sources, kept to the approved one, and nev
   assert.doesNotMatch(studioWritingShape("post", { format: "Both", title: "Rent vs buy" }), /situation of your own/);
 });
 
+test("scene lists written inside the storyboard count as if they were beside it", async () => {
+  const f = await fixture("storyboard", "Video"); f.value.sceneGraphics = Array.from({ length: 5 }, () => drawing());
+  const expected = await f.writeStage(f.input, complete(f.value)); assert.equal(expected.state, "done");
+  for (const inside of [["sceneCitations"], ["sceneCitations", "sceneGraphics"], ["sceneCitations", "sceneGraphics", "short"]]) {
+    const g = await fixture("storyboard", "Video"); g.value.sceneGraphics = structuredClone(f.value.sceneGraphics);
+    for (const key of inside) { g.value.storyboard[key] = g.value[key]; delete g.value[key]; }
+    assert.deepEqual(await g.writeStage(g.input, complete(g.value)), expected, inside.join());
+  }
+  // Two versions, or any other extra field, still need a new answer.
+  const twice = await fixture("storyboard", "Video"); twice.value.storyboard.sceneCitations = twice.value.sceneCitations; await blocked(twice, "storyboard-invalid");
+  const extra = await fixture("storyboard", "Video"); extra.value.storyboard.path = "/etc/passwd"; await blocked(extra, "storyboard-invalid");
+  const brief = await fixture(); brief.value.brief.citations = brief.value.citations; delete brief.value.citations; await blocked(brief, "malformed-output");
+});
+
+test("one bracket too many at the end does not spoil a complete answer", async () => {
+  const f = await fixture(); const text = JSON.stringify(f.value);
+  const answer = text => f.writeStage(f.input, async () => ({ text, stopReason: "stop" }));
+  const expected = await answer(text); assert.equal(expected.state, "done");
+  for (const tail of ["}", "}}", "]}", " }\n"]) assert.deepEqual(await answer(text + tail), expected, tail);
+  for (const broken of [text + "}}}}", text + "{}", text + " extra", text.slice(0, -1), "}" + text, "}"]) assert.equal((await answer(broken)).reason, "malformed-output", broken.slice(-12));
+});
+
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {
   const f = await fixture(); f.value.brief.evidence = [];
   const result = await f.writeStage(f.input, complete(f.value));
