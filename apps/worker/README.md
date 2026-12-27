@@ -132,7 +132,9 @@ aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.
 
-Sentences and short phrases become at most twelve scene-local, 30 fps cues.
+Sentences become at most twelve scene-local, 30 fps cues. A sentence over seven
+words or 42 characters is split evenly, at a comma or a natural pause where
+possible, avoiding a caption with a single word.
 Alignment returns whole seconds covering decoded audio; the API extends and
 pins the canonical timed board. Composition rejects duration drift and boards
 over 4,000 Unicode code points including the version prefix and JSON escapes.

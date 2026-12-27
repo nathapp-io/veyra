@@ -44,6 +44,10 @@ _MIN_LOUD = 480 * 100 ** 2  # Speech below about -50 dBFS counts as none.
 _FRAME = 480  # 10 ms at 48 kHz.
 
 
+# Words that read badly at the end of a caption because the next word completes them.
+_LEADS_ON = frozenset(["a", "an", "the", "this", "that", "these", "those", "my", "your", "our", "its", "their", "and", "or", "but", "nor", "so", "if", "as", "than", "to", "of", "in", "on", "at", "by", "for", "from", "with", "without", "into", "is", "are", "was", "were", "be", "been", "can", "could", "will", "would", "may", "might", "must", "should", "do", "does", "did", "not", "it", "i", "you", "we", "they", "he", "she", "which", "who", "whose", "where", "when", "while", "because", "one", "two", "three", "four", "five"])
+
+
 def _number(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise MediaError("alignment")
@@ -76,6 +80,39 @@ def _characters(parts: list[str]) -> tuple[str, list[int]]:
     return characters, owners
 
 
+def _phrases(words: list[str]) -> list[tuple[int, str]]:
+    """Split one sentence into the fewest cues that fit, as evenly as possible.
+
+    Equal cue counts are compared by balance, which avoids leaving one word
+    behind. A break is better after a comma and worse after a word that
+    needs the next one, such as "a" or "of". English words only guide the
+    choice; other languages are split by balance alone.
+    """
+    def fits(part: list[str]) -> bool:
+        return len(part) == 1 or (len(part) <= 7 and len(" ".join(part)) <= 42)
+
+    # best[i] is the least (cues, cost) for the first i words, and where its last cue starts.
+    best: list[tuple[int, float, int]] = [(0, 0.0, 0)]
+    for end in range(1, len(words) + 1):
+        options: list[tuple[int, float, int]] = []
+        for start in range(max(0, end - 7), end):
+            part = words[start:end]
+            if not fits(part):
+                continue
+            # Squared length is least when a fixed number of cues is balanced.
+            cost = (len(" ".join(part)) / 10) ** 2 + (12 if len(part) == 1 else 0)
+            if end < len(words):
+                cost += -3 if part[-1].endswith(",") else 6 if part[-1].lower() in _LEADS_ON else 0
+            options.append((best[start][0] + 1, best[start][1] + cost, start))
+        best.append(min(options))
+    starts: list[int] = []
+    end = len(words)
+    while end:
+        end = best[end][2]
+        starts.insert(0, end)
+    return [(start, " ".join(words[start:stop])) for start, stop in zip(starts, [*starts[1:], len(words)], strict=True)]
+
+
 def align_scene(line: object, timestamps: object, duration: float, *, aliases: object = ()) -> dict[str, Any]:
     """Check every recorded word before producing up to twelve readable cues.
 
@@ -84,7 +121,7 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
     evidence. A scene averaging below .8, a last word or number below .5, or any
     word below .1 still pauses. See _characters for what counts as equal.
     Sentence boundaries, seven-word phrases and 42-character phrases require a
-    new cue; we never merge excess phrases just to bypass the twelve-cue cap.
+    new cue, placed by _phrases; we never merge excess phrases just to bypass the twelve-cue cap.
     """
     script = text(line, 2000)
     duration = _number(duration)
@@ -152,20 +189,11 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         return start + (end - start) * (character - first) / heard_in.count(heard_in[character])
 
     phrases: list[tuple[int, str]] = []
-    phrase: list[str] = []
     first = 0
     for index, word in enumerate(display):
-        if phrase and (len(phrase) >= 7 or len(" ".join([*phrase, word])) > 42):
-            phrases.append((first, " ".join(phrase)))
-            phrase = []
-        if not phrase:
-            first = index
-        phrase.append(word)
-        if re.search(r"[.!?;:][\"'’”)]*$", word):
-            phrases.append((first, " ".join(phrase)))
-            phrase = []
-    if phrase:
-        phrases.append((first, " ".join(phrase)))
+        if index + 1 == len(display) or re.search(r"[.!?;:][\"'’”)]*$", word):
+            phrases += [(first + at, part) for at, part in _phrases(display[first:index + 1])]
+            first = index + 1
     if len(phrases) > 12:
         raise MediaError("alignment")
     frames = [0 if i == 0 else math.floor(spoken_at(index) * 30 + 0.5)

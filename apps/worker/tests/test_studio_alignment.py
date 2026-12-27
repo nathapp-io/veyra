@@ -635,3 +635,32 @@ def test_offline_adapter_failure_guards(alignment: Any, tmp_path: Path, monkeypa
         assert not alignment.available()
         with pytest.raises(studio_media.MediaError, match="alignment"):
             alignment.transcribe(tmp_path / "audio.wav", tmp_path, threading.Event())
+
+
+@pytest.mark.parametrize(("sentence", "expected"), [
+    ("It feeds visual information into a large language model.", ["It feeds visual information", "into a large language model."]),
+    ("A red mug sits on a blue book.", ["A red mug sits", "on a blue book."]),
+    ("They are not four versions of one thing.", ["They are not four versions", "of one thing."]),
+    ("What's under the mug?", ["What's under the mug?"]),
+])
+def test_a_long_sentence_splits_evenly_without_leaving_one_word(alignment: Any, sentence: str, expected: list[str]) -> None:
+    assert [part for _, part in alignment._phrases(sentence.split())] == expected
+
+
+def test_balanced_cues_keep_the_limits_and_never_add_a_cue(alignment: Any) -> None:
+    def greedy(parts: list[str]) -> int:
+        count, phrase = 1, [parts[0]]
+        for part in parts[1:]:
+            if len(phrase) >= 7 or len(" ".join([*phrase, part])) > 42:
+                count, phrase = count + 1, []
+            phrase.append(part)
+        return count
+
+    for size in range(1, 40):
+        for shape in ([3], [1, 9, 2], [12, 4], [45, 2], [8, 7, 1, 1]):
+            parts = ["x" * shape[i % len(shape)] for i in range(size)]
+            split = alignment._phrases(parts)
+            assert " ".join(part for _, part in split) == " ".join(parts)
+            assert [start for start, _ in split] == sorted({start for start, _ in split}) and split[0][0] == 0
+            assert all(len(part.split()) == 1 or (len(part.split()) <= 7 and len(part) <= 42) for _, part in split)
+            assert len(split) == greedy(parts), "the twelve-cue limit is reached no sooner than before"
