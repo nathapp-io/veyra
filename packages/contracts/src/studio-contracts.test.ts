@@ -391,6 +391,7 @@ const runViewKeys: Expect<
     | "citations"
     | "files"
     | "example"
+    | "words"
     | "renderJobId"
     | "eligibility"
     | "worker"

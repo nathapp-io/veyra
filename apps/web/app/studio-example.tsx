@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Format, StudioExampleAction, StudioExampleCheck } from "@veyra/contracts";
+import type { Format, StudioExampleAction, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Absent or null unless the run waits for this decision; anything else must be complete. */
@@ -10,6 +10,23 @@ export function validExample(value: unknown): boolean {
     (value.comparedOn === null || typeof value.comparedOn === "string") &&
     Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.sources) && value.sources.every(s => record(s) && [s.title, s.citation, s.quote].every(text => typeof text === "string")));
+}
+
+export function validWords(value: unknown): boolean {
+  return value === undefined || value === null || (record(value) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
+    Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
+}
+
+/** Spelling hints for the finished copy. They point at words to read twice and never block anything. */
+export function StudioWords({ words }: { words: StudioWordCheck }) {
+  if (words.typos.length === 0 && words.unfamiliar.length === 0) return null;
+  return <section aria-label="Words to check">
+    <h3>Words to check</h3>
+    {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
+      <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}
+    {words.unfamiliar.length > 0 && <details><summary>{words.unfamiliar.length} {words.unfamiliar.length === 1 ? "word" : "words"} not in the sources the AI read</summary>
+      <p>{words.unfamiliar.join(", ")}</p><p>Most are harmless. Look for a thing, name or number that nobody gave the AI.</p></details>}
+  </section>;
 }
 
 /** The one decision before any copy, voice or video is made from the AI's example. */

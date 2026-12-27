@@ -207,6 +207,18 @@ test('the word hint names invented things, not everyday words or unspaced script
   assert.deepEqual(hint('把文件夹里的照片再压缩一次', source), []);
   assert.deepEqual(hint('A file.', source, 'a photo album'), ['photo', 'album']);
 });
+test('the finished copy gets a spelling hint against the sources', async () => {
+  const { studioWordCheck } = await import('../dist/modules/topics/studio-example.js');
+  const run = { topic: { title: 'Does zipping a file twice save more space?', format: 'Both' }, preparation: { excerpts: [{ title: 'Zip', text: 'A zip shrinks wide text. Compression removes redundancy in a document.' }] } };
+  const post = { output: 'Post', blocks: [{ kind: 'plain', text: 'Remember, Zig saves space. Compresion shrank a wider docuemnt.' }], short: 'Zip it.' };
+  const check = studioWordCheck(post, null, run);
+  assert.deepEqual(check.typos, [{ word: 'zig', meant: 'zip' }, { word: 'compresion', meant: 'compression' }, { word: 'docuemnt', meant: 'document' }]);
+  assert.deepEqual(check.unfamiliar, ['shrank', 'wider']);
+  const scene = { line: 'Zip a parcel.', caption: 'Parcel', note: 'never shown' };
+  const video = { output: 'Video', shape: 2, storyboard: { scenes: [scene] }, sceneGraphics: [null, { title: 'Ladder', subtitle: '', items: [{ name: 'Zip', text: 'umbrella' }] }] };
+  assert.deepEqual(studioWordCheck(null, video, run), { typos: [], unfamiliar: ['parcel', 'ladder', 'umbrella'] }, 'on-screen words count, notes do not');
+  assert.equal(studioWordCheck(null, null, run), null);
+});
 test('another example costs one completion, avoids the last one and is shown again', async t => {
   const shared = { seen: [] }; const h = shared.h = await exampleRun(t, shared);
   for (let i = 0; i < 3; i++) await h.runner.tick();

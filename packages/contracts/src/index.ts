@@ -894,6 +894,14 @@ export interface StudioExampleCheck {
   unfamiliar: string[];
 }
 
+/** A spelling hint for the finished copy; it never says whether something is true. */
+export interface StudioWordCheck {
+  /** Words one letter away from a source word. */
+  typos: { word: string; meant: string }[];
+  /** Other words that no source the AI read contains. */
+  unfamiliar: string[];
+}
+
 /** Everything the creator observes about one private run. */
 export interface RunView {
   topicId: string;
@@ -912,6 +920,8 @@ export interface RunView {
   files: StudioFileLink[];
   /** Set only while the run waits for the creator to accept its example. */
   example?: StudioExampleCheck | null;
+  /** Set once a post or a script exists. */
+  words?: StudioWordCheck | null;
   /** Exact completed render to attach on save; absent/null before rendering. */
   renderJobId?: string | null;
   eligibility: StudioEligibility;

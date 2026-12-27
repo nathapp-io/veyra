@@ -6,7 +6,7 @@ import type {
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingReason, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
-import { studioExampleCheck } from "./studio-example";
+import { studioExampleCheck, studioWordCheck } from "./studio-example";
 import { studioSpokenLine } from "./studio-spoken";
 import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioPendingExample, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
@@ -136,7 +136,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const brief = latest(run, "Brief"); const post = latest(run, "Post");
     const intermediate: StudioWritingInput["intermediate"] = {
       ...(evidenceStep && evidence ? { evidence: (evidence.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
-      ...(stage === "brief" && run.rejectedExamples?.length ? { rejectedExamples: run.rejectedExamples } : {}),
+      ...(run.rejectedExamples?.length ? { rejectedExamples: run.rejectedExamples } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };
     const inputs = json({ preparation: run.preparation, intermediate, generation: run.generation });
@@ -489,7 +489,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         if (reason) status = "blocked";
       }
     }
-    return this.project(run, status, reason, false, blocked);
+    return { ...this.project(run, status, reason, false, blocked), words: studioWordCheck(latest(run, "Post"), latest(run, "Video"), run) };
   }
 
   /** Stable response-loss receipt, independent of later polling and worker heartbeats. */

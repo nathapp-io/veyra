@@ -251,6 +251,22 @@ test("a lost example decision is retried as the identical submission", async t =
   const [first, second] = requests.filter(r => r.body?.kind === "example").map(r => r.body);
   assert.deepEqual(second, first);
 });
+test("the finished copy lists likely typos first and folds the other words away", async t => {
+  const words = { typos: [{ word: "zig", meant: "zip" }], unfamiliar: ["colorful", "ladder"] };
+  const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Zig saves space." }], short: "Zig.", shortBlocks: [{ kind: "plain", text: "Zig." }] };
+  const { page } = await setup(t, { current: run({ words, candidates: { brief: null, post, video: null } }) });
+  const check = page.getByRole("region", { name: "Words to check" });
+  await check.getByText("did it mean “zip”?").waitFor();
+  assert.equal(await check.getByText("colorful, ladder").isVisible(), false);
+  await check.getByText("2 words not in the sources the AI read").click();
+  assert.equal(await check.getByText("colorful, ladder").isVisible(), true);
+  for (const [bad, count] of [[{ typos: [], unfamiliar: [] }, 0], [{ typos: ["zig"], unfamiliar: [] }, 0]]) {
+    const other = await setup(t, { current: run({ words: bad, candidates: { brief: null, post, video: null } }) });
+    if (typeof bad.typos[0] === "string") await region(other.page).getByRole("alert").filter({ hasText: "Invalid run response" }).waitFor();
+    else await region(other.page).getByText("Zig saves space.").waitFor();
+    assert.equal(await other.page.getByRole("region", { name: "Words to check" }).count(), count);
+  }
+});
 test("an incomplete example fails closed", async t => {
   const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });
   await region(page).getByRole("alert").filter({ hasText: "Invalid run response" }).waitFor();
