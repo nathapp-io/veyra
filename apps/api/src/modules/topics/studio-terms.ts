@@ -15,7 +15,8 @@ export function stem(word: string): string {
 }
 /** Contractions and possessives say nothing by themselves: "what's" is "what", and "don't" is dropped. */
 export const terms = (text: string): string[] => text.toLowerCase().replace(/\p{L}+n['’]t\b/gu, " ").replace(/['’](?:s|re|ve|ll|d|m)\b/g, " ")
-  .match(/[\p{L}\p{N}]+/gu) ?? [];
+  // "50 MB" and "50MB" are one size.
+  .replace(/(\d)\s+(?=[kmgt]b\b)/g, "$1").match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** Everyday words that carry no checkable fact, so the hint stays short enough to read. */
 export const PLAIN = new Set(("imagine picture say said suppose someone somebody anyone everyone people person friend you're want try ask wonder know think see look watch take give go went come put " +
@@ -58,18 +59,34 @@ export function nearMiss(word: string, sources: Iterable<string>): string | null
 
 const plainText = (text: string): string => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
 
+/** Words that two or more sources use: they explain the topic, so no single example owns them. */
+export function topicWords(sources: readonly string[]): string {
+  const seen = new Map<string, number>();
+  for (const source of sources) for (const word of new Set(terms(source))) seen.set(word, (seen.get(word) ?? 0) + 1);
+  const roots = new Map<string, number>();
+  for (const [word, count] of seen) roots.set(stem(word), (roots.get(stem(word)) ?? 0) + count);
+  return [...seen.keys()].filter(word => roots.get(stem(word))! > 1).join(" ");
+}
+
 /**
- * Whether one passage tells an example the creator turned down. Only words that
- * belong to that example count: never those of `shared`, the title, the accepted
- * example and any text the copy has to repeat. An example with too few words of
- * its own, or in a script without spaces, is matched as a whole instead.
+ * Whether a passage is about something the creator turned down. `rejected`
+ * names each thing, usually in a few words, and half of its own words are
+ * enough. With a single one the whole phrase has to appear, and a name made
+ * only of `shared` words is the topic itself, so it never matches. `shared` is
+ * the title, the accepted example, topicWords and any text the copy must repeat.
  */
-export function retellsRejected(passage: string, rejected: readonly string[], shared: readonly string[]): boolean {
-  const said = new Set(terms(passage).map(stem));
+export function mentionsRejected(passage: string, rejected: readonly string[], shared: readonly string[]): boolean {
+  const roots = (text: string) => terms(text).filter(word => !COMMON.has(word)).map(stem);
+  const spoken = roots(passage);
+  const said = new Set(spoken);
   const common = new Set(shared.flatMap(terms).map(stem));
-  return rejected.some(example => {
-    const own = [...new Set(terms(example).filter(word => !COMMON.has(word)).map(stem))].filter(root => !PLAIN.has(root) && !common.has(root));
-    if (own.length < 2 || UNSPACED.test(example)) return plainText(example).length > 2 && plainText(passage).includes(plainText(example));
-    return own.filter(root => said.has(root)).length >= Math.max(2, Math.ceil(own.length * 0.3));
+  return rejected.some(subject => {
+    if (UNSPACED.test(subject)) return plainText(subject).length > 1 && plainText(passage).includes(plainText(subject));
+    const phrase = roots(subject);
+    const own = [...new Set(phrase)].filter(root => !PLAIN.has(root) && !common.has(root));
+    if (own.length === 0) return false;
+    if (own.length === 1) return spoken.some((_, at) => phrase.every((root, offset) => spoken[at + offset] === root));
+    // A brief that never named its subject is remembered by its whole text, which needs a smaller share.
+    return own.filter(root => said.has(root)).length >= Math.max(2, Math.ceil(own.length * (own.length > 6 ? 0.3 : 0.5)));
   });
 }

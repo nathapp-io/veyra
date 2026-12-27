@@ -620,17 +620,18 @@ test("one bracket too many at the end does not spoil a complete answer", async (
   for (const broken of [text + "}}}}", text + "{}", text + " extra", text.slice(0, -1), "}" + text, "}"]) assert.equal((await answer(broken)).reason, "malformed-output", broken.slice(-12));
 });
 
-const zeros = "One test case was a 50MB file filled with zeros, and it compressed to roughly 49 KB, so another pass produced further gains.";
+const zeros = "One test case was a 50MB file filled with zeros, and it compressed to roughly 49 KB.";
+const refused = "a 50MB file filled with zeros";
 test("a turned-down example is not sent on and may not come back in the copy", async () => {
-  const f = await fixture("post", "Both"); const sent = [];
+  const f = await fixture("post", "Both"); const sent = []; f.input.preparation.topic.title = "Does synthetic storage save space?";
   const brief = { ...f.input.metadata, output: "Brief", shape: 2, citations: [], brief: { audience: "Readers", question: "Why?", answer: "No.", example: "A synthetic ledger is already compressed.", evidence: [fact("Cedar stores 30 units."), fact(zeros)] } };
-  f.input.intermediate = { brief, evidence: { assertions: [fact(zeros), fact("Aster stores 10 units.")], citations: [] }, rejectedExamples: [zeros] };
+  f.input.intermediate = { brief, evidence: { assertions: [fact(zeros), fact("Aster stores 10 units.")], citations: [] }, rejectedExamples: [refused] };
   const write = async value => f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(value)(); });
   assert.equal((await write(f.value)).state, "done");
   const data = JSON.parse(sent[0].slice(sent[0].lastIndexOf('\n\n{') + 2));
   assert.deepEqual(data.intermediate.evidence.assertions.map(a => a.text), ["Aster stores 10 units."]);
   assert.deepEqual(data.intermediate.brief.brief.evidence.map(a => a.text), ["Cedar stores 30 units."]);
-  assert.deepEqual(data.intermediate.rejectedExamples, [zeros]);
+  assert.deepEqual(data.intermediate.rejectedExamples, [refused]);
   for (const key of ["blocks", "short"]) {
     const bad = structuredClone(f.value); bad[key].push(fact("There is one exception: a 50MB file of zeros shrank to 49 KB."));
     const result = await write(bad);
@@ -641,30 +642,69 @@ test("a turned-down example is not sent on and may not come back in the copy", a
   assert.equal((await write(free)).state, "done", "an example nobody turned down is fine");
 });
 
-test("topic words and required definitions are never held against a turned-down example", async () => {
-  const { retellsRejected } = await import("../dist/modules/topics/studio-terms.js");
-  const title = "ZIP vs 7z", folder = "A folder of text files compressed with ZIP and with 7z.";
-  assert.equal(retellsRejected("A photo album saved as ZIP and as 7z.", [folder], [title]), false);
-  assert.equal(retellsRejected("Folder of text files in ZIP and 7z", [folder], [title]), true);
-  // The words of an example count only when nothing the copy must repeat has them.
-  const definition = "ZIP is a file format that compresses each file on its own.";
-  assert.equal(retellsRejected(definition, [folder], [title, definition]), false);
-  for (const [passage, rejected, expected] of [["先压缩一个相册，再压缩一次", "压缩一个相册", true], ["压缩一份文档", "压缩一个相册", false],
-    ["Take a photograph and zip it.", "A photograph.", true], ["Take a document and zip it.", "A photograph.", false], ["This is a photograph.", "A photograph.", true], ["Zip saves space.", "", false]]) assert.equal(retellsRejected(passage, [rejected], [title]), expected, passage);
-  const f = await fixture("post"); f.input.intermediate.rejectedExamples = ["A crate where Aster, Birch and Cedar are synthetic storage methods and stores 30 units."];
+test("a refusal is about the thing itself, never about words that explain the topic", async () => {
+  const { mentionsRejected } = await import("../dist/modules/topics/studio-terms.js");
+  const title = "ZIP vs 7z", zero = "a 50MB file filled with zeros";
+  for (const [passage, rejected, expected] of [
+    ["Take a PDF and zip it.", "a PDF", true], ["Redundancy is removed and replaced with a smaller representation.", "a PDF", false],
+    ["There is one exception: a 50MB file of zeros.", zero, true], ["A test file of 50 MB with zeros in it.", zero, true], ["Fill the archive and close it.", zero, false], ["A Word document is already compressed.", zero, false],
+    ["Holiday photos rarely shrink.", "holiday photos", true], ["Work through the holiday.", "holiday photos", false],
+    ["A photo album saved as ZIP and as 7z.", "a folder of ZIP and 7z files", false], ["ZIP and 7z", "ZIP", false],
+    ["先压缩一个相册，再压缩一次", "一个相册", true], ["压缩一份文档", "一个相册", false], ["Zip saves space.", "", false],
+  ]) assert.equal(mentionsRejected(passage, [rejected], [title]), expected, `${rejected} | ${passage}`);
+  const definition = "A crate is a synthetic storage method.";
+  assert.equal(mentionsRejected(definition, ["a crate"], [title, definition]), false, "copy that must be repeated never counts");
+  // Names too general to be an example must not refuse the topic itself.
+  const { topicWords } = await import("../dist/modules/topics/studio-terms.js");
+  const topic = ["Why does zipping a file twice not make it smaller?", topicWords(["ZIP removes repeated patterns, so compressed output has none left.", "Compressing again adds a header.", "Text has many patterns."])];
+  for (const [passage, rejected, expected] of [
+    ["The compressed output has no patterns left.", "an already compressed file", false], ["An already compressed file grows.", "an already compressed file", false],
+    ["Zipping twice saves nothing.", "zipping twice", false], ["Data files vary.", "a file", false],
+    ["Text has many repeated letters.", "a text file", false], ["Text files shrink well.", "a text file", true], ["PDFs shrink little.", "a PDF", true],
+  ]) assert.equal(mentionsRejected(passage, [rejected], topic), expected, `${rejected} | ${passage}`);
+  // Older runs remember a whole example instead of a name.
+  assert.equal(mentionsRejected("There is one exception: a 50MB file of zeros shrank to 49 KB.", [zeros + " The stream stayed compressible, so deflate produced further gains."], [title]), true);
+  const f = await fixture("post"); f.input.intermediate.rejectedExamples = ["Aster, Birch and Cedar crates"];
   assert.equal((await f.writeStage(f.input, complete(f.value))).state, "done", "a word-for-word definition always passes");
   const brief = await fixture(); brief.input.intermediate.rejectedExamples = ["the same box"];
   await blocked(brief, "rejected-example");
-  const video = await fixture("storyboard", "Video"); video.input.intermediate.rejectedExamples = ["Holiday photos in an album"];
+  const video = await fixture("storyboard", "Video"); video.input.intermediate.rejectedExamples = ["Holiday photos"];
   video.value.storyboard.scenes[1].caption = "Holiday photos, one album"; await blocked(video, "rejected-example");
 });
 
+test("source paragraphs about a refused thing are not sent again, and the rest stays", async () => {
+  const f = await fixture(); const sent = [];
+  const compared = await fixture(); compared.input.intermediate.rejectedExamples = ["synthetic storage units"];
+  await compared.writeStage(compared.input, async request => { sent.push(request.prompt); return complete(compared.value)(); });
+  assert.ok(sent[0].includes(quote), "a comparison keeps the facts it has to repeat");
+  f.input.preparation.topic.title = "Does synthetic storage save space?";
+  f.input.preparation.excerpts.push({ id: "source-2", title: "Exceptions", citation: "Fixture 2", text: "A 50MB file filled with zeros shrank.\n\nSome documents are already compressed." });
+  const send = async stage => { f.input.stage = stage; await f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(output(stage))(); }); return JSON.parse(sent.at(-1).slice(sent.at(-1).lastIndexOf("\n\n{") + 2)).excerpts; };
+  assert.equal((await send("brief")).length, 2, "nothing is held back before a refusal");
+  f.input.intermediate.rejectedExamples = ["a 50MB file of zeros"];
+  assert.deepEqual((await send("brief")).map(e => [e.id, e.text]), [["source-1", quote], ["source-2", "Some documents are already compressed."]]);
+  assert.equal(f.input.preparation.excerpts[1].text.includes("zeros"), true, "the prepared sources themselves are untouched");
+  f.input.preparation.excerpts = [{ id: "source-3", title: "Only zeros", citation: "Fixture 3", text: "Zeros in a 50MB file." }];
+  assert.equal((await send("brief")).length, 1, "the AI is never left without any source");
+});
+
+test("a brief names what its example is about", async () => {
+  const f = await fixture(); f.value.brief.subject = " a synthetic box ";
+  assert.equal((await f.writeStage(f.input, complete(f.value))).candidate.brief.subject, "a synthetic box");
+  for (const subject of [undefined, "", "x".repeat(81), 3]) {
+    const g = await fixture(); if (subject !== undefined) g.value.brief.subject = subject;
+    const result = await g.writeStage(g.input, complete(g.value));
+    assert.equal(result.state, "done"); assert.equal(Object.hasOwn(result.candidate.brief, "subject"), false, "an unusable name never blocks the brief");
+  }
+  assert.match(f.input.preparation.prompts.find(p => p.stage === "brief").template, /subject names the one thing the example is about/);
+});
+
 test("another brief may not repeat the refused example, and a drawing of it is dropped", async () => {
-  const again = await fixture(); again.input.intermediate.rejectedExamples = [zeros]; again.value.brief.example = fact("Take a 50MB file of zeros that compressed to 49 KB.");
+  const again = await fixture(); again.input.intermediate.rejectedExamples = [refused]; again.value.brief.example = fact("Take a 50MB file of zeros that compressed to 49 KB.");
   await blocked(again, "rejected-example");
   again.value.brief.example = fact("On the same box, Aster stores 10 units.");
   assert.equal((await again.writeStage(again.input, complete(again.value))).state, "done");
-  const video = await fixture("storyboard", "Video"); video.input.intermediate.rejectedExamples = ["Holiday photos in an album"];
+  const video = await fixture("storyboard", "Video"); video.input.intermediate.rejectedExamples = ["holiday photos"];
   video.value.sceneGraphics = five(drawing({ title: "Holiday photos", subtitle: "An album" }));
   const drawnBoard = await video.writeStage(video.input, complete(video.value));
   assert.equal(drawnBoard.state, "done"); assert.equal(drawnBoard.candidate.sceneGraphics[0], null); assert.ok(drawnBoard.candidate.sceneGraphics[1]);

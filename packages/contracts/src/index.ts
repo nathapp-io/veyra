@@ -807,6 +807,8 @@ export interface StudioBrief {
   question: string;
   answer: string;
   example: string;
+  /** The thing the example is about, in a few words, such as "a PDF". */
+  subject?: string;
   /** The shared situation of a comparison; every later stage must reuse it exactly. */
   comparedOn?: string;
   evidence: StudioBlock[];
@@ -886,6 +888,8 @@ export interface StudioExampleCheck {
   /** Brief candidate this decision is about. */
   candidateId: string;
   text: string;
+  /** What the example is about; turning it down keeps this out. Null on briefs that never named it. */
+  subject: string | null;
   /** The situation every compared item is judged on; null when nothing is compared. */
   comparedOn: string | null;
   /** The exact quotes the example cites. */

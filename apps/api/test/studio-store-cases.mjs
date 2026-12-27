@@ -114,7 +114,7 @@ export const sharedStudioCases = [
     const brief = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: 'brief', inputDigest: 'brief-1' }));
     const drafted = await store.finishStep(run.topicId, run.runId, brief.key, { leaseId: brief.leaseId, generation: brief.generation, inputDigest: brief.inputDigest,
       outputDigest: 'output', result: {}, candidate: { id, runId: run.runId, version: 1, output: 'Brief', shape: 2, inputDigest: brief.inputDigest, dependencies: [brief.key], citations: [],
-        brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'First example', evidence: [] } } });
+        brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'First example, told at length', subject: 'First example', evidence: [] } } });
     const post = input => other.claimStep(run.topicId, run.runId, stepInput(input, { inputDigest: 'post-1' }));
     assert.equal(await post(drafted), null, 'the store itself refuses copy from an undecided example');
     const decide = (target, extra) => { const action = { kind: 'example', requestId: randomUUID(), expectedVersion: drafted.version, decision: 'use', candidateId: id, ...extra };

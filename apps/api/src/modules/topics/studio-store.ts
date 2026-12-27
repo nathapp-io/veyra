@@ -109,7 +109,7 @@ export interface StudioRun {
   visualRejections?: { scene: string; sceneDigest: string; assetId: string }[];
   /** Brief candidate whose example the creator accepted. */
   acceptedExample?: string;
-  /** Examples the creator turned down, so the next brief avoids them. */
+  /** What each example the creator turned down was about, so later text avoids it. */
   rejectedExamples?: string[];
   /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
   clearTakes?: { scene: string; lineDigest: string }[];
@@ -465,7 +465,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           if (action.decision === "use") run.acceptedExample = pending.id;
           else {
             if (studioCompletions(run) >= 8) return conflict;
-            run.rejectedExamples = [...run.rejectedExamples ?? [], ...new Set([pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])])];
+            run.rejectedExamples = [...run.rejectedExamples ?? [], ...new Set([pending.brief.subject ?? pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])])];
             for (const step of studioActiveSteps(run)) if (step.stage === "brief") step.invalidated = true;
             // A new generation gives the next brief its own step.
             run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;

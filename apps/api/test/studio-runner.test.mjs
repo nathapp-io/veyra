@@ -173,7 +173,7 @@ test('nothing is written from an example until the creator accepts it', async t 
   assert.deepEqual(h.calls, ['evidence', 'brief'], 'waiting costs no completion');
   const view = await h.runner.current(h.run.topicId);
   assert.equal(view.status, 'blocked'); assert.equal(view.nextAction.kind, 'approve-example'); assert.match(view.reason, /example/);
-  assert.equal(view.example.text, 'Zipping holiday photos of a text file');
+  assert.equal(view.example.text, 'Zipping holiday photos of a text file'); assert.equal(view.example.subject, null);
   assert.deepEqual(view.example.sources, [{ title: 'Synthetic zip notes', citation: 'Fixture 1', quote: 'Zipping a text file.' }], 'only quotes the example cites');
   assert.ok(view.example.unfamiliar.includes('holiday') && view.example.unfamiliar.includes('photos'));
   assert.equal(view.usage.completions, 2);

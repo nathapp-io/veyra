@@ -5,7 +5,7 @@ import type {
 import type { AiService } from "./ai.service";
 import { createAiClient } from "./ai-gateway";
 import { STUDIO_GRAPHICS_GUIDE, STUDIO_GRAPHICS_SHAPE, studioSceneGraphics } from "./studio-graphics";
-import { retellsRejected } from "../topics/studio-terms";
+import { mentionsRejected, topicWords } from "../topics/studio-terms";
 import { decodeNarrationBoard, STORYBOARD_PREFIX } from "../topics/narration-view";
 
 export type WritingStage = "evidence" | "brief" | "post" | "storyboard";
@@ -50,7 +50,7 @@ const COMPARISON = ` Replace comparison:null with {"items":["each named item"],"
 export function studioWritingShape(stage: WritingStage, { format, title }: Pick<TopicInput, "format" | "title">): string {
   const common = '"citations":[{"id":"c1","excerptId":"selected excerpt id","quote":"verbatim substring"}],"conflicts":[{"citations":["c1","c2"],"reason":"incompatible evidence"}],"comparison":null';
   const payload = stage === "evidence" ? '"assertions":[BLOCK]' : stage === "brief" ?
-    '"brief":{"audience":"...","question":"...","answer":BLOCK,"example":BLOCK,"evidence":[BLOCK]}' : stage === "post" ?
+    '"brief":{"audience":"...","question":"...","answer":BLOCK,"example":BLOCK,"subject":"...","evidence":[BLOCK]}' : stage === "post" ?
       '"blocks":[BLOCK],"short":[BLOCK]' :
       '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]],' + STUDIO_GRAPHICS_SHAPE + (format === "Both" ? "" : ',"short":[BLOCK]');
   const compared = namedItems(title);
@@ -181,21 +181,33 @@ function lifted(answer: unknown, stage: WritingStage): unknown {
 /** Whitelist every outgoing field, including nested intermediate text. */
 function outgoing(input: StudioWritingInput): object {
   const { preparation: p, intermediate: i } = input;
-  const shared = [p.topic.title, i.brief?.brief.example ?? "", i.brief?.brief.comparedOn ?? ""];
-  const kept = (block: StudioBlock) => !i.rejectedExamples?.length || !retellsRejected(block.text, i.rejectedExamples, shared);
-  const projectBlock = (b: StudioBlock) => b.kind === "factual" ? { kind: b.kind, text: b.text, citations: b.citations } : { kind: b.kind, text: b.text };
   const projectCitation = ({ id, excerptId, claimId, title, citation, quote }: StudioCitation) => ({ id, excerptId, claimId, title, citation, quote });
+  const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), i.brief?.brief.example ?? "", i.brief?.brief.comparedOn ?? ""];
+  // A comparison needs the facts for every item, whatever its example was about.
+  const refused = (value: string) => input.stage !== "evidence" && namedItems(p.topic.title).length === 0 && Boolean(i.rejectedExamples?.length) && mentionsRejected(value, i.rejectedExamples!, shared);
+  const kept = (block: StudioBlock) => !refused(block.text);
+  // What the AI cannot read it cannot tell again; the other paragraphs stay.
+  const readable = p.excerpts.flatMap(({ id, title, citation, text }) => {
+    const left = text.split("\n\n").filter(part => !refused(part)).join("\n\n");
+    return left.trim() ? [{ id, title, citation, text: left }] : [];
+  });
+  /** Quotes about a refused thing go too, unless kept text still rests on them. */
+  const quotes = (citations: StudioCitation[], blocks: StudioBlock[]) => {
+    const used = new Set(blocks.filter(kept).flatMap(block => block.kind === "factual" ? block.citations : []));
+    return citations.filter(item => used.has(item.id) || !refused(item.quote)).map(projectCitation);
+  };
+  const projectBlock = (b: StudioBlock) => b.kind === "factual" ? { kind: b.kind, text: b.text, citations: b.citations } : { kind: b.kind, text: b.text };
   const brief = (b: StudioBrief) => ({ audience: b.audience, question: b.question, answer: b.answer, example: b.example, ...(b.comparedOn === undefined ? {} : { comparedOn: b.comparedOn }), evidence: b.evidence.filter(kept).map(projectBlock) });
   const { title, format, style } = p.topic;
   const { voice, speed, style: preferenceStyle } = p.preferences;
   return {
     topic: { title, format, ...(style === undefined ? {} : { style }) },
     preferences: { ...(voice === undefined ? {} : { voice }), ...(speed === undefined ? {} : { speed }), ...(preferenceStyle === undefined ? {} : { style: preferenceStyle }) },
-    excerpts: p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
+    excerpts: readable.length > 0 ? readable : p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
     intermediate: {
-      ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(kept).map(projectBlock), citations: i.evidence.citations.map(projectCitation) } } : {}),
+      ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(kept).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
       ...(input.stage !== "evidence" && i.rejectedExamples?.length ? { rejectedExamples: [...i.rejectedExamples] } : {}),
-      ...((input.stage === "post" || input.stage === "storyboard") && i.brief ? { brief: { brief: brief(i.brief.brief), citations: i.brief.citations.map(projectCitation) } } : {}),
+      ...((input.stage === "post" || input.stage === "storyboard") && i.brief ? { brief: { brief: brief(i.brief.brief), citations: quotes(i.brief.citations, i.brief.brief.evidence) } } : {}),
       ...(input.stage === "storyboard" && p.topic.format === "Both" && i.post ? { post: { blocks: i.post.blocks.map(projectBlock), short: i.post.short,
         ...(i.post.shape === 2 && i.post.shortBlocks.length === 5 ? { sceneLines: i.post.shortBlocks.map(b => b.text) } : {}), citations: i.post.citations.map(projectCitation) } } : {}),
     },
@@ -264,19 +276,22 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     const rejected = frozen.intermediate.rejectedExamples ?? [];
     const settled = frozen.intermediate.brief?.brief;
     // Copy has to repeat its definitions and outcomes word for word, so their words are never held against it.
-    const shared = [p.topic.title, ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? ""] : [])];
-    const retold = (value: string) => rejected.length > 0 && retellsRejected(value, rejected, shared);
+    const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? ""] : [])];
+    const retold = (value: string) => rejected.length > 0 && mentionsRejected(value, rejected, shared);
     let candidate: StudioCandidate | null = null;
     let assertions: FactualBlock[];
     if (stage === "evidence") {
       assertions = [...blocks(parsed.assertions, citations, "assertion"), ...comparison];
     } else if (stage === "brief") {
-      exact(parsed.brief, ["audience", "question", "answer", "example", "evidence"], "brief");
+      // Briefs may leave the subject out; the example's own text then stands for it.
+      const named = record(parsed.brief) && Object.hasOwn(parsed.brief, "subject");
+      exact(parsed.brief, ["audience", "question", "answer", "example", "evidence", ...(named ? ["subject"] : [])], "brief");
       const b = parsed.brief;
+      const subject = text(b.subject) && Array.from(b.subject).length <= 80 ? b.subject.trim() : undefined;
       if (!text(b.audience) || !text(b.question)) invalid("malformed-output", "brief audience or question is blank");
       const answer = block(b.answer, citations, "brief answer");
       const example = block(b.example, citations, "brief example");
-      if (retold(example.text) || (comparedOn !== undefined && rejected.length > 0 && retellsRejected(comparedOn, rejected, [p.topic.title]))) invalid("rejected-example", "the brief repeats an example that was turned down");
+      if (retold(example.text) || retold(answer.text) || (subject !== undefined && retold(subject)) || (comparedOn !== undefined && rejected.length > 0 && mentionsRejected(comparedOn, rejected, [p.topic.title]))) invalid("rejected-example", "the brief repeats an example that was turned down");
       // The answer and example are cited evidence too, so the list itself may be
       // empty; one already listed is not repeated.
       const listed = Array.isArray(b.evidence) && b.evidence.length === 0 ? [] : blocks(b.evidence, citations, "brief evidence");
@@ -286,7 +301,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
         else listed[at] = { ...item, citations: [...new Set([...listed[at]!.citations, ...item.citations])] as [string, ...string[]] };
       }
       assertions = [...listed, ...comparison];
-      candidate = { ...metadata, shape: 2, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: answer.text, example: example.text, ...(comparedOn === undefined ? {} : { comparedOn }), evidence: assertions } };
+      candidate = { ...metadata, shape: 2, output: "Brief", citations, brief: { audience: b.audience, question: b.question, answer: answer.text, example: example.text, ...(subject === undefined ? {} : { subject }), ...(comparedOn === undefined ? {} : { comparedOn }), evidence: assertions } };
     } else if (stage === "post") {
       const standalone = blocks(parsed.blocks, citations, "post block");
       const short = blocks(parsed.short, citations, "short copy block");

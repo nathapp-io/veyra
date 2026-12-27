@@ -208,13 +208,13 @@ test("resume consent shows the exact change text and targets before confirming",
 });
 const candidateId = "99999999-9999-4999-8999-000000000011";
 const waiting = (extra = {}, fields = {}) => run({ status: "blocked", reason: "Check the example before the copy is written", nextAction: { kind: "approve-example", label: "Check the example" },
-  usage: { completions: 2, remaining: 6 }, example: { candidateId, text: "Zipping holiday photos", comparedOn: null, unfamiliar: ["holiday", "photos"],
+  usage: { completions: 2, remaining: 6 }, example: { candidateId, text: "Zipping holiday photos", subject: "holiday photos", comparedOn: null, unfamiliar: ["holiday", "photos"],
     sources: [{ title: "Synthetic zip notes", citation: "Fixture 1", quote: "Zipping a text file saves space." }], ...extra }, ...fields });
 test("the drafted example is shown with its quotes and words no source contains", async t => {
   const { page, button, requests } = await setup(t, { current: waiting() });
   const check = page.getByRole("region", { name: "Check the example" });
   const text = await check.innerText();
-  for (const value of ["Zipping holiday photos", "Not in the sources the AI read: holiday, photos.", "Synthetic zip notes", "Fixture 1", "Zipping a text file saves space.", "Nothing has been written or recorded yet"]) assert.ok(text.includes(value), value);
+  for (const value of ["About: holiday photos", "Zipping holiday photos", "Not in the sources the AI read: holiday, photos.", "Synthetic zip notes", "Fixture 1", "Zipping a text file saves space.", "Nothing has been written or recorded yet"]) assert.ok(text.includes(value), value);
   assert.equal(await page.evaluate(() => document.activeElement.textContent), "Is this example right?");
   assert.equal(await button("Resume").count(), 0, "accepting is the only way on"); assert.equal(await button("Stop").count(), 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -229,7 +229,7 @@ test("the drafted example is shown with its quotes and words no source contains"
 });
 test("asking for another example states its cost and needs room for the writing", async t => {
   const { page, button, requests } = await setup(t, { current: waiting({ unfamiliar: [], sources: [] }) });
-  await page.getByText("Asking for another uses one more completion.").waitFor();
+  await page.getByText("Asking for another uses one more completion and keeps this one out of the post and the video.").waitFor();
   assert.equal(await page.getByText(/Not in the sources/).count(), 0);
   await page.getByText(/names no source/).waitFor();
   await button("Ask for another").click();
@@ -266,6 +266,11 @@ test("the finished copy lists likely typos first and folds the other words away"
     else await region(other.page).getByText("Zig saves space.").waitFor();
     assert.equal(await other.page.getByRole("region", { name: "Words to check" }).count(), count);
   }
+});
+test("an example from an API that does not name its subject still opens", async t => {
+  const { page, button } = await setup(t, { current: waiting({ subject: undefined }) });
+  await button("Use this example").waitFor();
+  assert.equal(await page.getByText(/^About:/).count(), 0);
 });
 test("an incomplete example fails closed", async t => {
   const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });
