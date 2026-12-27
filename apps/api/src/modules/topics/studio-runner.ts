@@ -4,7 +4,7 @@ import type {
   MediaAsset, PreviewBoard, RunView, StudioJob, StudioJobFinish, StudioJobInput, StudioJobLease,
   NarrationBeat, StudioJobStep, StudioNextAction, StudioStageKey, StudioWorkerHeartbeat, Style,
 } from "@veyra/contracts";
-import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
+import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingReason, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
 import { studioSpokenLine } from "./studio-spoken";
 import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
@@ -23,6 +23,8 @@ export interface StudioRunnerStore extends StudioStore {
 }
 const json = (value: unknown): StudioJson => JSON.parse(JSON.stringify(value)) as StudioJson;
 const completions = studioCompletions;
+/** Another attempt cannot settle these: the outcome is unknown, or a person must decide. */
+const NEEDS_CREATOR: ReadonlySet<StudioWritingReason> = new Set(["invalid-input", "completion-unavailable", "tool-request", "source-decision"]);
 const latest = studioLatestCandidate;
 const writingStages = (run: StudioRun): WritingStage[] => ["evidence", "brief", ...(run.topic.format === "Video" ? [] : ["post" as const]), ...(run.topic.format === "Post" ? [] : ["storyboard" as const])];
 const done = (run: StudioRun, stage: StudioStageKey, scene: string | null = null) => studioActiveSteps(run).find(s => s.stage === stage && s.scene === scene && s.state === "done");
@@ -148,9 +150,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
       if (result.state === "blocked") {
-        await this.blockWriting(run, step, result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" :
-          result.detail ? `${result.reason}: ${result.detail}` : result.reason,
-          { nextAction: result.nextAction, citations: result.citations });
+        const reason = result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" :
+          result.detail ? `${result.reason}: ${result.detail}` : result.reason;
+        const blocker = { nextAction: result.nextAction, citations: result.citations };
+        // Asking again often fixes a badly formed answer; the consent already allows it.
+        if (!NEEDS_CREATOR.has(result.reason) && await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId, { reason, blocker })) return;
+        await this.blockWriting(run, step, reason, blocker);
         return;
       }
       await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: step.leaseId, generation: step.generation,

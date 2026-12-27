@@ -101,9 +101,9 @@ export class StudioPrepareService {
     }
     // Topic evidence wins any catalog id collision, so citations are unambiguous.
     const candidates = new Map([...this.catalog, ...evidence].map(item => [item.id, item]));
-    const excerpts = rankExcerpts(topic.title, [...candidates.values()]);
-    const provider = structuredClone(this.ai.options().pairs[0] ?? null);
     const claimIds = new Set(evidence.map(item => item.id));
+    const excerpts = rankExcerpts(topic.title, [...candidates.values()], claimIds);
+    const provider = structuredClone(this.ai.options().pairs[0] ?? null);
     const prepared: StudioPrepare = {
       token: randomUUID(), expiresAt: new Date(this.now() + 600_000).toISOString(),
       topic, provider, prompts: promptTemplates(topic, prefs), excerpts,
@@ -285,14 +285,42 @@ function validateCatalog(value: unknown): StudioExcerpt[] {
     return { id: item.id, title: item.title, citation: item.citation, text: item.text };
   });
 }
-function rankExcerpts(title: string, items: StudioExcerpt[]): StudioExcerpt[] {
-  const words = [...new Set(title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
-  return items.map(item => {
-    const haystack = `${item.title} ${item.text}`.toLowerCase();
-    const score = words.reduce((sum, word) => sum + haystack.split(word).length - 1, 0);
-    return { item, score };
-  }).filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id))
+/** Words that say nothing about a topic, so sharing them never makes a source relevant. */
+const COMMON = new Set(("a an the this that these those it its i me my we us our you your they them their he she his her who whom whose which what when where why how " +
+  "is are was were be been being am do does did done can could will would shall should may might must have has had " +
+  "and or but nor so if as than then of in on at by for from with without into onto to up out off over under about between vs versus " +
+  "not no yes more most less least much many some any all each every one two really actually still just only also too very " +
+  "compare difference differences different need needs needed mean means use used using get gets make makes").split(" "));
+/** Scripts that write without spaces keep matching inside the text. */
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Hangul}]/u;
+/** One form for "zip", "zips", "zipped" and "zipping". English endings only; it only has to be the same for both sides. */
+function stem(word: string): string {
+  if (!/^[a-z]{4,}$/.test(word)) return word;
+  const single = word.replace(/(?<=s|x|z|ch|sh)es$|(?<![siu])s$/, "");
+  const base = single.replace(/(?<=[aeiouy].*)(?:ing|ed)$/, "").replace(/([^aeiou])\1$/, "$1").replace(/(?:ie|y)$/, "i").replace(/e$/, "");
+  return base.length >= 3 ? base : single;
+}
+/** Contractions and possessives say nothing by themselves: "what's" is "what", and "don't" is dropped. */
+const terms = (text: string): string[] => text.toLowerCase().replace(/\p{L}+n['’]t\b/gu, " ").replace(/['’](?:s|re|ve|ll|d|m)\b/g, " ")
+  .match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * The topic's own claims always go first: the creator attached them. Catalog
+ * sources follow by how many different topic words they share, then how often.
+ * One that shares far fewer than the best match is about something else.
+ */
+function rankExcerpts(title: string, items: StudioExcerpt[], own: ReadonlySet<string>): StudioExcerpt[] {
+  const wanted = [...new Set(terms(title).filter(word => !COMMON.has(word)).map(stem))];
+  const scored = items.map(item => {
+    const text = `${item.title} ${item.text}`;
+    const counts = new Map<string, number>();
+    for (const word of terms(text)) counts.set(stem(word), (counts.get(stem(word)) ?? 0) + 1);
+    const hits = wanted.map(word => UNSPACED.test(word) ? text.toLowerCase().split(word).length - 1 : counts.get(word) ?? 0);
+    return { item, own: own.has(item.id), shared: hits.filter(count => count > 0).length, total: hits.reduce((sum, count) => sum + count, 0) };
+  });
+  const best = Math.max(0, ...scored.map(entry => entry.shared));
+  return scored.filter(entry => entry.own || (entry.shared > 0 && entry.shared * 3 >= best))
+    .sort((a, b) => Number(b.own) - Number(a.own) || b.shared - a.shared || b.total - a.total || a.item.id.localeCompare(b.item.id))
     .slice(0, 8).map(({ item }) => ({ ...item, text: Array.from(item.text).slice(0, 2000).join("") }));
 }
 function promptTemplates(topic: TopicInput, prefs: StudioPreferences): StudioPrompt[] {

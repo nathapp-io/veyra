@@ -115,10 +115,42 @@ test('AC-11 transient safe failure receives at most two retries', async t => {
 });
 test('Safety: a rejected answer shows which rule failed and keeps it across restart', async t => {
   const h = await runnerFixture(t, 'Post', { writeStage: async () => ({ state: 'blocked', reason: 'ungrounded', detail: 'brief example is not a cited factual block', citations: [], nextAction: { kind: 'revise', label: 'Prepare a corrected writing request' } }) });
-  await h.runner.tick();
+  await h.drive(6);
   const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
   const view = await new StudioRunner(h.store, h.options).current(h.run.topicId);
+  assert.equal(view.status, 'blocked'); assert.equal(view.usage.completions, 3, 'three attempts, then the creator decides');
+  assert.equal(view.nextAction.kind, 'revise');
   assert.equal(view.reason, 'ungrounded: brief example is not a cited factual block');
+});
+test('an unusable answer is asked for again by itself and every attempt counts', async t => {
+  const failures = new Map([['brief', 1], ['post', 2]]);
+  const h = await runnerFixture(t, 'Post', { writeStage: async input => {
+    const left = failures.get(input.stage) ?? 0; failures.set(input.stage, left - 1);
+    return left > 0 ? { state: 'blocked', reason: 'malformed-output', detail: 'the answer is not valid JSON', citations: [], nextAction: { kind: 'revise', label: 'Prepare a corrected writing request' } } : h.writer(input);
+  } });
+  await h.drive(8);
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(view.status, 'review'); assert.equal(view.reason, null);
+  assert.deepEqual(h.calls, ['evidence', 'brief', 'post']);
+  assert.equal(view.usage.completions, 6); assert.equal(view.usage.remaining, 2);
+});
+test('automatic attempts never pass the eight completions of one consent', async t => {
+  let calls = 0; const seen = new Map();
+  const h = await runnerFixture(t, 'Both', { writeStage: async input => {
+    calls++; const n = (seen.get(input.stage) ?? 0) + 1; seen.set(input.stage, n);
+    return n < 3 ? { state: 'blocked', reason: 'ungrounded', detail: 'synthetic', citations: [], nextAction: { kind: 'revise', label: 'Fix' } } : h.writer(input);
+  } });
+  await h.drive(14);
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(calls, 8); assert.equal(view.status, 'blocked'); assert.equal(view.reason, 'ungrounded: synthetic');
+});
+test('an uncertain charge, a tool request or a source conflict is never asked again', async t => {
+  for (const reason of ['completion-unavailable', 'tool-request', 'source-decision', 'invalid-input']) {
+    let calls = 0;
+    const h = await runnerFixture(t, 'Post', { writeStage: async () => { calls++; return { state: 'blocked', reason, citations: [], nextAction: { kind: 'clarify', label: 'Decide' } }; } });
+    await h.drive(5);
+    assert.equal(calls, 1, reason); assert.equal((await h.read()).status, 'blocked');
+  }
 });
 test('Safety: blocked writing retains exact citations and its source decision across restart', async t => {
   const citation = { id: 'c1', excerptId: 'local', claimId: null, title: 'Fixture source', citation: 'Synthetic catalog', quote: 'Exact fixture quote' };

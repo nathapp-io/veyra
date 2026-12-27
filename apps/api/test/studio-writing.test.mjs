@@ -470,7 +470,7 @@ test("every stage asks for the shared example word for word and for all keys", (
 test("a shared short copy is written as five scenes and split without repeats", () => {
   const both = { format: "Both", title: "Synthetic topic" };
   assert.match(studioWritingShape("post", both), /exactly five short BLOCKs, one per scene/);
-  assert.match(studioWritingShape("post", both), /may summarize the definitions and outcomes/);
+  assert.match(studioWritingShape("post", { ...both, title: "Rent vs buy" }), /may summarize the definitions and outcomes/);
   assert.doesNotMatch(studioWritingShape("post", { ...both, format: "Post" }), /one per scene/);
   assert.match(studioWritingShape("storyboard", both), /Split that copy once, in order, .* never repeat, drop or reword any of it/);
 });
@@ -514,7 +514,7 @@ test("a citation number that lost its letter means the one citation with that nu
 
 test("comparison outcomes are asked to vary and to describe the thing, not its label", () => {
   for (const stage of ["evidence", "brief", "post", "storyboard"]) {
-    const shape = studioWritingShape(stage, { format: "Both", title: "Synthetic" });
+    const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
     assert.match(shape, /Only the example field repeats the example/, stage);
     assert.match(shape, /never the same opening words/, stage);
     assert.match(shape, /never about its label, name or definition/, stage);
@@ -542,6 +542,36 @@ test("comparison entries repeated word for word count once, and differing ones s
     const swapped = await fixture(); const entries = swapped.value.comparison[key];
     entries[2] = structuredClone(entries[0]); await blocked(swapped, reason);
   }
+});
+
+test("only a title that names compared items asks for a comparison", async () => {
+  const items = title => /must be exactly (\[.*?\])/.exec(studioWritingShape("post", { format: "Both", title }))?.[1] ?? null;
+  for (const [title, expected] of [
+    ["RAM vs storage: which one does your computer need?", '["RAM","storage"]'],
+    ["Passkey vs password: what's the difference?", '["Passkey","password"]'],
+    ["Backups: cloud versus local", '["cloud","local"]'],
+    ["What is the difference between a router and a modem?", '["router","a modem"]'.replace("a modem", "modem")],
+    ["Compare Aster, Birch, and Cedar.", '["Aster","Birch","Cedar"]'],
+    ["The difference between HTTP and HTTPS, explained", '["HTTP","HTTPS"]'], ["Yahoo! vs Google", '["Yahoo!","Google"]'],
+    ["What's the difference between AI, ML and deep learning, and why does it matter?", '["AI","ML","deep learning"]'],
+    ["Rent vs buy in plain English", '["Rent","buy"]'], ["LLM vs VLM vs VLLM vs vLLM", '["LLM","VLM","VLLM","vLLM"]'],
+    ["Does zipping a file twice save more space?", null], ["Facts and figures", null], ["How passkeys work: a short guide", null],
+  ]) assert.equal(items(title), expected, title);
+  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+    const shape = studioWritingShape(stage, { format: "Both", title: "Does zipping a file twice save more space?" });
+    assert.match(shape, /not a comparison: return "comparison":null/, stage);
+    assert.doesNotMatch(shape, /outcome|definitions?"/, stage);
+  }
+});
+
+test("a comparison the title never asked for is ignored instead of repeating the copy", async () => {
+  const f = await fixture(); f.input.preparation.topic.title = "Does synthetic storage save space?";
+  const plain = structuredClone(f.value); plain.comparison = null;
+  const expected = await f.writeStage(f.input, complete(plain));
+  assert.equal(expected.state, "done");
+  assert.deepEqual(await f.writeStage(f.input, complete(f.value)), expected);
+  f.value.comparison = { broken: true };
+  assert.deepEqual(await f.writeStage(f.input, complete(f.value)), expected);
 });
 
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {

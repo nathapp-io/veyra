@@ -87,6 +87,34 @@ test("AC-4 prepareStudio ranks at most eight relevant synthetic catalog excerpts
   assert.deepEqual((await service.prepareStudio({ topic })).excerpts, prepared.excerpts);
 });
 
+test("sources match whole topic words, never letters or everyday words inside others", async () => {
+  const catalog = [entry("model", "A language model is a category of data that can take a name at a rate."), entry("space", "Office space for a team."),
+    entry("zip", "Zipped files save space. Zipping twice adds overhead."), entry("exception", "A zip of zeros can shrink again when a file repeats.")];
+  const { service } = await fixture({ catalog });
+  const ids = async title => (await service.prepareStudio({ topic: { title, format: "Post" } })).excerpts.map(e => e.id);
+  assert.deepEqual(await ids("Does zipping a file twice save more space?"), ["zip", "exception"]);
+  assert.deepEqual(await ids("What is a model?"), ["model"]);
+  assert.deepEqual(await ids("Is it what you need?"), [], "no topic word means no source, never a random one");
+});
+
+test("sources match across word endings and ignore contractions", async () => {
+  const found = async (title, text) => (await (await fixture({ catalog: [entry("source", text)] })).service.prepareStudio({ topic: { title, format: "Post" } })).excerpts.length === 1;
+  for (const [title, text] of [["What are browser cookies?", "A cookie is data."], ["Best movie apps", "Movies stream."], ["Change one setting", "Open settings."],
+    ["Guitar strings", "A string breaks."], ["Embedding models", "Embeddings are lists."], ["Is this a virus?", "Viruses spread."], ["Remote control tips", "It is controlled."],
+    ["Why don't batteries last?", "A battery ages."], ["Installing apps", "Install one."], ["Boxes", "A box."], ["How long is a second?", "Seconds pass."], ["What's a zip bomb?", "Zipped data."]]) {
+    assert.equal(await found(title, text), true, title);
+  }
+  for (const [title, text] of [["What's a zip bomb?", "It's a gardener's guide."], ["Why don't batteries last?", "Plants don't grow."], ["Guitar strings", "Strong straps."]]) {
+    assert.equal(await found(title, text), false, title);
+  }
+  assert.equal(await found("비밀번호 관리", "비밀번호를 안전하게"), true);
+});
+
+test("titles in scripts without spaces still find their sources", async () => {
+  const { service } = await fixture({ catalog: [entry("cjk", "关于图片压缩的说明"), entry("other", "Gardening tools.")] });
+  assert.deepEqual((await service.prepareStudio({ topic: { title: "图片压缩", format: "Post" } })).excerpts.map(e => e.id), ["cjk"]);
+});
+
 test("AC-5 prepareStudio truncates an included UTF-8 excerpt to 2000 characters", async () => {
   const text = "Image compression " + "😀".repeat(2100);
   const { service } = await fixture({ catalog: [entry("long", text)] });

@@ -183,7 +183,8 @@ export interface StudioStore {
   applyStudioAction(input: StudioActionInput): Promise<StudioResult>;
   listStudioRuns(): Promise<{ topicId: string; runId: string }[]>;
   setStudioState(topicId: string, runId: string, expectedVersion: number, status: "blocked" | "review", reason: string | null, blocker?: StudioRun["blocker"]): Promise<StudioResult>;
-  retryStudioStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
+  /** Releases one step for another attempt. After the third, the run blocks with `last`, the reason it failed. */
+  retryStudioStep(topicId: string, runId: string, key: string, leaseId: string, last?: { reason: string; blocker: NonNullable<StudioRun["blocker"]> }): Promise<boolean>;
   readStudioScope(topicId: string): Promise<StudioScope | null>;
   startRun(input: StudioStartInput): Promise<StudioResult>;
   readRun(topicId: string, runId?: string): Promise<StudioRun | null>;
@@ -489,14 +490,18 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         return structuredClone(run);
       });
     },
-    async retryStudioStep(topicId, runId, key, leaseId) {
+    async retryStudioStep(topicId, runId, key, leaseId, last) {
       return transact(topicId, null, { runs: "meta", runId }, state => {
         const run = owned(state, runId);
         const step = run?.steps.find(s => s.key === key);
         if (!run || !step || !leased(run, step, leaseId, state)) return false;
-        // Only a positively identified safe pre-dispatch failure may release billable work.
+        // Billable work is released only when its outcome is certain: never sent, or
+        // answered in full with something unusable. Every attempt counts against consent.
         step.state = "retry"; step.leaseExpiresAt = 0;
-        if (step.attempts >= 3) { run.status = "blocked"; run.reason = "Safe retry limit reached"; }
+        if (step.attempts >= 3 || (last && studioCompletions(run) >= 8)) {
+          run.status = "blocked"; run.reason = last?.reason ?? "Safe retry limit reached";
+          if (last) run.blocker = structuredClone(last.blocker);
+        }
         else run.status = "queued";
         run.version++;
         state.touch(run);
