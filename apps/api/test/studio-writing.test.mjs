@@ -399,8 +399,8 @@ test("prompts name each comparison item exactly and define what a source conflic
   const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
   const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, { workerHeartbeat: () => Date.now() });
   const prepare = async title => (await service.prepareStudio({ topic: { title, format: "Both", style: "Simple" } })).prompts;
-  for (const { template } of await prepare("ASTER vs aster vs Birch")) {
-    assert.ok(template.includes('comparison.items must be exactly ["ASTER","aster","Birch"]'));
+  for (const { template, stage } of await prepare("ASTER vs aster vs Birch")) {
+    assert.ok(template.includes(stage === "evidence" ? 'compares exactly ["ASTER","aster","Birch"]; collect facts about each' : 'comparison.items must be exactly ["ASTER","aster","Birch"]'));
     assert.match(template, /capitalization/);
     assert.match(template, /similar names is not a conflict/);
   }
@@ -455,12 +455,12 @@ test("a repeated title item is asked for once and storyboard rules stay out of o
   const { StudioPrepareService } = await import("../dist/modules/topics/studio-prepare.js");
   const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, { workerHeartbeat: () => Date.now() });
   const { prompts } = await service.prepareStudio({ topic: { title: "Rent vs buy vs Rent", format: "Both", style: "Simple" } });
-  for (const { template } of prompts) assert.ok(template.includes('must be exactly ["Rent","buy"]'));
+  for (const { template } of prompts) assert.match(template, /(?:must be|compares) exactly \["Rent","buy"\]/);
   assert.deepEqual(prompts.map(({ template }) => /Both must omit short/.test(template)), [false, false, false, true]);
 });
 
 test("every stage asks for the shared example word for word and for all keys", () => {
-  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+  for (const stage of ["brief", "post", "storyboard"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
     assert.match(shape, /each outcome's example must repeat comparison\.example word for word/);
     assert.match(shape, /one complete, valid JSON object with every key shown; only conflicts may be an empty list/);
@@ -513,7 +513,7 @@ test("a citation number that lost its letter means the one citation with that nu
 });
 
 test("comparison outcomes are asked to vary and to describe the thing, not its label", () => {
-  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+  for (const stage of ["brief", "post", "storyboard"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
     assert.match(shape, /Only the example field repeats the example/, stage);
     assert.match(shape, /never the same opening words/, stage);
@@ -559,7 +559,7 @@ test("only a title that names compared items asks for a comparison", async () =>
   ]) assert.equal(items(title), expected, title);
   for (const stage of ["evidence", "brief", "post", "storyboard"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Does zipping a file twice save more space?" });
-    assert.match(shape, /not a comparison: return "comparison":null/, stage);
+    assert.match(shape, stage === "evidence" ? /facts only: return "comparison":null/ : /not a comparison: return "comparison":null/, stage);
     assert.doesNotMatch(shape, /outcome|definitions?"/, stage);
   }
 });
@@ -572,6 +572,30 @@ test("a comparison the title never asked for is ignored instead of repeating the
   assert.deepEqual(await f.writeStage(f.input, complete(f.value)), expected);
   f.value.comparison = { broken: true };
   assert.deepEqual(await f.writeStage(f.input, complete(f.value)), expected);
+});
+
+test("a comparison is settled in the brief and later stages must keep its example", async () => {
+  const evidence = await fixture("evidence");
+  const collected = await evidence.writeStage(evidence.input, complete(evidence.value));
+  assert.deepEqual(collected.evidence.assertions, evidence.value.assertions, "no outcome exists before the creator sees an example");
+  const brief = await fixture();
+  const drafted = await brief.writeStage(brief.input, complete(brief.value));
+  assert.equal(drafted.candidate.brief.comparedOn, "the same box");
+  const post = await fixture("post"); post.input.intermediate.brief = drafted.candidate;
+  assert.equal((await post.writeStage(post.input, complete(post.value))).state, "done");
+  post.value.comparison.example = "another box"; post.value.comparison.outcomes.forEach(o => { o.example = "another box"; });
+  assert.match((await blocked(post, "comparison-example")).detail, /approved example/);
+});
+
+test("examples are asked for from the sources, kept to the approved one, and never repeated after a refusal", async () => {
+  const f = await fixture(); f.input.intermediate.rejectedExamples = ["Holiday photos"];
+  const template = f.input.preparation.prompts.find(p => p.stage === "brief").template;
+  assert.match(template, /one of the selected excerpts itself describes/); assert.match(template, /rejectedExamples/);
+  const sent = [];
+  await f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(f.value)(); });
+  assert.match(sent[0], /"rejectedExamples":\["Holiday photos"\]/);
+  for (const format of ["Post", "Both"]) assert.match(studioWritingShape("post", { format, title: "Synthetic" }), /approved the brief's example: use that one and never add another/);
+  assert.doesNotMatch(studioWritingShape("post", { format: "Both", title: "Rent vs buy" }), /situation of your own/);
 });
 
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {

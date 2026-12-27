@@ -66,6 +66,7 @@ before(async () => {
     }
     else if (path.endsWith("/actions")) {
       if (body.kind === "resume" && !body.token && state.expired) status = 409;
+      else if (state.failAction) { state.failAction = false; status = 503; }
       else data = state.current = run({ status: body.kind === "stop" ? "stopped" : "queued", version: body.expectedVersion + 1 });
     } else if (path.endsWith("/revisions")) data = { topicId: topic.id, kind: path.includes("/Post/") ? "Post" : "Video", history: [], choices: [] };
     else if (path.endsWith("/brief")) data = { verified: [], history: [] };
@@ -204,6 +205,56 @@ test("resume consent shows the exact change text and targets before confirming",
   assert.ok(text.includes("Current inputs changed; regenerate dependent outputs."), text);
   assert.ok(text.includes("storyboard, narration"), text);
   assert.equal(requests.filter(r => r.body?.kind === "resume").length, 0, "disclosure precedes confirmation");
+});
+const candidateId = "99999999-9999-4999-8999-000000000011";
+const waiting = (extra = {}, fields = {}) => run({ status: "blocked", reason: "Check the example before the copy is written", nextAction: { kind: "approve-example", label: "Check the example" },
+  usage: { completions: 2, remaining: 6 }, example: { candidateId, text: "Zipping holiday photos", comparedOn: null, unfamiliar: ["holiday", "photos"],
+    sources: [{ title: "Synthetic zip notes", citation: "Fixture 1", quote: "Zipping a text file saves space." }], ...extra }, ...fields });
+test("the drafted example is shown with its quotes and words no source contains", async t => {
+  const { page, button, requests } = await setup(t, { current: waiting() });
+  const check = page.getByRole("region", { name: "Check the example" });
+  const text = await check.innerText();
+  for (const value of ["Zipping holiday photos", "Not in the sources the AI read: holiday, photos.", "Synthetic zip notes", "Fixture 1", "Zipping a text file saves space.", "Nothing has been written or recorded yet"]) assert.ok(text.includes(value), value);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Is this example right?");
+  assert.equal(await button("Resume").count(), 0, "accepting is the only way on"); assert.equal(await button("Stop").count(), 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await button("Use this example").evaluate(el => { el.click(); el.click(); });
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  assert.equal(await check.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("role")), "status", "focus follows the decision");
+  const actions = requests.filter(r => r.path.endsWith(`/${runId}/actions`));
+  assert.equal(actions.length, 1);
+  const { requestId, ...body } = actions[0].body; assert.match(requestId, /^[\da-f-]{36}$/);
+  assert.deepEqual(body, { kind: "example", decision: "use", candidateId, expectedVersion: 7 });
+});
+test("asking for another example states its cost and needs room for the writing", async t => {
+  const { page, button, requests } = await setup(t, { current: waiting({ unfamiliar: [], sources: [] }) });
+  await page.getByText("Asking for another uses one more completion.").waitFor();
+  assert.equal(await page.getByText(/Not in the sources/).count(), 0);
+  await page.getByText(/names no source/).waitFor();
+  await button("Ask for another").click();
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  assert.equal(requests.find(r => r.body?.kind === "example").body.decision, "another");
+  const low = await setup(t, { current: waiting({}, { usage: { completions: 6, remaining: 2 } }) });
+  assert.equal(await low.button("Ask for another").isDisabled(), true);
+  assert.equal(await low.button("Use this example").isEnabled(), true);
+  const post = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: waiting({ comparedOn: "a synthetic parcel" }, { format: "Post", worker: null, usage: { completions: 6, remaining: 2 } }) });
+  await post.page.getByText("Everything is compared on: a synthetic parcel").waitFor();
+  assert.equal(await post.button("Ask for another").isEnabled(), true, "one output needs one completion less");
+});
+test("a lost example decision is retried as the identical submission", async t => {
+  const { page, button, requests } = await setup(t, { current: waiting(), failAction: true });
+  await button("Use this example").click();
+  await region(page).getByRole("alert").waitFor();
+  await button("Use this example").click();
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const [first, second] = requests.filter(r => r.body?.kind === "example").map(r => r.body);
+  assert.deepEqual(second, first);
+});
+test("an incomplete example fails closed", async t => {
+  const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });
+  await region(page).getByRole("alert").filter({ hasText: "Invalid run response" }).waitFor();
+  assert.equal(await button("Use this example").count(), 0);
 });
 test("AC-10 Post mode never shows the worker checklist", async t => {
   const { page, button } = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: run({ format: "Post", worker: null }) });

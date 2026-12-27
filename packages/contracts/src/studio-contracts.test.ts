@@ -390,6 +390,7 @@ const runViewKeys: Expect<
     | "candidates"
     | "citations"
     | "files"
+    | "example"
     | "renderJobId"
     | "eligibility"
     | "worker"
@@ -690,7 +691,7 @@ const approveBothAction: StudioApproveAction = {
   jobId: "J1",
 };
 const actionKinds: Expect<
-  Equal<StudioAction["kind"], "stop" | "resume" | "revise" | "save" | "approve">
+  Equal<StudioAction["kind"], "stop" | "resume" | "revise" | "example" | "save" | "approve">
 > = true;
 
 // AC-5 — StudioAction requires precise version targets for approval.

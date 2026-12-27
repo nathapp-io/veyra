@@ -6,8 +6,9 @@ import type {
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingReason, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
+import { studioExampleCheck } from "./studio-example";
 import { studioSpokenLine } from "./studio-spoken";
-import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
+import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioPendingExample, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
 export class StudioSafeTransientError extends Error {}
@@ -113,7 +114,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         const reason = await this.fenceReason(run);
         if (reason) { await this.block(run, reason); continue; }
         const stage = writingStages(run).find(stage => !done(run, stage));
-        if (stage) { await this.write(run, stage); continue; }
+        if (stage) {
+          // The copy and the video are built on the example, so the creator sees it first.
+          if ((stage === "post" || stage === "storyboard") && studioPendingExample(run)) continue;
+          await this.write(run, stage);
+          continue;
+        }
         if (run.topic.format === "Post" || done(run, "render")) {
           await this.store.setStudioState(run.topicId, run.runId, run.version, "review", null);
         }
@@ -130,6 +136,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const brief = latest(run, "Brief"); const post = latest(run, "Post");
     const intermediate: StudioWritingInput["intermediate"] = {
       ...(evidenceStep && evidence ? { evidence: (evidence.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
+      ...(stage === "brief" && run.rejectedExamples?.length ? { rejectedExamples: run.rejectedExamples } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };
     const inputs = json({ preparation: run.preparation, intermediate, generation: run.generation });
@@ -466,6 +473,13 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       // Consent gates new dispatches only: a completed review stays reviewable.
       reason = await this.inputFence(run);
       if (reason) status = "blocked";
+    }
+    if (status === "queued" || status === "running") {
+      const pending = studioPendingExample(run);
+      if (pending) {
+        const view = this.project(run, "blocked", "Check the example before the copy is written", false, { kind: "approve-example", label: "Check the example" });
+        return { ...view, example: studioExampleCheck(pending, run) };
+      }
     }
     const next = run.topic.format === "Post" ? null : await this.nextWorkerStep(run);
     if (status !== "stopped" && status !== "blocked" && next) {

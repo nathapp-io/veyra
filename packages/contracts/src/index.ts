@@ -523,6 +523,7 @@ export type StudioNextActionKind =
   | "revise"
   | "change-style"
   | "clarify"
+  | "approve-example"
   | "save"
   | "approve"
   | "download";
@@ -806,6 +807,8 @@ export interface StudioBrief {
   question: string;
   answer: string;
   example: string;
+  /** The shared situation of a comparison; every later stage must reuse it exactly. */
+  comparedOn?: string;
   evidence: StudioBlock[];
 }
 
@@ -878,6 +881,19 @@ export interface StudioCandidates {
   video: StudioCandidate | null;
 }
 
+/** The drafted example waiting for the creator, before any copy or media is made from it. */
+export interface StudioExampleCheck {
+  /** Brief candidate this decision is about. */
+  candidateId: string;
+  text: string;
+  /** The situation every compared item is judged on; null when nothing is compared. */
+  comparedOn: string | null;
+  /** The exact quotes the example cites. */
+  sources: { title: string; citation: string; quote: string }[];
+  /** Words in the example that no selected source contains: a hint, not a verdict. */
+  unfamiliar: string[];
+}
+
 /** Everything the creator observes about one private run. */
 export interface RunView {
   topicId: string;
@@ -894,6 +910,8 @@ export interface RunView {
   candidates: StudioCandidates;
   citations: StudioCitation[];
   files: StudioFileLink[];
+  /** Set only while the run waits for the creator to accept its example. */
+  example?: StudioExampleCheck | null;
   /** Exact completed render to attach on save; absent/null before rendering. */
   renderJobId?: string | null;
   eligibility: StudioEligibility;
@@ -924,6 +942,14 @@ export interface StudioReviseAction extends StudioActionBase {
   /** Fresh preparation token bound to this change and its targets. */
   token: string;
   change: StudioChange;
+}
+
+/** Accept the drafted example, or ask the AI once more for a different one. */
+export interface StudioExampleAction extends StudioActionBase {
+  kind: "example";
+  decision: "use" | "another";
+  /** Brief candidate the creator read. */
+  candidateId: string;
 }
 
 /** One output chosen for save against its current saved head. */
@@ -981,11 +1007,12 @@ export type StudioApproveAction =
   | StudioApproveVideoAction
   | StudioApproveBothAction;
 
-/** Every studio review action: stop, resume, revise, save or approve. */
+/** Every studio action: stop, resume, revise, decide the example, save or approve. */
 export type StudioAction =
   | StudioStopAction
   | StudioResumeAction
   | StudioReviseAction
+  | StudioExampleAction
   | StudioSaveAction
   | StudioApproveAction;
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
+  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
@@ -107,6 +107,10 @@ export interface StudioRun {
   visualSelection?: StudioVisualSelection;
   /** Worker rejections apply only to the exact scene content that was attempted. */
   visualRejections?: { scene: string; sceneDigest: string; assetId: string }[];
+  /** Brief candidate whose example the creator accepted. */
+  acceptedExample?: string;
+  /** Examples the creator turned down, so the next brief avoids them. */
+  rejectedExamples?: string[];
   /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
   clearTakes?: { scene: string; lineDigest: string }[];
   /** Canonical browser wire submission of the first start; internal replay key. */
@@ -117,7 +121,7 @@ export interface StudioActionInput {
   topicId: string;
   runId: string;
   payload: string;
-  action: StudioStopAction | StudioResumeAction | StudioReviseAction;
+  action: StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction;
   renewal?: {
     start: StudioStartInput;
     preparation: StudioPrepare;
@@ -133,6 +137,17 @@ export const studioCompletions = (run: StudioRun): number => run.steps.filter(s 
   s.consentDigest === run.consent.inputDigest).reduce((n, s) => n + s.attempts, 0);
 export const studioLatestCandidate = (run: StudioRun, output: StudioCandidate["output"]): StudioCandidate | null =>
   run.candidates.findLast(c => c.output === output && !c.dependencies.some(key => run.steps.some(s => s.key === key && s.invalidated))) ?? null;
+/**
+ * The brief whose example still needs the creator, or null. Nothing is written
+ * from an example until it is accepted; a run already past that point is not
+ * asked again.
+ */
+export function studioPendingExample(run: StudioRun): Extract<StudioCandidate, { output: "Brief" }> | null {
+  const brief = studioLatestCandidate(run, "Brief");
+  if (brief?.output !== "Brief" || run.acceptedExample === brief.id) return null;
+  // Copy that is finished, or was already being written, is past this decision.
+  return studioActiveSteps(run).some(step => step.state !== "retry" && (step.stage === "post" || step.stage === "storyboard")) ? null : brief;
+}
 /**
  * Projects one stored candidate for a read. A candidate written before typed
  * assertion references existed is reported as shape 1 with its copy and
@@ -442,6 +457,20 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         if (action.kind === "stop") {
           if (run.status === "stopped") return conflict;
           run.status = "stopped"; run.reason = "Stopped by creator";
+        } else if (action.kind === "example") {
+          // The decision names the exact brief the creator read, and only a live run takes it.
+          const pending = studioPendingExample(run);
+          if (!live(run, state.scope, state.now) || pending === null || pending.id !== action.candidateId ||
+              studioActiveSteps(run).some(step => step.state === "running")) return conflict;
+          if (action.decision === "use") run.acceptedExample = pending.id;
+          else {
+            if (studioCompletions(run) >= 8) return conflict;
+            run.rejectedExamples = [...run.rejectedExamples ?? [], ...new Set([pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])])];
+            for (const step of studioActiveSteps(run)) if (step.stage === "brief") step.invalidated = true;
+            // A new generation gives the next brief its own step.
+            run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;
+          }
+          run.status = "queued"; run.reason = null; delete run.blocker;
         } else {
           // A durable stop or blocker recovers without a new preview; a run the
           // runner only projects as blocked (expired consent, changed inputs or an
@@ -636,6 +665,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         if (!run || run.status === "review" || !live(run, state.scope, state.now)) return null;
         // A plan built from another generation or consent never claims work.
         if (frozen.generation !== run.generation || frozen.consentDigest !== run.consent.inputDigest) return null;
+        if ((frozen.stage === "post" || frozen.stage === "storyboard") && studioPendingExample(run)) return null;
         const binding = frozen.stage === "visuals" ? visualBinding(frozen.inputs) : undefined;
         if (frozen.stage === "visuals") {
           const selection = run.visualSelection;

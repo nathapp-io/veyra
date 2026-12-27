@@ -9,7 +9,7 @@ import { StudioPrepareService } from '../dist/modules/topics/studio-prepare.js';
 import { freezeBrief } from './revision-cases.mjs';
 import { tinyFlacBase64 } from './narration-flac.mjs';
 import { syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
-import { studioCover } from './studio-fixtures.mjs';
+import { studioCover, decideExample } from './studio-fixtures.mjs';
 
 const pace = { text: 'Slow down scene three', targets: ['narration'] };
 const shared = { text: 'Change the shared claim to 650 KB', targets: ['brief'] };
@@ -47,7 +47,7 @@ async function fixture(t, format = 'Both') {
     const candidate = input.stage === 'evidence' ? null : input.stage === 'brief' ? { ...base, shape: 2, output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Example', evidence: evidence.assertions } } : input.stage === 'post' ? { ...base, shape: 2, output: 'Post', blocks: evidence.assertions, short: 'One two three four five.', shortBlocks: evidence.assertions } : { ...base, shape: 2, output: 'Video', short: 'One two three four five.', shortBlocks: evidence.assertions, shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']], storyboard: { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) } };
     return { state: 'done', evidence, candidate };
   };
-  const drive = async (n = 5) => { for (let i = 0; i < n; i++) await runner.tick(); };
+  const drive = async (n = 5) => { for (let i = 0; i < n; i++) { await runner.tick(); await decideExample(store, topic.id, runId); } };
   runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
   const finish = async job => {
     const result = job.step === 'narration' ? { audio: tinyFlacBase64() } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : job.step === 'alignment' ? { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] } : { mp4: syntheticMp4().toString('base64'), vtt: Buffer.from(syntheticVtt()).toString('base64'), srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture').toString('base64'), cover: studioCover() };

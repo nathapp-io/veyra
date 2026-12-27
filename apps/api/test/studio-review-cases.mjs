@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { freezeBrief } from './revision-cases.mjs';
 import { syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
 import { tinyFlacBase64 } from './narration-flac.mjs';
-import { studioCover } from './studio-fixtures.mjs';
+import { studioCover, decideExample } from './studio-fixtures.mjs';
 
 export async function reviewFixture(store, competitor = store, options = {}) {
   const { StudioReview } = await import('../dist/modules/topics/studio-review.js');
@@ -37,6 +37,7 @@ export async function reviewFixture(store, competitor = store, options = {}) {
     steps.push(s); return s;
   };
   await step('brief', null, {}, {}, { output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: claim.text, example: 'Lab', evidence: [block] } });
+  run = await decideExample(store, topic.id, run.runId);
   await step('post', null, {}, {}, { output: 'Post', shape: 2, blocks: [block], short: 'Reviewed shared short.', shortBlocks: [block] });
   await step('storyboard', null, {}, {}, { output: 'Video', shape: 2, storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
   // An approved library clip the scenes are drawn from, when the case supplies footage.

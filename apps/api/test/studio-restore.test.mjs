@@ -11,6 +11,7 @@
  * marked, because a successful restore is only reachable on an installation
  * that holds no topic.
  */
+import { decideExample } from './studio-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -100,6 +101,7 @@ async function runningFixture(store) {
   await finish(await claim('evidence'), { state: 'done', assertions: [{ text: PROVISIONAL, quote: PROVISIONAL_QUOTE }] });
   await finish(await claim('brief'), { state: 'done' },
     { output: 'Brief', version: 1, brief: { audience: 'Readers', question: 'Why?', answer: PROVISIONAL, example: 'Lab', evidence: [block] } });
+  assert.ok((await decideExample(store, subject.id, run.runId))?.runId);
   await finish(await claim('post'), { state: 'done' }, { output: 'Post', version: 2, blocks: [block], short: PROVISIONAL_SHORT });
   await finish(await claim('storyboard'), { state: 'done' }, { output: 'Video', version: 3, storyboard: BOARD, short: PROVISIONAL_SHORT });
   // A worker is in flight on the narration of the first scene of this run.

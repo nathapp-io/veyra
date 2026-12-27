@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
-import type { StudioChange, StudioChangePreview, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction } from "@veyra/contracts";
+import type { StudioChange, StudioChangePreview, StudioExampleAction, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction } from "@veyra/contracts";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StudioPrepareService } from "./studio-prepare";
 import { studioCanonical, studioRunStyle, studioUuid, type StudioInvalidation, type StudioRun, type StudioStore } from "./studio-store";
@@ -63,7 +63,7 @@ export function planStudioChange(change: StudioChange, run: StudioRun): StudioCh
   return null;
 }
 
-type RecoveryAction = StudioStopAction | StudioResumeAction | StudioReviseAction;
+type RecoveryAction = StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction;
 export class StudioChanges {
   constructor(private readonly store: StudioStore, private readonly prepare: StudioPrepareService) {}
 
@@ -75,7 +75,7 @@ export class StudioChanges {
     const replay = await this.store.readStudioAction(topicId, runId, action.requestId, studioCanonical(action));
     if (replay) { if ("conflict" in replay) throw new ConflictException(); return replay; }
     if (run.version !== action.expectedVersion) throw new ConflictException();
-    const consent = action.kind !== "stop" && action.token !== undefined ? await this.prepare.consumeConsent({
+    const consent = (action.kind === "resume" || action.kind === "revise") && action.token !== undefined ? await this.prepare.consumeConsent({
       token: action.token, requestId: action.requestId, consent: true,
     }, { topicId, runId, expectedVersion: action.expectedVersion, kind: action.kind,
       ...(action.kind === "revise" ? { change: action.change } : {}) }) : undefined;
@@ -90,10 +90,11 @@ export class StudioChanges {
 
 function validateAction(value: unknown): RecoveryAction {
   if (!record(value) || typeof value.requestId !== "string" || !studioUuid(value.requestId) ||
-      !Number.isSafeInteger(value.expectedVersion) || (value.expectedVersion as number) < 1 || !["stop", "resume", "revise"].includes(value.kind as string)) throw new BadRequestException();
-  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
+      !Number.isSafeInteger(value.expectedVersion) || (value.expectedVersion as number) < 1 || !["stop", "resume", "revise", "example"].includes(value.kind as string)) throw new BadRequestException();
+  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "example" ? ["decision", "candidateId"] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
   if (Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k)) ||
       (Object.hasOwn(value, "token") && (typeof value.token !== "string" || !studioUuid(value.token)))) throw new BadRequestException();
   if (value.kind === "revise") studioChange(value.change);
+  if (value.kind === "example" && ((value.decision !== "use" && value.decision !== "another") || typeof value.candidateId !== "string" || !studioUuid(value.candidateId))) throw new BadRequestException();
   return { ...value, requestId: value.requestId.toLowerCase() } as unknown as RecoveryAction;
 }

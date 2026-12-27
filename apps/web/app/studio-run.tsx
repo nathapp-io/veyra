@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { StudioReview, validReviewArtifacts } from "./studio-review";
-import type { Result, RunView, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
+import { StudioExample, validExample } from "./studio-example";
+import type { Result, RunView, StudioExampleAction, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
 
 const preferenceKey = "veyra.studio.preferences.v1";
 const statuses = ["queued", "running", "blocked", "stopped", "failed", "review", "approved"];
@@ -33,7 +34,7 @@ function runView(value: unknown, topicId?: string): RunView {
   if (!record(value) || typeof value.topicId !== "string" || (topicId && value.topicId !== topicId) || typeof value.runId !== "string" ||
     !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !statuses.includes(String(value.status)) ||
     !["Post", "Video", "Both"].includes(String(value.format)) || !Array.isArray(value.stages) ||
-    !validReviewArtifacts(value) ||
+    !validReviewArtifacts(value) || !validExample(value.example) ||
     !value.stages.every(s => record(s) && typeof s.label === "string" && typeof s.state === "string" && Number.isSafeInteger(s.completed) && Number.isSafeInteger(s.total)) ||
     !(value.reason === null || typeof value.reason === "string") || !record(value.usage) || typeof value.usage.completions !== "number" || typeof value.usage.remaining !== "number" ||
     !(value.nextAction === null || (record(value.nextAction) && typeof value.nextAction.label === "string")) ||
@@ -88,6 +89,8 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   const submission = useRef<StudioStart | null>(null);
   const resumeVersion = useRef<number | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const decided = useRef<StudioExampleAction | null>(null);
+  const progress = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -188,6 +191,26 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     } finally { busy.current = false; if (mounted.current) setPending(false); }
   }
 
+  async function decide(decision: StudioExampleAction["decision"]) {
+    if (!run?.example || busy.current) return;
+    busy.current = true; epoch.current++;
+    setPending(true); setError("");
+    // A lost response is retried with the identical submission, so it is decided once.
+    const last = decided.current;
+    const action: StudioExampleAction = last && last.candidateId === run.example.candidateId && last.decision === decision && last.expectedVersion === run.version ? last :
+      { kind: "example", requestId: crypto.randomUUID(), expectedVersion: run.version, decision, candidateId: run.example.candidateId };
+    decided.current = action;
+    try {
+      const result = runView(await json(`${base}/runs/${encodeURIComponent(run.runId)}/actions`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
+      }), topic?.id);
+      // The buttons disappear with the decision, so focus moves to the progress they started.
+      if (mounted.current) { setRun(result); progress.current?.focus(); }
+    } catch (failure) {
+      if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not send the decision. Recheck the run.");
+    } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
   const worker = run?.worker;
   const online = worker?.online && worker.lastHeartbeatAt !== null && clock - Date.parse(worker.lastHeartbeatAt) < 45000;
   const stage = run?.stages.find(s => s.state === "running") ?? run?.stages.find(s => s.state === "blocked" || s.state === "failed" || s.state === "pending");
@@ -205,12 +228,13 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       </button></div>}
     {run && <>
       <p className="run-id">Run {run.runId}</p>
-      <div role="status" aria-live="polite" aria-atomic="true">
+      <div ref={progress} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true">
         <strong>{run.status}</strong>
         {run.reason && <p>{run.reason}</p>}
         {stage && <p>{stage.label} · {stage.completed} / {stage.total}</p>}
         {run.nextAction && <p>Next: {run.nextAction.label}</p>}
       </div>
+      {run.example && !preview && <StudioExample example={run.example} format={run.format} remaining={run.usage.remaining} pending={pending} onDecide={decision => void decide(decision)} />}
       <p>{run.usage.completions} completions used · {run.usage.remaining} remaining</p>
       {run.format !== "Post" && worker && <section aria-label="Local worker">
         <h3>Local worker</h3><p>{online ? "Online" : "Offline · Waiting for local worker"}</p>
@@ -219,7 +243,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       </section>}
       {!preview && <div className="outputs-actions">
         {["queued", "running", "blocked"].includes(run.status) && <button type="button" className="secondary" disabled={pending} onClick={() => void stop()}>Stop</button>}
-        {["stopped", "blocked", "failed"].includes(run.status) && <button ref={resumeButton} type="button" className="primary" disabled={pending} onClick={() => void prepare(run)}>Resume</button>}
+        {["stopped", "blocked", "failed"].includes(run.status) && !run.example && <button ref={resumeButton} type="button" className="primary" disabled={pending} onClick={() => void prepare(run)}>Resume</button>}
         <button type="button" className="secondary" disabled={pending} onClick={() => void current()}>Recheck progress</button>
       </div>}
     </>}

@@ -8,6 +8,7 @@
  * was stored while the archive omitted it, and that a refused restore left the
  * generation it holds untouched.
  */
+import { decideExample } from '../studio-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -103,6 +104,7 @@ async function runningFixture(store) {
   await finish(await claim('evidence'), { state: 'done', assertions: [{ text: PROVISIONAL, quote: PROVISIONAL_QUOTE }] });
   await finish(await claim('brief'), { state: 'done' },
     { output: 'Brief', version: 1, brief: { audience: 'Readers', question: 'Why?', answer: PROVISIONAL, example: 'Lab', evidence: [block] } });
+  assert.ok((await decideExample(store, subject.id, run.runId))?.runId);
   await finish(await claim('post'), { state: 'done' }, { output: 'Post', version: 2, blocks: [block], short: PROVISIONAL_SHORT });
   await finish(await claim('storyboard'), { state: 'done' }, { output: 'Video', version: 3, storyboard: BOARD, short: PROVISIONAL_SHORT });
   const inFlight = await claim('narration', 'Hook');
@@ -157,12 +159,13 @@ test('US-010 AC-3 a failed restore preserves the active generation in PostgreSQL
   const { store, fixture } = await open(t);
   const h = await runningFixture(store);
   const before = await store.readRun(h.subject.id, h.run.runId);
-  assert.deepEqual(await studioRowCounts(fixture), { runs: 1, requests: 1 });
+  // One request started the run and one accepted its example.
+  assert.deepEqual(await studioRowCounts(fixture), { runs: 1, requests: 2 });
   // The installation holds a topic, so the restore refuses before it pulls a record.
   assert.deepEqual(await store.restoreBackup(iterate(records)), { conflict: true });
   // The transient rows of the refused restore are not deleted by it: a
   // restore that cannot install must clear nothing at all.
-  assert.deepEqual(await studioRowCounts(fixture), { runs: 1, requests: 1 });
+  assert.deepEqual(await studioRowCounts(fixture), { runs: 1, requests: 2 });
   const after = await store.readRun(h.subject.id, h.run.runId);
   assert.deepEqual(after, before, 'a refused restore changes nothing of the live run');
   assert.equal(after.generation, h.run.generation);

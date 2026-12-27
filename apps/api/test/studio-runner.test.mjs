@@ -7,7 +7,7 @@ import { studioDigest } from '../dist/modules/topics/studio-store.js';
 import { tinyFlacBase64 } from './narration-flac.mjs';
 const TINY_AUDIO = tinyFlacBase64();
 import { paddedMp4, syntheticMp4, syntheticVtt } from './preview-lease-cases.mjs';
-import { studioCover } from './studio-fixtures.mjs';
+import { studioCover, decideExample } from './studio-fixtures.mjs';
 
 /** A claim names the generation and consent the planner observed. */
 const claimInput = (h, extra) => ({ scene: null, dependencies: [], inputs: {}, billable: true,
@@ -34,7 +34,7 @@ export async function runnerFixture(t, format = 'Post', overrides = {}, style = 
   const options = { now, writeStage: writer, ...overrides };
   const runner = new StudioRunner(store, options);
   const read = () => store.readRun(run.topicId, run.runId);
-  const drive = async (n = 5) => { for (let i = 0; i < n; i++) await runner.tick(); };
+  const drive = async (n = 5) => { for (let i = 0; i < n; i++) { await runner.tick(); await decideExample(store, run.topicId, run.runId); } };
   return { store, run, runner, options, calls, writer, read, drive, advance: ms => { time += ms; }, now };
 }
 
@@ -152,6 +152,75 @@ test('an uncertain charge, a tool request or a source conflict is never asked ag
     assert.equal(calls, 1, reason); assert.equal((await h.read()).status, 'blocked');
   }
 });
+/** A brief whose example cites one of two sources and adds words of its own. */
+const exampleRun = (t, overrides = {}) => {
+  let n = 0;
+  return runnerFixture(t, 'Both', { writeStage: async input => {
+    overrides.seen?.push(structuredClone(input));
+    const h = overrides.h;
+    const result = await h.writer(input);
+    if (input.stage !== 'brief') return result;
+    const example = ['Zipping holiday photos of a text file', 'A text file of zeros'][n++] ?? 'Fixture example';
+    result.candidate.citations = [{ id: 'c1', excerptId: 'a', claimId: null, title: 'Synthetic zip notes', citation: 'Fixture 1', quote: 'Zipping a text file.' },
+      { id: 'c2', excerptId: 'b', claimId: null, title: 'Other', citation: 'Fixture 2', quote: 'Unrelated.' }];
+    result.candidate.brief = { ...result.candidate.brief, example, evidence: [{ kind: 'factual', text: example, citations: ['c1'] }] };
+    return result;
+  } });
+};
+test('nothing is written from an example until the creator accepts it', async t => {
+  const shared = {}; const h = shared.h = await exampleRun(t, shared);
+  for (let i = 0; i < 5; i++) await h.runner.tick();
+  assert.deepEqual(h.calls, ['evidence', 'brief'], 'waiting costs no completion');
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(view.status, 'blocked'); assert.equal(view.nextAction.kind, 'approve-example'); assert.match(view.reason, /example/);
+  assert.equal(view.example.text, 'Zipping holiday photos of a text file');
+  assert.deepEqual(view.example.sources, [{ title: 'Synthetic zip notes', citation: 'Fixture 1', quote: 'Zipping a text file.' }], 'only quotes the example cites');
+  assert.ok(view.example.unfamiliar.includes('holiday') && view.example.unfamiliar.includes('photos'));
+  assert.equal(view.usage.completions, 2);
+  const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
+  await new StudioRunner(h.store, h.options).tick();
+  assert.deepEqual(h.calls, ['evidence', 'brief'], 'a restart still waits');
+  await decideExample(h.store, h.run.topicId, h.run.runId);
+  assert.equal((await h.runner.current(h.run.topicId)).example ?? null, null);
+  for (let i = 0; i < 2; i++) await h.runner.tick();
+  assert.deepEqual(h.calls, ['evidence', 'brief', 'post', 'storyboard'], 'one decision covers the post and the video');
+});
+test('a run that was already writing when this decision arrived is never held at the example', async t => {
+  let release; const shared = {}; const h = shared.h = await runnerFixture(t, 'Post', { writeStage: async input => {
+    if (input.stage === 'post') await new Promise(resolve => { release = resolve; });
+    return shared.h.writer(input);
+  } });
+  await h.runner.tick(); await h.runner.tick(); await decideExample(h.store, h.run.topicId, h.run.runId);
+  const writing = h.runner.tick(); while (!release) await new Promise(resolve => setImmediate(resolve));
+  const run = await h.read(); delete run.acceptedExample;
+  const { studioPendingExample } = await import('../dist/modules/topics/studio-store.js');
+  assert.equal(studioPendingExample(run), null, 'an uncertain charge is reported instead');
+  release(); await writing;
+});
+test('the word hint names invented things, not everyday words or unspaced scripts', async () => {
+  const { studioExampleCheck } = await import('../dist/modules/topics/studio-example.js');
+  const hint = (example, text, comparedOn) => studioExampleCheck({ id: 'b', output: 'Brief', citations: [], brief: { example, evidence: [], ...(comparedOn ? { comparedOn } : {}) } },
+    { topic: { title: 'Does zipping a file twice save more space?', format: 'Post' }, preparation: { excerpts: [{ title: 'Zip', text }] } }).unfamiliar;
+  const source = 'Zipped files take less space. A 50MB file filled with zeros compressed to 49 KB.';
+  assert.deepEqual(hint("Someone zips a folder of holiday photos, and it barely becomes smaller when it changes again.", source), ['folder', 'holiday', 'photos']);
+  assert.deepEqual(hint('A 50MB file filled with zeros is compressed to 49 KB, then zipped again.', source), []);
+  assert.deepEqual(hint('把文件夹里的照片再压缩一次', source), []);
+  assert.deepEqual(hint('A file.', source, 'a photo album'), ['photo', 'album']);
+});
+test('another example costs one completion, avoids the last one and is shown again', async t => {
+  const shared = { seen: [] }; const h = shared.h = await exampleRun(t, shared);
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  assert.ok((await decideExample(h.store, h.run.topicId, h.run.runId, 'another')).version);
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(view.example.text, 'A text file of zeros'); assert.equal(view.usage.completions, 3);
+  const briefs = shared.seen.filter(input => input.stage === 'brief');
+  assert.equal(briefs[0].intermediate.rejectedExamples, undefined);
+  assert.deepEqual(briefs[1].intermediate.rejectedExamples, ['Zipping holiday photos of a text file']);
+  await h.drive();
+  assert.equal((await h.read()).steps.filter(s => s.stage === 'evidence').length, 1, 'finished evidence is kept');
+  assert.ok((await h.runner.current(h.run.topicId)).candidates.video);
+});
 test('Safety: blocked writing retains exact citations and its source decision across restart', async t => {
   const citation = { id: 'c1', excerptId: 'local', claimId: null, title: 'Fixture source', citation: 'Synthetic catalog', quote: 'Exact fixture quote' };
   const h = await runnerFixture(t, 'Post', { writeStage: async () => ({ state: 'blocked', reason: 'source-decision', citations: [citation], nextAction: { kind: 'clarify', label: 'Choose conflicting sources' } }) });
@@ -181,7 +250,7 @@ test('AC-12 restart skips completed step keys and uses frozen preparation', asyn
   const first = (await h.read()).steps[0];
   const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
   const restarted = new StudioRunner(h.store, h.options);
-  for (let i = 0; i < 4; i++) await restarted.tick();
+  for (let i = 0; i < 4; i++) { await restarted.tick(); await decideExample(h.store, h.run.topicId, h.run.runId); }
   assert.deepEqual(h.calls, ['evidence', 'brief', 'post']);
   assert.deepEqual((await h.read()).steps[0], first);
   assert.equal((await h.read()).preparation.provider.modelId, 'one');

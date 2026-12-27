@@ -108,6 +108,33 @@ export const sharedStudioCases = [
     await store.stopRun(run.topicId, run.runId, (await store.readRunMeta(run.topicId)).version);
     assert.equal(await retake(other, late, late.leaseId, 'line-2'), false, 'a stopped run changes nothing');
   }],
+  ["D-6", "the example gate is durable, names one brief and fences its copy", async (store, clock, other = store) => {
+    const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic example', format: 'Both', style: 'Simple' } });
+    const id = randomUUID();
+    const brief = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: 'brief', inputDigest: 'brief-1' }));
+    const drafted = await store.finishStep(run.topicId, run.runId, brief.key, { leaseId: brief.leaseId, generation: brief.generation, inputDigest: brief.inputDigest,
+      outputDigest: 'output', result: {}, candidate: { id, runId: run.runId, version: 1, output: 'Brief', shape: 2, inputDigest: brief.inputDigest, dependencies: [brief.key], citations: [],
+        brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'First example', evidence: [] } } });
+    const post = input => other.claimStep(run.topicId, run.runId, stepInput(input, { inputDigest: 'post-1' }));
+    assert.equal(await post(drafted), null, 'the store itself refuses copy from an undecided example');
+    const decide = (target, extra) => { const action = { kind: 'example', requestId: randomUUID(), expectedVersion: drafted.version, decision: 'use', candidateId: id, ...extra };
+      return target.applyStudioAction({ topicId: run.topicId, runId: run.runId, action, payload: JSON.stringify(action) }); };
+    assert.deepEqual(await decide(other, { candidateId: randomUUID() }), conflict);
+    assert.deepEqual(await decide(other, { expectedVersion: drafted.version - 1 }), conflict);
+    const requestId = randomUUID();
+    const first = await decide(store, { requestId, decision: 'another' });
+    assert.deepEqual(first.rejectedExamples, ['First example']); assert.ok(first.generation > drafted.generation);
+    assert.equal((await decide(other, { requestId, decision: 'another' })).version, first.version, 'a repeated submission is one decision');
+    assert.deepEqual(await decide(other, { expectedVersion: first.version }), conflict, 'the rejected brief can no longer be accepted');
+    const again = await store.claimStep(run.topicId, run.runId, stepInput(first, { stage: 'brief', inputDigest: 'brief-2' }));
+    const next = await store.finishStep(run.topicId, run.runId, again.key, { leaseId: again.leaseId, generation: again.generation, inputDigest: again.inputDigest,
+      outputDigest: 'output', result: {}, candidate: { id: randomUUID(), runId: run.runId, version: 2, output: 'Brief', shape: 2, inputDigest: again.inputDigest, dependencies: [again.key], citations: [],
+        brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Second example', evidence: [] } } });
+    const accepted = await decide(other, { expectedVersion: next.version, candidateId: next.candidates.at(-1).id });
+    assert.equal((await store.readRunMeta(run.topicId)).acceptedExample, next.candidates.at(-1).id);
+    assert.ok(await post(accepted));
+    assert.deepEqual(await decide(store, { expectedVersion: (await store.readRunMeta(run.topicId)).version, candidateId: next.candidates.at(-1).id }), conflict, 'nothing is left to decide');
+  }],
   ["D-4", "visual selection fences generation, prior binding and dispatched asset across sessions", async (store, clock, other = store) => {
     const input = { ...startInput(clock), topic: { title: 'Synthetic footage', format: 'Video', style: 'Documentary' } };
     const run = await store.startRun(input);
