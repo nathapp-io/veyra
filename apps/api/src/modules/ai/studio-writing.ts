@@ -61,7 +61,8 @@ function exact(value: unknown, keys: string[], label: string): asserts value is 
   if (!record(value) || Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k))) invalid("malformed-output", `${label} has missing or extra fields`);
 }
 function list(value: unknown, label: string): unknown[] {
-  if (!Array.isArray(value) || value.length === 0) invalid("ungrounded", `${label} is empty`);
+  if (!Array.isArray(value)) invalid("ungrounded", `${label} is not a list`);
+  if (value.length === 0) invalid("ungrounded", `${label} is empty`);
   return value;
 }
 function refs(value: unknown, citations: StudioCitation[], label: string): [string, ...string[]] {
@@ -222,8 +223,9 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       if (!text(b.audience) || !text(b.question)) invalid("malformed-output", "brief audience or question is blank");
       const answer = block(b.answer, citations, "brief answer");
       const example = block(b.example, citations, "brief example");
-      // The answer and example are evidence too; one already listed is not repeated.
-      const listed = blocks(b.evidence, citations, "brief evidence");
+      // The answer and example are cited evidence too, so the list itself may be
+      // empty; one already listed is not repeated.
+      const listed = Array.isArray(b.evidence) && b.evidence.length === 0 ? [] : blocks(b.evidence, citations, "brief evidence");
       for (const item of [answer, example]) {
         const at = listed.findIndex(a => a.text === item.text);
         if (at < 0) listed.push(item);

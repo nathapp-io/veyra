@@ -474,3 +474,16 @@ test("a shared short copy is written as five scenes and split without repeats", 
   assert.doesNotMatch(studioWritingShape("post", { ...both, format: "Post" }), /one per scene/);
   assert.match(studioWritingShape("storyboard", both), /Split that copy once, in order, .* never repeat, drop or reword any of it/);
 });
+
+test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {
+  const f = await fixture(); f.value.brief.evidence = [];
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  assert.deepEqual(result.candidate.brief.evidence.slice(0, 2), [f.value.brief.answer, f.value.brief.example]);
+  for (const change of [b => { b.evidence = "none"; }, b => { b.evidence = null; }, b => { delete b.evidence; }, b => { b.answer.citations = []; }, b => { b.example.citations = []; }]) {
+    const bad = await fixture(); bad.value.brief.evidence = []; change(bad.value.brief);
+    assert.equal((await bad.writeStage(bad.input, complete(bad.value))).state, "blocked");
+  }
+  const single = await fixture(); single.value.brief.evidence = single.value.brief.answer;
+  assert.equal((await blocked(single, "ungrounded")).detail, "brief evidence is not a list");
+});
