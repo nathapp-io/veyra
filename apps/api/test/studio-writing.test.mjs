@@ -512,6 +512,38 @@ test("a citation number that lost its letter means the one citation with that nu
   source.value.brief.evidence[0].citations = ["1"]; await blocked(source, "unknown-citation");
 });
 
+test("comparison outcomes are asked to vary and to describe the thing, not its label", () => {
+  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+    const shape = studioWritingShape(stage, { format: "Both", title: "Synthetic" });
+    assert.match(shape, /Only the example field repeats the example/, stage);
+    assert.match(shape, /never the same opening words/, stage);
+    assert.match(shape, /never about its label, name or definition/, stage);
+  }
+});
+
+test("the drawing guide starts from what the scene does, with the grid last", () => {
+  const shape = studioWritingShape("storyboard", { format: "Both", title: "Synthetic" });
+  const order = ['"ask-photo"', '"steps"', '"inside"', '"card"', '"grid"'].map(name => shape.indexOf(`use ${name}`));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
+  assert.match(shape, /Each item name appears once/);
+});
+
+test("comparison entries repeated word for word count once, and differing ones still block", async () => {
+  const f = await fixture(); const c = f.value.comparison;
+  const twice = list => [...list, ...structuredClone(list)];
+  c.definitions = twice(c.definitions); c.outcomes = twice(c.outcomes);
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  const once = await fixture();
+  assert.deepEqual(result, await once.writeStage(once.input, complete(once.value)));
+  for (const [key, reason] of [["definitions", "comparison-definitions"], ["outcomes", "comparison-example"]]) {
+    const bad = await fixture(); const list = bad.value.comparison[key];
+    list.push({ ...structuredClone(list[0]), block: fact("Aster stores something else.") }); await blocked(bad, reason);
+    const swapped = await fixture(); const entries = swapped.value.comparison[key];
+    entries[2] = structuredClone(entries[0]); await blocked(swapped, reason);
+  }
+});
+
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {
   const f = await fixture(); f.value.brief.evidence = [];
   const result = await f.writeStage(f.input, complete(f.value));
