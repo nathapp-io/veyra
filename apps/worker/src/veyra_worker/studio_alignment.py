@@ -17,6 +17,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import wave
 from array import array
@@ -43,6 +44,7 @@ _MIN_KEY_CONFIDENCE = 0.5  # The last word and every number.
 _MIN_WORD_CONFIDENCE = 0.1
 _MIN_LOUD = 480 * 100 ** 2  # Speech below about -50 dBFS counts as none.
 _FRAME = 480  # 10 ms at 48 kHz.
+_MIN_PAUSE = 12  # Frames; longer than the silence inside a spoken word.
 # Marks that are never spoken. A sign such as % or $ is, so it always counts as heard.
 _SENTENCE_MARKS = " \t\n.,;:!?\"'()[]“”‘’…"
 
@@ -377,25 +379,97 @@ def _decode(item: dict[str, Any], work: Path, cancel: threading.Event) -> tuple[
     return pcm, samples
 
 
-def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> dict[str, Any]:
-    p = record(job["payload"], {"line", "aliases", "maxCues", "fps"})
-    if type(p["maxCues"]) is not int or p["maxCues"] != 12 or type(p["fps"]) is not int or p["fps"] != 30 or len(job["inputs"]) != 1:
-        raise MediaError("alignment")
-    pcm, samples = _decode(job["inputs"][0], work, cancel)
+def _listen(pcm: bytes, work: Path, cancel: threading.Event) -> object:
     wav = work / "decoded.wav"
     with wave.open(str(wav), "wb") as target:
         target.setnchannels(1)
         target.setsampwidth(2)
         target.setframerate(48000)
-        target.writeframes(pcm.read_bytes())
-    timestamps = transcribe(wav, work, cancel)
+        target.writeframes(pcm)
+    return transcribe(wav, work, cancel)
+
+
+def _runs(quiet: list[bool]) -> list[tuple[int, list[bool]]]:
+    """Each stretch of quiet frames, with where it starts."""
+    at, found = 0, []
+    for is_quiet, group in itertools.groupby(quiet):
+        run = list(group)
+        if is_quiet:
+            found.append((at, run))
+        at += len(run)
+    return found
+
+
+def _by_sentence(heard: object, pcm: Path, work: Path, cancel: threading.Event) -> list[dict[str, Any]] | None:
+    """Recognize each heard sentence on its own; None if there is only one.
+
+    The cuts come from the first recognition and a clear pause near each
+    sentence end, never from the script, so this is evidence of equal worth.
+    """
+    if not isinstance(heard, list):
+        return None
+    samples = array("h", pcm.read_bytes())
+    if sys.byteorder == "big":
+        samples.byteswap()
+    cuts = [0]
+    for word, following in itertools.pairwise(heard):
+        if not re.search(r"[.!?][\"'”’)]*$", word["word"].strip()):
+            continue
+        first = max(cuts[-1] // _FRAME + 1, int((word["end"] - 0.15) * 100))
+        last = min(len(samples) // _FRAME, int((following["start"] + 0.15) * 100) + 1)
+        quiet = [sum(v * v for v in samples[at * _FRAME:(at + 1) * _FRAME]) < _MIN_LOUD for at in range(first, last)]
+        # A word such as "start" holds a short silence of its own, so only a
+        # clear pause is cut, in its middle. Without one the sentences stay joined.
+        length, pause = max(((len(run), at) for at, run in _runs(quiet)), default=(0, 0))
+        if length >= _MIN_PAUSE:
+            cuts.append(_FRAME * (first + pause) + _FRAME * length // 2)
+    if len(cuts) < 2 or len(cuts) > 12:
+        return None
+    result: list[dict[str, Any]] = []
+    deadline = time.monotonic() + 300
+    for start, stop in itertools.pairwise([*cuts, len(samples)]):
+        piece = samples[start:stop]
+        if sys.byteorder == "big":
+            piece.byteswap()
+        words = _listen(piece.tobytes(), work, cancel) if time.monotonic() < deadline else None
+        if not isinstance(words, list):
+            return None
+        for raw in words:
+            w = record(raw, {"word", "start", "end", "confidence"})
+            # Whisper may place a last word slightly past the end of a short piece.
+            begin, end = (min(_number(w[k]) + start / 48000, stop / 48000) for k in ("start", "end"))
+            result.append({**w, "start": begin, "end": end})
+    return result
+
+
+def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> dict[str, Any]:
+    p = record(job["payload"], {"line", "aliases", "maxCues", "fps"})
+    if type(p["maxCues"]) is not int or p["maxCues"] != 12 or type(p["fps"]) is not int or p["fps"] != 30 or len(job["inputs"]) != 1:
+        raise MediaError("alignment")
+    pcm, samples = _decode(job["inputs"][0], work, cancel)
+    line, duration = text(p["line"], 2000), samples / 48000
+
+    def match(timestamps: object) -> tuple[object, dict[str, Any]]:
+        try:
+            return timestamps, align_scene(line, timestamps, duration, aliases=p["aliases"])
+        except MediaError as error:
+            if error.code != "speech":
+                raise
+        timestamps = same_sound(line, timestamps, work, cancel)
+        return timestamps, align_scene(line, timestamps, duration, aliases=p["aliases"])
+
+    heard = _listen(pcm.read_bytes(), work, cancel)
     try:
-        result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
+        timestamps, result = match(heard)
     except MediaError as error:
         if error.code != "speech":
             raise
-        timestamps = same_sound(text(p["line"], 2000), timestamps, work, cancel)
-        result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
+        # A name heard often in a scene can colour a similar one, such as VLLM
+        # and VLM, so listen once more to each sentence without the others.
+        again = _by_sentence(heard, pcm, work, cancel)
+        if again is None:
+            raise
+        timestamps, result = match(again)
     check_sound(timestamps, pcm)
     return result
 

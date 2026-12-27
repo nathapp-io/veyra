@@ -485,6 +485,33 @@ test("the reader-facing stages ask for prose that never talks about its sources"
   assert.doesNotMatch(shape("post", "Post"), /talking to a friend/);
 });
 
+test("one cited block sent without its list counts as a list of one", async () => {
+  const f = await fixture(); const block = f.value.brief.evidence[0]; f.value.brief.evidence = block;
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  assert.deepEqual(result.candidate.brief.evidence.slice(0, 3), [block, f.value.brief.answer, f.value.brief.example]);
+  const video = await fixture("storyboard", "Video"); video.value.short = video.value.short[0];
+  assert.equal((await video.writeStage(video.input, complete(video.value))).state, "done");
+  // It is checked like any other block.
+  for (const [change, reason] of [[{ citations: [] }, "ungrounded"], [{ citations: ["invented"] }, "unknown-citation"], [{ kind: "plain" }, "ungrounded"], [{ extra: 1 }, "malformed-output"], [{ text: " " }, "ungrounded"]]) {
+    const bad = await fixture(); bad.value.brief.evidence = { ...block, ...change }; await blocked(bad, reason);
+  }
+});
+
+test("a citation number that lost its letter means the one citation with that number", async () => {
+  const f = await fixture(); f.value.brief.evidence[0].citations = ["1"];
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done");
+  assert.deepEqual(result.candidate.brief.evidence[0].citations, ["c1"]);
+  // Any other number, form or repeat is still invented evidence.
+  for (const ids of [["2"], ["01"], ["C1"], [" 1"], [1], ["c1", "1"]]) {
+    const bad = await fixture(); bad.value.brief.evidence[0].citations = ids; await blocked(bad, "unknown-citation");
+  }
+  // "1" may mean the source called "1", which another citation quotes.
+  const source = await fixture(); source.input.preparation.excerpts[0].id = "1"; source.value.citations[0].excerptId = "1";
+  source.value.brief.evidence[0].citations = ["1"]; await blocked(source, "unknown-citation");
+});
+
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {
   const f = await fixture(); f.value.brief.evidence = [];
   const result = await f.writeStage(f.input, complete(f.value));
@@ -494,6 +521,6 @@ test("an empty brief evidence list keeps the cited answer and example as evidenc
     const bad = await fixture(); bad.value.brief.evidence = []; change(bad.value.brief);
     assert.equal((await bad.writeStage(bad.input, complete(bad.value))).state, "blocked");
   }
-  const single = await fixture(); single.value.brief.evidence = single.value.brief.answer;
-  assert.equal((await blocked(single, "ungrounded")).detail, "brief evidence is not a list");
+  const text = await fixture(); text.value.brief.evidence = "none";
+  assert.equal((await blocked(text, "ungrounded")).detail, "brief evidence is not a list");
 });

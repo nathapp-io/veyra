@@ -71,8 +71,11 @@ function list(value: unknown, label: string): unknown[] {
 function refs(value: unknown, citations: StudioCitation[], label: string): [string, ...string[]] {
   const items = list(value, `${label} citation list`);
   if (!items.every(text)) invalid("unknown-citation", `${label} has an invalid citation id`);
-  const ids = items as string[];
-  if (new Set(ids).size !== ids.length || ids.some(id => !citations.some(c => c.id === id))) invalid("unknown-citation", `${label} repeats or invents a citation id`);
+  // Models sometimes drop the letter of an id: "5" can only mean "c5" when no citation or source is called "5".
+  const known = new Set(citations.map(c => c.id));
+  const sources = new Set(citations.map(c => c.excerptId));
+  const ids = (items as string[]).map(id => /^\d+$/.test(id) && !known.has(id) && !sources.has(id) && known.has(`c${id}`) ? `c${id}` : id);
+  if (new Set(ids).size !== ids.length || ids.some(id => !known.has(id))) invalid("unknown-citation", `${label} repeats or invents a citation id`);
   return ids as [string, ...string[]];
 }
 function block(value: unknown, citations: StudioCitation[], label: string): FactualBlock {
@@ -81,8 +84,9 @@ function block(value: unknown, citations: StudioCitation[], label: string): Fact
   exact(value, ["kind", "text", "citations"], label);
   return { kind: "factual", text: value.text as string, citations: refs(value.citations, citations, label) };
 }
+/** Models often send a single block without its list; it is checked like any other. */
 const blocks = (value: unknown, citations: StudioCitation[], label: string) =>
-  list(value, label).map((item, index) => block(item, citations, `${label} ${index + 1}`));
+  list(record(value) && value.kind === "factual" ? [value] : value, label).map((item, index) => block(item, citations, `${label} ${index + 1}`));
 const copy = (value: FactualBlock[]) => value.map(b => b.text).join(" ");
 
 function resolveCitations(value: unknown, input: StudioWritingInput): StudioCitation[] {

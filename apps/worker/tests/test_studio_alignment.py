@@ -215,6 +215,94 @@ def test_alignment_job_blocks_a_word_reported_over_silence(alignment: Any, tmp_p
         alignment.alignment_job(claimed, tmp_path, threading.Event())
 
 
+class Listener:
+    """Hears a wrong name in the whole take, and the given words in each sentence alone."""
+    def __init__(self, whole: str, alone: list[str]) -> None:
+        self.whole, self.alone, self.lengths = whole, alone, list[float]()
+
+    def __call__(self, wav: Path, work: Path, cancel: threading.Event) -> object:
+        with wave.open(str(wav), "rb") as take:
+            self.lengths.append(take.getnframes() / 48000)
+        if len(self.lengths) == 1:
+            return words(self.whole)
+        # The cut leaves about a tenth of a second of quiet before a later sentence.
+        return words(self.alone[len(self.lengths) - 2], start=0 if len(self.lengths) == 2 else 0.1)
+
+
+def heard_twice(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: str, listener: Listener) -> dict[str, Any]:
+    monkeypatch.delenv("VEYRA_KOKORO_DIR", raising=False)
+    monkeypatch.setattr(alignment, "transcribe", listener)
+    spoken = [(float(str(w["start"])), float(str(w["end"]))) for w in words(line)]
+    pcm = pcm_file(tmp_path / "take.pcm", spoken, 4)
+    monkeypatch.setattr(alignment, "_decode", lambda *_: (pcm, 4 * 48000))
+    claimed = {"payload": {"line": line, "aliases": [], "maxCues": 12, "fps": 30}, "inputs": [{}]}
+    result: dict[str, Any] = alignment.alignment_job(claimed, tmp_path, threading.Event())
+    return result
+
+
+def test_a_mismatch_is_heard_again_one_sentence_at_a_time(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listener = Listener("VLLM is here. VLLM is there.", ["VLM is here.", "VLLM is there."])
+    result = heard_twice(alignment, tmp_path, monkeypatch, "VLM is here. VLLM is there.", listener)
+    assert [cue["text"] for cue in result["cues"]] == ["VLM is here.", "VLLM is there."]
+    # The cut falls in the quiet between the sentences, and times count from the scene start.
+    assert listener.lengths[0] == 4 and sum(listener.lengths[1:]) == pytest.approx(4)
+    assert 1.0 < listener.lengths[1] < 1.2
+    assert result["cues"][1]["start"] == pytest.approx(listener.lengths[1] + 0.1, abs=0.04)
+
+
+@pytest.mark.parametrize(("line", "whole", "alone"), [
+    ("VLM is here. VLLM is there.", "VLLM is here. VLLM is there.", ["VLLM is here.", "VLLM is there."]),
+    ("It is here. It is there.", "It is here. It is not there.", ["It is here.", "It is not there."]),
+    ("It is here. It is there.", "It is here. It is.", ["It is here.", "It is."]),
+])
+def test_a_sentence_heard_wrong_twice_still_blocks(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                   line: str, whole: str, alone: list[str]) -> None:
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        heard_twice(alignment, tmp_path, monkeypatch, line, Listener(whole, alone))
+
+
+def test_a_silence_inside_a_word_is_never_cut(alignment: Any, tmp_path: Path) -> None:
+    heard = [{"word": "start.", "start": 0.6, "end": 1.2, "confidence": 0.99}, {"word": "It", "start": 1.5, "end": 1.7, "confidence": 0.99}]
+    pieces: list[float] = []
+
+    def cut(name: str, spoken: list[tuple[float, float]], following: float = 1.5) -> list[float]:
+        pieces.clear()
+        heard[1].update(start=following, end=following + 0.2)
+        alignment._by_sentence(heard, pcm_file(tmp_path / name, spoken, 2), tmp_path, threading.Event())
+        return pieces[:1]
+
+    def listen(pcm: bytes, *_: object) -> list[dict[str, object]]:
+        pieces.append(len(pcm) / 96000)
+        return []
+
+    original, alignment._listen = alignment._listen, listen
+    try:
+        # The closure before the final "t" is 60 ms; the pause after the word is 300 ms.
+        assert cut("t.pcm", [(0.6, 1.08), (1.14, 1.2), (1.5, 1.7)]) == [pytest.approx(1.35, abs=0.03)]
+        # Without a clear pause between the sentences there is no cut at all.
+        assert cut("joined.pcm", [(0.6, 1.08), (1.14, 1.25), (1.3, 1.7)], 1.25) == []
+    finally:
+        alignment._listen = original
+
+
+def test_a_last_word_past_a_piece_ends_with_it(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for gap in range(1, 40):
+        second = 1 + gap / 97
+        heard = [{"word": "One.", "start": 0.1, "end": 0.6, "confidence": 0.99}, {"word": "Two.", "start": second, "end": second + 0.4, "confidence": 0.99}]
+        monkeypatch.setattr(alignment, "_listen", lambda *_: [{"word": "x", "start": 0.0, "end": 9.0, "confidence": 0.99}])
+        result = alignment._by_sentence(heard, pcm_file(tmp_path / "p.pcm", [(0.1, 0.6), (second, second + 0.4)], 3), tmp_path, threading.Event())
+        assert result[0]["end"] <= result[1]["start"] and result[1]["end"] <= 3
+
+
+def test_a_match_or_a_single_sentence_is_heard_once(alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listener = Listener("It is here. It is there.", [])
+    heard_twice(alignment, tmp_path, monkeypatch, "It is here. It is there.", listener)
+    single = Listener("VLLM is here.", [])
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        heard_twice(alignment, tmp_path, monkeypatch, "VLM is here.", single)
+    assert len(listener.lengths) == len(single.lengths) == 1
+
+
 def test_ac3_alias_normalizes_and_preserves_display_case(alignment: Any) -> None:
     result = alignment.align_scene("Use PostgreSQL Today.", words("use post gres cue ell today"), 3.0,
                                    aliases=[{"word": "PostgreSQL", "say": "post gres cue ell"}])

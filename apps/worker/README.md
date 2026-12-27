@@ -130,7 +130,9 @@ cut out without leaving a gap can still go unnoticed; listen before approving.
 A word heard under
 another spelling, such as "sighted" for "cited", passes only if the local Kokoro
 voice would say the whole line identically with either one. Without Kokoro it
-still blocks. Explicit `{word, say}` pronunciation
+still blocks. A scene that
+does not match is recognized once more, one sentence at a time, because a name
+heard often in a scene can colour a similar one. Explicit `{word, say}` pronunciation
 aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.
