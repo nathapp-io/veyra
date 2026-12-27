@@ -908,6 +908,8 @@ export interface StudioWordCheck {
   typos: { word: string; meant: string }[];
   /** Other words that no source the AI read contains. */
   unfamiliar: string[];
+  /** Stretches of the post that a later paragraph says again almost word for word. */
+  repeats?: string[];
 }
 
 /** Everything the creator observes about one private run. */

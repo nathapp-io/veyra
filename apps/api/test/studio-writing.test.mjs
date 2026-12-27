@@ -193,6 +193,7 @@ test("the storyboard keeps five usable scene drawings", async () => {
   const f = await fixture("storyboard", "Video");
   const template = f.input.preparation.prompts.find(p => p.stage === "storyboard").template;
   assert.match(template, /"sceneGraphics":\[/);
+  assert.match(studioWritingShape("post", { format: "Post", title: "Synthetic" }), /Explain each point once, in one block/);
   // Arrows and nesting state a relationship, so the model must not pick them for variety.
   assert.match(template, /never use it for a comparison/); assert.match(template, /only when the scene says the parts belong/);
   assert.doesNotMatch(template, /different layouts/);

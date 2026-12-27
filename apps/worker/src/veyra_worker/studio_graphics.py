@@ -229,7 +229,7 @@ def _steps(c: _Canvas, g: dict[str, Any], top: float) -> None:
 
 def _inside(c: _Canvas, g: dict[str, Any], top: float) -> None:
     outer, parts = g["items"][0], g["items"][1:]
-    p, gap, head = c.palette, 28, 92
+    p, gap, head = c.palette, 16, 92  # Parts have no order, so nothing joins them.
     h = min((SAFE_BOTTOM - top - head - 22 - gap * (len(parts) - 1)) / len(parts), 140)
     marked = g["highlight"] == 1
     c.box(Box(LEFT, top, SPAN, head + 22 + h * len(parts) + gap * (len(parts) - 1)), p.ground, p.mark if marked else p.accent, line=5)
@@ -238,8 +238,6 @@ def _inside(c: _Canvas, g: dict[str, Any], top: float) -> None:
     for i, item in enumerate(parts):
         y = top + head + i * (h + gap)
         _entry(c, item, Box(LEFT + 26, y, SPAN - 52, h), g["highlight"] == i + 2)
-        if i + 1 < len(parts):
-            c.arrow(y + h, gap)
 
 
 def _ask(c: _Canvas, g: dict[str, Any], top: float) -> None:

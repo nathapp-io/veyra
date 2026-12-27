@@ -13,17 +13,19 @@ export function validExample(value: unknown): boolean {
 }
 
 export function validWords(value: unknown): boolean {
-  return value === undefined || value === null || (record(value) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
+  return value === undefined || value === null || (record(value) && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
 }
 
-/** Spelling hints for the finished copy. They point at words to read twice and never block anything. */
+/** Hints for the finished copy. They point at words and repeats to read again and never block anything. */
 export function StudioWords({ words }: { words: StudioWordCheck }) {
-  if (words.typos.length === 0 && words.unfamiliar.length === 0) return null;
+  const repeats = words.repeats ?? [];
+  if (words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0) return null;
   return <section aria-label="Words to check">
     <h3>Words to check</h3>
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}
+    {repeats.length > 0 && <><p><strong>Said twice</strong> in the post:</p><ul>{repeats.map((text, i) => <li key={i}>“{text}”</li>)}</ul></>}
     {words.unfamiliar.length > 0 && <details><summary>{words.unfamiliar.length} {words.unfamiliar.length === 1 ? "word" : "words"} not in the sources the AI read</summary>
       <p>{words.unfamiliar.join(", ")}</p><p>Most are harmless. Look for a thing, name or number that nobody gave the AI.</p></details>}
   </section>;

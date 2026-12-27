@@ -48,6 +48,17 @@ def test_layouts_fit_with_the_built_in_font(monkeypatch: pytest.MonkeyPatch) -> 
         assert drawn_box(studio_graphics.paint(graphic(layout, count, "W"), "Color"))[3] <= studio_graphics.SAFE_BOTTOM + 2
 
 
+def test_only_steps_and_questions_are_joined_by_arrows(monkeypatch: pytest.MonkeyPatch) -> None:
+    arrows: list[float] = []
+    monkeypatch.setattr(studio_graphics._Canvas, "arrow", lambda self, y, height: arrows.append(y))
+    joined = {}
+    for layout, count in (("card", 0), ("grid", 3), ("steps", 3), ("inside", 4), ("ask", 3), ("ask-photo", 3)):
+        arrows.clear()
+        studio_graphics.paint(graphic(layout, count), "Color")
+        joined[layout] = len(arrows)
+    assert joined == {"card": 0, "grid": 0, "steps": 2, "inside": 0, "ask": 2, "ask-photo": 2}
+
+
 def test_the_tallest_caption_stays_below_every_graphic(tmp_path: Any) -> None:
     tops: list[int] = []
     for words in range(1, 90):

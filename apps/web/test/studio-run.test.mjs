@@ -252,11 +252,12 @@ test("a lost example decision is retried as the identical submission", async t =
   assert.deepEqual(second, first);
 });
 test("the finished copy lists likely typos first and folds the other words away", async t => {
-  const words = { typos: [{ word: "zig", meant: "zip" }], unfamiliar: ["colorful", "ladder"] };
+  const words = { typos: [{ word: "zig", meant: "zip" }], unfamiliar: ["colorful", "ladder"], repeats: ["adds a tiny bit of overhead every single time"] };
   const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Zig saves space." }], short: "Zig.", shortBlocks: [{ kind: "plain", text: "Zig." }] };
   const { page } = await setup(t, { current: run({ words, candidates: { brief: null, post, video: null } }) });
   const check = page.getByRole("region", { name: "Words to check" });
   await check.getByText("did it mean “zip”?").waitFor();
+  await check.getByText("“adds a tiny bit of overhead every single time”").waitFor();
   assert.equal(await check.getByText("colorful, ladder").isVisible(), false);
   await check.getByText("2 words not in the sources the AI read").click();
   assert.equal(await check.getByText("colorful, ladder").isVisible(), true);

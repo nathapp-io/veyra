@@ -1,5 +1,5 @@
 import type { StudioCandidate, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
-import { missingWords, nearMiss, stem, terms } from "./studio-terms";
+import { missingWords, nearMiss, repeatedStretches, stem, terms } from "./studio-terms";
 import type { StudioRun } from "./studio-store";
 
 /** Everything the AI was given to work from, as one form per word. */
@@ -39,5 +39,5 @@ export function studioWordCheck(post: StudioCandidate | null, video: StudioCandi
     const meant = nearMiss(word, known.values());
     if (meant === null) unfamiliar.push(word); else typos.push({ word, meant });
   }
-  return { typos, unfamiliar };
+  return { typos, unfamiliar, repeats: post?.output === "Post" ? repeatedStretches(post.blocks.map(block => block.text)) : [] };
 }

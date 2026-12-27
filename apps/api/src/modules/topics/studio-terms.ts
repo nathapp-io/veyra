@@ -98,3 +98,27 @@ export function overlaps(a: string, b: string): boolean {
   const first = new Set(own(a));
   return plainText(a) === plainText(b) || own(b).some(root => first.has(root));
 }
+
+/** The longest stretch of at least `least` words that a later passage repeats, as the later one writes it. One per later passage. */
+export function repeatedStretches(passages: readonly string[], least = 7): string[] {
+  const split = passages.map(text => [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu)].map(match => ({ word: match[0].toLowerCase(), start: match.index, end: match.index + match[0].length })));
+  const found: string[] = [];
+  split.forEach((later, at) => {
+    let best = { from: 0, length: 0 };
+    for (const earlier of split.slice(0, at)) {
+      // One row of the usual longest-common-run table is enough.
+      let row = Array.from({ length: earlier.length + 1 }, () => 0);
+      for (let i = 0; i < later.length; i++) {
+        const next = Array.from({ length: earlier.length + 1 }, () => 0);
+        for (let j = 0; j < earlier.length; j++) {
+          if (later[i]!.word !== earlier[j]!.word) continue;
+          next[j + 1] = row[j]! + 1;
+          if (next[j + 1]! > best.length) best = { from: i - row[j]!, length: next[j + 1]! };
+        }
+        row = next;
+      }
+    }
+    if (best.length >= least) found.push(passages[at]!.slice(later[best.from]!.start, later[best.from + best.length - 1]!.end));
+  });
+  return found;
+}

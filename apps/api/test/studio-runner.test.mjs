@@ -240,8 +240,16 @@ test('the finished copy gets a spelling hint against the sources', async () => {
   assert.deepEqual(check.unfamiliar, ['shrank', 'wider']);
   const scene = { line: 'Zip a parcel.', caption: 'Parcel', note: 'never shown' };
   const video = { output: 'Video', shape: 2, storyboard: { scenes: [scene] }, sceneGraphics: [null, { title: 'Ladder', subtitle: '', items: [{ name: 'Zip', text: 'umbrella' }] }] };
-  assert.deepEqual(studioWordCheck(null, video, run), { typos: [], unfamiliar: ['parcel', 'ladder', 'umbrella'] }, 'on-screen words count, notes do not');
+  assert.deepEqual(studioWordCheck(null, video, run), { typos: [], unfamiliar: ['parcel', 'ladder', 'umbrella'], repeats: [] }, 'on-screen words count, notes do not');
   assert.equal(studioWordCheck(null, null, run), null);
+});
+test('the post hint quotes what a later paragraph says again', async () => {
+  const { repeatedStretches } = await import('../dist/modules/topics/studio-terms.js');
+  const first = 'At minimum, that second attempt adds a tiny bit of overhead, like a note.';
+  assert.deepEqual(repeatedStretches([first, 'So it ends, and at minimum that second attempt adds a tiny bit of overhead, such as a label.']), ['at minimum that second attempt adds a tiny bit of overhead']);
+  assert.deepEqual(repeatedStretches([first, 'A second attempt adds a bit of overhead.', '']), [], 'ordinary shared words are fine');
+  assert.deepEqual(repeatedStretches([first + ' ' + first]), [], 'only paragraphs are compared');
+  assert.equal(repeatedStretches([first, first, first]).length, 2);
 });
 test('another example costs one completion, avoids the last one and is shown again', async t => {
   const shared = { seen: [] }; const h = shared.h = await exampleRun(t, shared);

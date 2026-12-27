@@ -81,7 +81,7 @@ layouts per scene and fills in short words:
 | `card` | A title and subtitle |
 | `grid` | Two to four things side by side |
 | `steps` | Two to four stages joined by arrows |
-| `inside` | A whole and its one to three parts |
+| `inside` | A whole and its one to three parts, or a group and its kinds, in no order |
 | `ask` | A text input, a question and its answer |
 | `ask-photo` | The same with a picture symbol as the input |
 
