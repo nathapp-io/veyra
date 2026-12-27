@@ -809,6 +809,20 @@ export interface StudioBrief {
   evidence: StudioBlock[];
 }
 
+/** The fixed layouts the local worker can draw for one scene. */
+export type StudioSceneLayout = "card" | "grid" | "steps" | "inside" | "ask" | "ask-photo";
+
+/** One original scene drawing: a fixed layout filled with short words. */
+export interface StudioSceneGraphic {
+  layout: StudioSceneLayout;
+  title: string;
+  /** May be empty. */
+  subtitle: string;
+  items: { name: string; text: string }[];
+  /** Number of the emphasized item, counted from 1, or null. */
+  highlight: number | null;
+}
+
 interface StudioCandidateBase {
   id: string;
   runId: string;
@@ -850,6 +864,11 @@ export type StudioCandidate =
       shortCitationOwner: "Post" | "Video";
       /** Citation ids grounding each of the five spoken scenes, in order. */
       sceneCitations: StudioCitationRefs[];
+      /**
+       * Drawing for each spoken scene, in order; null draws a plain title card.
+       * Absent on candidates written before scenes had drawings.
+       */
+      sceneGraphics?: (StudioSceneGraphic | null)[];
     });
 
 /** The latest candidate per output; null before that output has one. */
@@ -1038,6 +1057,8 @@ export interface StudioVisualsPayload {
   asset: StudioVisualAsset | null;
   /** Short label drawn beside an original illustration. */
   label: string;
+  /** Drawing for an original illustration; absent draws a plain title card. */
+  graphic?: StudioSceneGraphic;
 }
 
 /** Work for one scene's word-level alignment. */

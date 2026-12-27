@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type {
-  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
+  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
@@ -159,7 +159,8 @@ export function studioCandidateView(stored: StudioCandidate | null, format?: Top
     format === "Both" ? "Post" : format === "Video" ? "Video" : null;
   return mapped && owner !== null
     ? { ...base, shape: 2, output: "Video", storyboard, short, shortBlocks,
-        shortCitationOwner: owner, sceneCitations: sceneCitations as StudioCitationRefs[] }
+        shortCitationOwner: owner, sceneCitations: sceneCitations as StudioCitationRefs[],
+        ...(Array.isArray(raw.sceneGraphics) && raw.sceneGraphics.length === 5 ? { sceneGraphics: raw.sceneGraphics as (StudioSceneGraphic | null)[] } : {}) }
     : { ...base, shape: 1, output: "Video", storyboard, short };
 }
 export interface StudioFinish {

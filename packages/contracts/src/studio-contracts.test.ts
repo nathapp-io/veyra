@@ -561,6 +561,7 @@ const videoCandidateKeys: Expect<
     | "shortBlocks"
     | "shortCitationOwner"
     | "sceneCitations"
+    | "sceneGraphics"
   >
 > = true;
 

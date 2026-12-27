@@ -189,6 +189,49 @@ test('Safety: local production completes five takes, visuals, alignments and one
   await h.runner.tick(); assert.equal((await h.runner.current(h.run.topicId)).status, 'review');
 });
 
+test('a scene drawing reaches its own visuals job and older candidates send none', async t => {
+  const graphic = { layout: 'card', title: 'Synthetic title', subtitle: '', items: [], highlight: null };
+  for (const sceneGraphics of [[graphic, null, null, null, null], undefined]) {
+    const h = await runnerFixture(t, 'Video', { writeStage: async input => {
+      const result = await h.writer(input);
+      if (result.candidate?.output === 'Video' && sceneGraphics) result.candidate.sceneGraphics = sceneGraphics;
+      return result;
+    } });
+    await h.drive();
+    assert.deepEqual((await h.runner.current(h.run.topicId)).candidates.video.sceneGraphics, sceneGraphics);
+    h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+    const visuals = [];
+    for (let i = 0; i < 7; i++) {
+      const job = await h.runner.claimJob();
+      if (job.step === 'visuals') visuals.push(job);
+      const lease = { version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest };
+      assert.equal(await h.runner.finishJob({ ...lease, result: job.step === 'narration' ? { audio: TINY_AUDIO } : { clip: syntheticMp4().toString('base64') } }), true);
+    }
+    assert.equal(visuals.length, 2);
+    assert.deepEqual(visuals[0].payload.graphic, sceneGraphics ? graphic : undefined);
+    assert.equal('graphic' in visuals[1].payload, false);
+  }
+});
+test('an approved image replaces a stored scene drawing', async t => {
+  const graphic = { layout: 'card', title: 'Synthetic title', subtitle: '', items: [], highlight: null };
+  const h = await runnerFixture(t, 'Video', { writeStage: async input => {
+    const result = await h.writer(input);
+    if (result.candidate?.output === 'Video') result.candidate.sceneGraphics = Array(5).fill(graphic);
+    return result;
+  } });
+  await h.drive();
+  await h.store.importMedia(h.run.topicId, { name: 'approved.png', mime: 'image/png',
+    base64: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64'), approved: true, rights: 'Original synthetic image' });
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  for (let i = 0; i < 5; i++) {
+    const job = await h.runner.claimJob();
+    assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result: { audio: TINY_AUDIO } }), true);
+  }
+  const job = await h.runner.claimJob();
+  assert.equal(job.step, 'visuals');
+  assert.ok(job.payload.asset);
+  assert.equal('graphic' in job.payload, false);
+});
 test('the voice reads the spoken form while alignment and captions keep the written line', async t => {
   const line = 'vLLM costs $20.';
   let h; h = await runnerFixture(t, 'Video', { writeStage: async input => {

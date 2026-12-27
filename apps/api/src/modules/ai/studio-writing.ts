@@ -4,6 +4,7 @@ import type {
 } from "@veyra/contracts";
 import type { AiService } from "./ai.service";
 import { createAiClient } from "./ai-gateway";
+import { STUDIO_GRAPHICS_GUIDE, STUDIO_GRAPHICS_SHAPE, studioSceneGraphics } from "./studio-graphics";
 import { decodeNarrationBoard, STORYBOARD_PREFIX } from "../topics/narration-view";
 
 export type WritingStage = "evidence" | "brief" | "post" | "storyboard";
@@ -43,11 +44,11 @@ export function studioWritingShape(stage: WritingStage, { format, title }: Pick<
   const payload = stage === "evidence" ? '"assertions":[BLOCK]' : stage === "brief" ?
     '"brief":{"audience":"...","question":"...","answer":BLOCK,"example":BLOCK,"evidence":[BLOCK]}' : stage === "post" ?
       '"blocks":[BLOCK],"short":[BLOCK]' :
-      '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]]' + (format === "Both" ? "" : ',"short":[BLOCK]');
+      '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]],' + STUDIO_GRAPHICS_SHAPE + (format === "Both" ? "" : ',"short":[BLOCK]');
   const named = namedItems(title);
   const items = named.length === 0 ? "" : ` For this topic comparison.items must be exactly ${JSON.stringify(named)}, with the same spelling and capitalization; names that differ only in capitalization are different items.`;
   return ` Return one complete, valid JSON object with every key shown; only conflicts may be an empty list. JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Citation ids belong only in the citations fields, never inside text. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. A conflict means two quotes make incompatible statements about the same thing; different things with similar names is not a conflict. Otherwise return "conflicts":[]. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points. For comparisons repeat the text of every definition and outcome block word for word inside blocks. Write for a general reader in plain, natural sentences that read as one finished post: open with why it matters, tell the shared example as a concrete story, and close with a takeaway. Every text, including definitions and outcomes, must read naturally there without labels such as Definition, Outcome or Example."
-    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. It may summarize the definitions and outcomes; only blocks must repeat them word for word." : "") : ""} For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}; each outcome's example must repeat comparison.example word for word, never shortened. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata.${items} No tools or extra fields.${stage === "storyboard" ? " For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." : ""}`;
+    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. It may summarize the definitions and outcomes; only blocks must repeat them word for word." : "") : ""} For comparisons replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}; each outcome's example must repeat comparison.example word for word, never shortened. Include every topic-named item, one definition and contrasting outcome per item; include these in the actual brief/copy, not just metadata.${items} No tools or extra fields.${stage === "storyboard" ? " For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." + STUDIO_GRAPHICS_GUIDE : ""}`;
 }
 
 class InvalidWriting extends Error {
@@ -198,6 +199,8 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     if (record(parsed) && hasTools(parsed)) invalid("tool-request");
     const payloadKeys = stage === "evidence" ? ["assertions"] : stage === "brief" ? ["brief"] : stage === "post" ? ["blocks", "short"] :
       ["storyboard", "sceneCitations", ...(p.topic.format === "Both" ? [] : ["short"])];
+    // Drawings are decoration: a missing or unusable one never rejects the script.
+    if (stage === "storyboard" && record(parsed) && Object.hasOwn(parsed, "sceneGraphics")) payloadKeys.push("sceneGraphics");
     exact(parsed, ["citations", "conflicts", "comparison", ...payloadKeys], "the answer");
     citations = resolveCitations(parsed.citations, frozen);
     if (!Array.isArray(parsed.conflicts)) invalid("malformed-output", "conflicts is not a list");
@@ -258,7 +261,9 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       if (board.scenes.map(s => s.line).join(" ") !== short) invalid("storyboard-ending");
       // decodeNarrationBoard has already enforced the five-element tuple.
       candidate = { ...metadata, shape: 2, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks,
-        shortCitationOwner: p.topic.format === "Both" ? "Post" : "Video", sceneCitations };
+        shortCitationOwner: p.topic.format === "Both" ? "Post" : "Video", sceneCitations,
+        sceneGraphics: studioSceneGraphics(parsed.sceneGraphics, board.scenes.map((scene, index) => [p.topic.title, scene.line,
+          ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n"))) };
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {

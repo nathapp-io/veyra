@@ -368,7 +368,10 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       const visuals = await this.visualAssets(run, board.style, index);
       if ("blocked" in visuals) return visuals;
       const asset = visuals.assets[index] ?? null;
-      if (!asset) return { step: stage, scene, inputs: [], payload: { style: board.style, scene: board.scenes[index]!, asset: null, label: ILLUSTRATION } };
+      if (!asset) {
+        const graphic = candidate.shape === 2 ? candidate.sceneGraphics?.[index] ?? null : null;
+        return { step: stage, scene, inputs: [], payload: { style: board.style, scene: board.scenes[index]!, asset: null, label: ILLUSTRATION, ...(graphic ? { graphic } : {}) } };
+      }
       const descriptor = { inputId: asset.id, mime: asset.mime as "image/png" | "image/jpeg" | "video/mp4", bytes: asset.size, rights: asset.rights };
       if (!visuals.bytes || visuals.bytes.length !== asset.size) {
         return { blocked: "Approved media is unavailable; prepare a new preview", nextAction: { kind: "recheck", label: "Recheck the media library" } };

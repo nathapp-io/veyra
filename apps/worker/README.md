@@ -70,6 +70,27 @@ Check glyph coverage in a preview before approval. Shorten a caption if it
 cannot fit in six lines. Scene timing follows the storyboard, including with
 a continuous WAV.
 
+## Guided studio scene drawings
+
+Color and Simple scenes without an approved image get an original drawing.
+Color is dark, Simple is light. The storyboard step picks one of six fixed
+layouts per scene and fills in short words:
+
+| Layout | Shows |
+| --- | --- |
+| `card` | A title and subtitle |
+| `grid` | Two to four things side by side |
+| `steps` | Two to four stages joined by arrows |
+| `inside` | A whole and its one to three parts |
+| `ask` | A text input, a question and its answer |
+| `ask-photo` | The same with a picture symbol as the input |
+
+Words shrink to fit and stay above the highest point a burned-in caption can
+reach. A scene without a usable drawing gets a plain title card. The API drops
+a drawing that shows a number its scene, topic title or cited quotes do not
+contain. Other on-screen words are not checked against sources; the review page
+lists them under the script so you can read them before approval.
+
 ## Guided studio alignment and composition
 
 Run `uv run --locked python -m veyra_worker.studio` for supervised candidate

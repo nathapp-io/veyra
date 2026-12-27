@@ -176,6 +176,55 @@ test("Video returns five scenes and Both reuses Post short copy without regenera
   await blocked(both, "storyboard-ending");
 });
 
+const drawing = (extra = {}) => ({ layout: "steps", title: "Three methods", subtitle: "", items: [{ name: "Aster", text: "stores 10 units" }, { name: "Cedar", text: "stores 30 units" }], highlight: 2, ...extra });
+async function drawn(sceneGraphics) {
+  const f = await fixture("storyboard", "Video");
+  if (sceneGraphics !== undefined) f.value.sceneGraphics = sceneGraphics;
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.equal(result.state, "done", "a drawing never blocks the script");
+  return result.candidate.sceneGraphics;
+}
+const five = first => [first, ...Array.from({ length: 4 }, () => drawing())];
+
+test("the storyboard keeps five usable scene drawings", async () => {
+  const cards = [drawing(), drawing({ layout: "card", items: [], highlight: null }), drawing({ layout: "grid" }), drawing({ layout: "inside", highlight: null }),
+    drawing({ layout: "ask-photo", items: ["You show", "You ask", "Answer"].map(name => ({ name, text: "the same box" })), highlight: 3 })];
+  assert.deepEqual(await drawn(cards), cards);
+  const f = await fixture("storyboard", "Video");
+  const template = f.input.preparation.prompts.find(p => p.stage === "storyboard").template;
+  assert.match(template, /"sceneGraphics":\[/);
+  // Arrows and nesting state a relationship, so the model must not pick them for variety.
+  assert.match(template, /never use it for a comparison/); assert.match(template, /only when the scene says the parts belong/);
+  assert.doesNotMatch(template, /different layouts/);
+  for (const stage of ["evidence", "brief", "post"]) assert.doesNotMatch(studioWritingShape(stage, { format: "Both", title: "Synthetic" }), /sceneGraphics/);
+});
+
+test("an unusable scene drawing falls back alone and never rejects the script", async () => {
+  const none = [null, null, null, null, null];
+  for (const value of [undefined, null, "x", [], five(drawing()).slice(1)]) assert.deepEqual(await drawn(value), none);
+  const bad = {
+    layout: { layout: "photo" }, prototype: { layout: "constructor" }, count: { items: [drawing().items[0]] }, items: { items: "x" },
+    title: { title: " " }, "long title": { title: "x".repeat(41) }, "long text": { items: [{ name: "Aster", text: "x".repeat(61) }, drawing().items[1]] },
+    newline: { title: "Three\nmethods" }, surrogate: { title: "\ud800" }, extra: { path: "/etc/passwd" }, "blank answer": { layout: "ask", items: ["a", "b", "c"].map(name => ({ name, text: "" })) },
+    "unknown number": { subtitle: "Cedar stores 300 units" },
+  };
+  for (const [name, change] of Object.entries(bad)) assert.deepEqual(await drawn(five(drawing(change))), five(null), name);
+  assert.equal((await drawn(five(drawing({ highlight: 9 }))))[0].highlight, null, "a wrong highlight only loses its emphasis");
+});
+
+test("a drawing shows only numbers its own scene, title or cited quotes state", async () => {
+  const shown = async subtitle => (await drawn(five(drawing({ subtitle }))))[0] !== null;
+  for (const text of ["10 units", "10.0 units", "Ten units"]) assert.equal(await shown(text), true, text);
+  for (const text of ["10% of units", "10 percent", "10M units", "10 million", ".10 units", "1 unit", "３００ units", "٣٠ units", "½ unit", "10²"]) assert.equal(await shown(text), false, text);
+  // Two quotes, each cited by one scene: a number never travels between scenes.
+  const f = await fixture("storyboard", "Video");
+  f.value.citations = [{ id: "c1", excerptId: "source-1", quote }, { id: "c2", excerptId: "source-1", quote: "Aster, Birch and Cedar are synthetic storage methods." }];
+  f.value.sceneCitations = [["c2"], ["c1"], ["c1"], ["c1"], ["c1"]];
+  f.value.sceneGraphics = five(drawing());
+  const result = await f.writeStage(f.input, complete(f.value));
+  assert.deepEqual(result.candidate.sceneGraphics.map(item => item !== null), [false, true, true, true, true]);
+});
+
 test("Both keeps the shared short copy's references owned by the Post completion", async () => {
   const f = await fixture("storyboard", "Both");
   const postCitation = { id: "p1", excerptId: "source-1", claimId: null, title: "Synthetic methods", citation: "Fixture 1", quote };

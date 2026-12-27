@@ -332,10 +332,11 @@ test("ambiguous feedback requires clarification and unsaved feedback guards navi
   assert.equal(prompts, 1); assert.equal(await changeField(h).inputValue(), "Make it better");
 });
 
-for (const invalid of ["foreign media", "malformed candidate", "malformed eligibility"]) test(`invalid review data fails closed: ${invalid}`, async t => {
+for (const invalid of ["foreign media", "malformed candidate", "malformed drawing", "malformed eligibility"]) test(`invalid review data fails closed: ${invalid}`, async t => {
   const current = run();
   if (invalid === "foreign media") current.files = [{name: "video.mp4", href: "https://example.invalid/private.mp4", mime: "video/mp4", bytes: 10}];
   if (invalid === "malformed candidate") current.candidates = {...current.candidates, post: {...post, blocks: [null]}};
+  if (invalid === "malformed drawing") current.candidates = {...current.candidates, video: {...video, sceneGraphics: [{layout: "grid", title: "x", subtitle: "", items: [null], highlight: null}, null, null, null, null]}};
   if (invalid === "malformed eligibility") current.eligibility = null;
   const h = await setup(t, {current, skipReview: true});
   await h.page.getByRole("region", {name: "Guided studio"}).getByRole("alert").filter({hasText: "Invalid run response"}).waitFor();
@@ -440,6 +441,15 @@ test("Both keeps the shared short copy's references owned by the Post completion
   await h.review.getByText("Five scene script", { exact: true }).click();
   await h.review.getByRole("button", { name: "Show citation videoRef" }).first().click();
   assert.match(await h.review.getByRole("region", { name: "Citation videoRef" }).innerText(), /Video candidate version 2/);
+});
+
+test("the script lists every word a scene drawing shows", async t => {
+  const sceneGraphics = [{layout: "steps", title: "Two sizes", subtitle: "Same image", items: [{name: "PNG", text: "1000 KB"}, {name: "WebP", text: ""}], highlight: 1}, null, null, null, null];
+  const h = await setup(t, { current: run({ candidates: { brief: null, post, video: {...video, sceneGraphics} } }) });
+  await h.review.getByText("Five scene script", { exact: true }).click();
+  const scenes = h.review.locator("details", { hasText: "Five scene script" });
+  assert.equal(await scenes.getByText("On screen: Two sizes · Same image · PNG: 1000 KB · WebP", { exact: true }).count(), 1);
+  assert.equal(await scenes.getByText(/^On screen/).count(), 1, "a plain title card lists nothing extra");
 });
 
 test("a candidate persisted before assertion mappings stays openable with an explicit recovery state", async t => {

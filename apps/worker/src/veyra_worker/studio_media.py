@@ -1,7 +1,7 @@
 """Private candidate speech and visuals. No URLs, model tools or shell execution.
 
-Only two built-in shape templates are approved for illustrations. Documentary
-never uses a template: it requires matching, rights-recorded moving footage.
+Illustrations use only the fixed layouts in studio_graphics. Documentary never
+uses one: it requires matching, rights-recorded moving footage.
 The API still owns the final rights/selection check at promotion and export.
 """
 from __future__ import annotations
@@ -14,20 +14,20 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-from . import narration, renderer
+from . import narration, renderer, studio_graphics
 
 ASSET_LIMIT = 10 * 1024 * 1024
 AUDIO_LIMIT = 4 * 1024 * 1024
-BEATS = {"Hook", "Setup", "Change", "Result", "Takeaway"}
+BEAT_ORDER = ("Hook", "Setup", "Change", "Result", "Takeaway")
+BEATS = set(BEAT_ORDER)
 STYLES = {"Color", "Simple", "Documentary"}
 FAILURES = {"media", "needs-media", "rights", "duration", "limit", "tooling", "worker", "speech", "alignment"}
 
@@ -133,7 +133,9 @@ def capabilities() -> dict[str, bool]:
 
 
 def _scene(payload: object) -> dict[str, Any]:
-    p = record(payload, {"style", "scene", "asset", "label"})
+    # An older API or a scene without a usable graphic sends no graphic at all.
+    drawn = isinstance(payload, dict) and "graphic" in payload
+    p = record(payload, {"style", "scene", "asset", "label"} | ({"graphic"} if drawn else set()))
     if not isinstance(p["style"], str) or p["style"] not in STYLES:
         raise MediaError("media")
     scene = record(p["scene"], {"seconds", "line", "caption", "note"})
@@ -142,35 +144,27 @@ def _scene(payload: object) -> dict[str, Any]:
     for key in ("line", "caption", "note"):
         text(scene[key], 2000, empty=key == "note")
     text(p["label"], 80)
+    if drawn:
+        try:
+            studio_graphics.validate(p["graphic"])
+        except ValueError as error:
+            raise MediaError("media") from error
+        if p["asset"] is not None or p["style"] == "Documentary":
+            raise MediaError("media")
     return p
 
 
-def _paint(title: str, subtitle: str, style: str, size: tuple[int, int]) -> Image.Image:
-    scale = size[0] / 720
-    image = Image.new("RGB", size, "#f4f1ea" if style == "Simple" else "#0d1117")
-    draw = ImageDraw.Draw(image)
-    ink = "#172033" if style == "Simple" else "#f4f1ea"
-    def font(points: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-        return ImageFont.load_default(size=int(points * scale))
-    def box(values: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-        return tuple(int(v * scale) for v in values)  # type: ignore[return-value]
-    draw.text((int(48 * scale), int(52 * scale)), "Illustration", fill=ink, font=font(30))
-    draw.rounded_rectangle(box((48, 240, 672, 760)), radius=int(30 * scale), fill="#286e85")
-    draw.ellipse(box((115, 330, 330, 545)), fill="#e9b95d")
-    draw.rectangle(box((390, 430, 600, 650)), fill="#72d1b5")
-    draw.multiline_text((int(48 * scale), int(850 * scale)), textwrap.fill(title, 27), fill=ink, font=font(38), spacing=int(12 * scale))
-    draw.multiline_text((int(48 * scale), int(1070 * scale)), textwrap.fill(subtitle, 40), fill=ink, font=font(24), spacing=int(8 * scale))
-    image.info.update(label="Illustration", template="simple-card-v1" if style == "Simple" else "color-shapes-v1")
-    return image
-
-
-def illustration(payload: object) -> Image.Image:
+def illustration(payload: object, beat: int | None = None) -> Image.Image:
     p = _scene(payload)
     if p["style"] == "Documentary":
         raise MediaError("needs-media")
     if p["asset"] is not None or p["label"] != "Illustration":
         raise MediaError("media")
-    return _paint(p["scene"]["caption"], "", p["style"], (720, 1280))
+    graphic = p.get("graphic") or studio_graphics.fallback(p["scene"]["caption"])
+    try:
+        return studio_graphics.paint(graphic, p["style"], beat=beat)
+    except ValueError as error:
+        raise MediaError("media") from error
 
 
 def cover(payload: object) -> bytes:
@@ -179,7 +173,11 @@ def cover(payload: object) -> bytes:
     subtitle = text(p["subtitle"], 240, empty=True)
     if not isinstance(p["style"], str) or p["style"] not in STYLES:
         raise MediaError("media")
-    image = _paint(title, subtitle, p["style"], (1080, 1920))
+    graphic: dict[str, Any] = {"layout": "card", "title": title, "subtitle": subtitle, "items": [], "highlight": None}
+    try:
+        image = studio_graphics.paint(graphic, p["style"], size=(1080, 1920))
+    except ValueError as error:
+        raise MediaError("media") from error
     with BytesIO() as sink:
         image.save(sink, format="PNG")
         return sink.getvalue()
@@ -246,7 +244,7 @@ def _visual(job: dict[str, Any], work: Path, cancel: threading.Event) -> dict[st
     tools = renderer._resolve_tools(cancel, str(work))
     if asset is None:
         source = work / "illustration.png"
-        illustration(p).save(source, format="PNG")
+        illustration(p, BEAT_ORDER.index(job["scene"])).save(source, format="PNG")
         input_args = ["-loop", "1", "-framerate", "30", "-i", str(source)]
     else:
         if not isinstance(asset, dict) or not isinstance(asset.get("rights"), str) or not asset["rights"].strip():

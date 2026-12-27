@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioPackageSelection, StudioPrepare } from "@veyra/contracts";
+import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioPackageSelection, StudioPrepare, StudioSceneGraphic } from "@veyra/contracts";
 import { decodeStoryboard, storyboardSceneName } from "./storyboard";
 
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -17,6 +17,12 @@ const refList = (ids: Set<string>) => (v: unknown) =>
 const RENDER_FILES = new Set(["video.mp4", "captions.vtt", "captions.srt", "cover.png"]);
 
 /** Validate the untrusted review portion before either the run or review renders it. */
+const sceneGraphic = (g: unknown): boolean => object(g) && ["layout", "title", "subtitle"].every(key => typeof g[key] === "string") &&
+  Array.isArray(g.items) && g.items.every(item => object(item) && typeof item.name === "string" && typeof item.text === "string") &&
+  (g.highlight === null || Number.isInteger(g.highlight));
+/** Every word the scene drawing shows, so on-screen claims are reviewed like spoken ones. */
+const onScreen = (g: StudioSceneGraphic): string => [g.title, g.subtitle, ...g.items.map(item => item.text ? `${item.name}: ${item.text}` : item.name)]
+  .filter(Boolean).join(" · ");
 export function validReviewArtifacts(v: Record<string, unknown>): boolean {
   if (!object(v.candidates) || !Array.isArray(v.citations) || !v.citations.every(citation) || !Array.isArray(v.files) ||
     !(v.renderJobId === undefined || v.renderJobId === null || uuid(v.renderJobId)) || !object(v.eligibility) ||
@@ -46,6 +52,7 @@ export function validReviewArtifacts(v: Record<string, unknown>): boolean {
       const owner = c.shortCitationOwner === "Post" ? postIds : c.shortCitationOwner === "Video" ? ids : null;
       if (owner === null || !Array.isArray(c.shortBlocks) || c.shortBlocks.length === 0 || !c.shortBlocks.every(candidateBlock(owner)) ||
         !Array.isArray(c.sceneCitations) || c.sceneCitations.length !== 5 || !c.sceneCitations.every(refList(ids))) return false;
+      if (c.sceneGraphics !== undefined && (!Array.isArray(c.sceneGraphics) || c.sceneGraphics.length !== 5 || !c.sceneGraphics.every(g => g === null || sceneGraphic(g)))) return false;
     }
   }
   const names: Record<string, string> = {"post.txt": "text/plain", "short.txt": "text/plain", "video.mp4": "video/mp4", "captions.vtt": "text/vtt", "captions.srt": "application/x-subrip", "cover.png": "image/png", "README.txt": "text/plain"};
@@ -255,6 +262,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
           <p>The video has burned-in captions. No second visible caption overlay is added.</p></> : <p>Video is incomplete: {run.reason ?? "Waiting for the render"}. Next: {run.nextAction?.label ?? "Recheck progress"}. Post review remains available.</p>}
         {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}>
           <h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p>
+          {video.shape === 2 && video.sceneGraphics?.[i] && <p>On screen: {onScreen(video.sceneGraphics[i])}</p>}
           {video.shape === 2 && (video.sceneCitations[i] ?? []).map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(video), id})}>Show citation {id}</button>)}
         </div>)}</details>}
         {video?.shape === 1 && <p>{unmapped}</p>}
