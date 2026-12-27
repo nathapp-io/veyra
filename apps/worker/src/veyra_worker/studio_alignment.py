@@ -7,6 +7,7 @@ scene or explicit pronunciation aliases can support a cue. Nothing downloads a m
 from __future__ import annotations
 
 import base64
+import difflib
 import html
 import itertools
 import json
@@ -42,6 +43,8 @@ _MIN_KEY_CONFIDENCE = 0.5  # The last word and every number.
 _MIN_WORD_CONFIDENCE = 0.1
 _MIN_LOUD = 480 * 100 ** 2  # Speech below about -50 dBFS counts as none.
 _FRAME = 480  # 10 ms at 48 kHz.
+# Marks that are never spoken. A sign such as % or $ is, so it always counts as heard.
+_SENTENCE_MARKS = " \t\n.,;:!?\"'()[]“”‘’…"
 
 
 # Words that read badly at the end of a caption because the next word completes them.
@@ -297,6 +300,67 @@ def transcribe(wav: Path, work: Path, cancel: threading.Event) -> object:
         raise MediaError("alignment") from error
 
 
+def _sounds(lines: list[str], work: Path, cancel: threading.Event) -> list[str] | None:
+    """How the local voice would say each line, without stress marks; None if it cannot tell."""
+    if not os.environ.get("VEYRA_KOKORO_DIR"):
+        return None
+    source = work / "sounds.json"
+    source.write_text(json.dumps(lines), encoding="utf-8")
+    try:
+        code, output = renderer._capture_command(
+            [os.environ.get("VEYRA_KOKORO_PYTHON", sys.executable),
+             str(Path(__file__).with_name("kokoro_sounds.py")), str(source)], 60, cancel, str(work), 256 * 1024)
+        said = json.loads(output) if code == 0 else None
+    except renderer.RenderError:
+        renderer._check_cancel(cancel)
+        return None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(said, list) or len(said) != len(lines) or not all(isinstance(item, str) and item.strip() for item in said):
+        return None
+    return ["".join(re.sub("[ˈˌ]", "", item).split()) for item in said]
+
+
+def same_sound(line: str, timestamps: object, work: Path, cancel: threading.Event) -> object:
+    """Give a word heard under another spelling its script spelling, if both sound the same.
+
+    "Cited" and "sighted" are one sound, so no recording can tell them apart. A
+    word is respelled only when the voice would say the whole line identically
+    with either one. Anything else is returned as heard and still blocks.
+    """
+    if not isinstance(timestamps, list) or not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in timestamps):
+        return timestamps
+    script = [word for word in line.split() if _tokens(word)]
+    heard = [w["word"].strip() for w in timestamps]
+    matcher = difflib.SequenceMatcher(a=[_characters([w])[0] for w in script], b=[_characters([w])[0] for w in heard], autojunk=False)
+    swaps: list[tuple[int, int, str]] = []
+    for kind, a, a_end, b, b_end in matcher.get_opcodes():
+        if kind != "replace" or a_end - a != b_end - b:
+            continue
+        for at, to in zip(range(a, a_end), range(b, b_end), strict=True):
+            confidence = timestamps[to].get("confidence")
+            # Numbers keep their stricter confidence even when spelled out.
+            if re.search(r"\d", script[at] + heard[to]) and not (isinstance(confidence, (int, float)) and confidence >= _MIN_KEY_CONFIDENCE):
+                continue
+            other = heard[to].strip(_SENTENCE_MARKS)
+            # The English voice reads any other script as one placeholder sound.
+            if other and script[at].strip(_SENTENCE_MARKS).replace("’", "'").isascii() and other.replace("’", "'").isascii():
+                written = script[at].strip(_SENTENCE_MARKS)
+                before, _, after = script[at].partition(written)
+                spoken = before + other + after
+                swaps.append((at, to, " ".join([*script[:at], spoken, *script[at + 1:]])))
+    if not swaps or len(swaps) > 20:
+        return timestamps
+    said = _sounds([" ".join(script), *(swapped for _, _, swapped in swaps)], work, cancel)
+    if said is None:
+        return timestamps
+    result = [dict(w) for w in timestamps]
+    for (at, to, _), sound in zip(swaps, said[1:], strict=True):
+        if sound == said[0]:
+            result[to]["word"] = script[at]
+    return result
+
+
 def _decode(item: dict[str, Any], work: Path, cancel: threading.Event) -> tuple[Path, int]:
     if item["source"] != "take" or item["mime"] != "audio/flac":
         raise MediaError("media")
@@ -325,7 +389,13 @@ def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> d
         target.setframerate(48000)
         target.writeframes(pcm.read_bytes())
     timestamps = transcribe(wav, work, cancel)
-    result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
+    try:
+        result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
+    except MediaError as error:
+        if error.code != "speech":
+            raise
+        timestamps = same_sound(text(p["line"], 2000), timestamps, work, cancel)
+        result = align_scene(p["line"], timestamps, samples / 48000, aliases=p["aliases"])
     check_sound(timestamps, pcm)
     return result
 

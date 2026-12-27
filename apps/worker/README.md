@@ -127,7 +127,10 @@ from context with high confidence, so each word also needs sound for at least
 half of its time. A word Whisper reports without length needs clear sound of
 its own between its neighbours, and never counts as the ending. A short word
 cut out without leaving a gap can still go unnoticed; listen before approving.
-Explicit `{word, say}` pronunciation
+A word heard under
+another spelling, such as "sighted" for "cited", passes only if the local Kokoro
+voice would say the whole line identically with either one. Without Kokoro it
+still blocks. Explicit `{word, say}` pronunciation
 aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.

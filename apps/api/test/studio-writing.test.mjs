@@ -475,6 +475,16 @@ test("a shared short copy is written as five scenes and split without repeats", 
   assert.match(studioWritingShape("storyboard", both), /Split that copy once, in order, .* never repeat, drop or reword any of it/);
 });
 
+test("the reader-facing stages ask for prose that never talks about its sources", () => {
+  const shape = (stage, format) => studioWritingShape(stage, { format, title: "Synthetic" });
+  const voice = /never mention them: no phrases such as the cited paper/;
+  for (const [stage, format] of [["post", "Post"], ["post", "Both"], ["storyboard", "Video"]]) assert.match(shape(stage, format), voice);
+  // Both copies the Post script word for word, so its storyboard is not asked to reword it.
+  for (const [stage, format] of [["evidence", "Both"], ["brief", "Both"], ["storyboard", "Both"]]) assert.doesNotMatch(shape(stage, format), voice);
+  assert.match(shape("post", "Both"), /one person talking to a friend/);
+  assert.doesNotMatch(shape("post", "Post"), /talking to a friend/);
+});
+
 test("an empty brief evidence list keeps the cited answer and example as evidence", async () => {
   const f = await fixture(); f.value.brief.evidence = [];
   const result = await f.writeStage(f.input, complete(f.value));
