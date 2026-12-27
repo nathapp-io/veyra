@@ -557,6 +557,8 @@ export type StudioOutgoingInput =
   | "intermediate-text"
   /** A few words the creator may type to name the example they want. */
   | "example-wish"
+  /** A sentence the creator may type to say what the main answer should be. */
+  | "answer-wish"
   | "change-instructions";
 
 /**
@@ -890,6 +892,10 @@ export interface StudioExampleCheck {
   /** Brief candidate this decision is about. */
   candidateId: string;
   text: string;
+  /** The main answer everything after this has to give. */
+  answer?: string;
+  /** What the creator asked the answer to say, to compare with it. */
+  wantedAnswer?: string | null;
   /** The example the creator asked for by name, to compare with this one. */
   wanted?: string | null;
   /** What the example is about; turning it down keeps this out. Null on briefs that never named it. */
@@ -910,6 +916,8 @@ export interface StudioWordCheck {
   unfamiliar: string[];
   /** Stretches of the post that a later paragraph says again almost word for word. */
   repeats?: string[];
+  /** The answer the creator accepted, to hold the finished copy against. */
+  answer?: string;
 }
 
 /** Everything the creator observes about one private run. */
@@ -972,8 +980,9 @@ interface StudioExampleDecision extends StudioActionBase {
 
 /** Accept the drafted example, or ask the AI once more: for a different one, or for the one the creator names. */
 export type StudioExampleAction =
-  | (StudioExampleDecision & { decision: "use" | "another"; wish?: never })
-  | (StudioExampleDecision & { decision: "wish"; /** At most 80 characters, on one line. */ wish: string });
+  | (StudioExampleDecision & { decision: "use" | "another"; wish?: never; answer?: never })
+  | (StudioExampleDecision & { decision: "wish"; /** At most 80 characters, on one line. */ wish: string; answer?: never })
+  | (StudioExampleDecision & { decision: "answer"; /** At most 200 characters, on one line. The example stays. */ answer: string; wish?: never });
 
 /** One output chosen for save against its current saved head. */
 export interface StudioSaveOutput {

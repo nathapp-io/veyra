@@ -208,17 +208,17 @@ test("resume consent shows the exact change text and targets before confirming",
 });
 const candidateId = "99999999-9999-4999-8999-000000000011";
 const waiting = (extra = {}, fields = {}) => run({ status: "blocked", reason: "Check the example before the copy is written", nextAction: { kind: "approve-example", label: "Check the example" },
-  usage: { completions: 2, remaining: 6 }, example: { candidateId, text: "Zipping holiday photos", subject: "holiday photos", comparedOn: null, unfamiliar: ["holiday", "photos"],
+  usage: { completions: 2, remaining: 6 }, example: { candidateId, text: "Zipping holiday photos", answer: "Usually no.", wantedAnswer: null, subject: "holiday photos", comparedOn: null, unfamiliar: ["holiday", "photos"],
     sources: [{ title: "Synthetic zip notes", citation: "Fixture 1", quote: "Zipping a text file saves space." }], ...extra }, ...fields });
 test("the drafted example is shown with its quotes and words no source contains", async t => {
   const { page, button, requests } = await setup(t, { current: waiting() });
   const check = page.getByRole("region", { name: "Check the example" });
   const text = await check.innerText();
   for (const value of ["About: holiday photos", "Zipping holiday photos", "Not in the sources the AI read: holiday, photos.", "Synthetic zip notes", "Fixture 1", "Zipping a text file saves space.", "Nothing has been written or recorded yet"]) assert.ok(text.includes(value), value);
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Is this example right?");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Is this right?");
   assert.equal(await button("Resume").count(), 0, "accepting is the only way on"); assert.equal(await button("Stop").count(), 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await button("Use this example").evaluate(el => { el.click(); el.click(); });
+  await button("Looks right, continue").evaluate(el => { el.click(); el.click(); });
   await region(page).getByText("queued", { exact: true }).waitFor();
   assert.equal(await check.count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("role")), "status", "focus follows the decision");
@@ -229,34 +229,35 @@ test("the drafted example is shown with its quotes and words no source contains"
 });
 test("asking for another example states its cost and needs room for the writing", async t => {
   const { page, button, requests } = await setup(t, { current: waiting({ unfamiliar: [], sources: [] }) });
-  await page.getByText("Either way, asking again uses one more completion and keeps this one out of the post and the video.").waitFor();
+  await page.getByText("Asking again uses one more completion. An example you replace stays out of the post and the video.").waitFor();
   assert.equal(await page.getByText(/Not in the sources/).count(), 0);
   await page.getByText(/names no source/).waitFor();
-  await button("Ask for another").click();
+  await button("Ask for another example").click();
   await region(page).getByText("queued", { exact: true }).waitFor();
   assert.equal(requests.find(r => r.body?.kind === "example").body.decision, "another");
   const low = await setup(t, { current: waiting({}, { usage: { completions: 6, remaining: 2 } }) });
-  assert.equal(await low.button("Ask for another").isDisabled(), true);
-  assert.equal(await low.button("Use this example").isEnabled(), true);
+  assert.equal(await low.button("Ask for another example").isDisabled(), true);
+  assert.equal(await low.button("Looks right, continue").isEnabled(), true);
   const post = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: waiting({ comparedOn: "a synthetic parcel" }, { format: "Post", worker: null, usage: { completions: 6, remaining: 2 } }) });
   await post.page.getByText("Everything is compared on: a synthetic parcel").waitFor();
-  assert.equal(await post.button("Ask for another").isEnabled(), true, "one output needs one completion less");
+  assert.equal(await post.button("Ask for another example").isEnabled(), true, "one output needs one completion less");
 });
 test("a lost example decision is retried as the identical submission", async t => {
   const { page, button, requests } = await setup(t, { current: waiting(), failAction: true });
-  await button("Use this example").click();
+  await button("Looks right, continue").click();
   await region(page).getByRole("alert").waitFor();
-  await button("Use this example").click();
+  await button("Looks right, continue").click();
   await region(page).getByText("queued", { exact: true }).waitFor();
   const [first, second] = requests.filter(r => r.body?.kind === "example").map(r => r.body);
   assert.deepEqual(second, first);
 });
 test("the finished copy lists likely typos first and folds the other words away", async t => {
-  const words = { typos: [{ word: "zig", meant: "zip" }], unfamiliar: ["colorful", "ladder"], repeats: ["adds a tiny bit of overhead every single time"] };
+  const words = { typos: [{ word: "zig", meant: "zip" }], unfamiliar: ["colorful", "ladder"], repeats: ["adds a tiny bit of overhead every single time"], answer: "Zip once, usually." };
   const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Zig saves space." }], short: "Zig.", shortBlocks: [{ kind: "plain", text: "Zig." }] };
   const { page } = await setup(t, { current: run({ words, candidates: { brief: null, post, video: null } }) });
   const check = page.getByRole("region", { name: "Words to check" });
   await check.getByText("did it mean “zip”?").waitFor();
+  await check.getByText("Zip once, usually.").waitFor(); await check.getByText("The answer you approved").waitFor();
   await check.getByText("“adds a tiny bit of overhead every single time”").waitFor();
   assert.equal(await check.getByText("colorful, ladder").isVisible(), false);
   await check.getByText("2 words not in the sources the AI read").click();
@@ -270,14 +271,14 @@ test("the finished copy lists likely typos first and folds the other words away"
 });
 test("an example from an API that does not name its subject still opens", async t => {
   const { page, button } = await setup(t, { current: waiting({ subject: undefined }) });
-  await button("Use this example").waitFor();
+  await button("Looks right, continue").waitFor();
   assert.equal(await page.getByText(/^About:/).count(), 0);
 });
 test("the creator can type the example they want", async t => {
   const { page, button, requests } = await setup(t, { current: waiting() });
   const field = page.getByLabel("Or name the example you want");
   assert.equal(await button("Ask for this one").isDisabled(), true);
-  await page.getByText(/These words are sent to the AI/).waitFor();
+  await page.getByText(/These words are sent to the AI\. You will see/).waitFor();
   await field.fill("   "); assert.equal(await button("Ask for this one").isDisabled(), true);
   await field.fill("  a   Word document "); await field.press("Enter");
   await region(page).getByText("queued", { exact: true }).waitFor();
@@ -288,10 +289,26 @@ test("the creator can type the example they want", async t => {
   const low = await setup(t, { current: waiting({}, { usage: { completions: 6, remaining: 2 } }) });
   assert.equal(await low.page.getByLabel("Or name the example you want").isDisabled(), true);
 });
+test("the answer is shown first and the creator can say what it should be", async t => {
+  const { page, button, requests } = await setup(t, { current: waiting({ wantedAnswer: "Say why" }) });
+  const text = await page.getByRole("region", { name: "Check the example" }).innerText();
+  assert.ok(text.indexOf("Usually no.") > 0 && text.indexOf("Usually no.") < text.indexOf("Zipping holiday photos"), text);
+  assert.ok(text.includes("You asked it to say: Say why"));
+  const field = page.getByLabel("Or say what the answer should be");
+  assert.equal(await button("Write the answer again").isDisabled(), true);
+  await field.fill(" Say which is  safer, and why "); await field.press("Enter");
+  await region(page).getByText("queued", { exact: true }).waitFor();
+  const { requestId, ...body } = requests.find(r => r.body?.kind === "example").body; assert.ok(requestId);
+  assert.deepEqual(body, { kind: "example", decision: "answer", answer: "Say which is safer, and why", candidateId, expectedVersion: 7 });
+  const old = await setup(t, { current: waiting({ answer: undefined, wantedAnswer: undefined }) });
+  await old.button("Looks right, continue").waitFor();
+  assert.equal(await old.page.getByText("The answer it will give").count(), 0);
+  assert.equal(await old.button("Write the answer again").count(), 0, "an API that sends no answer cannot rewrite one");
+});
 test("an incomplete example fails closed", async t => {
   const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });
   await region(page).getByRole("alert").filter({ hasText: "Invalid run response" }).waitFor();
-  assert.equal(await button("Use this example").count(), 0);
+  assert.equal(await button("Looks right, continue").count(), 0);
 });
 test("AC-10 Post mode never shows the worker checklist", async t => {
   const { page, button } = await setup(t, { topic: { ...topic, format: "Post", style: undefined }, current: run({ format: "Post", worker: null }) });

@@ -191,14 +191,14 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     } finally { busy.current = false; if (mounted.current) setPending(false); }
   }
 
-  async function decide(decision: StudioExampleAction["decision"], wish = "") {
+  async function decide(decision: StudioExampleAction["decision"], text = "") {
     if (!run?.example || busy.current) return;
     busy.current = true; epoch.current++;
     setPending(true); setError("");
     // A lost response is retried with the identical submission, so it is decided once.
     const last = decided.current;
-    const action: StudioExampleAction = last && last.candidateId === run.example.candidateId && last.decision === decision && (last.wish ?? "") === wish && last.expectedVersion === run.version ? last :
-      { kind: "example", requestId: crypto.randomUUID(), expectedVersion: run.version, candidateId: run.example.candidateId, ...(decision === "wish" ? { decision, wish } : { decision }) };
+    const action: StudioExampleAction = last && last.candidateId === run.example.candidateId && last.decision === decision && (last.wish ?? last.answer ?? "") === text && last.expectedVersion === run.version ? last :
+      { kind: "example", requestId: crypto.randomUUID(), expectedVersion: run.version, candidateId: run.example.candidateId, ...(decision === "wish" ? { decision, wish: text } : decision === "answer" ? { decision, answer: text } : { decision }) };
     decided.current = action;
     try {
       const result = runView(await json(`${base}/runs/${encodeURIComponent(run.runId)}/actions`, {
@@ -234,7 +234,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         {stage && <p>{stage.label} · {stage.completed} / {stage.total}</p>}
         {run.nextAction && <p>Next: {run.nextAction.label}</p>}
       </div>
-      {run.example && !preview && <StudioExample example={run.example} format={run.format} remaining={run.usage.remaining} pending={pending} onDecide={(decision, wish) => void decide(decision, wish)} />}
+      {run.example && !preview && <StudioExample example={run.example} format={run.format} remaining={run.usage.remaining} pending={pending} onDecide={(decision, text) => void decide(decision, text)} />}
       <p>{run.usage.completions} completions used · {run.usage.remaining} remaining</p>
       {run.format !== "Post" && worker && <section aria-label="Local worker">
         <h3>Local worker</h3><p>{online ? "Online" : "Offline · Waiting for local worker"}</p>

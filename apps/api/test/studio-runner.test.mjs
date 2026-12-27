@@ -225,15 +225,42 @@ test('the creator can name the example, even one turned down before', async t =>
   await decideExample(h.store, h.run.topicId, h.run.runId, 'another');
   assert.equal((await h.read()).wantedExample, undefined, 'asking for any other drops the wish');
 });
+test('the creator can correct the answer while the example stays', async t => {
+  const shared = { seen: [] }; const h = shared.h = await exampleRun(t, shared);
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  assert.equal((await h.runner.current(h.run.topicId)).example.answer, 'Fact');
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'answer', 'Say which is safer');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const run = await h.read(); const last = shared.seen.filter(input => input.stage === 'brief').at(-1).intermediate;
+  assert.deepEqual(run.rejectedExamples, [], 'correcting the answer turns nothing down');
+  assert.equal(last.wantedAnswer, 'Say which is safer'); assert.equal(last.wantedExample, 'Zipping holiday photos of a text file');
+  const view = await h.runner.current(h.run.topicId);
+  assert.equal(view.example.wantedAnswer, 'Say which is safer'); assert.equal(view.example.wanted, null, 'only typed examples count as asked for');
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'another');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const next = shared.seen.filter(input => input.stage === 'brief').at(-1).intermediate;
+  assert.equal(next.wantedAnswer, 'Say which is safer', 'the wanted answer outlives a change of example'); assert.equal(next.wantedExample, undefined);
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'wish', 'a parcel');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const shown = (await h.runner.current(h.run.topicId)).example.text;
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'answer', 'Say more');
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  assert.equal(shared.seen.filter(input => input.stage === 'brief').at(-1).intermediate.wantedExample, shown, 'the example on the page is kept, not the one asked for earlier');
+  await h.drive();
+  assert.equal((await h.runner.current(h.run.topicId)).words.answer, 'Fact', 'the approved answer stays beside the finished copy');
+});
 test('typed words never leave under a consent that did not name them', async t => {
   const h = await runnerFixture(t, 'Post'); assert.ok((await h.read()).preparation.disclosure.inputs.includes('example-wish'));
   const plain = await runnerFixture(t, 'Post', { prepared: p => { p.disclosure.inputs = p.disclosure.inputs.filter(i => i !== 'example-wish'); } });
   await plain.runner.tick(); await plain.runner.tick();
   assert.deepEqual(await decideExample(plain.store, plain.run.topicId, plain.run.runId, 'wish', 'a parcel'), { conflict: true });
+  const mute = await runnerFixture(t, 'Post', { prepared: p => { p.disclosure.inputs = p.disclosure.inputs.filter(i => i !== 'answer-wish'); } });
+  await mute.runner.tick(); await mute.runner.tick();
+  assert.deepEqual(await decideExample(mute.store, mute.run.topicId, mute.run.runId, 'answer', 'Say more'), { conflict: true });
 });
 test('the finished copy gets a spelling hint against the sources', async () => {
   const { studioWordCheck } = await import('../dist/modules/topics/studio-example.js');
-  const run = { topic: { title: 'Does zipping a file twice save more space?', format: 'Both' }, preparation: { excerpts: [{ title: 'Zip', text: 'A zip shrinks wide text. Compression removes redundancy in a document.' }] } };
+  const run = { topic: { title: 'Does zipping a file twice save more space?', format: 'Both' }, preparation: { excerpts: [{ title: 'Zip', text: 'A zip shrinks wide text. Compression removes redundancy in a document.' }] }, candidates: [], steps: [] };
   const post = { output: 'Post', blocks: [{ kind: 'plain', text: 'Remember, Zig saves space. Compresion shrank a wider docuemnt.' }], short: 'Zip it.' };
   const check = studioWordCheck(post, null, run);
   assert.deepEqual(check.typos, [{ word: 'zig', meant: 'zip' }, { word: 'compresion', meant: 'compression' }, { word: 'docuemnt', meant: 'document' }]);

@@ -176,7 +176,7 @@ test("Video returns five scenes and Both reuses Post short copy without regenera
   await blocked(both, "storyboard-ending");
 });
 
-const drawing = (extra = {}) => ({ layout: "steps", title: "Three methods", subtitle: "", items: [{ name: "Aster", text: "stores 10 units" }, { name: "Cedar", text: "stores 30 units" }], highlight: 2, ...extra });
+const drawing = (extra = {}) => ({ layout: "grid", title: "Three methods", subtitle: "", items: [{ name: "Aster", text: "stores 10 units" }, { name: "Cedar", text: "stores 30 units" }], highlight: 2, ...extra });
 async function drawn(sceneGraphics) {
   const f = await fixture("storyboard", "Video");
   if (sceneGraphics !== undefined) f.value.sceneGraphics = sceneGraphics;
@@ -687,6 +687,29 @@ test("source paragraphs about a refused thing are not sent again, and the rest s
   assert.equal(f.input.preparation.excerpts[1].text.includes("zeros"), true, "the prepared sources themselves are untouched");
   f.input.preparation.excerpts = [{ id: "source-3", title: "Only zeros", citation: "Fixture 3", text: "Zeros in a 50MB file." }];
   assert.equal((await send("brief")).length, 1, "the AI is never left without any source");
+});
+
+test("the approved answer leads the copy, and a wanted answer reaches the brief only", async () => {
+  const f = await fixture(); const sent = []; f.input.intermediate.wantedAnswer = "Say which one is safer";
+  await f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(f.value)(); });
+  assert.match(sent[0], /"wantedAnswer":"Say which one is safer"/); assert.match(sent[0], /say which one is usually better for the reader and why/);
+  const post = await fixture("post"); post.input.intermediate.wantedAnswer = "Say which one is safer";
+  await post.writeStage(post.input, async request => { sent.push(request.prompt); return complete(post.value)(); });
+  assert.doesNotMatch(sent.at(-1).slice(sent.at(-1).lastIndexOf("\n\n{")), /wantedAnswer/);
+  const naming = await fixture("post", "Both"); naming.input.preparation.topic.title = "Does synthetic storage save space?";
+  Object.assign(naming.input.intermediate, { wantedAnswer: "Do not mention the train ticket", rejectedExamples: ["a train ticket"] });
+  naming.value.blocks.push(fact("Take a train ticket, for example.")); await blocked(naming, "rejected-example");
+  for (const [stage, format] of [["post", "Both"], ["storyboard", "Video"]]) assert.match(studioWritingShape(stage, { format, title: "Synthetic" }), /gives the same answer with its reason in one scene/);
+});
+
+test("arrows stay only where the spoken line puts things in order", async () => {
+  const { studioSceneGraphics } = await import("../dist/modules/ai/studio-graphics.js");
+  const items = [{ name: "Aster", text: "" }, { name: "Cedar", text: "" }]; const steps = drawing({ items, layout: "steps" });
+  const layout = (line, value = steps) => studioSceneGraphics([value], [""], [line])[0].layout;
+  for (const line of ["First pack it, then send it.", "Once it is packed, send it.", "先压缩，再发送", "第一步压缩，第二步发送", "Pack it. After that, send it."]) assert.equal(layout(line), "steps", line);
+  for (const line of ["Keep your device, because anyone can get in even after you sign out.", "Never share it when you travel.", "Thirsty authors nextdoor.", "Your first line of defense is a lock.", "Keep it next to you.", "最好用密码管理器", "虽然方便，但是不安全", "这意味着更安全"]) assert.equal(layout(line), "grid", line);
+  assert.equal(layout("No order here.", drawing({ items, layout: "inside" })), "inside");
+  assert.deepEqual(studioSceneGraphics([steps], [""], ["No order."])[0], { ...steps, layout: "grid" }, "nothing else changes");
 });
 
 test("the named example reaches the brief only, and never costs a retry", async () => {

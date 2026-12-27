@@ -284,7 +284,7 @@ test('a named example is one short line and nothing else', async t => {
   const h = await fixture(t); await h.runner.tick(); await h.runner.tick();
   const candidateId = (await h.inject('GET', `${h.base}/current`)).json().data.example.candidateId;
   for (const extra of [{ decision: 'wish' }, { decision: 'wish', wish: '' }, { decision: 'wish', wish: ' padded ' }, { decision: 'wish', wish: 'two\nlines' }, { decision: 'wish', wish: 'x'.repeat(81) }, { decision: 'wish', wish: 3 },
-    { decision: 'use', wish: 'a parcel' }, { decision: 'other' }]) assert.equal((await h.action('example', { candidateId, ...extra })).statusCode, 400, JSON.stringify(extra));
+    { decision: 'answer' }, { decision: 'answer', answer: 'x'.repeat(201) }, { decision: 'answer', answer: 'ok', wish: 'a parcel' }, { decision: 'use', wish: 'a parcel' }, { decision: 'other' }]) assert.equal((await h.action('example', { candidateId, ...extra })).statusCode, 400, JSON.stringify(extra));
   const sent = await h.action('example', { candidateId, decision: 'wish', wish: 'a parcel' });
   assert.equal(sent.statusCode, 200, sent.body); assert.equal((await h.read()).wantedExample, 'a parcel');
 });

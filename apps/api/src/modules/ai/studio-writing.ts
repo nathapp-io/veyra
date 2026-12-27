@@ -24,6 +24,8 @@ export interface StudioWritingInput {
     evidence?: StudioEvidence;
     /** The example the creator asked for by name. */
     wantedExample?: string;
+    /** What the creator asked the main answer to say. */
+    wantedAnswer?: string;
     /** Examples the creator turned down; no later text may tell them again. */
     rejectedExamples?: readonly string[];
     brief?: Extract<StudioCandidate, { output: "Brief" }>;
@@ -44,7 +46,7 @@ export type StudioWritingResult =
   | { state: "blocked"; reason: StudioWritingReason; /** Which rule failed, in fixed words that never repeat model text. */ detail?: string; nextAction: StudioNextAction; citations: StudioCitation[] };
 
 /** Grounding is checked through citations, so the prose never needs to talk about its sources. */
-const READER_VOICE = " The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
+const READER_VOICE = " The brief's answer is the main point, and the creator approved it: the post says it early and in full, and the video script gives the same answer with its reason in one scene and closes on it. Never leave it out or water it down. The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
 
 const COMPARISON = ` Replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}; each outcome's example must repeat comparison.example word for word, never shortened. Only the example field repeats the example: write it as a short phrase naming one situation that a selected excerpt itself describes, never one of your own; when the brief has comparedOn, copy it word for word. Each outcome block then says in one or two plain sentences what that item does there, naming the item and using plain verbs. Never restate the example inside an outcome block, never the same opening words for two outcomes, and write about the thing itself, never about its label, name or definition. Include every topic-named item, exactly one definition and one contrasting outcome per item; include these in the actual brief/copy, not just metadata.`;
 
@@ -208,6 +210,7 @@ function outgoing(input: StudioWritingInput): object {
     excerpts: readable.length > 0 ? readable : p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
     intermediate: {
       ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(kept).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
+      ...(input.stage === "brief" && i.wantedAnswer ? { wantedAnswer: i.wantedAnswer } : {}),
       ...(input.stage === "brief" && i.wantedExample ? { wantedExample: i.wantedExample } : {}),
       ...(input.stage !== "evidence" && i.rejectedExamples?.length ? { rejectedExamples: [...i.rejectedExamples] } : {}),
       ...((input.stage === "post" || input.stage === "storyboard") && i.brief ? { brief: { brief: brief(i.brief.brief), citations: quotes(i.brief.citations, i.brief.brief.evidence) } } : {}),
@@ -340,7 +343,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       candidate = { ...metadata, shape: 2, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks,
         shortCitationOwner: p.topic.format === "Both" ? "Post" : "Video", sceneCitations,
         sceneGraphics: studioSceneGraphics(parsed.sceneGraphics, board.scenes.map((scene, index) => [p.topic.title, scene.line,
-          ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n"))).map(item => item !== null && retold([item.title, item.subtitle, ...item.items.flatMap(entry => [entry.name, entry.text])].join(" ")) ? null : item) };
+          ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n")), board.scenes.map(scene => scene.line)).map(item => item !== null && retold([item.title, item.subtitle, ...item.items.flatMap(entry => [entry.name, entry.text])].join(" ")) ? null : item) };
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {

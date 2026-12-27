@@ -7,22 +7,24 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 /** Absent or null unless the run waits for this decision; anything else must be complete. */
 export function validExample(value: unknown): boolean {
   return value === undefined || value === null || (record(value) && typeof value.candidateId === "string" && typeof value.text === "string" &&
+    (value.answer === undefined || typeof value.answer === "string") && (value.wantedAnswer === undefined || value.wantedAnswer === null || typeof value.wantedAnswer === "string") &&
     (value.wanted === undefined || value.wanted === null || typeof value.wanted === "string") && (value.subject === undefined || value.subject === null || typeof value.subject === "string") && (value.comparedOn === null || typeof value.comparedOn === "string") &&
     Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.sources) && value.sources.every(s => record(s) && [s.title, s.citation, s.quote].every(text => typeof text === "string")));
 }
 
 export function validWords(value: unknown): boolean {
-  return value === undefined || value === null || (record(value) && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
+  return value === undefined || value === null || (record(value) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
 }
 
 /** Hints for the finished copy. They point at words and repeats to read again and never block anything. */
 export function StudioWords({ words }: { words: StudioWordCheck }) {
   const repeats = words.repeats ?? [];
-  if (words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0) return null;
+  if (words.answer === undefined && words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0) return null;
   return <section aria-label="Words to check">
-    <h3>Words to check</h3>
+    {words.answer !== undefined && <><h3>The answer you approved</h3><blockquote>{words.answer}</blockquote><p>Check that both the post and the video really say this.</p></>}
+    {(words.typos.length > 0 || words.unfamiliar.length > 0 || repeats.length > 0) && <h3>Words to check</h3>}
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}
     {repeats.length > 0 && <><p><strong>Said twice</strong> in the post:</p><ul>{repeats.map((text, i) => <li key={i}>“{text}”</li>)}</ul></>}
@@ -31,23 +33,29 @@ export function StudioWords({ words }: { words: StudioWordCheck }) {
   </section>;
 }
 
-/** The one decision before any copy, voice or video is made from the AI's example. */
+/** The one decision before any copy, voice or video is made: the answer and the example it is told with. */
 export function StudioExample({ example, format, remaining, pending, onDecide }: {
   example: StudioExampleCheck;
   format: Format;
   remaining: number;
   pending: boolean;
-  onDecide: (decision: StudioExampleAction["decision"], wish?: string) => void;
+  onDecide: (decision: StudioExampleAction["decision"], text?: string) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const [wish, setWish] = useState("");
   const wanted = wish.trim().replace(/\s+/g, " ");
+  const [point, setPoint] = useState("");
+  const wantedAnswer = point.trim().replace(/\s+/g, " ");
   useEffect(() => { heading.current?.focus(); }, [example.candidateId]);
   // Another brief still has to leave room for the writing that follows it.
   const another = remaining >= (format === "Both" ? 3 : 2);
   return <section aria-label="Check the example" className="run-consent">
-    <h3 ref={heading} tabIndex={-1}>Is this example right?</h3>
+    <h3 ref={heading} tabIndex={-1}>Is this right?</h3>
     <p>Everything after this is built on it. Nothing has been written or recorded yet.</p>
+    {example.answer !== undefined && <><h4>The answer it will give</h4>
+      {example.wantedAnswer && <p>You asked it to say: <strong>{example.wantedAnswer}</strong></p>}
+      <blockquote>{example.answer}</blockquote></>}
+    <h4>The example it will use</h4>
     {example.wanted && <p>You asked for: <strong>{example.wanted}</strong></p>}
     {example.subject && <p>About: <strong>{example.subject}</strong></p>}
     <blockquote>{example.text}</blockquote>
@@ -57,8 +65,8 @@ export function StudioExample({ example, format, remaining, pending, onDecide }:
     {example.sources.length === 0 && <p>This example names no source. Check it yourself before using it.</p>}
     {example.sources.map((source, i) => <div key={i}><strong>{source.title}</strong><p>{source.citation}</p><blockquote>{source.quote}</blockquote></div>)}
     <div className="outputs-actions">
-      <button type="button" className="primary" disabled={pending} onClick={() => onDecide("use")}>Use this example</button>
-      <button type="button" className="secondary" disabled={pending || !another} onClick={() => onDecide("another")}>Ask for another</button>
+      <button type="button" className="primary" disabled={pending} onClick={() => onDecide("use")}>Looks right, continue</button>
+      <button type="button" className="secondary" disabled={pending || !another} onClick={() => onDecide("another")}>Ask for another example</button>
     </div>
     <form onSubmit={event => { event.preventDefault(); if (another && !pending && wanted) onDecide("wish", wanted); }}>
       <label>Or name the example you want
@@ -66,6 +74,12 @@ export function StudioExample({ example, format, remaining, pending, onDecide }:
       <button type="submit" className="secondary" disabled={pending || !another || !wanted}>Ask for this one</button>
       <p>These words are sent to the AI. You will see its new example here before anything is made.</p>
     </form>
-    <p>{another ? "Either way, asking again uses one more completion and keeps this one out of the post and the video." : "Too few completions remain to ask for another. Stop and resume to approve more."}</p>
+    {example.answer !== undefined && <form onSubmit={event => { event.preventDefault(); if (another && !pending && wantedAnswer) onDecide("answer", wantedAnswer); }}>
+      <label>Or say what the answer should be
+        <input value={point} maxLength={200} disabled={pending || !another} placeholder="Say which one is safer, and why" onChange={event => setPoint(event.target.value)} /></label>
+      <button type="submit" className="secondary" disabled={pending || !another || !wantedAnswer}>Write the answer again</button>
+      <p>These words are sent to the AI, which keeps the example. It can only say what your sources support.</p>
+    </form>}
+    <p>{another ? "Asking again uses one more completion. An example you replace stays out of the post and the video." : "Too few completions remain to ask for another. Stop and resume to approve more."}</p>
   </section>;
 }

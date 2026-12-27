@@ -112,6 +112,10 @@ export interface StudioRun {
   acceptedExample?: string;
   /** The example the creator asked for by name; they still decide whether the next brief got it right. */
   wantedExample?: string;
+  /** What the creator asked the main answer to say; it holds until they change it. */
+  wantedAnswer?: string;
+  /** The AI's own example, kept while only the answer is written again. */
+  keptExample?: string;
   /** What each example the creator turned down was about, so later text avoids it. */
   rejectedExamples?: string[];
   /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
@@ -468,8 +472,13 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           if (action.decision === "use") run.acceptedExample = pending.id;
           else {
             if (studioCompletions(run) >= 8) return conflict;
-            const refused = [pending.brief.subject ?? pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])];
-            if (action.decision === "wish") {
+            const refused = action.decision === "answer" ? [] : [pending.brief.subject ?? pending.brief.example, ...(pending.brief.comparedOn === undefined ? [] : [pending.brief.comparedOn])];
+            delete run.keptExample;
+            if (action.decision === "answer") {
+              if (!run.preparation?.disclosure.inputs.includes("answer-wish")) return conflict;
+              run.wantedAnswer = action.answer;
+              run.keptExample = pending.brief.subject ?? pending.brief.example;
+            } else if (action.decision === "wish") {
               // Typed words only leave with a consent that named them.
               if (!run.preparation?.disclosure.inputs.includes("example-wish")) return conflict;
               run.wantedExample = action.wish;

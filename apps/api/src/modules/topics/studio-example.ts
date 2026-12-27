@@ -1,6 +1,6 @@
 import type { StudioCandidate, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
 import { missingWords, nearMiss, repeatedStretches, stem, terms } from "./studio-terms";
-import type { StudioRun } from "./studio-store";
+import { studioLatestCandidate, type StudioRun } from "./studio-store";
 
 /** Everything the AI was given to work from, as one form per word. */
 function sourceWords(run: StudioRun): Map<string, string> {
@@ -17,7 +17,7 @@ export function studioExampleCheck(brief: Extract<StudioCandidate, { output: "Br
   const { example, evidence, comparedOn } = brief.brief;
   const cited = evidence.find(block => block.text === example);
   const ids = new Set(cited?.kind === "factual" ? cited.citations : []);
-  return { candidateId: brief.id, text: example, wanted: run.wantedExample ?? null, subject: brief.brief.subject ?? null, comparedOn: comparedOn ?? null,
+  return { candidateId: brief.id, text: example, answer: brief.brief.answer, wantedAnswer: run.wantedAnswer ?? null, wanted: run.wantedExample ?? null, subject: brief.brief.subject ?? null, comparedOn: comparedOn ?? null,
     sources: brief.citations.filter(item => ids.has(item.id)).map(({ title, citation, quote }) => ({ title, citation, quote })),
     unfamiliar: missingWords(`${example} ${comparedOn ?? ""}`, sourceWords(run)) };
 }
@@ -39,5 +39,6 @@ export function studioWordCheck(post: StudioCandidate | null, video: StudioCandi
     const meant = nearMiss(word, known.values());
     if (meant === null) unfamiliar.push(word); else typos.push({ word, meant });
   }
-  return { typos, unfamiliar, repeats: post?.output === "Post" ? repeatedStretches(post.blocks.map(block => block.text)) : [] };
+  const brief = studioLatestCandidate(run, "Brief");
+  return { typos, unfamiliar, ...(brief?.output === "Brief" ? { answer: brief.brief.answer } : {}), repeats: post?.output === "Post" ? repeatedStretches(post.blocks.map(block => block.text)) : [] };
 }
