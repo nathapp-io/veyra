@@ -323,16 +323,68 @@ def _sounds(lines: list[str], work: Path, cancel: threading.Event) -> list[str] 
     return ["".join(re.sub("[ˈˌ]", "", item).split()) for item in said]
 
 
+_FULL_FORMS: dict[str, set[tuple[str, ...]]] = {
+    "won't": {("will", "not")}, "can't": {("can", "not"), ("cannot",)},
+    "shan't": {("shall", "not")}, "let's": {("let", "us")}}
+_IS_OR_HAS = frozenset(("it", "that", "what", "there", "here", "he", "she", "who", "where", "how"))
+
+
+def _full_forms(word: str, following: str) -> set[tuple[str, ...]]:
+    """The words a contraction stands for, or nothing if it is none or could mean more than one thing."""
+    core = word.strip(_SENTENCE_MARKS).replace("’", "'").casefold()
+    if core in _FULL_FORMS:
+        return _FULL_FORMS[core]
+    stem, mark, ending = core.rpartition("'")
+    if not stem.isalpha() or not mark:
+        return set()
+    if ending == "t" and stem.endswith("n") and len(stem) > 2:
+        return {(stem[:-1], "not")}
+    if ending == "s" and stem in _IS_OR_HAS:
+        # "It has a problem" is not "it's a problem", so "has" needs a word that proves it.
+        return {(stem, "has" if following in ("been", "got") else "is")}
+    full = {"re": "are", "ll": "will", "ve": "have", "m": "am"}.get(ending)
+    return {(stem, full)} if full else set()
+
+
+def _contracted(script: list[str], heard: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Read "they are" as the script's "they're", and the reverse. The words are the same, only shortened."""
+    def core(word: str) -> str:
+        return word.strip(_SENTENCE_MARKS).replace("’", "'").casefold()
+
+    result: list[dict[str, Any]] = []
+    matcher = difflib.SequenceMatcher(a=[core(w) for w in script], b=[core(w["word"]) for w in heard], autojunk=False)
+    for kind, a, a_end, b, b_end in matcher.get_opcodes():
+        written, said = script[a:a_end], heard[b:b_end]
+        wanted, spoken = tuple(core(w) for w in written), tuple(core(w["word"]) for w in said)
+        following = core(script[a_end]) if a_end < len(script) else ""
+        same = kind == "replace" and ((len(written) == 1 and spoken in _full_forms(written[0], following))
+                                      or (len(said) == 1 and wanted in _full_forms(said[0]["word"], following)))
+        if same and len(written) == 1:
+            result.append({"word": written[0], "start": said[0]["start"], "end": said[-1]["end"],
+                           "confidence": min(w["confidence"] for w in said)})
+        elif same:
+            middle = (said[0]["start"] + said[0]["end"]) / 2
+            result += [{**said[0], "word": written[0], "end": middle}, {**said[0], "word": written[1], "start": middle}]
+        else:
+            result += said
+    return result
+
+
 def same_sound(line: str, timestamps: object, work: Path, cancel: threading.Event) -> object:
     """Give a word heard under another spelling its script spelling, if both sound the same.
 
     "Cited" and "sighted" are one sound, so no recording can tell them apart. A
     word is respelled only when the voice would say the whole line identically
     with either one. Anything else is returned as heard and still blocks.
+
+    A contraction and its full form also count as the same words.
     """
-    if not isinstance(timestamps, list) or not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in timestamps):
+    # Over the limit nothing has checked the words yet.
+    if (not isinstance(timestamps, list) or len(timestamps) > 2000
+            or not all(isinstance(w, dict) and isinstance(w.get("word"), str) for w in timestamps)):
         return timestamps
     script = [word for word in line.split() if _tokens(word)]
+    timestamps = _contracted(script, timestamps)
     heard = [w["word"].strip() for w in timestamps]
     matcher = difflib.SequenceMatcher(a=[_characters([w])[0] for w in script], b=[_characters([w])[0] for w in heard], autojunk=False)
     swaps: list[tuple[int, int, str]] = []
@@ -449,18 +501,17 @@ def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> d
     pcm, samples = _decode(job["inputs"][0], work, cancel)
     line, duration = text(p["line"], 2000), samples / 48000
 
-    def match(timestamps: object) -> tuple[object, dict[str, Any]]:
+    def match(timestamps: object) -> dict[str, Any]:
         try:
-            return timestamps, align_scene(line, timestamps, duration, aliases=p["aliases"])
+            return align_scene(line, timestamps, duration, aliases=p["aliases"])
         except MediaError as error:
             if error.code != "speech":
                 raise
-        timestamps = same_sound(line, timestamps, work, cancel)
-        return timestamps, align_scene(line, timestamps, duration, aliases=p["aliases"])
+        return align_scene(line, same_sound(line, timestamps, work, cancel), duration, aliases=p["aliases"])
 
     heard = _listen(pcm.read_bytes(), work, cancel)
     try:
-        timestamps, result = match(heard)
+        result = match(heard)
     except MediaError as error:
         if error.code != "speech":
             raise
@@ -469,8 +520,9 @@ def alignment_job(job: dict[str, Any], work: Path, cancel: threading.Event) -> d
         again = _by_sentence(heard, pcm, work, cancel)
         if again is None:
             raise
-        timestamps, result = match(again)
-    check_sound(timestamps, pcm)
+        result, heard = match(again), again
+    # The words as heard: joining "is not" into "isn't" would hide a silent "not".
+    check_sound(heard, pcm)
     return result
 
 

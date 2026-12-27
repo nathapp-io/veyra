@@ -215,6 +215,25 @@ def test_alignment_job_blocks_a_word_reported_over_silence(alignment: Any, tmp_p
         alignment.alignment_job(claimed, tmp_path, threading.Event())
 
 
+def test_a_silent_word_blocks_even_when_the_script_joins_it_into_a_contraction(
+        alignment: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def job_for(line: str, heard: list[tuple[str, float, float]], spoken: list[tuple[float, float]]) -> Any:
+        monkeypatch.setattr(alignment, "transcribe", lambda *_: [
+            {"word": word, "start": start, "end": end, "confidence": 0.99} for word, start, end in heard])
+        pcm = pcm_file(tmp_path / "take.pcm", spoken, 2)
+        monkeypatch.setattr(alignment, "_decode", lambda *_: (pcm, 96000))
+        return alignment.alignment_job(
+            {"payload": {"line": line, "aliases": [], "maxCues": 12, "fps": 30}, "inputs": [{}]}, tmp_path, threading.Event())
+
+    for end in (0.9, 0.7):  # The second "not" is reported without any length.
+        heard = [("It", 0.0, 0.2), ("is", 0.4, 0.7), ("not", 0.7, end), ("safe.", 1.2, 1.4)]
+        assert job_for("It isn't safe.", heard, [(0, 0.2), (0.4, 0.9), (1.2, 1.4)])["seconds"] == 2
+        with pytest.raises(studio_media.MediaError, match="speech"):
+            job_for("It isn't safe.", heard, [(0, 0.2), (0.4, 0.7), (1.2, 1.4)])
+    # A short pause at the end of one heard word stays normal speech when the script writes two.
+    assert job_for("They are safe.", [("They're", 0.0, 0.5), ("safe.", 0.8, 1.2)], [(0, 0.3), (0.8, 1.2)])["seconds"] == 2
+
+
 class Listener:
     """Hears a wrong name in the whole take, and the given words in each sentence alone."""
     def __init__(self, whole: str, alone: list[str]) -> None:

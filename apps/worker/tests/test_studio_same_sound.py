@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,32 @@ def test_an_unusable_voice_reply_keeps_the_strict_check(tmp_path: Path, monkeypa
     monkeypatch.setenv("VEYRA_KOKORO_DIR", str(tmp_path))
     monkeypatch.setenv("VEYRA_KOKORO_PYTHON", str(executable))
     assert respelled("The cited paper.", "The sighted paper.", tmp_path) == "The sighted paper."
+
+
+@pytest.mark.parametrize(("line", "heard"), [
+    ("Because they're more secure.", "Because they are more secure."), ("Because they are more secure.", "Because they're more secure."),
+    ("You can’t guess it.", "You can not guess it."), ("It won't work.", "It will not work."), ("It isn't safe.", "It is not safe."),
+    ("It's safe, and we'll see.", "It is safe and we will see."), ("It has been safe.", "It's been safe."), ("I'm sure.", "I am sure."),
+    ("You can't go.", "You cannot go."), ("You cannot go.", "You can't go."), ("It's got one.", "It has got one."),
+])
+def test_a_contraction_and_its_full_form_are_the_same_words(tmp_path: Path, line: str, heard: str) -> None:
+    before = words(heard)
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        studio_alignment.align_scene(line, before, 4)
+    fixed = studio_alignment.same_sound(line, before, tmp_path, threading.Event())
+    assert " ".join(cue["text"] for cue in studio_alignment.align_scene(line, fixed, 4)["cues"]) == line
+    assert before == words(heard), "the recognized words are not changed in place"
+    assert isinstance(fixed, list) and all(a["end"] <= b["start"] or a["end"] == b["start"] for a, b in pairwise(fixed))
+
+
+@pytest.mark.parametrize(("line", "heard"), [
+    ("You can't go.", "You can go."), ("You can go.", "You can not go."), ("It isn't safe.", "It is safe."), ("They're safe.", "They were safe."),
+    ("The site's safe.", "The site is safe."), ("I'd go.", "I would go."), ("They're not safe.", "They are safe."), ("We'll go.", "We well go."),
+    ("It has a problem.", "It's a problem."), ("It's a problem.", "It has a problem."), ("He has a doctor.", "He's a doctor."), ("You cannot go.", "You can go."),
+])
+def test_a_changed_or_unclear_meaning_still_blocks(tmp_path: Path, line: str, heard: str) -> None:
+    with pytest.raises(studio_media.MediaError):
+        studio_alignment.align_scene(line, studio_alignment.same_sound(line, words(heard), tmp_path, threading.Event()), 4)
 
 
 def test_malformed_recognition_is_left_for_the_strict_check(tmp_path: Path) -> None:

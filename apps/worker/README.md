@@ -130,7 +130,8 @@ cut out without leaving a gap can still go unnoticed; listen before approving.
 A word heard under
 another spelling, such as "sighted" for "cited", passes only if the local Kokoro
 voice would say the whole line identically with either one. Without Kokoro it
-still blocks. A scene that
+still blocks. A contraction and its full form, such as "they're" and "they are",
+are the same words; "can't" is never "can". A scene that
 does not match is recognized once more, one sentence at a time, because a name
 heard often in a scene can colour a similar one. Explicit `{word, say}` pronunciation
 aliases affect matching, never caption spelling or case. Missing, additional,
