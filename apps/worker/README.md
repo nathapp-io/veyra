@@ -78,12 +78,18 @@ layouts per scene and fills in short words:
 
 | Layout | Shows |
 | --- | --- |
-| `card` | A title and subtitle |
+| `card` | A title and subtitle on one solid panel |
 | `grid` | Two to four things side by side |
 | `steps` | Two to four stages joined by arrows |
 | `inside` | A whole and its one to three parts, or a group and its kinds, in no order |
 | `ask` | A text input, a question and its answer |
 | `ask-photo` | The same with a picture symbol as the input |
+
+When the topic title compares exactly two things, an opening `card` becomes
+`versus`: both names from the title, in two equally strong panels. The API makes
+this change; the storyboard step cannot pick `versus`. A title whose names do not
+stand alone, such as a question, keeps the card. After an update, restart the
+worker together with the API: an older worker refuses `versus`.
 
 Words shrink to fit and stay above the highest point a burned-in caption can
 reach. A scene without a usable drawing gets a plain title card. The API drops

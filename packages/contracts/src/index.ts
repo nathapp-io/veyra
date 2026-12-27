@@ -819,7 +819,7 @@ export interface StudioBrief {
 }
 
 /** The fixed layouts the local worker can draw for one scene. */
-export type StudioSceneLayout = "card" | "grid" | "steps" | "inside" | "ask" | "ask-photo";
+export type StudioSceneLayout = "card" | "grid" | "steps" | "inside" | "ask" | "ask-photo" | "versus";
 
 /** One original scene drawing: a fixed layout filled with short words. */
 export interface StudioSceneGraphic {

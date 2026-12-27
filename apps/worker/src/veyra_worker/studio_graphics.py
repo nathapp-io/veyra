@@ -18,10 +18,12 @@ from . import renderer
 
 WIDTH, HEIGHT = 720, 1280
 LEFT, RIGHT, SAFE_BOTTOM = 48, 672, 770
+COVER_BOTTOM = 1100  # A cover carries no captions.
 SPAN = RIGHT - LEFT
 SCENES = 5
 # Smallest and largest number of items each layout can show.
-LAYOUTS = {"card": (0, 0), "grid": (2, 4), "steps": (2, 4), "inside": (2, 4), "ask": (3, 3), "ask-photo": (3, 3)}
+LAYOUTS = {"card": (0, 0), "grid": (2, 4), "steps": (2, 4), "inside": (2, 4), "ask": (3, 3), "ask-photo": (3, 3),
+           "versus": (2, 2)}
 LIMITS = {"title": 40, "subtitle": 60, "name": 30, "text": 60}
 _OVERSAMPLE = 2
 _MIN_SIZE = 14
@@ -264,14 +266,46 @@ def _ask(c: _Canvas, g: dict[str, Any], top: float) -> None:
             y += gap
 
 
-def _card(c: _Canvas, title: str, subtitle: str) -> None:
-    c.box(Box(LEFT, 200, 96, 10), c.palette.accent, radius=5)
-    used = c.text(title, Box(LEFT, 236, SPAN, 360), 92, c.palette.ink)
-    c.text(subtitle, Box(LEFT, 236 + used + 24, SPAN, SAFE_BOTTOM - 260 - used), 40, c.palette.accent)
+def _versus(c: _Canvas, g: dict[str, Any], top: float) -> None:
+    p, gap, badge = c.palette, 20, 88
+    h = (SAFE_BOTTOM - top - gap) / 2
+    # Two equally strong colors: an opening question never hints at the winner.
+    for i, (item, fill) in enumerate(zip(g["items"], (p.accent, p.mark), strict=True)):
+        y = top + i * (h + gap)
+        c.box(Box(LEFT, y, SPAN, h), fill, radius=28)
+        # The badge covers the inner edge of both panels, so words keep clear of it.
+        clear = badge / 2
+        area = Box(LEFT + 36, y + (clear if i else 16), SPAN - 72, h - clear - 16)
+        _pair(c, item["name"], item["text"], area, (104, 38), p.on_accent, bold=False)
+    side = Box(WIDTH / 2 - badge / 2, top + h + gap / 2 - badge / 2, badge, badge)
+    c.box(side, p.ground, radius=badge / 2)
+    font, _, _ = c.fit("vs", 56, 48, 40)
+    c.draw.text((WIDTH / 2 * c.k, (side.y + badge / 2) * c.k), "vs", font=font, fill=p.ink,
+                anchor="mm" if isinstance(font, ImageFont.FreeTypeFont) else None)
+
+
+def _pair(c: _Canvas, head: str, body: str, area: Box, sizes: tuple[int, int], color: str, *, bold: bool = True) -> None:
+    """A large line and a smaller one, centred in the area as one block."""
+    gap = 18 if body.strip() else 0
+    room = area.h * .6 if gap else area.h
+    _, lines, leading = c.fit(head, area.w, room, sizes[0])
+    high = len(lines) * leading
+    low: float = 0
+    if gap:
+        _, details, small = c.fit(body, area.w, area.h - high - gap, sizes[1], bold=bold)
+        low = len(details) * small
+    y = area.y + (area.h - high - gap - low) / 2
+    c.text(head, Box(area.x, y, area.w, room), sizes[0], color)
+    c.text(body, Box(area.x, y + high + gap, area.w, area.h - high - gap), sizes[1], color, bold=bold)
+
+
+def _card(c: _Canvas, title: str, subtitle: str, bottom: float) -> None:
+    c.box(Box(LEFT, 122, SPAN, bottom - 122), c.palette.accent, radius=28)
+    _pair(c, title, subtitle, Box(LEFT + 40, 154, SPAN - 80, bottom - 186), (112, 44), c.palette.on_accent)
 
 
 def paint(graphic: dict[str, Any], style: str, *, beat: int | None = None,
-          size: tuple[int, int] = (WIDTH, HEIGHT)) -> Image.Image:
+          size: tuple[int, int] = (WIDTH, HEIGHT), bottom: float = SAFE_BOTTOM) -> Image.Image:
     """Draw one graphic; `beat` marks the scene's place in the five-part strip."""
     p = PALETTES["Simple" if style == "Simple" else "Color"]
     c = _Canvas(p, size)
@@ -282,10 +316,10 @@ def paint(graphic: dict[str, Any], style: str, *, beat: int | None = None,
     c.text("Illustration", Box(LEFT, 72, SPAN, 32), 24, p.dim, bold=False)
     layout = graphic["layout"]
     if layout == "card":
-        _card(c, graphic["title"], graphic["subtitle"])
+        _card(c, graphic["title"], graphic["subtitle"], bottom)
     else:
         top = _header(c, graphic)
-        {"grid": _grid, "steps": _steps, "inside": _inside, "ask": _ask, "ask-photo": _ask}[layout](c, graphic, top)
+        {"grid": _grid, "steps": _steps, "inside": _inside, "ask": _ask, "ask-photo": _ask, "versus": _versus}[layout](c, graphic, top)
     image = c.finish()
     image.info.update(label="Illustration", template=f"{style.lower()}-{layout}-v1")
     return image

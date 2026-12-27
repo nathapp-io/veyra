@@ -726,6 +726,26 @@ test("arrows stay only where the spoken line puts things in order", async () => 
   assert.deepEqual(studioSceneGraphics([steps], [""], ["No order."])[0], { ...steps, layout: "grid" }, "nothing else changes");
 });
 
+test("a title that compares two things opens on both names, and only on clean ones", async () => {
+  const card = drawing({ layout: "card", items: [], highlight: null });
+  const opened = async (title, first = card) => {
+    const f = await fixture("storyboard", "Video"); f.input.preparation.topic.title = title;
+    f.value.sceneGraphics = [first, ...Array.from({ length: 4 }, () => card)];
+    const result = await f.writeStage(f.input, complete(f.value));
+    assert.equal(result.state, "done", title);
+    assert.deepEqual(result.candidate.sceneGraphics.slice(1), Array(4).fill(card), "only the opening changes");
+    return result.candidate.sceneGraphics[0];
+  };
+  const both = (...names) => ({ ...card, layout: "versus", items: names.map(name => ({ name, text: "" })) });
+  for (const [title, ...names] of [["Passkey vs password: what's the difference?", "Passkey", "Password"], ["SSD versus hard drive", "SSD", "Hard drive"],
+    ["What's the difference between RAM and storage?", "RAM", "Storage"], ["Café vs té", "Café", "Té"], ["Virus vs worm", "Virus", "Worm"], ["USB 2 vs USB 3", "USB 2", "USB 3"],
+    ["npm vs yarn", "npm", "yarn"], ["Android vs iPhone", "Android", "iPhone"], ["VLM vs VLLM", "VLM", "VLLM"]]) assert.deepEqual(await opened(title), both(...names), title);
+  for (const title of ["Is a passkey vs a password safer?", "How does TCP vs UDP work?", "Weather vs climate and why it matters", "Mac vs PC (2026 guide)", "Mac vs PC 2026", "Compare prices and save money",
+    "Difference between debit and credit cards", "¿Té vs café?", "Windows 10 vs 11", "Aster vs Birch vs Cedar", "Synthetic methods"]) assert.deepEqual(await opened(title), card, title);
+  const inside = drawing({ layout: "inside" }); assert.deepEqual(await opened("Aster vs Cedar", inside), inside, "a chosen drawing stays");
+  assert.equal(await opened("Aster vs Cedar", both("Aster", "Cedar")), null, "the AI cannot pick it");
+});
+
 test("a correction reaches every later stage, and is never asked for in the text", async () => {
   const sent = []; const fix = "16 characters is advice, not a rule";
   assert.match(studioWritingShape("storyboard", { format: "Both", title: "Synthetic" }), /never state or hint at a correction/, "drawings and captions follow it too");

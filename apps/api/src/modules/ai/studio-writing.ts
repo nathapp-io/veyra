@@ -347,7 +347,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       candidate = { ...metadata, shape: 2, output: "Video", citations, storyboard: board as PreviewBoard, short, shortBlocks,
         shortCitationOwner: p.topic.format === "Both" ? "Post" : "Video", sceneCitations,
         sceneGraphics: studioSceneGraphics(parsed.sceneGraphics, board.scenes.map((scene, index) => [p.topic.title, scene.line,
-          ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n")), board.scenes.map(scene => scene.line)).map(item => item !== null && retold([item.title, item.subtitle, ...item.items.flatMap(entry => [entry.name, entry.text])].join(" ")) ? null : item) };
+          ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n")), board.scenes.map(scene => scene.line), namedItems(p.topic.title), p.topic.title).map(item => item !== null && retold([item.title, item.subtitle, ...item.items.flatMap(entry => [entry.name, entry.text])].join(" ")) ? null : item) };
     }
     return { state: "done", evidence: { assertions, citations }, candidate };
   } catch (error) {

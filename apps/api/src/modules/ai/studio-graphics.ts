@@ -1,7 +1,8 @@
 import type { StudioSceneGraphic, StudioSceneLayout } from "@veyra/contracts";
 
 /** Smallest and largest number of items each layout can show; the worker enforces the same bounds. */
-const LAYOUTS: Record<StudioSceneLayout, readonly [number, number]> = {
+type WrittenLayout = Exclude<StudioSceneLayout, "versus">;
+const LAYOUTS: Record<WrittenLayout, readonly [number, number]> = {
   card: [0, 0], grid: [2, 4], steps: [2, 4], inside: [2, 4], ask: [3, 3], "ask-photo": [3, 3],
 };
 const LIMITS = { title: 40, subtitle: 60, name: 30, text: 60 } as const;
@@ -36,7 +37,7 @@ function graphic(value: unknown, known: ReadonlySet<string>): StudioSceneGraphic
   if (!keyed(value, ["layout", "title", "subtitle", "items", "highlight"])) return null;
   const { layout, title, subtitle, items, highlight } = value;
   if (typeof layout !== "string" || !Object.hasOwn(LAYOUTS, layout) || !Array.isArray(items)) return null;
-  const [low, high] = LAYOUTS[layout as StudioSceneLayout];
+  const [low, high] = LAYOUTS[layout as WrittenLayout];
   if (items.length < low || items.length > high || !words(title, LIMITS.title) || !words(subtitle, LIMITS.subtitle, true)) return null;
   const drawn: { name: string; text: string }[] = [];
   for (const item of items) {
@@ -46,7 +47,7 @@ function graphic(value: unknown, known: ReadonlySet<string>): StudioSceneGraphic
   if ([title, subtitle, ...drawn.flatMap(item => [item.name, item.text])].flatMap(numbers).some(number => !known.has(number))) return null;
   // A wrong highlight only loses its emphasis.
   const marked = Number.isInteger(highlight) && (highlight as number) >= 1 && (highlight as number) <= drawn.length ? highlight as number : null;
-  return { layout: layout as StudioSceneLayout, title, subtitle, items: drawn, highlight: marked };
+  return { layout: layout as WrittenLayout, title, subtitle, items: drawn, highlight: marked };
 }
 
 /** Words that put events in order. "After" and "when" often set a condition instead, so they do not count. */
@@ -55,8 +56,37 @@ const IN_ORDER = /\b(?:first(?!\s+(?:line|choice|place|class|hand)\b)|then|next(
 const ordered = (drawing: StudioSceneGraphic | null, line: string): StudioSceneGraphic | null =>
   drawing?.layout === "steps" && !IN_ORDER.test(line) ? { ...drawing, layout: "grid" } : drawing;
 
-/** Five drawings in scene order; `sources[i]` is the text scene i may take numbers from, `lines[i]` what it says. */
-export function studioSceneGraphics(value: unknown, sources: readonly string[], lines: readonly string[]): (StudioSceneGraphic | null)[] {
+/** Words that belong to a question or remark around the names, never to a name shown on its own. */
+const REMARK = new Set(("a an the is are was were does do did can could should would will how what why which when where who and or not than to from for in on at of with " +
+  "i you we my your it better best worse worst safer faster slower cheaper easier more less work works working explained guide review really actually").split(" "));
+/** Commands that are written in lowercase on purpose. */
+const COMMANDS = new Set("npm npx pnpm yarn bun deno pip uv git curl wget grep bash zsh fish vim nano kubectl helm pytest nginx systemd cron ssh scp rsync".split(" "));
+const lowered = (name: string): string[] => name.toLowerCase().split(/\s+/);
+/** One to three plain words that can stand alone in a large panel. */
+const standsAlone = (name: string): boolean => words(name, LIMITS.name) && /^[\p{L}\p{M}\p{N}\s.+#/-]+$/u.test(name) && /\p{L}/u.test(name) &&
+  !/\b(?:19|20)\d\d\b/.test(name) && lowered(name).length <= 3 && !lowered(name).some(word => REMARK.has(word));
+/**
+ * A title that compares two things opens on both names. They come from the
+ * title, so this claims nothing new; any doubt about them keeps the plain card.
+ */
+function opening(drawing: StudioSceneGraphic | null, compared: readonly string[], title: string): StudioSceneGraphic | null {
+  if (drawing?.layout !== "card" || compared.length !== 2 || !compared.every(standsAlone)) return drawing;
+  // "Debit and credit cards" share a word, so names joined by "and" must be single words.
+  if (!/\s(?:vs\.?|versus)\s/i.test(title) && compared.some(name => lowered(name).length > 1)) return drawing;
+  // A title starts with a capital, which would leave "password" small beside "Passkey".
+  const typed = compared.some(name => COMMANDS.has(lowered(name)[0]!));
+  const shown = (name: string) => typed || !/^\p{Ll}+(?![\p{L}\p{N}])/u.test(name) ? name : name.charAt(0).toUpperCase() + name.slice(1);
+  return { ...drawing, layout: "versus", items: compared.map(name => ({ name: shown(name), text: "" })) };
+}
+
+/**
+ * Five drawings in scene order; `sources[i]` is the text scene i may take
+ * numbers from, `lines[i]` what it says, `compared` the names the topic title compares.
+ */
+export function studioSceneGraphics(value: unknown, sources: readonly string[], lines: readonly string[], compared: readonly string[] = [], topicTitle = ""): (StudioSceneGraphic | null)[] {
   const list = Array.isArray(value) && value.length === sources.length ? value : [];
-  return sources.map((source, index) => ordered(graphic(list[index], new Set(numbers(source))), lines[index] ?? ""));
+  return sources.map((source, index) => {
+    const drawing = ordered(graphic(list[index], new Set(numbers(source))), lines[index] ?? "");
+    return index === 0 ? opening(drawing, compared, topicTitle) : drawing;
+  });
 }

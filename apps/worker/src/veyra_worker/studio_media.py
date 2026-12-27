@@ -175,7 +175,7 @@ def cover(payload: object) -> bytes:
         raise MediaError("media")
     graphic: dict[str, Any] = {"layout": "card", "title": title, "subtitle": subtitle, "items": [], "highlight": None}
     try:
-        image = studio_graphics.paint(graphic, p["style"], size=(1080, 1920))
+        image = studio_graphics.paint(graphic, p["style"], size=(1080, 1920), bottom=studio_graphics.COVER_BOTTOM)
     except ValueError as error:
         raise MediaError("media") from error
     with BytesIO() as sink:

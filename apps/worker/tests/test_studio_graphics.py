@@ -5,7 +5,7 @@ import io
 from typing import Any
 
 import pytest
-from PIL import Image, ImageChops, ImageFont
+from PIL import Image, ImageChops, ImageColor, ImageFont
 from test_studio_media import claim
 
 from veyra_worker import renderer, studio_graphics, studio_media
@@ -52,11 +52,19 @@ def test_only_steps_and_questions_are_joined_by_arrows(monkeypatch: pytest.Monke
     arrows: list[float] = []
     monkeypatch.setattr(studio_graphics._Canvas, "arrow", lambda self, y, height: arrows.append(y))
     joined = {}
-    for layout, count in (("card", 0), ("grid", 3), ("steps", 3), ("inside", 4), ("ask", 3), ("ask-photo", 3)):
+    for layout, count in (("card", 0), ("grid", 3), ("steps", 3), ("inside", 4), ("ask", 3), ("ask-photo", 3), ("versus", 2)):
         arrows.clear()
         studio_graphics.paint(graphic(layout, count), "Color")
         joined[layout] = len(arrows)
-    assert joined == {"card": 0, "grid": 0, "steps": 2, "inside": 0, "ask": 2, "ask-photo": 2}
+    assert joined == {"card": 0, "grid": 0, "steps": 2, "inside": 0, "ask": 2, "ask-photo": 2, "versus": 0}
+
+
+def test_an_opening_comparison_gives_both_names_equal_room() -> None:
+    for style in ("Simple", "Color"):
+        p, image = studio_graphics.PALETTES[style], studio_graphics.paint(graphic("versus", 2), style, beat=0)
+        amounts = [sum(count for count, color in image.getcolors(1 << 20) or [] if color == ImageColor.getrgb(name))
+                   for name in (p.accent, p.mark)]
+        assert min(amounts) > 100_000 and abs(amounts[0] - amounts[1]) < max(amounts) * .05
 
 
 def test_the_tallest_caption_stays_below_every_graphic(tmp_path: Any) -> None:
