@@ -189,6 +189,25 @@ test('Safety: local production completes five takes, visuals, alignments and one
   await h.runner.tick(); assert.equal((await h.runner.current(h.run.topicId)).status, 'review');
 });
 
+test('the voice reads the spoken form while alignment and captions keep the written line', async t => {
+  const line = 'vLLM costs $20.';
+  let h; h = await runnerFixture(t, 'Video', { writeStage: async input => {
+    const result = await h.writer(input);
+    if (result.candidate?.output === 'Video') result.candidate.storyboard.scenes[0].line = line;
+    return result;
+  } });
+  await h.drive();
+  h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  const lines = {};
+  for (let i = 0; i < 11; i++) {
+    const job = await h.runner.claimJob();
+    if (job.scene === 'Hook') lines[job.step] = job.payload.line ?? job.payload.scene.line;
+    const result = job.step === 'narration' ? { audio: TINY_AUDIO } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : { seconds: 4, cues: [{ start: 0, end: 1, text: job.payload.line }] };
+    assert.equal(await h.runner.finishJob({ version: job.version, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, result }), true);
+  }
+  assert.deepEqual(lines, { narration: 'V L L M costs 20 dollars.', visuals: line, alignment: line });
+});
+
 test('US-007 AC-14 alignment extends and pins scene seconds without shortening existing scenes', async t => {
   const h = await runnerFixture(t, 'Video', { writeStage: async input => {
     const result = await h.writer(input);

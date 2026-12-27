@@ -6,6 +6,7 @@ import type {
 } from "@veyra/contracts";
 import { writeStage, type StudioCompletion, type StudioWritingInput, type StudioWritingResult, type WritingStage } from "../ai/studio-writing";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
+import { studioSpokenLine } from "./studio-spoken";
 import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
@@ -361,7 +362,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const line = board.scenes[index]!.line;
     if (stage === "narration") {
       const speed = run.sceneSpeeds?.[scene] ?? prefs?.speed;
-      return { step: "narration", scene, inputs: [], payload: { line, voice: prefs?.voice ?? "Puck", ...(speed === undefined ? {} : { speed }), seed: index } };
+      return { step: "narration", scene, inputs: [], payload: { line: studioSpokenLine(line), voice: prefs?.voice ?? "Puck", ...(speed === undefined ? {} : { speed }), seed: index } };
     }
     if (stage === "visuals") {
       const visuals = await this.visualAssets(run, board.style, index);
