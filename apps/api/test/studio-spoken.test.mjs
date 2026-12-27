@@ -19,6 +19,11 @@ for (const [line, spoken] of cases) {
   test(`speaks "${line}"`, () => assert.equal(studioSpokenLine(line), spoken));
 }
 
+test("a clear take pauses before each joining and, and nowhere else", () => {
+  assert.equal(studioSpokenLine("It passes the image and question to VLLM and vLLM.", true), "It passes the image, and question to V L L M, and V L L M.");
+  for (const line of ["Salt, and pepper.", "And then it ends.", "The band and", "An android sand."]) assert.equal(studioSpokenLine(line, true), line);
+});
+
 test("leaves everything else exactly as written", () => {
   for (const line of ["LLM and VLM, 75% of 1,000 files.", "MyVLLMs and vllm stay.", "Run $HOME or pay US$20, $20k or $1,50.",
     "It raised $1.5M, then $2.5k and $1.25B.", "It costs $20-30 or $1–2 million.", "It raised $1 millions.", "  Two  spaces.\n"]) {

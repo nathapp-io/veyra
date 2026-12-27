@@ -362,7 +362,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const line = board.scenes[index]!.line;
     if (stage === "narration") {
       const speed = run.sceneSpeeds?.[scene] ?? prefs?.speed;
-      return { step: "narration", scene, inputs: [], payload: { line: studioSpokenLine(line), voice: prefs?.voice ?? "Puck", ...(speed === undefined ? {} : { speed }), seed: index } };
+      return { step: "narration", scene, inputs: [], payload: { line: studioSpokenLine(line, this.retaken(run, scene, line)), voice: prefs?.voice ?? "Puck", ...(speed === undefined ? {} : { speed }), seed: index } };
     }
     if (stage === "visuals") {
       const visuals = await this.visualAssets(run, board.style, index);
@@ -410,6 +410,9 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       // asset. The normal planner offers a style change only after exhaustion.
       if (input.error === "needs-media" && step.stage === "visuals" &&
           await this.store.rejectStudioVisual(run.topicId, run.runId, step.key, input.leaseId)) return true;
+      // The voice may have run two words together. Like a narrator, say the line
+      // once more with clearer pauses; the same strict check then decides.
+      if (input.error === "speech" && step.stage === "alignment" && await this.retake(run, step, input.leaseId)) return true;
       if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
       const needsMedia = input.error === "needs-media";
       const result = await this.block(run, `Local production: ${input.error}`, needsMedia ?
@@ -431,6 +434,17 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const result = await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: input.leaseId,
       generation: step.generation, inputDigest: input.inputDigest, outputDigest: studioDigest(input.result), result: json(input.result) });
     return result !== null && !("conflict" in result);
+  }
+
+  private retaken(run: StudioRun, scene: string, line: string): boolean {
+    return run.clearTakes?.some(take => take.scene === scene && take.lineDigest === studioDigest(line)) ?? false;
+  }
+  /** False when a clearer take would sound the same or was already made. */
+  private async retake(run: StudioRun, step: StudioStep, leaseId: string): Promise<boolean> {
+    const candidate = latest(run, "Video");
+    const line = candidate?.output === "Video" ? candidate.storyboard.scenes[NARRATION_BEATS.findIndex(beat => beat === step.scene)]?.line : undefined;
+    if (line === undefined || studioSpokenLine(line, true) === studioSpokenLine(line)) return false;
+    return this.store.retakeStudioScene(run.topicId, run.runId, step.key, leaseId, studioDigest(line));
   }
 
   /** One immutable run snapshot supplies every projected field, link and eligibility. */

@@ -107,6 +107,8 @@ export interface StudioRun {
   visualSelection?: StudioVisualSelection;
   /** Worker rejections apply only to the exact scene content that was attempted. */
   visualRejections?: { scene: string; sceneDigest: string; assetId: string }[];
+  /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
+  clearTakes?: { scene: string; lineDigest: string }[];
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
 }
@@ -195,6 +197,8 @@ export interface StudioStore {
   selectStudioVisuals(topicId: string, runId: string, selection: StudioVisualSelection, expected: StudioVisualSelection | null): Promise<StudioResult>;
   /** Rejects just one leased scene binding; preserves all other qualifying bindings. */
   rejectStudioVisual(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
+  /** Discards one scene's take after a failed speech check so it is narrated once more; false the second time. */
+  retakeStudioScene(topicId: string, runId: string, key: string, leaseId: string, lineDigest: string): Promise<boolean>;
   claimStep(topicId: string, runId: string, input: StudioClaim): Promise<StudioStep | null>;
   renewStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   finishStep(topicId: string, runId: string, key: string, finish: StudioFinish): Promise<StudioResult>;
@@ -595,6 +599,24 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           run.visualRejections.push({ scene: step.scene, sceneDigest: binding.sceneDigest, assetId: binding.assetId });
         }
         step.invalidated = true;
+        run.status = "queued"; run.reason = null; delete run.blocker;
+        run.version++;
+        state.touch(run);
+        return true;
+      });
+    },
+    async retakeStudioScene(topicId, runId, key, leaseId, lineDigest) {
+      if (!studioUuid(topicId) || !studioUuid(runId)) return false;
+      return transact(topicId.toLowerCase(), null, { runs: "meta", runId }, state => {
+        const run = owned(state, runId);
+        const step = run?.steps.find(item => item.key === key);
+        if (!run || !step || step.stage !== "alignment" || step.scene === null || !leased(run, step, leaseId, state)) return false;
+        const scene = step.scene;
+        if (run.clearTakes?.some(take => take.scene === scene && take.lineDigest === lineDigest)) return false;
+        run.clearTakes = [...run.clearTakes ?? [], { scene, lineDigest }];
+        for (const item of studioActiveSteps(run)) {
+          if (item.scene === scene && (item.stage === "narration" || item.stage === "alignment")) item.invalidated = true;
+        }
         run.status = "queued"; run.reason = null; delete run.blocker;
         run.version++;
         state.touch(run);

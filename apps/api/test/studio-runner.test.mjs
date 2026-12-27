@@ -274,6 +274,41 @@ test('US-007 AC-14 alignment extends and pins scene seconds without shortening e
   assert.deepEqual(render.payload.board.scenes.map(s => s.caption), ['[0.00] Start here.\n[5.20] Finish completely.', '[0.00] two', '[0.00] three', '[0.00] four', '[0.00] five.']);
 });
 
+test('a scene that fails the speech check is retaken once with clearer pauses, then blocks', async t => {
+  for (const line of ['Image and question.', 'Two']) {
+    const h = await runnerFixture(t, 'Video', { writeStage: async input => {
+      const result = await h.writer(input);
+      if (result.candidate?.output === 'Video') result.candidate.storyboard.scenes[1].line = line;
+      return result;
+    } });
+    await h.drive();
+    h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+    const seen = [];
+    const step = async (fail = false) => {
+      const job = await h.runner.claimJob(); assert.ok(job); seen.push(job);
+      const lease = { version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest };
+      const result = job.step === 'narration' ? { audio: TINY_AUDIO } : job.step === 'visuals' ? { clip: syntheticMp4().toString('base64') } : { seconds: 4, cues: [{ start: 0, end: 4, text: job.payload.line }] };
+      assert.equal(await h.runner.finishJob({ ...lease, ...(fail ? { error: 'speech' } : { result }) }), true);
+      return job;
+    };
+    for (let i = 0; i < 11; i++) await step();
+    assert.equal((await step(true)).scene, 'Setup');
+    if (line === 'Two') {
+      assert.equal((await h.read()).status, 'blocked', 'a line without a pause to add is not said again');
+      continue;
+    }
+    const again = await step();
+    assert.deepEqual([again.step, again.scene, again.payload.line], ['narration', 'Setup', 'Image, and question.']);
+    const check = await step(true);
+    assert.deepEqual([check.step, check.scene, check.payload.line], ['alignment', 'Setup', line], 'the check still reads the written line');
+    const run = await h.read();
+    assert.equal(run.status, 'blocked'); assert.match(run.reason, /speech/);
+    assert.equal(await h.runner.claimJob(), null);
+    assert.equal(run.steps.filter(s => s.billable).length, 3, 'a retake never asks the AI again');
+    // Every other finished scene keeps its take.
+    assert.equal(run.steps.filter(s => s.invalidated).length, 2);
+  }
+});
 test('Safety: alignment missing the ending blocks the candidate rather than rendering', async t => {
   const h = await runnerFixture(t, 'Video'); await h.drive();
   h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });

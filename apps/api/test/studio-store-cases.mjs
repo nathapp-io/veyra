@@ -75,6 +75,39 @@ export const sharedStudioCases = [
     const setup = await other.claimStep(run.topicId, run.runId, claim('Setup', 'Original scene'));
     assert.ok(setup, 'a scene rejection is not a global asset ban');
   }],
+  ["D-5", "a scene is retaken once per line, under its lease, without touching other scenes", async (store, clock, other = store) => {
+    const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic scene', format: 'Video', style: 'Simple' } });
+    const step = (stage, scene, take = 1) => stepInput(run, { stage, scene, billable: false, inputDigest: `${stage}-${scene}-${take}`, inputs: { take } });
+    const ready = async input => {
+      const claim = await store.claimStep(run.topicId, run.runId, input); assert.ok(claim);
+      assert.ok((await store.finishStep(run.topicId, run.runId, claim.key, { leaseId: claim.leaseId, generation: claim.generation,
+        inputDigest: claim.inputDigest, outputDigest: 'output', result: { ok: true } })).steps);
+      return claim;
+    };
+    await ready(step('narration', 'Hook')); await ready(step('alignment', 'Hook')); await ready(step('narration', 'Setup'));
+    const retake = (target, claim, lease = claim.leaseId, line = 'line-1') => target.retakeStudioScene(run.topicId, run.runId, claim.key, lease, line);
+    const narrating = await store.claimStep(run.topicId, run.runId, step('narration', 'Change'));
+    assert.equal(await retake(store, narrating), false, 'only a speech check can ask for a retake');
+    assert.ok(await store.finishStep(run.topicId, run.runId, narrating.key, { leaseId: narrating.leaseId, generation: narrating.generation,
+      inputDigest: narrating.inputDigest, outputDigest: 'output', result: { ok: true } }));
+    const checking = await store.claimStep(run.topicId, run.runId, step('alignment', 'Setup'));
+    assert.equal(await retake(other, checking, randomUUID()), false);
+    assert.equal(await retake(other, checking), true);
+    assert.equal(await retake(store, checking), false, 'a repeated finish finds no live lease');
+    const after = await other.readRunMeta(run.topicId);
+    assert.deepEqual(after.clearTakes, [{ scene: 'Setup', lineDigest: 'line-1' }]);
+    assert.equal(after.status, 'queued');
+    assert.deepEqual(after.steps.filter(s => s.invalidated).map(s => `${s.stage}-${s.scene}`), ['narration-Setup', 'alignment-Setup']);
+    await ready(step('narration', 'Setup', 2));
+    const again = await store.claimStep(run.topicId, run.runId, step('alignment', 'Setup', 2));
+    assert.equal(await retake(other, again), false, 'the same line is never retaken twice');
+    assert.equal((await other.readRunMeta(run.topicId)).steps.find(s => s.key === again.key).state, 'running');
+    clock.advance(60_000);
+    assert.equal(await retake(other, again, again.leaseId, 'line-2'), false, 'an expired lease changes nothing');
+    const late = await store.claimStep(run.topicId, run.runId, step('alignment', 'Setup', 2)); assert.ok(late);
+    await store.stopRun(run.topicId, run.runId, (await store.readRunMeta(run.topicId)).version);
+    assert.equal(await retake(other, late, late.leaseId, 'line-2'), false, 'a stopped run changes nothing');
+  }],
   ["D-4", "visual selection fences generation, prior binding and dispatched asset across sessions", async (store, clock, other = store) => {
     const input = { ...startInput(clock), topic: { title: 'Synthetic footage', format: 'Video', style: 'Documentary' } };
     const run = await store.startRun(input);

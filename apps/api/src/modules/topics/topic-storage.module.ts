@@ -407,6 +407,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly readStudioJob = this.studio.readStudioJob;
   readonly selectStudioVisuals = this.studio.selectStudioVisuals;
   readonly rejectStudioVisual = this.studio.rejectStudioVisual;
+  readonly retakeStudioScene = this.studio.retakeStudioScene;
   readonly claimStep = this.studio.claimStep;
   readonly renewStep = this.studio.renewStep;
   readonly finishStep = this.studio.finishStep;
