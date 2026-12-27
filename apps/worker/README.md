@@ -103,8 +103,10 @@ including the ending; letter spacing is ignored, so "V L M" may be heard as
 Average confidence must be at least 0.8, the last word and every number at
 least 0.5, and any other word at least 0.1. Whisper can fill in a missing word
 from context with high confidence, so each word also needs sound for at least
-half of its time. A short word cut out without leaving a gap can still go
-unnoticed; listen before approving. Explicit `{word, say}` pronunciation
+half of its time. A word Whisper reports without length needs clear sound of
+its own between its neighbours, and never counts as the ending. A short word
+cut out without leaving a gap can still go unnoticed; listen before approving.
+Explicit `{word, say}` pronunciation
 aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.

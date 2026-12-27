@@ -161,6 +161,37 @@ def test_a_word_reported_over_silence_blocks_however_certain(alignment: Any, tmp
         alignment.check_sound(timestamps, pcm_file(tmp_path / "silent.pcm", [], 2))
 
 
+def test_a_word_rounded_to_no_length_needs_its_own_sound(alignment: Any, tmp_path: Path) -> None:
+    line = "Read. It works."
+    timestamps = words(line)
+    timestamps[1].update(start=0.8, end=0.8)  # Said between 0.2 and 0.8.
+    assert len(alignment.align_scene(line, timestamps, 2)["cues"]) == 2
+    alignment.check_sound(timestamps, pcm_file(tmp_path / "said.pcm", [(0, 0.2), (0.6, 0.66), (0.8, 1.0)], 2))
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.check_sound(timestamps, pcm_file(tmp_path / "gap.pcm", [(0, 0.22), (0.8, 1.0)], 2))
+    timestamps[1]["end"] = 0.7
+    with pytest.raises(studio_media.MediaError, match="alignment"):
+        alignment.align_scene(line, timestamps, 2)
+
+
+@pytest.mark.parametrize("missing", [["not"], ["not", "have", "to"]])
+def test_missing_words_squeezed_between_others_block(alignment: Any, tmp_path: Path, missing: list[str]) -> None:
+    def at(word: str, start: float, end: float) -> dict[str, object]:
+        return {"word": word, "start": start, "end": end, "confidence": 0.99}
+    timestamps = [at("You", 0, 0.2), at("do", 0.2, 0.5), *(at(word, 0.5, 0.5) for word in missing), at("sign.", 0.5, 1)]
+    with pytest.raises(studio_media.MediaError, match="speech"):
+        alignment.check_sound(timestamps, pcm_file(tmp_path / "take.pcm", [(0, 1)], 2))
+
+
+def test_an_ending_or_unsure_word_without_length_blocks(alignment: Any) -> None:
+    line = "Keep the ending."
+    for index, confidence in ((2, 0.99), (1, 0.45)):
+        timestamps = words(line)
+        timestamps[index].update(end=timestamps[index]["start"], confidence=confidence)
+        with pytest.raises(studio_media.MediaError, match="alignment"):
+            alignment.align_scene(line, timestamps, 2)
+
+
 def test_silence_check_ignores_how_much_of_the_scene_is_quiet(alignment: Any, tmp_path: Path) -> None:
     timestamps = words("Keep the complete ending.")
     spoken = [(float(str(w["start"])), float(str(w["end"]))) for w in timestamps]

@@ -111,15 +111,17 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
         w = record(raw, {"word", "start", "end", "confidence"})
         word = text(w["word"], 200)
         start, end, confidence = (_number(w[k]) for k in ("start", "end", "confidence"))
-        minimum = _MIN_KEY_CONFIDENCE if re.search(r"\d", word) else _MIN_WORD_CONFIDENCE
-        if (not re.search(r"[^\W_]|%", word) or start < last_end or end <= start or end > duration
+        # Whisper rounds a very short word to no length; check_sound looks for it.
+        minimum = _MIN_KEY_CONFIDENCE if start == end or re.search(r"\d", word) else _MIN_WORD_CONFIDENCE
+        if (not re.search(r"[^\W_]|%", word) or start < last_end or end < start or end > duration
                 or not minimum <= confidence <= 1):
             raise MediaError("alignment")
         heard.append(word)
         times.append((start, end))
         confidences.append(confidence)
         last_end = end
-    if sum(confidences) / len(confidences) < _MIN_CONFIDENCE or confidences[-1] < _MIN_KEY_CONFIDENCE:
+    if (sum(confidences) / len(confidences) < _MIN_CONFIDENCE or confidences[-1] < _MIN_KEY_CONFIDENCE
+            or times[-1][0] == times[-1][1]):
         raise MediaError("alignment")
     recognized, heard_in = _characters(heard)
 
@@ -189,6 +191,8 @@ def check_sound(timestamps: object, pcm: Path) -> None:
     Whisper can fill in a missing word from context with high confidence, so
     each word needs sound for at least half of its time. A 10 ms frame is
     silent when it is 40 dB below the loud speech inside the reported words.
+    A word reported without length needs clear sound, within 20 dB for 40 ms, in
+    the gap its neighbours leave; a missing word leaves no such gap.
     """
     samples = array("h", pcm.read_bytes())
     if sys.byteorder != "little":
@@ -197,15 +201,23 @@ def check_sound(timestamps: object, pcm: Path) -> None:
              for i in range(0, len(samples) - _FRAME + 1, _FRAME)]
     if not isinstance(timestamps, list):
         raise MediaError("speech")
+    times = [(_number(word["start"]), _number(word["end"])) for word in
+             (record(raw, {"word", "start", "end", "confidence"}) for raw in timestamps)]
     spans = []
-    for raw in timestamps:
-        word = record(raw, {"word", "start", "end", "confidence"})
-        first = int(_number(word["start"]) * 100)
-        spans.append(power[first:max(first + 1, math.ceil(_number(word["end"]) * 100 - 1e-6))])
+    gaps = []
+    for index, (start, end) in enumerate(times):
+        if start == end:
+            before = times[index - 1][1] if index else 0.0
+            after = times[index + 1][0] if index + 1 < len(times) else end
+            gaps.append(power[math.ceil(before * 100 - 1e-6):int(after * 100 + 1e-6)])
+        else:
+            first = int(start * 100)
+            spans.append(power[first:max(first + 1, math.ceil(end * 100 - 1e-6))])
     levels = sorted(itertools.chain.from_iterable(spans))
     loud = levels[len(levels) * 9 // 10] if levels else 0
     if loud < _MIN_LOUD or any(
-            not frames or sum(value * 10_000 < loud for value in frames) * 2 > len(frames) for frames in spans):
+            not frames or sum(value * 10_000 < loud for value in frames) * 2 > len(frames) for frames in spans
+    ) or any(sum(value * 100 >= loud for value in frames) < 4 for frames in gaps):
         raise MediaError("speech")
 
 

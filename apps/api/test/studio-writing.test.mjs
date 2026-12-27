@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { studioWritingShape } from "../dist/modules/ai/studio-writing.js";
 
 const pair = { provider: "synthetic", modelId: "fixture-v1" };
 const names = ["Aster", "Birch", "Cedar"];
@@ -193,6 +194,21 @@ test("Both keeps the shared short copy's references owned by the Post completion
   assert.deepEqual(result.candidate.citations.map(item => item.id), ["v1"], "no Post-local id enters the Video completion");
   assert.deepEqual(result.candidate.sceneCitations, [["v1"], ["v1"], ["v1"], ["v1"], ["v1"]]);
   assert.equal(result.candidate.shape, 2);
+});
+
+test("a five-part shared short copy reaches the storyboard as its scene lines", async () => {
+  const f = await fixture("storyboard", "Both");
+  delete f.value.short;
+  const lines = f.value.storyboard.scenes.map(scene => scene.line);
+  const post = shortBlocks => ({ ...f.input.metadata, shape: 2, output: "Post", citations: [], blocks: [fact(quote)], short: lines.join(" "), shortBlocks });
+  let prompt;
+  const spy = async request => { prompt = request.prompt; return complete(f.value)(request); };
+  f.input.intermediate.post = post(lines.map(fact));
+  assert.equal((await f.writeStage(f.input, spy)).state, "done");
+  assert.ok(prompt.includes(`"sceneLines":${JSON.stringify(lines)}`));
+  f.input.intermediate.post = post([fact(lines.join(" "))]);
+  await f.writeStage(f.input, spy);
+  assert.ok(!prompt.includes('"sceneLines":'));
 });
 
 test("US-004 AC-11 a standalone Post above the 4000 code point serialization blocks before review", async () => {
@@ -392,4 +408,20 @@ test("a repeated title item is asked for once and storyboard rules stay out of o
   const { prompts } = await service.prepareStudio({ topic: { title: "Rent vs buy vs Rent", format: "Both", style: "Simple" } });
   for (const { template } of prompts) assert.ok(template.includes('must be exactly ["Rent","buy"]'));
   assert.deepEqual(prompts.map(({ template }) => /Both must omit short/.test(template)), [false, false, false, true]);
+});
+
+test("every stage asks for the shared example word for word and for all keys", () => {
+  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+    const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
+    assert.match(shape, /each outcome's example must repeat comparison\.example word for word/);
+    assert.match(shape, /one complete, valid JSON object with every key shown; only conflicts may be an empty list/);
+  }
+});
+
+test("a shared short copy is written as five scenes and split without repeats", () => {
+  const both = { format: "Both", title: "Synthetic topic" };
+  assert.match(studioWritingShape("post", both), /exactly five short BLOCKs, one per scene/);
+  assert.match(studioWritingShape("post", both), /may summarize the definitions and outcomes/);
+  assert.doesNotMatch(studioWritingShape("post", { ...both, format: "Post" }), /one per scene/);
+  assert.match(studioWritingShape("storyboard", both), /Split that copy once, in order, .* never repeat, drop or reword any of it/);
 });
