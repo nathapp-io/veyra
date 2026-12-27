@@ -1458,3 +1458,8 @@ dialog.outputting { width: min(1040px, 94vw); }
 .studio-review :is(video, img) { width: 100%; max-width: 320px; max-height: 480px; object-fit: contain; border-radius: 10px; background: #101126; }
 .studio-review summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
 @media (max-width: 700px) { .review-artifacts { grid-template-columns: minmax(0, 1fr); } }
+
+.run-consent form { margin: 20px 0; }
+.run-consent form label { display: block; margin-bottom: 12px; }
+.run-consent form :is(input, textarea) { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; font: inherit; color: inherit; background: #13142c; border: 1px solid #40425f; border-radius: 9px; padding: 12px; }
+.run-consent form textarea { min-height: 88px; resize: vertical; }

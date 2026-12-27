@@ -401,13 +401,13 @@ test("prompts name each comparison item exactly and define what a source conflic
   const service = new StudioPrepareService({ options: () => ({ pairs: [pair] }) }, {}, { workerHeartbeat: () => Date.now() });
   const prepare = async title => (await service.prepareStudio({ topic: { title, format: "Both", style: "Simple" } })).prompts;
   for (const { template, stage } of await prepare("ASTER vs aster vs Birch")) {
-    assert.ok(template.includes(stage === "evidence" ? 'compares exactly ["ASTER","aster","Birch"]; collect facts about each' : 'comparison.items must be exactly ["ASTER","aster","Birch"]'));
+    assert.ok(template.includes(stage === "brief" ? 'comparison.items must be exactly ["ASTER","aster","Birch"]' : 'compares exactly ["ASTER","aster","Birch"]'));
     assert.match(template, /capitalization/);
     assert.match(template, /similar names is not a conflict/);
   }
   for (const { template } of await prepare("Synthetic storage")) assert.doesNotMatch(template, /comparison\.items must be/);
   const post = (await prepare("ASTER vs Birch")).find(p => p.stage === "post" || /standalone copy/.test(p.template));
-  assert.match(post.template, /word for word/);
+  assert.doesNotMatch(post.template, /word for word inside blocks/);
   assert.match(post.template, /general reader/);
   assert.match(post.template, /never inside text/);
 });
@@ -417,7 +417,7 @@ test("a rejected answer names the exact rule without repeating model text", asyn
     ["brief", v => { v.brief.example.citations = []; }, "ungrounded", "brief example"],
     ["brief", v => { v.brief.extra = "MODEL TEXT"; }, "malformed-output", "brief"],
     ["brief", v => { v.comparison.items[2] = "MODEL TEXT"; }, "comparison-definitions", "comparison items"],
-    ["post", v => { v.blocks = [fact("MODEL TEXT")]; }, "comparison-example", "post"],
+    ["post", v => { v.blocks = [fact("MODEL TEXT")]; }, "comparison-definitions", "post"],
   ];
   for (const [stage, change, reason, detail] of cases) {
     const f = await fixture(stage); change(f.value);
@@ -460,10 +460,18 @@ test("a repeated title item is asked for once and storyboard rules stay out of o
   assert.deepEqual(prompts.map(({ template }) => /Both must omit short/.test(template)), [false, false, false, true]);
 });
 
-test("every stage asks for the shared example word for word and for all keys", () => {
-  for (const stage of ["brief", "post", "storyboard"]) {
+test("a post may restate what the approved comparison says about a refused thing", async () => {
+  const f = await fixture("post"); const said = fact("Birch can lock a crate with a password.");
+  f.input.intermediate = { rejectedExamples: ["a password locked crate"], brief: { ...f.input.metadata, output: "Brief", shape: 2, citations: [], brief: { audience: "Readers", question: "Why?", answer: "Cedar.", example: "The same box.", comparedOn: "the same box", evidence: [said] } } };
+  f.value.blocks.push(said);
+  assert.equal((await f.writeStage(f.input, complete(f.value))).state, "done");
+});
+
+test("only the brief works the comparison out, and every stage asks for all keys", () => {
+  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
-    assert.match(shape, /each outcome's example must repeat comparison\.example word for word/);
+    assert.equal(/each outcome's example must repeat comparison\.example word for word/.test(shape), stage === "brief", stage);
+    assert.equal(/only the brief works the comparison out/.test(shape), stage !== "brief", stage);
     assert.match(shape, /one complete, valid JSON object with every key shown; only conflicts may be an empty list/);
   }
 });
@@ -471,7 +479,7 @@ test("every stage asks for the shared example word for word and for all keys", (
 test("a shared short copy is written as five scenes and split without repeats", () => {
   const both = { format: "Both", title: "Synthetic topic" };
   assert.match(studioWritingShape("post", both), /exactly five short BLOCKs, one per scene/);
-  assert.match(studioWritingShape("post", { ...both, title: "Rent vs buy" }), /may summarize the definitions and outcomes/);
+  assert.match(studioWritingShape("post", { ...both, title: "Rent vs buy" }), /one piece of writing, not a list of facts/);
   assert.doesNotMatch(studioWritingShape("post", { ...both, format: "Post" }), /one per scene/);
   assert.match(studioWritingShape("storyboard", both), /Split that copy once, in order, .* never repeat, drop or reword any of it/);
 });
@@ -514,7 +522,7 @@ test("a citation number that lost its letter means the one citation with that nu
 });
 
 test("comparison outcomes are asked to vary and to describe the thing, not its label", () => {
-  for (const stage of ["brief", "post", "storyboard"]) {
+  for (const stage of ["brief"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Rent vs buy" });
     assert.match(shape, /Only the example field repeats the example/, stage);
     assert.match(shape, /never the same opening words/, stage);
@@ -546,7 +554,7 @@ test("comparison entries repeated word for word count once, and differing ones s
 });
 
 test("only a title that names compared items asks for a comparison", async () => {
-  const items = title => /must be exactly (\[.*?\])/.exec(studioWritingShape("post", { format: "Both", title }))?.[1] ?? null;
+  const items = title => /must be exactly (\[.*?\])/.exec(studioWritingShape("brief", { format: "Both", title }))?.[1] ?? null;
   for (const [title, expected] of [
     ["RAM vs storage: which one does your computer need?", '["RAM","storage"]'],
     ["Passkey vs password: what's the difference?", '["Passkey","password"]'],
@@ -560,8 +568,8 @@ test("only a title that names compared items asks for a comparison", async () =>
   ]) assert.equal(items(title), expected, title);
   for (const stage of ["evidence", "brief", "post", "storyboard"]) {
     const shape = studioWritingShape(stage, { format: "Both", title: "Does zipping a file twice save more space?" });
-    assert.match(shape, stage === "evidence" ? /facts only: return "comparison":null/ : /not a comparison: return "comparison":null/, stage);
-    assert.doesNotMatch(shape, /outcome|definitions?"/, stage);
+    assert.match(shape, /not a comparison: return "comparison":null/, stage);
+    assert.doesNotMatch(shape, /"outcomes|"definitions/, stage);
   }
 });
 
@@ -575,17 +583,23 @@ test("a comparison the title never asked for is ignored instead of repeating the
   assert.deepEqual(await f.writeStage(f.input, complete(f.value)), expected);
 });
 
-test("a comparison is settled in the brief and later stages must keep its example", async () => {
+test("a comparison is worked out in the brief only, and the post must name every item", async () => {
   const evidence = await fixture("evidence");
   const collected = await evidence.writeStage(evidence.input, complete(evidence.value));
   assert.deepEqual(collected.evidence.assertions, evidence.value.assertions, "no outcome exists before the creator sees an example");
   const brief = await fixture();
-  const drafted = await brief.writeStage(brief.input, complete(brief.value));
-  assert.equal(drafted.candidate.brief.comparedOn, "the same box");
-  const post = await fixture("post"); post.input.intermediate.brief = drafted.candidate;
+  assert.equal((await brief.writeStage(brief.input, complete(brief.value))).candidate.brief.comparedOn, "the same box");
+  // Natural sentences pass: nothing has to be copied word for word.
+  const post = await fixture("post"); post.value.comparison = null;
+  post.value.blocks = [fact("Aster packs the box loosely, and birches of the Birch kind do a little better."), fact("Cedar fits the most.")];
   assert.equal((await post.writeStage(post.input, complete(post.value))).state, "done");
-  post.value.comparison.example = "another box"; post.value.comparison.outcomes.forEach(o => { o.example = "another box"; });
-  assert.match((await blocked(post, "comparison-example")).detail, /approved example/);
+  post.value.blocks[1] = fact("The third one fits the most.");
+  assert.match((await blocked(post, "comparison-definitions")).detail, /leaves out an item/);
+  const names = async (title, text) => { const f = await fixture("post"); f.input.preparation.topic.title = title; f.value.comparison = null; f.value.blocks = [fact(text)]; return (await f.writeStage(f.input, complete(f.value))).state; };
+  for (const [title, text, state] of [["Passkey vs password", "Passkeys beat passwords.", "done"], ["LLM vs VLLM vs vLLM", "VLLM and vLLM differ.", "blocked"], ["LLM vs VLLM vs vLLM", "LLMs, VLLM and vLLM differ.", "done"],
+    ["VLLM vs vLLM", "VLLM and VLLM.", "blocked"], ["C++ vs C#", "C++ is older than C#.", "done"], ["C++ vs C#", "C++ is old.", "blocked"],
+    ["Battery vs capacitor", "Batteries last, capacitors do not.", "done"], ["Cookies vs cache", "A cookie is small; the cache is not.", "done"], ["Rent vs buy", "Renting is flexible, and buying is not.", "done"],
+    ["Solid-state drive (SSD) vs hard drive", "An SSD is quick, and a hard disk is cheap.", "done"], ["Mother's day vs Father's day", "Mothers come first.", "blocked"], ["密码 vs 通行密钥", "通行密钥比密码更安全。", "done"], ["密码 vs 通行密钥", "密码不安全。", "blocked"]]) assert.equal(await names(title, text), state, `${title} | ${text}`);
 });
 
 test("examples are asked for from the sources, kept to the approved one, and never repeated after a refusal", async () => {
@@ -710,6 +724,17 @@ test("arrows stay only where the spoken line puts things in order", async () => 
   for (const line of ["Keep your device, because anyone can get in even after you sign out.", "Never share it when you travel.", "Thirsty authors nextdoor.", "Your first line of defense is a lock.", "Keep it next to you.", "最好用密码管理器", "虽然方便，但是不安全", "这意味着更安全"]) assert.equal(layout(line), "grid", line);
   assert.equal(layout("No order here.", drawing({ items, layout: "inside" })), "inside");
   assert.deepEqual(studioSceneGraphics([steps], [""], ["No order."])[0], { ...steps, layout: "grid" }, "nothing else changes");
+});
+
+test("a correction reaches every later stage, and is never asked for in the text", async () => {
+  const sent = []; const fix = "16 characters is advice, not a rule";
+  assert.match(studioWritingShape("storyboard", { format: "Both", title: "Synthetic" }), /never state or hint at a correction/, "drawings and captions follow it too");
+  for (const [stage, format] of [["evidence", "Post"], ["brief", "Post"], ["post", "Post"], ["storyboard", "Video"]]) {
+    const f = await fixture(stage, format); f.input.intermediate.corrections = [fix];
+    await f.writeStage(f.input, async request => { sent.push(request.prompt); return complete(f.value)(); });
+    assert.equal(sent.at(-1).slice(sent.at(-1).lastIndexOf("\n\n{")).includes(fix), stage !== "evidence", stage);
+    if (stage !== "evidence") assert.match(sent.at(-1), /never state (?:or hint at a correction itself|a correction)/, stage);
+  }
 });
 
 test("the named example reaches the brief only, and never costs a retry", async () => {

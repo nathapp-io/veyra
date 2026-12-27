@@ -114,6 +114,8 @@ export interface StudioRun {
   wantedExample?: string;
   /** What the creator asked the main answer to say; it holds until they change it. */
   wantedAnswer?: string;
+  /** The last few corrections the creator typed, oldest first; every later stage follows them. */
+  corrections?: string[];
   /** The AI's own example, kept while only the answer is written again. */
   keptExample?: string;
   /** What each example the creator turned down was about, so later text avoids it. */
@@ -476,7 +478,8 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
             delete run.keptExample;
             if (action.decision === "answer") {
               if (!run.preparation?.disclosure.inputs.includes("answer-wish")) return conflict;
-              run.wantedAnswer = action.answer;
+              if (action.answer !== undefined) run.wantedAnswer = action.answer;
+              if (action.fix !== undefined) run.corrections = [...(run.corrections ?? []).filter(item => item !== action.fix), action.fix].slice(-5);
               run.keptExample = pending.brief.subject ?? pending.brief.example;
             } else if (action.decision === "wish") {
               // Typed words only leave with a consent that named them.

@@ -8,10 +8,10 @@ export const COMMON = new Set(("a an the this that these those it its i me my we
 export const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Hangul}]/u;
 /** One form for "zip", "zips", "zipped" and "zipping". English endings only; it only has to be the same for both sides. */
 export function stem(word: string): string {
-  if (!/^[a-z]{4,}$/.test(word)) return word;
+  if (!/^[a-z]{3,}$/.test(word)) return word;
   const single = word.replace(/(?<=s|x|z|ch|sh)es$|(?<![siu])s$/, "");
   const base = single.replace(/(?<=[aeiouy].*)(?:ing|ed)$/, "").replace(/([^aeiou])\1$/, "$1").replace(/(?:ie|y)$/, "i").replace(/e$/, "");
-  return base.length >= 3 ? base : single;
+  return [base, single].find(form => form.length >= 3) ?? word;
 }
 /** Contractions and possessives say nothing by themselves: "what's" is "what", and "don't" is dropped. */
 export const terms = (text: string): string[] => text.toLowerCase().replace(/\p{L}+n['’]t\b/gu, " ").replace(/['’](?:s|re|ve|ll|d|m)\b/g, " ")
@@ -121,4 +121,22 @@ export function repeatedStretches(passages: readonly string[], least = 7): strin
     if (best.length >= least) found.push(passages[at]!.slice(later[best.from]!.start, later[best.from + best.length - 1]!.end));
   });
   return found;
+}
+
+/**
+ * Compared items a text never names, by any word that belongs to that item
+ * alone: "batteries" names "Battery". Items that differ only in case, such as
+ * VLLM and vLLM, or only in signs, such as C++ and C#, must appear as written.
+ */
+export function unmentioned(items: readonly string[], text: string): string[] {
+  const said = new Set(terms(text).map(stem));
+  const roots = items.map(item => [...new Set(terms(item).filter(word => !COMMON.has(word)).map(stem))]);
+  return items.filter((item, at) => {
+    if (UNSPACED.test(item)) return !plainText(text).includes(plainText(item));
+    const twin = items.some((other, i) => i !== at && other.toLowerCase() === item.toLowerCase());
+    const own = roots[at]!.filter(root => !roots.some((others, i) => i !== at && others.includes(root)));
+    if (!twin && own.length > 0) return !own.some(root => said.has(root));
+    const name = item.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return !new RegExp(`(?<![\\p{L}\\p{N}])${name}(?:s|es)?(?![\\p{L}\\p{N}])`, twin ? "u" : "iu").test(text);
+  });
 }

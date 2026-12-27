@@ -245,7 +245,12 @@ test('the creator can correct the answer while the example stays', async t => {
   const shown = (await h.runner.current(h.run.topicId)).example.text;
   await decideExample(h.store, h.run.topicId, h.run.runId, 'answer', 'Say more');
   for (let i = 0; i < 3; i++) await h.runner.tick();
-  assert.equal(shared.seen.filter(input => input.stage === 'brief').at(-1).intermediate.wantedExample, shown, 'the example on the page is kept, not the one asked for earlier');
+  await decideExample(h.store, h.run.topicId, h.run.runId, 'answer', { fix: 'It is advice' });
+  for (let i = 0; i < 3; i++) await h.runner.tick();
+  const fixed = shared.seen.filter(input => input.stage === 'brief').at(-1).intermediate;
+  assert.deepEqual([fixed.corrections, fixed.wantedAnswer], [['It is advice'], 'Say more'], 'a fix alone keeps the wanted answer');
+  assert.deepEqual((await h.runner.current(h.run.topicId)).example.corrections, ['It is advice']);
+  assert.equal(shared.seen.filter(input => input.stage === 'brief').at(-2).intermediate.wantedExample, shown, 'the example on the page is kept, not the one asked for earlier');
   await h.drive();
   assert.equal((await h.runner.current(h.run.topicId)).words.answer, 'Fact', 'the approved answer stays beside the finished copy');
 });

@@ -896,6 +896,8 @@ export interface StudioExampleCheck {
   answer?: string;
   /** What the creator asked the answer to say, to compare with it. */
   wantedAnswer?: string | null;
+  /** Mistakes the creator asked to fix. */
+  corrections?: string[];
   /** The example the creator asked for by name, to compare with this one. */
   wanted?: string | null;
   /** What the example is about; turning it down keeps this out. Null on briefs that never named it. */
@@ -980,9 +982,13 @@ interface StudioExampleDecision extends StudioActionBase {
 
 /** Accept the drafted example, or ask the AI once more: for a different one, or for the one the creator names. */
 export type StudioExampleAction =
-  | (StudioExampleDecision & { decision: "use" | "another"; wish?: never; answer?: never })
-  | (StudioExampleDecision & { decision: "wish"; /** At most 80 characters, on one line. */ wish: string; answer?: never })
-  | (StudioExampleDecision & { decision: "answer"; /** At most 200 characters, on one line. The example stays. */ answer: string; wish?: never });
+  | (StudioExampleDecision & { decision: "use" | "another"; wish?: never; answer?: never; fix?: never })
+  | (StudioExampleDecision & { decision: "wish"; /** At most 80 characters, on one line. */ wish: string; answer?: never; fix?: never })
+  | (StudioExampleDecision & { decision: "answer"; wish?: never;
+      /** What the answer should say, at most 200 characters on one line. The example stays. */
+      answer?: string;
+      /** A mistake to fix, under the same limits. It is followed but never mentioned. At least one of the two is present. */
+      fix?: string });
 
 /** One output chosen for save against its current saved head. */
 export interface StudioSaveOutput {

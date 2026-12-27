@@ -290,20 +290,23 @@ test("the creator can type the example they want", async t => {
   assert.equal(await low.page.getByLabel("Or name the example you want").isDisabled(), true);
 });
 test("the answer is shown first and the creator can say what it should be", async t => {
-  const { page, button, requests } = await setup(t, { current: waiting({ wantedAnswer: "Say why" }) });
+  const { page, button, requests } = await setup(t, { current: waiting({ wantedAnswer: "Say why", corrections: ["It is advice"] }) });
   const text = await page.getByRole("region", { name: "Check the example" }).innerText();
   assert.ok(text.indexOf("Usually no.") > 0 && text.indexOf("Usually no.") < text.indexOf("Zipping holiday photos"), text);
-  assert.ok(text.includes("You asked it to say: Say why"));
+  assert.ok(text.includes("You asked it to say: Say why") && text.includes("You asked to fix: It is advice"));
   const field = page.getByLabel("Or say what the answer should be");
-  assert.equal(await button("Write the answer again").isDisabled(), true);
-  await field.fill(" Say which is  safer, and why "); await field.press("Enter");
+  assert.equal(await button("Write it again").isDisabled(), true);
+  await field.fill(" Say which is  safer,\nand why ");
+  const box = await field.boundingBox(); assert.ok(box.width > 240 && box.height >= 80, "a long sentence stays readable on a phone");
+  await page.getByLabel("What is true instead (it will not be mentioned)").fill("16 is advice");
+  await button("Write it again").click();
   await region(page).getByText("queued", { exact: true }).waitFor();
   const { requestId, ...body } = requests.find(r => r.body?.kind === "example").body; assert.ok(requestId);
-  assert.deepEqual(body, { kind: "example", decision: "answer", answer: "Say which is safer, and why", candidateId, expectedVersion: 7 });
+  assert.deepEqual(body, { kind: "example", decision: "answer", answer: "Say which is safer, and why", fix: "16 is advice", candidateId, expectedVersion: 7 });
   const old = await setup(t, { current: waiting({ answer: undefined, wantedAnswer: undefined }) });
   await old.button("Looks right, continue").waitFor();
   assert.equal(await old.page.getByText("The answer it will give").count(), 0);
-  assert.equal(await old.button("Write the answer again").count(), 0, "an API that sends no answer cannot rewrite one");
+  assert.equal(await old.button("Write it again").count(), 0, "an API that sends no answer cannot rewrite one");
 });
 test("an incomplete example fails closed", async t => {
   const { page, button } = await setup(t, { current: waiting({ sources: [{ title: "Only a title" }] }) });

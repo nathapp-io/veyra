@@ -138,6 +138,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       ...(evidenceStep && evidence ? { evidence: (evidence.result as unknown as Extract<StudioWritingResult, { state: "done" }>).evidence } : {}),
       ...(run.keptExample ?? run.wantedExample ? { wantedExample: run.keptExample ?? run.wantedExample } : {}),
       ...(run.wantedAnswer ? { wantedAnswer: run.wantedAnswer } : {}),
+      ...(run.corrections?.length ? { corrections: run.corrections } : {}),
       ...(run.rejectedExamples?.length ? { rejectedExamples: run.rejectedExamples } : {}),
       ...(brief?.output === "Brief" ? { brief } : {}), ...(post?.output === "Post" ? { post } : {}),
     };

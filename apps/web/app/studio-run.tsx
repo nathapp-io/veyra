@@ -191,14 +191,14 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     } finally { busy.current = false; if (mounted.current) setPending(false); }
   }
 
-  async function decide(decision: StudioExampleAction["decision"], text = "") {
+  async function decide(decision: StudioExampleAction["decision"], text: { wish?: string; answer?: string; fix?: string } = {}) {
     if (!run?.example || busy.current) return;
     busy.current = true; epoch.current++;
     setPending(true); setError("");
     // A lost response is retried with the identical submission, so it is decided once.
     const last = decided.current;
-    const action: StudioExampleAction = last && last.candidateId === run.example.candidateId && last.decision === decision && (last.wish ?? last.answer ?? "") === text && last.expectedVersion === run.version ? last :
-      { kind: "example", requestId: crypto.randomUUID(), expectedVersion: run.version, candidateId: run.example.candidateId, ...(decision === "wish" ? { decision, wish: text } : decision === "answer" ? { decision, answer: text } : { decision }) };
+    const action: StudioExampleAction = last && last.candidateId === run.example.candidateId && last.decision === decision && last.wish === text.wish && last.answer === text.answer && last.fix === text.fix && last.expectedVersion === run.version ? last :
+      { kind: "example", requestId: crypto.randomUUID(), expectedVersion: run.version, candidateId: run.example.candidateId, decision, ...text } as StudioExampleAction;
     decided.current = action;
     try {
       const result = runView(await json(`${base}/runs/${encodeURIComponent(run.runId)}/actions`, {

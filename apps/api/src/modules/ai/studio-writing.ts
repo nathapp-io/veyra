@@ -5,7 +5,7 @@ import type {
 import type { AiService } from "./ai.service";
 import { createAiClient } from "./ai-gateway";
 import { STUDIO_GRAPHICS_GUIDE, STUDIO_GRAPHICS_SHAPE, studioSceneGraphics } from "./studio-graphics";
-import { mentionsRejected, topicWords } from "../topics/studio-terms";
+import { mentionsRejected, topicWords, unmentioned } from "../topics/studio-terms";
 import { decodeNarrationBoard, STORYBOARD_PREFIX } from "../topics/narration-view";
 
 export type WritingStage = "evidence" | "brief" | "post" | "storyboard";
@@ -26,6 +26,8 @@ export interface StudioWritingInput {
     wantedExample?: string;
     /** What the creator asked the main answer to say. */
     wantedAnswer?: string;
+    /** Mistakes the creator asked to fix; later text follows them without mentioning them. */
+    corrections?: readonly string[];
     /** Examples the creator turned down; no later text may tell them again. */
     rejectedExamples?: readonly string[];
     brief?: Extract<StudioCandidate, { output: "Brief" }>;
@@ -46,7 +48,9 @@ export type StudioWritingResult =
   | { state: "blocked"; reason: StudioWritingReason; /** Which rule failed, in fixed words that never repeat model text. */ detail?: string; nextAction: StudioNextAction; citations: StudioCitation[] };
 
 /** Grounding is checked through citations, so the prose never needs to talk about its sources. */
-const READER_VOICE = " The brief's answer is the main point, and the creator approved it: the post says it early and in full, and the video script gives the same answer with its reason in one scene and closes on it. Never leave it out or water it down. The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
+/** Followed in silence: a correction is guidance for the writer, not news for the reader. */
+const CORRECTED = "When corrections is present, the creator wrote each one as a true statement: nothing you write may contradict them, a later one wins over an earlier one, and you never state or hint at a correction itself.";
+const READER_VOICE = " The brief's answer is the main point, and the creator approved it: the post says it early and in full, and the video script gives the same answer with its reason in one scene and closes on it. Never leave it out or water it down. " + CORRECTED + " The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
 
 const COMPARISON = ` Replace comparison:null with {"items":["each named item"],"definitions":[{"item":"name","block":BLOCK}],"example":"one shared example","outcomes":[{"item":"name","example":"same shared example","block":BLOCK}]}; each outcome's example must repeat comparison.example word for word, never shortened. Only the example field repeats the example: write it as a short phrase naming one situation that a selected excerpt itself describes, never one of your own; when the brief has comparedOn, copy it word for word. Each outcome block then says in one or two plain sentences what that item does there, naming the item and using plain verbs. Never restate the example inside an outcome block, never the same opening words for two outcomes, and write about the thing itself, never about its label, name or definition. Include every topic-named item, exactly one definition and one contrasting outcome per item; include these in the actual brief/copy, not just metadata.`;
 
@@ -58,11 +62,11 @@ export function studioWritingShape(stage: WritingStage, { format, title }: Pick<
       '"blocks":[BLOCK],"short":[BLOCK]' :
       '"storyboard":{"style":"selected style","scenes":[{"seconds":4,"line":"...","caption":"...","note":"..."}]},"sceneCitations":[["c1"],["c1"],["c1"],["c1"],["c1"]],' + STUDIO_GRAPHICS_SHAPE + (format === "Both" ? "" : ',"short":[BLOCK]');
   const compared = namedItems(title);
-  // Evidence only gathers facts; the comparison itself starts at the brief.
-  const named = stage === "evidence" ? [] : compared;
-  const items = compared.length === 0 ? "" : stage === "evidence" ? ` The topic compares exactly ${JSON.stringify(compared)}; collect facts about each one. Names that differ only in capitalization are different items.` : ` For this topic comparison.items must be exactly ${JSON.stringify(named)}, with the same spelling and capitalization; names that differ only in capitalization are different items.`;
-  return ` Return one complete, valid JSON object with every key shown; only conflicts may be an empty list. JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Citation ids belong only in the citations fields, never inside text. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. A conflict means two quotes make incompatible statements about the same thing; different things with similar names is not a conflict. Otherwise return "conflicts":[]. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points." + (named.length ? " Repeat the text of every definition and outcome block word for word inside blocks." : "") + " Write for a general reader in plain, natural sentences that read as one finished post: open with why it matters, tell the brief's example as a concrete story, and close with a takeaway. Explain each point once, in one block, and let every later block add something new: the example shows what the point means for that one thing, without explaining the point again. Use everyday words, and where a technical one is needed, say at once what it means. Every text must read naturally there without labels such as Definition, Outcome or Example." + READER_VOICE
-    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. Write them as one person talking to a friend: everyday words, contractions, and one idea per sentence. The first scene opens with a question or a surprise, the middle scenes follow the brief's example, and the last gives one thing to remember." + (named.length ? " It may summarize the definitions and outcomes; only blocks must repeat them word for word." : "") : "") : ""}${named.length === 0 ? (stage === "evidence" ? " Collect facts only: return \"comparison\":null; any comparison comes later." : " This topic is not a comparison: return \"comparison\":null.") : COMPARISON}${items} No tools or extra fields.${stage === "storyboard" ? " sceneCitations and sceneGraphics sit beside storyboard, never inside it. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." + (format === "Both" ? "" : READER_VOICE) + STUDIO_GRAPHICS_GUIDE : ""}`;
+  // The comparison is worked out once, in the brief the creator approves.
+  const named = stage === "brief" ? compared : [];
+  const items = compared.length === 0 ? "" : stage === "evidence" ? ` The topic compares exactly ${JSON.stringify(compared)}; collect facts about each one. Names that differ only in capitalization are different items.` : stage !== "brief" ? ` The topic compares exactly ${JSON.stringify(compared)}. Cover every one fairly, by that name; names that differ only in capitalization are different items.` : ` For this topic comparison.items must be exactly ${JSON.stringify(named)}, with the same spelling and capitalization; names that differ only in capitalization are different items.`;
+  return ` Return one complete, valid JSON object with every key shown; only conflicts may be an empty list. JSON shape (exact keys, no Markdown fences): {${common},${payload}}. BLOCK is {"kind":"factual","text":"one grounded paragraph","citations":["c1"]}; every paragraph, including short copy, needs a cited premise. Citation ids belong only in the citations fields, never inside text. Do not label factual text plain. Use only selected excerpts; quotes must be exact. Return conflicts rather than resolving contradictory sources. A conflict means two quotes make incompatible statements about the same thing; different things with similar names is not a conflict. Otherwise return "conflicts":[]. ${stage === "post" ? " The standalone Post, its blocks joined by one blank line, must stay within 4000 code points. It is one piece of writing, not a list of facts: three to six blocks that lead into each other. Join facts that belong together, and use the brief's definitions and outcomes as material, in your own words. Write for a general reader in plain, natural sentences that read as one finished post: open with why it matters, tell the brief's example as a concrete story, and close with a takeaway. Explain each point once, in one block, and let every later block add something new: the example shows what the point means for that one thing, without explaining the point again. Use everyday words, and where a technical one is needed, say at once what it means. Every text must read naturally there without labels such as Definition, Outcome or Example." + READER_VOICE
+    + (format === "Both" ? " The short copy is also the spoken script of a five-scene video. Return short as exactly five short BLOCKs, one per scene in Hook, Setup, Change, Result, Takeaway order. Each is one to three short, complete sentences that sound natural aloud, without semicolons, and together at most 130 words. Write them as one person talking to a friend: everyday words, contractions, and one idea per sentence. The first scene opens with a question or a surprise, the middle scenes follow the brief's example, and the last gives one thing to remember." : "") : ""}${named.length === 0 ? (compared.length > 0 ? " Return \"comparison\":null; only the brief works the comparison out." : " This topic is not a comparison: return \"comparison\":null.") : COMPARISON}${items} No tools or extra fields.${stage === "storyboard" ? " sceneCitations and sceneGraphics sit beside storyboard, never inside it. For storyboard return exactly five scenes in Hook, Setup, Change, Result, Takeaway order; concatenated spoken lines separated by one space must equal the short copy, including the full ending. Split that copy once, in order, so every word is spoken in exactly one scene; never repeat, drop or reword any of it. When the supplied Post has sceneLines, copy each one as the line of the matching scene. Otherwise, if the copy has fewer than five sentences, split at a comma or semicolon. Both must omit short and reuse the supplied Post short unchanged. Never silently change style or truncate a board." + (format === "Both" ? " " + CORRECTED : READER_VOICE) + STUDIO_GRAPHICS_GUIDE : ""}`;
 }
 
 class InvalidWriting extends Error {
@@ -131,7 +135,7 @@ function namedItems(title: string): string[] {
 }
 /** Models sometimes write a finished list twice. Only an entry repeated in full is dropped. */
 const once = (value: unknown): unknown => Array.isArray(value) ? [...new Map(value.map(item => [JSON.stringify(item), item])).values()] : value;
-function comparisonBlocks(answer: unknown, title: string, citations: StudioCitation[], approved?: string): FactualBlock[] {
+function comparisonBlocks(answer: unknown, title: string, citations: StudioCitation[]): FactualBlock[] {
   const expected = namedItems(title);
   // A model may turn any topic into a comparison, which only repeats its copy.
   if (expected.length === 0) return [];
@@ -149,7 +153,6 @@ function comparisonBlocks(answer: unknown, title: string, citations: StudioCitat
     definitions.set(def.item, block(def.block, citations, "comparison definition"));
   }
   if (!text(value.example) || !Array.isArray(value.outcomes) || value.outcomes.length !== items.length) invalid("comparison-example", "comparison needs one shared example and one outcome per item");
-  if (approved !== undefined && value.example !== approved) invalid("comparison-example", "the comparison does not use the approved example word for word");
   const outcomes = new Map<string, FactualBlock>();
   for (const outcome of value.outcomes) {
     exact(outcome, ["item", "example", "block"], "comparison outcome");
@@ -210,6 +213,7 @@ function outgoing(input: StudioWritingInput): object {
     excerpts: readable.length > 0 ? readable : p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
     intermediate: {
       ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(kept).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
+      ...(input.stage !== "evidence" && i.corrections?.length ? { corrections: [...i.corrections] } : {}),
       ...(input.stage === "brief" && i.wantedAnswer ? { wantedAnswer: i.wantedAnswer } : {}),
       ...(input.stage === "brief" && i.wantedExample ? { wantedExample: i.wantedExample } : {}),
       ...(input.stage !== "evidence" && i.rejectedExamples?.length ? { rejectedExamples: [...i.rejectedExamples] } : {}),
@@ -274,15 +278,14 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     if (parsed.conflicts.length) return blocked("source-decision", citations);
     // The creator decides on the brief's example, so none exists before it and
     // no later stage may bring another.
-    const approved = stage === "post" || stage === "storyboard" ? frozen.intermediate.brief?.brief.comparedOn : undefined;
-    const comparison = stage === "evidence" ? [] : comparisonBlocks(parsed.comparison, p.topic.title, citations, approved);
+    const comparison = stage === "brief" ? comparisonBlocks(parsed.comparison, p.topic.title, citations) : [];
     const comparedOn = comparison.length ? (parsed.comparison as { example: string }).example : undefined;
     const metadata: CandidateMetadata = { id: frozen.metadata.id, runId: frozen.metadata.runId, version: frozen.metadata.version,
       inputDigest: frozen.metadata.inputDigest, dependencies: [...frozen.metadata.dependencies] };
     const rejected = frozen.intermediate.rejectedExamples ?? [];
     const settled = frozen.intermediate.brief?.brief;
     // Copy has to repeat its definitions and outcomes word for word, so their words are never held against it.
-    const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), frozen.intermediate.wantedExample ?? "", ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? ""] : [])];
+    const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), frozen.intermediate.wantedExample ?? "", ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? "", ...(settled.comparedOn === undefined ? [] : settled.evidence.map(item => item.text))] : [])];
     const retold = (value: string) => rejected.length > 0 && mentionsRejected(value, rejected, shared);
     let candidate: StudioCandidate | null = null;
     let assertions: FactualBlock[];
@@ -317,7 +320,8 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       if ([...standalone, ...short].some(item => retold(item.text))) invalid("rejected-example", "the copy tells an example that was turned down");
       assertions = [...standalone, ...short, ...comparison];
       candidate = { ...metadata, shape: 2, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
-      if (comparison.some(b => !standalone.some(a => a.text.includes(b.text)))) invalid("comparison-example", "the post does not repeat every definition and outcome word for word");
+      const missing = unmentioned(namedItems(p.topic.title), standalone.map(b => b.text).join("\n"));
+      if (missing.length > 0) invalid("comparison-definitions", "the post leaves out an item the topic compares");
     } else {
       const serialized = STORYBOARD_PREFIX + JSON.stringify(parsed.storyboard);
       if (Array.from(serialized).length > 4000) invalid("storyboard-limit");

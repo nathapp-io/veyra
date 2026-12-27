@@ -94,10 +94,10 @@ const shortLine = (value: unknown, limit: number): boolean => typeof value === "
 function validateAction(value: unknown): RecoveryAction {
   if (!record(value) || typeof value.requestId !== "string" || !studioUuid(value.requestId) ||
       !Number.isSafeInteger(value.expectedVersion) || (value.expectedVersion as number) < 1 || !["stop", "resume", "revise", "example"].includes(value.kind as string)) throw new BadRequestException();
-  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "example" ? ["decision", "candidateId", ...(value.decision === "wish" ? ["wish"] : value.decision === "answer" ? ["answer"] : [])] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
+  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "example" ? ["decision", "candidateId", ...(value.decision === "wish" ? ["wish"] : value.decision === "answer" ? ["answer", "fix"].filter(key => Object.hasOwn(value, key)) : [])] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
   if (Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k)) ||
       (Object.hasOwn(value, "token") && (typeof value.token !== "string" || !studioUuid(value.token)))) throw new BadRequestException();
   if (value.kind === "revise") studioChange(value.change);
-  if (value.kind === "example" && (!["use", "another", "wish", "answer"].includes(value.decision as string) || (value.decision === "wish" && !shortLine(value.wish, 80)) || (value.decision === "answer" && !shortLine(value.answer, 200)) || typeof value.candidateId !== "string" || !studioUuid(value.candidateId))) throw new BadRequestException();
+  if (value.kind === "example" && (!["use", "another", "wish", "answer"].includes(value.decision as string) || (value.decision === "wish" && !shortLine(value.wish, 80)) || (value.decision === "answer" && (![value.answer, value.fix].some(item => item !== undefined) || ![value.answer, value.fix].every(item => item === undefined || shortLine(item, 200)))) || typeof value.candidateId !== "string" || !studioUuid(value.candidateId))) throw new BadRequestException();
   return { ...value, requestId: value.requestId.toLowerCase() } as unknown as RecoveryAction;
 }
