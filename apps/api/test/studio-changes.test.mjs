@@ -314,3 +314,69 @@ test('US-012 AC-4 two renders of one run never share a candidate file URL', asyn
     assert.equal((await h.inject('GET', `/topics/${h.topic.id}/studio/runs/${h.runId}/files/${name}?render=${render.jobId}`)).statusCode, 200, name);
   }
 });
+
+const videoOf = run => run.candidates.findLast(c => c.output === 'Video');
+const postOf = run => run.candidates.findLast(c => c.output === 'Post');
+test('correcting one spoken line records only that scene again and asks no AI', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); await h.drive(1);
+  const before = await h.read(); assert.equal(before.status, 'review'); const asked = h.calls.length;
+  // Long after the consent ran out, a correction is still the creator's own act.
+  h.advance(2 * 3_600_000); h.runner.heartbeat({ version: 1, workerId: 'fixture', capabilities: { voice: true, graphics: true, aligner: true, ffmpeg: true } });
+  const body = { candidateId: videoOf(before).id, part: 'scene', index: 2, text: 'Three, said better.' };
+  const r = await h.action('edit', body); assert.equal(r.statusCode, 200, r.body);
+  assert.equal(r.json().data.candidates.video.storyboard.scenes[2].line, 'Three, said better.');
+  const jobs = await h.media(); await h.drive(1);
+  assert.deepEqual(jobs.map(j => [j.step, j.scene]), [['narration', 'Change'], ['alignment', 'Change'], ['render', null]]);
+  assert.equal(jobs[0].payload.line, 'Three, said better.');
+  const after = await h.read();
+  assert.equal(after.status, 'review'); assert.equal(h.calls.length, asked);
+  assert.deepEqual(after.candidates.slice(0, before.candidates.length), before.candidates, 'earlier versions stay');
+  assert.equal(postOf(after).short, videoOf(after).short);
+  assert.equal((await h.action('edit', { ...body, text: 'Late.' })).statusCode, 409, 'the version the creator read is no longer current');
+});
+test('correcting a paragraph changes only the post and starts no work', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); await h.drive(1); const before = await h.read();
+  const r = await h.action('edit', { candidateId: postOf(before).id, part: 'paragraph', index: 0, text: 'Corrected fact.' });
+  assert.equal(r.statusCode, 200, r.body);
+  const after = await h.read();
+  assert.equal(after.status, 'review'); assert.equal(after.generation, before.generation);
+  assert.deepEqual(after.steps, before.steps); assert.equal(videoOf(after).id, videoOf(before).id);
+  assert.equal(postOf(after).blocks[0].text, 'Corrected fact.');
+  assert.deepEqual(await h.media(), []);
+});
+test('a post is not corrected before the script that would be written from it', async t => {
+  const h = await fixture(t);
+  while (!postOf(await h.read())) await h.drive(1);
+  const run = await h.read(); assert.equal(videoOf(run), undefined);
+  const paragraph = { candidateId: postOf(run).id, part: 'paragraph', index: 0, text: 'First line.\nSecond line.' };
+  assert.equal((await h.action('edit', paragraph)).statusCode, 409);
+  await h.drive();
+  const r = await h.action('edit', paragraph); assert.equal(r.statusCode, 200, r.body);
+  assert.equal(postOf(await h.read()).blocks[0].text, 'First line.\nSecond line.', 'a paragraph keeps its line breaks');
+});
+test('a scene blocked by the speech check continues once its line is corrected', async t => {
+  const h = await fixture(t, 'Video'); await h.drive();
+  for (let job; (job = await h.runner.claimJob());) {
+    if (job.step !== 'alignment') { await h.finish(job); continue; }
+    assert.equal(await h.runner.finishJob({ version: 1, jobId: job.jobId, leaseId: job.leaseId, step: job.step, inputDigest: job.inputDigest, error: 'speech' }), true);
+  }
+  const before = await h.read(); assert.equal(before.status, 'blocked');
+  const r = await h.action('edit', { candidateId: videoOf(before).id, part: 'scene', index: 0, text: 'Said another way.' });
+  assert.equal(r.statusCode, 200, r.body);
+  await h.media(); await h.drive(1); assert.equal((await h.read()).status, 'review');
+});
+test('a correction is checked, replayed once and refused on a stopped run', async t => {
+  const h = await fixture(t); await h.drive(); const run = await h.read();
+  const good = { candidateId: videoOf(run).id, part: 'scene', index: 0, text: 'New first line.' };
+  for (const bad of [{ part: 'cover' }, { index: -1 }, { index: 1.5 }, { index: '0' }, { text: '' }, { text: ' padded ' }, { text: 'two\nlines' }, { text: 'x'.repeat(2001) }, { candidateId: 'x' }, { extra: true }]) {
+    assert.equal((await h.action('edit', { ...good, ...bad })).statusCode, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  assert.equal((await h.action('edit', { ...good, candidateId: postOf(run).id })).statusCode, 409);
+  const requestId = randomUUID(), expectedVersion = run.version;
+  const send = () => h.inject('POST', `${h.base}/runs/${h.runId}/actions`, { kind: 'edit', requestId, expectedVersion, ...good });
+  const first = await send(); assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual((await send()).json(), first.json());
+  assert.equal((await h.read()).candidates.length, run.candidates.length + 2);
+  await h.action('stop');
+  assert.equal((await h.action('edit', { ...good, candidateId: videoOf(await h.read()).id, text: 'After stop.' })).statusCode, 409);
+});

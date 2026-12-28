@@ -94,11 +94,21 @@ async function setup(t, options = {}) {
     if (path.endsWith("/actions")) {
       const body = request.postDataJSON();
       if (state.lostBody?.requestId === body.requestId) { await route.fulfill(ok(state.receipt)); return true; }
-      if ((body.kind === "revise" && state.rejectChange) || (body.kind === "save" && state.staleSave)) { await route.fulfill(httpError(409)); return true; }
+      if ((["revise", "edit"].includes(body.kind) && state.rejectChange) || (body.kind === "save" && state.staleSave)) { await route.fulfill(httpError(409)); return true; }
+      if (body.kind === "edit" && state.loseEdit) { state.loseEdit = false; await route.fulfill(httpError(503)); return true; }
       if (body.kind === "save" && state.loseSave) { state.loseSave = false; await route.fulfill(httpError(503)); return true; }
       if (body.kind === "save") {
         state.saved = true;
         for (const out of body.outputs) fixture.setView(topic.id, out.output, revisionView(topic.id, out.output, {choices: [choice(120)], history: [revisionEntry({topicId: topic.id, kind: out.output, version: 1, briefVersion: 1, snapshot: 120, revision: out.output === "Post" ? 130 : 131, text: out.output === "Post" ? standalone : "VeyraStoryboard/1\n" + JSON.stringify(board)})]}));
+      }
+      if (body.kind === "edit") {
+        const candidates = structuredClone(state.current.candidates);
+        if (body.part === "paragraph") { candidates.post.blocks[body.index].text = body.text; candidates.post.id = id(140); }
+        else { candidates.video.storyboard.scenes[body.index].line = body.text; candidates.video.id = id(141); }
+        // Like the API, the receipt leaves out the word hints that a later read carries.
+        const next = {...state.current, version: state.current.version + 1, candidates};
+        state.current = {...next, words: {typos: [], unfamiliar: ["corrected"], repeats: []}};
+        await route.fulfill(ok(next)); return true;
       }
       if (body.kind === "approve") {
         state.approved = true;
@@ -466,4 +476,86 @@ test("a candidate persisted before assertion mappings stays openable with an exp
   await h.review.getByText("Assertions and sources", { exact: true }).click();
   await h.review.getByRole("button", { name: "Show citation ref" }).first().click();
   assert.equal(await h.review.getByRole("region", { name: "Citation ref" }).locator("blockquote").innerText(), quote);
+});
+
+test("a paragraph is corrected in place with the creator's own words", async t => {
+  const h = await setup(t);
+  await h.review.getByText("Correct the wording", {exact: true}).click();
+  await h.review.getByRole("button", {name: /^Correct paragraph 2/}).click();
+  const field = h.review.getByRole("textbox", {name: "New text for paragraph 2"});
+  assert.equal(await field.inputValue(), standalone.split("\n\n")[1]);
+  assert.equal(await field.evaluate(node => node === document.activeElement), true);
+  const saveButton = h.button("Save correction");
+  assert.equal(await saveButton.isDisabled(), true, "nothing to save yet");
+  await field.fill("  A  corrected paragraph. "); await saveButton.click();
+  await h.review.getByRole("status").filter({hasText: "Correction saved"}).waitFor();
+  assert.deepEqual(h.action("edit").map(({requestId, ...rest}) => rest), [{kind: "edit", expectedVersion: 9, candidateId: post.id, part: "paragraph", index: 1, text: "A corrected paragraph."}]);
+  assert.match(await h.review.getByLabel("Standalone post").innerText(), /A corrected paragraph\./);
+  assert.equal(await field.count(), 0);
+  await h.page.waitForFunction(() => document.activeElement?.textContent?.startsWith("Correct paragraph 2"));
+  await h.page.getByText("1 word not in the sources the AI read").waitFor();
+});
+test("correcting a scene says what is redone and what stays", async t => {
+  const h = await setup(t);
+  await h.review.getByText("Five scene script", {exact: true}).click();
+  await h.review.getByRole("button", {name: "Correct scene 3", exact: true}).click();
+  await h.review.getByText(/Only this scene is recorded again/).waitFor();
+  await h.review.getByRole("textbox", {name: "New text for scene 3"}).fill("Said better.");
+  await h.button("Save correction").click();
+  await h.review.getByRole("status").filter({hasText: "Correction saved"}).waitFor();
+  const [sent] = h.action("edit"); assert.deepEqual([sent.candidateId, sent.part, sent.index, sent.text], [video.id, "scene", 2, "Said better."]);
+});
+test("a refused correction keeps the typed words, and cancel drops them", async t => {
+  const h = await setup(t, {rejectChange: true});
+  await h.review.getByText("Correct the wording", {exact: true}).click();
+  await h.review.getByRole("button", {name: /^Correct paragraph 1/}).click();
+  const field = h.review.getByRole("textbox", {name: "New text for paragraph 1"});
+  await field.fill("Kept words."); await h.button("Save correction").click();
+  await h.review.getByRole("alert").waitFor();
+  assert.equal(await field.inputValue(), "Kept words.");
+  await h.button("Cancel correction").click(); assert.equal(await field.count(), 0);
+});
+test("newer text is never overwritten by an editor opened before it", async t => {
+  const h = await setup(t);
+  await h.review.getByText("Correct the wording", {exact: true}).click();
+  await h.review.getByRole("button", {name: /^Correct paragraph 1/}).click();
+  await h.review.getByRole("textbox", {name: "New text for paragraph 1"}).fill("My older idea.");
+  const candidates = structuredClone(h.state.current.candidates); candidates.post.id = id(142); candidates.post.blocks[0].text = "Newer words.";
+  h.state.current = {...h.state.current, version: 12, candidates};
+  await h.button("Recheck progress").click();
+  const kept = h.review.getByRole("region", {name: "Unsaved correction"}); await kept.waitFor();
+  assert.equal(await kept.getByRole("textbox").inputValue(), "My older idea.");
+  assert.equal(await h.button("Save correction").count(), 0);
+  await h.button("Discard my words").click(); assert.equal(await kept.count(), 0);
+  await h.review.getByRole("button", {name: /^Correct paragraph 1/}).click();
+  assert.equal(await h.review.getByRole("textbox", {name: "New text for paragraph 1"}).inputValue(), "Newer words.");
+});
+test("words whose answer was lost are retried as sent", async t => {
+  const h = await setup(t, {loseEdit: true});
+  await h.review.getByText("Correct the wording", {exact: true}).click();
+  await h.review.getByRole("button", {name: /^Correct paragraph 1/}).click();
+  const field = h.review.getByRole("textbox", {name: "New text for paragraph 1"});
+  await field.fill("Sent words."); await h.button("Save correction").click();
+  await h.button("Retry identical action").waitFor();
+  assert.equal(await field.isEditable(), false);
+  await h.button("Retry identical action").click();
+  await h.review.getByRole("status").filter({hasText: "Correction saved"}).waitFor();
+  const [first, second] = h.action("edit"); assert.deepEqual(second, first);
+});
+test("a post waits for its script before it can be corrected, and keeps its line breaks", async t => {
+  const waiting = await setup(t, {current: run({status: "blocked", candidates: {brief: null, post, video: null}, files: [], renderJobId: null})});
+  assert.equal(await waiting.review.getByText("Correct the wording", {exact: true}).count(), 0);
+  const broken = structuredClone(post); broken.blocks[0].text = "One line.\nAnother line.";
+  const h = await setup(t, {postOnly: true, current: run({format: "Post", candidates: {brief: null, post: broken, video: null}, files: [], renderJobId: null})});
+  await h.review.getByText("Correct the wording", {exact: true}).click();
+  await h.review.getByRole("button", {name: /^Correct paragraph 1/}).click();
+  assert.equal(await h.button("Save correction").isDisabled(), true);
+  await h.review.getByRole("textbox", {name: "New text for paragraph 1"}).fill("One line.\nA better line.");
+  await h.button("Save correction").click();
+  await h.review.getByRole("status").filter({hasText: "Correction saved"}).waitFor();
+  assert.equal(h.action("edit")[0].text, "One line.\nA better line.");
+});
+test("a stopped run offers no corrections", async t => {
+  const h = await setup(t, {current: run({status: "stopped"})});
+  assert.equal(await h.review.getByText("Correct the wording", {exact: true}).count(), 0);
 });

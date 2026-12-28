@@ -121,6 +121,40 @@ export const sharedStudioCases = [
     for (const word of [undefined, 4, 7]) assert.equal(await retake(store, last, word), false);
     assert.deepEqual((await other.readRunMeta(run.topicId)).clearTakes, [{ scene: 'Setup', lineDigest: 'line-1' }, { scene: 'Setup', lineDigest: 'line-1', word: 4 }]);
   }],
+  ["D-5c", "a correction is durable, keeps the old version and redoes only its scene", async (store, clock, other = store) => {
+    const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic correction', format: 'Both', style: 'Simple' } });
+    const lines = ['One.', 'Two.', 'Three.', 'Four.', 'Five.'], short = lines.join(' ');
+    const fact = text => ({ kind: 'factual', text, citations: ['c1'] });
+    const done = async (stage, scene, candidate) => {
+      const claim = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage, scene, billable: scene === null && stage !== 'render', inputDigest: `${stage}-${scene}`, inputs: { stage, scene } }));
+      assert.ok(claim, stage);
+      const saved = await store.finishStep(run.topicId, run.runId, claim.key, { leaseId: claim.leaseId, generation: claim.generation, inputDigest: claim.inputDigest, outputDigest: 'output', result: { ok: true },
+        ...(candidate ? { candidate: { id: randomUUID(), runId: run.runId, inputDigest: claim.inputDigest, dependencies: [claim.key], citations: [], shape: 2, short, shortBlocks: lines.map(fact), ...candidate } } : {}) });
+      assert.ok(saved.steps, stage); return saved;
+    };
+    await done('post', null, { version: 1, output: 'Post', blocks: [fact('First.')] });
+    await done('storyboard', null, { version: 2, output: 'Video', shortCitationOwner: 'Post', sceneCitations: lines.map(() => ['c1']),
+      storyboard: { style: 'Simple', scenes: lines.map(line => ({ seconds: 4, line, caption: line, note: 'Note' })) } });
+    let ready;
+    for (const scene of ['Hook', 'Setup']) for (const stage of ['narration', 'alignment']) ready = await done(stage, scene);
+    const edit = (target, extra, expectedVersion) => {
+      const action = { kind: 'edit', requestId: randomUUID(), expectedVersion, ...extra };
+      return target.applyStudioAction({ topicId: run.topicId, runId: run.runId, action, payload: JSON.stringify(action) });
+    };
+    const video = ready.candidates.find(c => c.output === 'Video');
+    const scene = { candidateId: video.id, part: 'scene', index: 1, text: 'Two, corrected.' };
+    assert.deepEqual(await edit(other, scene, ready.version - 1), { conflict: true });
+    assert.ok((await edit(other, scene, ready.version)).candidates);
+    const after = await store.readRun(run.topicId, run.runId);
+    assert.deepEqual(after.candidates.slice(0, 2), ready.candidates);
+    assert.deepEqual(after.candidates.slice(2).map(c => [c.output, c.version, c.short]), [['Post', 3, 'One. Two, corrected. Three. Four. Five.'], ['Video', 4, 'One. Two, corrected. Three. Four. Five.']]);
+    assert.deepEqual(after.steps.filter(s => s.invalidated).map(s => `${s.stage}-${s.scene}`), ['narration-Setup', 'alignment-Setup']);
+    assert.equal(after.status, 'queued'); assert.equal(after.generation, run.generation + 1);
+    assert.deepEqual(await edit(store, { ...scene, text: 'Again.' }, after.version), { conflict: true }, 'the corrected version has its own id');
+    const post = after.candidates.findLast(c => c.output === 'Post');
+    const last = await edit(store, { candidateId: post.id, part: 'paragraph', index: 0, text: 'First, corrected.' }, after.version);
+    assert.equal(last.generation, after.generation); assert.equal(last.candidates.at(-1).blocks[0].text, 'First, corrected.');
+  }],
   ["D-6", "the example gate is durable, names one brief and fences its copy", async (store, clock, other = store) => {
     const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic example', format: 'Both', style: 'Simple' } });
     const id = randomUUID();

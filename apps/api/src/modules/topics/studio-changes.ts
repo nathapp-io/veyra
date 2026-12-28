@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
-import type { StudioChange, StudioChangePreview, StudioExampleAction, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction } from "@veyra/contracts";
+import type { StudioChange, StudioChangePreview, StudioEditAction, StudioExampleAction, StudioResumeAction, StudioReviseAction, StudioStageKey, StudioStopAction } from "@veyra/contracts";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StudioPrepareService } from "./studio-prepare";
 import { studioCanonical, studioRunStyle, studioUuid, type StudioInvalidation, type StudioRun, type StudioStore } from "./studio-store";
@@ -63,7 +63,7 @@ export function planStudioChange(change: StudioChange, run: StudioRun): StudioCh
   return null;
 }
 
-type RecoveryAction = StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction;
+type RecoveryAction = StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction | StudioEditAction;
 export class StudioChanges {
   constructor(private readonly store: StudioStore, private readonly prepare: StudioPrepareService) {}
 
@@ -88,16 +88,18 @@ export class StudioChanges {
   }
 }
 
-/** One short line without control characters; it is sent to the AI as it is. */
+/** One line without control characters, kept exactly as typed. */
 const shortLine = (value: unknown, limit: number): boolean => typeof value === "string" && value.isWellFormed() && value.trim() === value &&
   value.length > 0 && Array.from(value).length <= limit && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
 function validateAction(value: unknown): RecoveryAction {
   if (!record(value) || typeof value.requestId !== "string" || !studioUuid(value.requestId) ||
-      !Number.isSafeInteger(value.expectedVersion) || (value.expectedVersion as number) < 1 || !["stop", "resume", "revise", "example"].includes(value.kind as string)) throw new BadRequestException();
-  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "example" ? ["decision", "candidateId", ...(value.decision === "wish" ? ["wish"] : value.decision === "answer" ? ["answer", "fix"].filter(key => Object.hasOwn(value, key)) : [])] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
+      !Number.isSafeInteger(value.expectedVersion) || (value.expectedVersion as number) < 1 || !["stop", "resume", "revise", "example", "edit"].includes(value.kind as string)) throw new BadRequestException();
+  const keys = ["kind", "requestId", "expectedVersion", ...(value.kind === "revise" ? ["token", "change"] : value.kind === "example" ? ["decision", "candidateId", ...(value.decision === "wish" ? ["wish"] : value.decision === "answer" ? ["answer", "fix"].filter(key => Object.hasOwn(value, key)) : [])] : value.kind === "edit" ? ["candidateId", "part", "index", "text"] : value.kind === "resume" && value.token !== undefined ? ["token"] : [])];
   if (Object.keys(value).length !== keys.length || !keys.every(k => Object.hasOwn(value, k)) ||
       (Object.hasOwn(value, "token") && (typeof value.token !== "string" || !studioUuid(value.token)))) throw new BadRequestException();
   if (value.kind === "revise") studioChange(value.change);
   if (value.kind === "example" && (!["use", "another", "wish", "answer"].includes(value.decision as string) || (value.decision === "wish" && !shortLine(value.wish, 80)) || (value.decision === "answer" && (![value.answer, value.fix].some(item => item !== undefined) || ![value.answer, value.fix].every(item => item === undefined || shortLine(item, 200)))) || typeof value.candidateId !== "string" || !studioUuid(value.candidateId))) throw new BadRequestException();
+  if (value.kind === "edit" && (!["paragraph", "scene"].includes(value.part as string) || !Number.isInteger(value.index) || (value.index as number) < 0 ||
+      !shortLine(value.part === "paragraph" && typeof value.text === "string" ? value.text.replaceAll("\n", " ") : value.text, value.part === "paragraph" ? 4000 : 2000) || typeof value.candidateId !== "string" || !studioUuid(value.candidateId))) throw new BadRequestException();
   return { ...value, requestId: value.requestId.toLowerCase() } as unknown as RecoveryAction;
 }

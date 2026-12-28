@@ -692,8 +692,11 @@ const approveBothAction: StudioApproveAction = {
   jobId: "J1",
 };
 const actionKinds: Expect<
-  Equal<StudioAction["kind"], "stop" | "resume" | "revise" | "example" | "save" | "approve">
+  Equal<StudioAction["kind"], "stop" | "resume" | "revise" | "example" | "edit" | "save" | "approve">
 > = true;
+const editAction: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", part: "scene", index: 0, text: "Said better." };
+// @ts-expect-error A correction names the paragraph or scene it replaces.
+const editWithoutPlace: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", text: "Said better." };
 
 // AC-5 — StudioAction requires precise version targets for approval.
 // @ts-expect-error Approval names the exact saved Post revision id.
@@ -1195,6 +1198,8 @@ void [
   actionRequestId,
   actionFields,
   stopAction,
+  editAction,
+  editWithoutPlace,
   resumeAction,
   resumeWithToken,
   reviseAction,

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { overlaps } from "./studio-terms";
 import type {
-  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
+  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioEditAction, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
+import { studioEdited } from "./studio-edit";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
 
@@ -130,7 +131,7 @@ export interface StudioActionInput {
   topicId: string;
   runId: string;
   payload: string;
-  action: StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction;
+  action: StudioStopAction | StudioResumeAction | StudioReviseAction | StudioExampleAction | StudioEditAction;
   renewal?: {
     start: StudioStartInput;
     preparation: StudioPrepare;
@@ -494,6 +495,28 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
             run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;
           }
           run.status = "queued"; run.reason = null; delete run.blocker;
+        } else if (action.kind === "edit") {
+          // The creator's own words replace the exact version they read. The script
+          // is written from the post, so both exist before either is corrected:
+          // otherwise the next AI request would carry the creator's words.
+          const post = studioLatestCandidate(run, "Post"), video = studioLatestCandidate(run, "Video");
+          if (run.status === "stopped" || (run.topic.format !== "Post" && video === null) || (action.part === "scene" ? video : post)?.id !== action.candidateId ||
+              run.scopeDigest !== state.scope.digest || studioCanonical(run.heads) !== studioCanonical(state.scope.heads) ||
+              studioActiveSteps(run).some(step => step.billable && step.state === "running")) return conflict;
+          const edited = studioEdited({ post, video, version: Math.max(0, ...run.candidates.map(item => item.version)) + 1 }, action);
+          if (edited === null) return conflict;
+          run.candidates.push(...edited);
+          if (action.part === "scene") {
+            // Every AI stage is done once a script exists, so only local work is
+            // left. The creator just asked for it, so an old consent does not stop it.
+            const scene = NARRATION_BEATS[action.index]!;
+            for (const step of studioActiveSteps(run)) {
+              if (step.state !== "done" || step.stage === "render" || (step.scene === scene && (step.stage === "narration" || step.stage === "alignment"))) step.invalidated = true;
+            }
+            run.consent = { ...run.consent, expiresAt: Math.max(run.consent.expiresAt, state.now + 3_600_000) };
+            run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;
+            run.status = "queued"; run.reason = null; delete run.blocker;
+          }
         } else {
           // A durable stop or blocker recovers without a new preview; a run the
           // runner only projects as blocked (expired consent, changed inputs or an
