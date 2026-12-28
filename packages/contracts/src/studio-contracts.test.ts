@@ -998,6 +998,10 @@ const alignmentFinish: StudioJobFinish = {
 };
 const failure: StudioJobFailure = "needs-media";
 const failureFinish: StudioJobFinish = { ...leaseFields, step: "render", error: failure };
+const misheardFinish: StudioJobFinish = { ...leaseFields, step: "alignment", error: "speech", misheard: 5 };
+const misheardRenderFields = { ...leaseFields, step: "render", error: "worker", misheard: 5 } as const;
+// @ts-expect-error Only a failed speech check names a misheard word.
+const misheardRender: StudioJobFinish = misheardRenderFields;
 const mixedFinishFields = { ...leaseFields, step: "render", result: renderResult, error: "worker" };
 // @ts-expect-error A finish reports either a result or a failure, never both.
 const mixedFinish: StudioJobFinish = mixedFinishFields;
@@ -1273,6 +1277,8 @@ void [
   alignmentFinish,
   failure,
   failureFinish,
+  misheardFinish,
+  misheardRender,
   mixedFinishFields,
   mixedFinish,
   unknownFailureFields,

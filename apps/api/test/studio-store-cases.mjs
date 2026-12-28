@@ -100,13 +100,26 @@ export const sharedStudioCases = [
     assert.deepEqual(after.steps.filter(s => s.invalidated).map(s => `${s.stage}-${s.scene}`), ['narration-Setup', 'alignment-Setup']);
     await ready(step('narration', 'Setup', 2));
     const again = await store.claimStep(run.topicId, run.runId, step('alignment', 'Setup', 2));
-    assert.equal(await retake(other, again), false, 'the same line is never retaken twice');
+    assert.equal(await retake(other, again), false, 'the same line never gets the same retake twice');
     assert.equal((await other.readRunMeta(run.topicId)).steps.find(s => s.key === again.key).state, 'running');
     clock.advance(60_000);
     assert.equal(await retake(other, again, again.leaseId, 'line-2'), false, 'an expired lease changes nothing');
     const late = await store.claimStep(run.topicId, run.runId, step('alignment', 'Setup', 2)); assert.ok(late);
     await store.stopRun(run.topicId, run.runId, (await store.readRunMeta(run.topicId)).version);
     assert.equal(await retake(other, late, late.leaseId, 'line-2'), false, 'a stopped run changes nothing');
+  }],
+  ["D-5b", "a line gets one more retake for its misheard word, and no third", async (store, clock, other = store) => {
+    const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic scene', format: 'Video', style: 'Simple' } });
+    const check = async take => {
+      const claim = await store.claimStep(run.topicId, run.runId, stepInput(run, { stage: 'alignment', scene: 'Setup', billable: false, inputDigest: `check-${take}`, inputs: { take } }));
+      assert.ok(claim); return claim;
+    };
+    const retake = (target, claim, word) => target.retakeStudioScene(run.topicId, run.runId, claim.key, claim.leaseId, 'line-1', word);
+    assert.equal(await retake(store, await check(1)), true);
+    assert.equal(await retake(other, await check(2), 4), true);
+    const last = await check(3);
+    for (const word of [undefined, 4, 7]) assert.equal(await retake(store, last, word), false);
+    assert.deepEqual((await other.readRunMeta(run.topicId)).clearTakes, [{ scene: 'Setup', lineDigest: 'line-1' }, { scene: 'Setup', lineDigest: 'line-1', word: 4 }]);
   }],
   ["D-6", "the example gate is durable, names one brief and fences its copy", async (store, clock, other = store) => {
     const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic example', format: 'Both', style: 'Simple' } });

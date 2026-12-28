@@ -170,8 +170,9 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
     # Detached punctuation has no spoken timestamp of its own. Keep it with
     # its neighbouring display word instead of creating an unalignable cue.
     display: list[str] = []
+    positions: list[int] = []
     prefix = ""
-    for chunk in script.split():
+    for position, chunk in enumerate(script.split()):
         if not _tokens(chunk):
             if display:
                 display[-1] += " " + chunk
@@ -179,12 +180,20 @@ def align_scene(line: object, timestamps: object, duration: float, *, aliases: o
                 prefix += chunk + " "
         else:
             display.append(prefix + chunk)
+            positions.append(position)
             prefix = ""
     expected, shown_in = _characters([
         " ".join(pronunciations[key]) if (key := tuple(_tokens(word))) in pronunciations else word
         for word in display])
-    if not expected or recognized != expected:
+    if not expected:
         raise MediaError("speech")
+    if recognized != expected:
+        same = len(os.path.commonprefix([recognized, expected]))
+        # "And" for "an" differs only after the whole word: the added sound is still that word's.
+        if (0 < same < len(recognized) and heard_in[same] == heard_in[same - 1]
+                and (same == len(expected) or shown_in[same] != shown_in[same - 1])):
+            same -= 1
+        raise MediaError("speech", positions[shown_in[same]] if same < len(expected) else None)
 
     def spoken_at(index: int) -> float:
         """When a display word starts, estimated if one heard word covers several."""

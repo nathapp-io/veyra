@@ -72,15 +72,16 @@ class Worker:
         job = studio_media.validate_job(value)
         lease = {key: job[key] for key in _LEASE_KEYS}
         cancel = threading.Event()
-        outcomes: queue.Queue[tuple[dict[str, Any] | None, str | None]] = queue.Queue(maxsize=1)
+        outcomes: queue.Queue[tuple[dict[str, Any] | None, str | None, int | None]] = queue.Queue(maxsize=1)
 
         def produce() -> None:
             try:
-                outcomes.put((studio_media.process(job, cancel), None))
+                outcomes.put((studio_media.process(job, cancel), None, None))
             except studio_media.MediaError as error:
-                outcomes.put((None, error.code if error.code in studio_media.FAILURES else "worker"))
+                outcomes.put((None, error.code if error.code in studio_media.FAILURES else "worker",
+                              error.word if error.code == "speech" else None))
             except Exception:  # noqa: BLE001 - sanitize all adapter failures.
-                outcomes.put((None, "worker"))
+                outcomes.put((None, "worker", None))
 
         thread = threading.Thread(target=produce, name="studio-candidate", daemon=True)
         thread.start()
@@ -103,7 +104,7 @@ class Worker:
                     renew_at = now + _INTERVAL
                     self.heartbeat()
                 if self.clock() >= started + _JOB_SECONDS:
-                    outcome: tuple[dict[str, Any] | None, str | None] = (None, "worker")
+                    outcome: tuple[dict[str, Any] | None, str | None, int | None] = (None, "worker", None)
                 else:
                     try:
                         outcome = outcomes.get(timeout=0.02)
@@ -111,10 +112,12 @@ class Worker:
                         continue
                 if stop.is_set() or self.clock() >= expires:
                     return "cancelled"
-                result, error = outcome
+                result, error, misheard = outcome
                 payload = dict(lease)
                 if error is not None:
                     payload["error"] = error
+                    if misheard is not None:
+                        payload["misheard"] = misheard
                 else:
                     self._validate_result(job["step"], result)
                     payload["result"] = result

@@ -120,8 +120,8 @@ export interface StudioRun {
   keptExample?: string;
   /** What each example the creator turned down was about, so later text avoids it. */
   rejectedExamples?: string[];
-  /** Scenes whose first take failed the speech check, retaken once with clearer pauses. */
-  clearTakes?: { scene: string; lineDigest: string }[];
+  /** Scenes retaken after a failed speech check: once with clearer pauses, then once with a pause before the misheard word. */
+  clearTakes?: { scene: string; lineDigest: string; word?: number }[];
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
 }
@@ -223,7 +223,7 @@ export interface StudioStore {
   /** Rejects just one leased scene binding; preserves all other qualifying bindings. */
   rejectStudioVisual(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   /** Discards one scene's take after a failed speech check so it is narrated once more; false the second time. */
-  retakeStudioScene(topicId: string, runId: string, key: string, leaseId: string, lineDigest: string): Promise<boolean>;
+  retakeStudioScene(topicId: string, runId: string, key: string, leaseId: string, lineDigest: string, word?: number): Promise<boolean>;
   claimStep(topicId: string, runId: string, input: StudioClaim): Promise<StudioStep | null>;
   renewStep(topicId: string, runId: string, key: string, leaseId: string): Promise<boolean>;
   finishStep(topicId: string, runId: string, key: string, finish: StudioFinish): Promise<StudioResult>;
@@ -662,15 +662,16 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         return true;
       });
     },
-    async retakeStudioScene(topicId, runId, key, leaseId, lineDigest) {
+    async retakeStudioScene(topicId, runId, key, leaseId, lineDigest, word) {
       if (!studioUuid(topicId) || !studioUuid(runId)) return false;
       return transact(topicId.toLowerCase(), null, { runs: "meta", runId }, state => {
         const run = owned(state, runId);
         const step = run?.steps.find(item => item.key === key);
         if (!run || !step || step.stage !== "alignment" || step.scene === null || !leased(run, step, leaseId, state)) return false;
         const scene = step.scene;
-        if (run.clearTakes?.some(take => take.scene === scene && take.lineDigest === lineDigest)) return false;
-        run.clearTakes = [...run.clearTakes ?? [], { scene, lineDigest }];
+        // One retake of each kind, and nothing after the one for a misheard word.
+        if (run.clearTakes?.some(take => take.scene === scene && take.lineDigest === lineDigest && (word === undefined || take.word !== undefined))) return false;
+        run.clearTakes = [...run.clearTakes ?? [], { scene, lineDigest, ...(word === undefined ? {} : { word }) }];
         for (const item of studioActiveSteps(run)) {
           if (item.scene === scene && (item.stage === "narration" || item.stage === "alignment")) item.invalidated = true;
         }

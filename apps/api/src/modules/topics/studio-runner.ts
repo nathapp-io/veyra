@@ -426,8 +426,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       if (input.error === "needs-media" && step.stage === "visuals" &&
           await this.store.rejectStudioVisual(run.topicId, run.runId, step.key, input.leaseId)) return true;
       // The voice may have run two words together. Like a narrator, say the line
-      // once more with clearer pauses; the same strict check then decides.
-      if (input.error === "speech" && step.stage === "alignment" && await this.retake(run, step, input.leaseId)) return true;
+      // again with clearer pauses; the same strict check then decides.
+      if (input.error === "speech" && step.stage === "alignment" && await this.retake(run, step, input.leaseId, input.misheard)) return true;
       if (!await this.store.renewStep(run.topicId, run.runId, step.key, input.leaseId)) return false;
       const needsMedia = input.error === "needs-media";
       const result = await this.block(run, `Local production: ${input.error}`, needsMedia ?
@@ -451,15 +451,27 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     return result !== null && !("conflict" in result);
   }
 
-  private retaken(run: StudioRun, scene: string, line: string): boolean {
-    return run.clearTakes?.some(take => take.scene === scene && take.lineDigest === studioDigest(line)) ?? false;
+  /** How this scene's current take pauses: as written, before each "and", or before one misheard word. */
+  private retaken(run: StudioRun, scene: string, line: string): boolean | number {
+    const digest = studioDigest(line);
+    const last = run.clearTakes?.findLast(take => take.scene === scene && take.lineDigest === digest);
+    return last === undefined ? false : last.word ?? true;
   }
-  /** False when a clearer take would sound the same or was already made. */
-  private async retake(run: StudioRun, step: StudioStep, leaseId: string): Promise<boolean> {
+  /**
+   * First a pause before each "and", then one only before the word the check
+   * did not hear. False when neither would sound different or both were made.
+   */
+  private async retake(run: StudioRun, step: StudioStep, leaseId: string, misheard?: number): Promise<boolean> {
     const candidate = latest(run, "Video");
     const line = candidate?.output === "Video" ? candidate.storyboard.scenes[NARRATION_BEATS.findIndex(beat => beat === step.scene)]?.line : undefined;
-    if (line === undefined || studioSpokenLine(line, true) === studioSpokenLine(line)) return false;
-    return this.store.retakeStudioScene(run.topicId, run.runId, step.key, leaseId, studioDigest(line));
+    if (line === undefined || step.scene === null) return false;
+    const digest = studioDigest(line), plain = studioSpokenLine(line), clear = studioSpokenLine(line, true);
+    const taken = this.retaken(run, step.scene, line);
+    if (taken === false && clear !== plain) return this.store.retakeStudioScene(run.topicId, run.runId, step.key, leaseId, digest);
+    if (typeof taken === "number" || misheard === undefined) return false;
+    const paused = studioSpokenLine(line, misheard);
+    if (paused === plain || paused === clear) return false;
+    return this.store.retakeStudioScene(run.topicId, run.runId, step.key, leaseId, digest, misheard);
   }
 
   /** One immutable run snapshot supplies every projected field, link and eligibility. */

@@ -42,6 +42,17 @@ test('AC-2 POST /studio/runs without consent returns 400 before store dispatch',
 });
 const lease = () => ({ version: 1, jobId: randomUUID(), leaseId: randomUUID(), step: 'render', inputDigest: 'a'.repeat(64) });
 const renderResult = () => ({ mp4: paddedMp4(2 * 1024 * 1024).toString('base64'), vtt: Buffer.from(syntheticVtt()).toString('base64'), srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nFixture\n').toString('base64'), cover: studioCover() });
+test('a failed speech check may name the misheard word, and nothing else may', async t => {
+  const h = await httpFixture(t); const calls = [];
+  h.runner.finishJob = async input => { calls.push(input); return true; };
+  const send = async body => (await h.inject('POST', '/studio-jobs/finish', { ...lease(), step: 'alignment', error: 'speech', ...body })).statusCode;
+  assert.equal(await send({}), 200); assert.equal(await send({ misheard: 5 }), 200);
+  assert.equal(calls[1].misheard, 5);
+  for (const body of [{ misheard: -1 }, { misheard: 1.5 }, { misheard: '5' }, { misheard: null }, { misheard: 2000 }, { misheard: 5, error: 'alignment' }, { misheard: 5, step: 'narration' }]) {
+    assert.equal(await send(body), 400, JSON.stringify(body));
+  }
+  assert.equal(calls.length, 2);
+});
 test('AC-3 finish accepts valid two MiB video through actual Fastify injection', async t => {
   const h = await httpFixture(t); const calls = [];
   h.runner.finishJob = async input => { calls.push(input); return true; };

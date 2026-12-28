@@ -67,7 +67,8 @@ class Api:
                 return response({"renewed": True}, 409 if self.cancel else 200)
             assert path == "/studio-jobs/finish"
             assert {k: body[k] for k in lease} == lease
-            assert set(body) in (set(lease) | {"result"}, set(lease) | {"error"})
+            assert set(body) - {"misheard"} in (set(lease) | {"result"}, set(lease) | {"error"})
+            assert "misheard" not in body or body["error"] == "speech"
             if "result" in body:
                 key = "audio" if self.job["step"] == "narration" else "clip"
                 assert set(body["result"]) == {key}
@@ -108,6 +109,20 @@ def test_heartbeat_omits_unavailable_voice(modules: tuple[Any, Any], monkeypatch
     heartbeat = api.calls[0][1]
     assert "voice" not in heartbeat["capabilities"]
     assert heartbeat["capabilities"] == {"graphics": True, "ffmpeg": True}
+    assert not api.errors
+
+
+@pytest.mark.parametrize(("code", "word", "sent"), [("speech", 5, 5), ("speech", None, None), ("worker", 5, None)])
+def test_only_a_failed_speech_check_names_a_word(modules: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch,
+                                                 code: str, word: int | None, sent: int | None) -> None:
+    studio, media = modules
+    def process(job: object, cancel: threading.Event) -> None:
+        raise media.MediaError(code, word)
+    monkeypatch.setattr(media, "process", process)
+    api = Api(claim())
+    with serve(api) as server:
+        assert studio.Worker(api_url=server.url).run_once(threading.Event()) == code
+    assert api.calls[-1][1].get("misheard") == sent
     assert not api.errors
 
 

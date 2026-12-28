@@ -66,7 +66,10 @@ function bytes(value: unknown, max: number): Buffer {
 /** Runtime wire validation happens before durable job lookup or any worker-result dispatch. */
 export function studioFinishRequest(body: unknown): StudioJobFinish {
   if (!record(body)) throw new BadRequestException();
-  exact(body, [...leaseKeys, Object.hasOwn(body, "error") ? "error" : "result"]); validateLease(body);
+  const misheard = body.error === "speech" && body.step === "alignment" && Object.hasOwn(body, "misheard");
+  exact(body, [...leaseKeys, Object.hasOwn(body, "error") ? "error" : "result", ...(misheard ? ["misheard"] : [])]); validateLease(body);
+  // A line has at most 2,000 characters, so no word of it is further along.
+  if (misheard && (!Number.isInteger(body.misheard) || (body.misheard as number) < 0 || (body.misheard as number) >= 2000)) throw new BadRequestException();
   if (Object.hasOwn(body, "error")) {
     if (typeof body.error !== "string" || !["media", "needs-media", "rights", "duration", "limit", "tooling", "worker", "alignment", "speech"].includes(body.error)) throw new BadRequestException();
     return body as unknown as StudioJobFinish;

@@ -1244,7 +1244,9 @@ export type StudioJobFinish =
   | (StudioJobLease & { step: "narration"; result: StudioNarrationResult; error?: never })
   | (StudioJobLease & { step: "visuals"; result: StudioVisualsResult; error?: never })
   | (StudioJobLease & { step: "alignment"; result: StudioAlignmentResult; error?: never })
-  | (StudioJobLease & { result?: never; error: StudioJobFailure });
+  /** `misheard` is the zero-based position, among the line's space-separated words, of the first word not heard as written. */
+  | (StudioJobLease & { step: "alignment"; result?: never; error: "speech"; misheard?: number })
+  | (StudioJobLease & { result?: never; error: StudioJobFailure; misheard?: never });
 
 /** What one private package download includes. */
 export type StudioPackageSelection = "Post" | "Video" | "Both";

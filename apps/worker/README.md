@@ -144,6 +144,10 @@ aliases affect matching, never caption spelling or case. Missing, additional,
 uncertain, overlapping or out-of-duration words pause the job. A missing model
 reports tooling unavailable; it never falls back to a hosted service.
 
+When a word does not match, the worker reports its position in the line. The API
+then has the scene said again, at most twice: first with a pause before each
+"and", then with a pause only before that word. Every take faces the same check.
+
 Sentences become at most twelve scene-local, 30 fps cues. A sentence over seven
 words or 42 characters is split evenly, at a comma or a natural pause where
 possible, avoiding a caption with a single word.

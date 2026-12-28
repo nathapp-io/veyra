@@ -26,6 +26,17 @@ test("a clear take pauses before each joining and, and nowhere else", () => {
   for (const line of ["Salt, and pepper.", "And then it ends.", "The band and", "An android sand."]) assert.equal(studioSpokenLine(line, true), line);
 });
 
+test("a pause can be placed before one misheard word", () => {
+  const line = "The PC puts the photo on the drive in swap, and that is slower than RAM.";
+  assert.equal(studioSpokenLine(line, 8), "The PC puts the photo on the drive, in swap, and that is slower than ram.");
+  // Nothing to add at the start, after a pause, past the end or for a position that is not one.
+  for (const at of [0, 10, 99, -1, 1.5]) assert.equal(studioSpokenLine(line, at), studioSpokenLine(line), String(at));
+  // A pause never changes which words are said.
+  assert.equal(studioSpokenLine("It raised $20 million today.", 2), "It raised, 20 million dollars today.");
+  assert.equal(studioSpokenLine("It raised $20 million today.", 3), "It raised 20 million dollars today.");
+  assert.equal(studioSpokenLine("Take a $20 plan.", 2), "Take a 20 dollar plan.");
+});
+
 test("leaves everything else exactly as written", () => {
   for (const line of ["LLM and VLM, 75% of 1,000 files.", "MyVLLMs and vllm stay.", "DRAM, PROGRAM, LANE, SIMPLE and PINs2 stay.", "Run $HOME or pay US$20, $20k or $1,50.",
     "It raised $1.5M, then $2.5k and $1.25B.", "It costs $20-30 or $1–2 million.", "It raised $1 millions.", "  Two  spaces.\n"]) {

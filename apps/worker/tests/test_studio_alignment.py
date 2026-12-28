@@ -64,6 +64,21 @@ def test_ac1_missing_last_word_blocks(alignment: Any) -> None:
         alignment.align_scene("Keep the complete ending.", words("Keep the complete"), 2.0)
 
 
+@pytest.mark.parametrize(("line", "heard", "word"), [
+    ("Put it on the drive in swap now.", "Put it on the drive and swap now.", 5),
+    ("Keep the complete ending.", "Keep the complete", 3),
+    ("Ask - then wait here.", "Ask then stay here.", 3),
+    ("Keep the ending.", "Keep the ending now.", None),
+    # A sound added to the end of a word is that word's, not the next one's.
+    ("Edit an image and save.", "Edit and image and save.", 1),
+    ("Keep the ending.", "Keep the endings.", 2),
+])
+def test_a_mismatch_names_the_first_misheard_word(alignment: Any, line: str, heard: str, word: int | None) -> None:
+    with pytest.raises(studio_media.MediaError, match="speech") as caught:
+        alignment.align_scene(line, words(heard), 4.0)
+    assert caught.value.word == word
+
+
 def test_ac2_uncertain_match_blocks(alignment: Any) -> None:
     timestamps = words("Keep the ending.")
     timestamps[-1]["confidence"] = 0.49

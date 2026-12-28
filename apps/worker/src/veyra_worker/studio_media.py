@@ -34,9 +34,10 @@ FAILURES = {"media", "needs-media", "rights", "duration", "limit", "tooling", "w
 
 class MediaError(ValueError):
     """A sanitized protocol failure, never raw tool output or private text."""
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, word: int | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.word = word  # Position in the line of the first word not heard as written.
 
 
 def record(value: object, keys: set[str]) -> dict[str, Any]:
