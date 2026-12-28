@@ -713,7 +713,10 @@ test("the approved answer leads the copy, and a wanted answer reaches the brief 
   const naming = await fixture("post", "Both"); naming.input.preparation.topic.title = "Does synthetic storage save space?";
   Object.assign(naming.input.intermediate, { wantedAnswer: "Do not mention the train ticket", rejectedExamples: ["a train ticket"] });
   naming.value.blocks.push(fact("Take a train ticket, for example.")); await blocked(naming, "rejected-example");
-  for (const [stage, format] of [["post", "Both"], ["storyboard", "Video"]]) assert.match(studioWritingShape(stage, { format, title: "Synthetic" }), /gives the same answer with its reason in one scene/);
+  for (const [stage, format] of [["post", "Both"], ["storyboard", "Video"]]) {
+    const shape = studioWritingShape(stage, { format, title: "Synthetic" });
+    assert.match(shape, /gives the same answer with its reason in one scene/); assert.match(shape, /never say how common something is/);
+  }
 });
 
 test("arrows stay only where the spoken line puts things in order", async () => {
