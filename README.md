@@ -120,11 +120,11 @@ export VEYRA_AI_PAIRS='[{"provider":"opencode-go","modelId":"deepseek-v4.1-flash
 By default Nax-AI reads the provider's own key from the environment. To use a gateway that speaks the provider's API instead, give its address and a file holding only the gateway key:
 
 ```sh
-export VEYRA_AI_GATEWAY_URL='http://127.0.0.1:8060/p/opencode-go'
+export VEYRA_AI_GATEWAY_URL='http://127.0.0.1:8060/p/opencode-go/zen/go/v1'
 export VEYRA_AI_GATEWAY_KEY_FILE="$HOME/.config/veyra/gateway.key"
 ```
 
-The address is `<gateway>/p/<provider>`, plus any path the gateway needs before the model's API path, such as `/chat/completions`. It serves one provider, so list only models of that provider that share an API format. Plain HTTP is accepted only for this machine. Redirects are refused. A gateway problem fails the request and never falls back to the provider.
+The address is `<gateway>/p/<provider>`, plus any path the gateway needs before the model's API path, such as `/chat/completions`. The example is for a gateway that sends `opencode-go` to `https://opencode.ai`. It serves one provider, so list only models of that provider that share an API format. Plain HTTP is accepted only for this machine. Redirects are refused. A gateway problem fails the request and never falls back to the provider.
 
 ## Checks
 
