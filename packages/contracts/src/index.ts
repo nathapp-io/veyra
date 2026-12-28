@@ -942,6 +942,8 @@ export interface RunView {
   example?: StudioExampleCheck | null;
   /** Set once a post or a script exists. */
   words?: StudioWordCheck | null;
+  /** Zero-based scenes that show approved footage, so they have no drawing. */
+  footage?: number[];
   /** Exact completed render to attach on save; absent/null before rendering. */
   renderJobId?: string | null;
   eligibility: StudioEligibility;
@@ -990,21 +992,28 @@ export type StudioExampleAction =
       /** A mistake to fix, under the same limits. It is followed but never mentioned. At least one of the two is present. */
       fix?: string });
 
-/**
- * Replaces the words of one post paragraph or one spoken scene with the
- * creator's own, once everything is written. Nothing is sent to the AI. The short copy is the five spoken
- * lines, so it follows a corrected scene, whose take, timing and render are redone.
- */
-export interface StudioEditAction extends StudioActionBase {
+/** Every word one scene drawing shows. Its layout, item count and emphasis stay as they are. */
+export type StudioDrawingWords = Pick<StudioSceneGraphic, "title" | "subtitle" | "items">;
+
+interface StudioEditBase extends StudioActionBase {
   kind: "edit";
-  /** The Post version (paragraph) or Video version (scene) the creator read. */
+  /** The Post version (paragraph) or Video version (scene, drawing) the creator read. */
   candidateId: string;
-  part: "paragraph" | "scene";
   /** Zero-based position. */
   index: number;
-  /** The whole new text: a paragraph of at most 4,000 characters, which may keep its line breaks, or a scene of at most 2,000 on one line. */
-  text: string;
 }
+/**
+ * Replaces the words of one post paragraph, one spoken scene or one scene
+ * drawing with the creator's own, once everything is written. Nothing is sent to
+ * the AI. The short copy is the five spoken lines, so it follows a corrected
+ * scene, whose take, timing and render are redone. A corrected drawing redoes
+ * only itself and the render.
+ */
+export type StudioEditAction =
+  | (StudioEditBase & { part: "paragraph" | "scene"; words?: never;
+      /** The whole new text: a paragraph of at most 4,000 characters, which may keep its line breaks, or a scene of at most 2,000 on one line. */
+      text: string })
+  | (StudioEditBase & { part: "drawing"; words: StudioDrawingWords; text?: never });
 
 /** One output chosen for save against its current saved head. */
 export interface StudioSaveOutput {

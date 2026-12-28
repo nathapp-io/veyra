@@ -1452,6 +1452,8 @@ dialog.outputting { width: min(1040px, 94vw); }
 .studio-review label:has(textarea), .studio-review label:has(select) { display: grid; }
 .studio-review :is(textarea, select) { width: 100%; min-width: 0; }
 .studio-review textarea { min-height: 110px; }
+.studio-review label:has(input[type="text"]) { display: grid; gap: 6px; }
+.studio-review input[type="text"] { width: 100%; min-width: 0; min-height: 44px; }
 .studio-review .corrections, .studio-review form { display: grid; gap: 10px; min-width: 0; }
 .studio-review .corrections > button { justify-self: start; text-align: left; }
 .studio-review input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--accent); }

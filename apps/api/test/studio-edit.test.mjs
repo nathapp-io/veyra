@@ -50,3 +50,34 @@ test('refuses what it cannot correct', () => {
     [{ ...both, video: { ...video('Post'), shape: 1 } }, { part: 'scene', index: 0, text: 'Too old.' }],
   ]) assert.equal(studioEdited(parts, edit), null, JSON.stringify(edit).slice(0, 80));
 });
+
+const grid = { layout: 'grid', title: 'Old title', subtitle: 'Old', items: [{ name: 'A', text: 'a' }, { name: 'B', text: '' }], highlight: 2 };
+const ask = { layout: 'ask', title: 'Ask', subtitle: '', items: ['You ask', 'It checks', 'It says'].map(name => ({ name, text: 'words' })), highlight: null };
+const drawn = { ...video('Post'), sceneGraphics: [grid, ask, null, null, null] };
+const said = { title: 'New title', subtitle: '', items: [{ name: 'A', text: 'better' }, { name: 'B', text: '' }] };
+test('a corrected drawing keeps its layout, its emphasis and every other word of the script', () => {
+  const [next, ...rest] = studioEdited({ post, video: drawn, version: 7 }, { part: 'drawing', index: 0, words: said });
+  assert.equal(rest.length, 0);
+  assert.deepEqual(next, { ...drawn, id: next.id, version: 7, sceneGraphics: [{ layout: 'grid', ...said, highlight: 2 }, ask, null, null, null] });
+  assert.equal(drawn.sceneGraphics[0], grid);
+});
+test('a scene without a drawing gets a title card with the creator\'s words', () => {
+  for (const source of [drawn, video('Post')]) {
+    const [next] = studioEdited({ post, video: source, version: 7 }, { part: 'drawing', index: 4, words: { title: 'My title', subtitle: 'Mine', items: [] } });
+    assert.deepEqual(next.sceneGraphics[4], { layout: 'card', title: 'My title', subtitle: 'Mine', items: [], highlight: null });
+    assert.equal(next.sceneGraphics.length, 5);
+  }
+});
+test('a drawing may use the invisible joiners some scripts need, but no other hidden character', () => {
+  const titled = title => studioEdited({ post, video: drawn, version: 7 }, { part: 'drawing', index: 0, words: { ...said, title } });
+  assert.equal(titled('می\u200cخواهم')[0].sceneGraphics[0].title, 'می\u200cخواهم');
+  for (const hidden of ['\u200b', '\u202e', '\ufeff', '\u0007']) assert.equal(titled(`a${hidden}b`), null);
+});
+test('refuses drawing words the layout cannot show', () => {
+  for (const [index, words] of [[0, { ...said, items: said.items.slice(1) }], [0, { title: grid.title, subtitle: grid.subtitle, items: grid.items }], [0, { ...said, title: '' }], [5, said],
+    [1, { title: 'Ask', subtitle: '', items: ask.items.map(item => ({ ...item, text: '' })) }], [2, said]]) {
+    assert.equal(studioEdited({ post, video: drawn, version: 7 }, { part: 'drawing', index, words }), null, JSON.stringify(words));
+  }
+  const documentary = { ...drawn, storyboard: { ...drawn.storyboard, style: 'Documentary' } };
+  assert.equal(studioEdited({ post, video: documentary, version: 7 }, { part: 'drawing', index: 0, words: said }), null, 'footage shows no words');
+});

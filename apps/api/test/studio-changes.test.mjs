@@ -380,3 +380,30 @@ test('a correction is checked, replayed once and refused on a stopped run', asyn
   await h.action('stop');
   assert.equal((await h.action('edit', { ...good, candidateId: videoOf(await h.read()).id, text: 'After stop.' })).statusCode, 409);
 });
+
+test('correcting a drawing redraws only that scene and never swaps it for library footage', async t => {
+  const h = await fixture(t); await h.drive(); await h.media(); await h.drive(1);
+  const before = await h.read(); const asked = h.calls.length;
+  const image = await h.store.importMedia(h.topic.id, { name: 'Reviewed cover.png', mime: 'image/png', rights: 'Original', approved: true, base64: studioCover() });
+  assert.ok(image && !('conflict' in image));
+  const words = { title: 'My title', subtitle: 'My subtitle', items: [] };
+  const body = { candidateId: videoOf(before).id, part: 'drawing', index: 1, words };
+  for (const bad of [{ words: { ...words, title: 'x'.repeat(41) } }, { words: { ...words, extra: 1 } }, { words: { ...words, title: 'a\nb' } }, { words: { ...words, title: ' a' } }, { words: { ...words, items: 'x' } }, { words: undefined }, { text: 'both' }]) {
+    assert.equal((await h.action('edit', { ...body, ...bad })).statusCode, 400, JSON.stringify(bad).slice(0, 60));
+  }
+  const r = await h.action('edit', body); assert.equal(r.statusCode, 200, r.body);
+  const jobs = await h.media(); await h.drive(1);
+  assert.deepEqual(jobs.map(j => [j.step, j.scene]), [['visuals', 'Setup'], ['render', null]]);
+  assert.equal(jobs[0].payload.asset, null);
+  assert.deepEqual(jobs[0].payload.graphic, { layout: 'card', ...words, highlight: null });
+  const after = await h.read(); assert.equal(after.status, 'review'); assert.equal(h.calls.length, asked);
+  assert.equal(postOf(after).id, postOf(before).id, 'the post has no drawings');
+  assert.deepEqual((await h.runner.current(h.topic.id)).footage, []);
+});
+test('a scene that shows footage has no drawing to correct', async t => {
+  const h = await fixture(t);
+  await h.store.importMedia(h.topic.id, { name: 'Picture.png', mime: 'image/png', rights: 'Original', approved: true, base64: studioCover() });
+  await h.drive(); await h.media(); await h.drive(1); const run = await h.read();
+  assert.deepEqual((await h.runner.current(h.topic.id)).footage, [0, 1, 2, 3, 4]);
+  assert.equal((await h.action('edit', { candidateId: videoOf(run).id, part: 'drawing', index: 1, words: { title: 'Mine', subtitle: '', items: [] } })).statusCode, 409);
+});

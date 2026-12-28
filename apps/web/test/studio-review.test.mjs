@@ -104,6 +104,7 @@ async function setup(t, options = {}) {
       if (body.kind === "edit") {
         const candidates = structuredClone(state.current.candidates);
         if (body.part === "paragraph") { candidates.post.blocks[body.index].text = body.text; candidates.post.id = id(140); }
+        else if (body.part === "drawing") { candidates.video.sceneGraphics[body.index] = {...candidates.video.sceneGraphics[body.index], ...body.words}; candidates.video.id = id(141); }
         else { candidates.video.storyboard.scenes[body.index].line = body.text; candidates.video.id = id(141); }
         // Like the API, the receipt leaves out the word hints that a later read carries.
         const next = {...state.current, version: state.current.version + 1, candidates};
@@ -558,4 +559,39 @@ test("a post waits for its script before it can be corrected, and keeps its line
 test("a stopped run offers no corrections", async t => {
   const h = await setup(t, {current: run({status: "stopped"})});
   assert.equal(await h.review.getByText("Correct the wording", {exact: true}).count(), 0);
+});
+
+const drawing = {layout: "grid", title: "PNG or WebP", subtitle: "", items: [{name: "PNG", text: "1000 KB"}, {name: "WebP", text: "600 KB"}], highlight: null};
+const drawnRun = (overrides = {}) => run({candidates: {brief: null, post, video: {...video, sceneGraphics: [drawing, null, null, null, null]}}, footage: [3], ...overrides});
+test("a drawing is corrected with all of its words in one form", async t => {
+  const h = await setup(t, {current: drawnRun(), width: 390});
+  await h.review.getByText("Five scene script", {exact: true}).click();
+  assert.equal(await h.review.getByRole("button", {name: "Correct drawing 4"}).count(), 0, "scene 4 shows footage");
+  await h.review.getByRole("button", {name: "Correct drawing 1"}).click();
+  const form = h.review.getByRole("form", {name: "New words for drawing 1"}), field = name => form.getByRole("textbox", {name, exact: true});
+  assert.equal(await field("Title").evaluate(node => node === document.activeElement), true);
+  assert.equal(await h.button("Save correction").isDisabled(), true);
+  assert.equal(await field("Title").getAttribute("maxlength"), "40");
+  await field("Name 2").fill(""); assert.equal(await h.button("Save correction").isDisabled(), true, "a name is needed");
+  await field("Name 2").fill("WebP"); await field("Text 2").fill(" 600  KB, lossy "); await field("Subtitle").fill("Same image");
+  assert.equal(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await h.button("Save correction").click();
+  await h.review.getByRole("status").filter({hasText: "The drawing is being made again"}).waitFor();
+  const [{requestId, ...sent}] = h.action("edit");
+  assert.deepEqual(sent, {kind: "edit", expectedVersion: 9, candidateId: video.id, part: "drawing", index: 0,
+    words: {title: "PNG or WebP", subtitle: "Same image", items: [{name: "PNG", text: "1000 KB"}, {name: "WebP", text: "600 KB, lossy"}]}});
+  await h.review.getByText("On screen: PNG or WebP · Same image · PNG: 1000 KB · WebP: 600 KB, lossy").waitFor();
+  await h.page.waitForFunction(() => document.activeElement?.textContent === "Correct drawing 1");
+});
+test("a scene without a drawing starts a title card, and stale words are kept to copy", async t => {
+  const h = await setup(t, {current: drawnRun()});
+  await h.review.getByText("Five scene script", {exact: true}).click();
+  await h.review.getByRole("button", {name: "Correct drawing 2"}).click();
+  await h.review.getByText(/This scene has no drawing/).waitFor();
+  const form = h.review.getByRole("form", {name: "New words for drawing 2"});
+  await form.getByRole("textbox", {name: "Title", exact: true}).fill("My title");
+  h.state.current = drawnRun({version: 12, footage: [1, 3]});
+  await h.button("Recheck progress").click();
+  const kept = h.review.getByRole("region", {name: "Unsaved correction"}); await kept.waitFor();
+  assert.equal(await kept.getByRole("textbox").inputValue(), "My title");
 });

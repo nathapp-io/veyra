@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { PreviewBoard, StudioBlock, StudioCandidate, StudioEditAction } from "@veyra/contracts";
+import type { PreviewBoard, StudioBlock, StudioCandidate, StudioEditAction, StudioSceneGraphic } from "@veyra/contracts";
+import { reworded } from "../ai/studio-graphics";
 import { decodeNarrationBoard, STORYBOARD_PREFIX } from "./narration-view";
 
 type Post = Extract<StudioCandidate, { output: "Post" }>;
 /** Only a script with typed short copy can keep both in step. */
 type Script = Extract<StudioCandidate, { output: "Video"; shape: 2 }>;
+/** The place and new words of a correction. */
+export type StudioEdit = Pick<Extract<StudioEditAction, { part: "paragraph" | "scene" }>, "part" | "index" | "text"> | Pick<Extract<StudioEditAction, { part: "drawing" }>, "part" | "index" | "words">;
+/** A scene without a drawing shows a plain title card, so its correction starts from one. */
+const CARD: StudioSceneGraphic = { layout: "card", title: "", subtitle: "", items: [], highlight: null };
 /** The candidates the creator is reading, and the next free version number. */
 export interface StudioEditable { post: StudioCandidate | null; video: StudioCandidate | null; version: number }
 
@@ -33,8 +38,10 @@ function shortBlocks(blocks: readonly StudioBlock[], lines: readonly string[], i
  * five spoken lines, so a corrected scene also makes a new version of the Post
  * that shares it.
  */
-export function studioEdited({ post, video, version }: StudioEditable, { part, index, text }: Pick<StudioEditAction, "part" | "index" | "text">): StudioCandidate[] | null {
-  if (part === "paragraph") {
+export function studioEdited({ post, video, version }: StudioEditable, edit: StudioEdit): StudioCandidate[] | null {
+  const { index } = edit;
+  if (edit.part === "paragraph") {
+    const { text } = edit;
     if (post?.output !== "Post") return null;
     const old = post.blocks[index];
     if (!old || old.text === text) return null;
@@ -44,6 +51,15 @@ export function studioEdited({ post, video, version }: StudioEditable, { part, i
   }
   if (video?.output !== "Video" || video.shape !== 2) return null;
   const script: Script = video;
+  if (edit.part === "drawing") {
+    // Documentary scenes are always footage, which shows no words of its own.
+    if (index >= script.storyboard.scenes.length || script.storyboard.style === "Documentary") return null;
+    const drawings = script.storyboard.scenes.map((_, i) => script.sceneGraphics?.[i] ?? null);
+    const old = drawings[index] ?? CARD, next = reworded(old, edit.words);
+    if (next === null || JSON.stringify(next) === JSON.stringify(reworded(old, old))) return null;
+    return [{ ...script, id: randomUUID(), version, sceneGraphics: swap(drawings, index, next) }];
+  }
+  const { text } = edit;
   const lines = script.storyboard.scenes.map(scene => scene.line);
   if (lines[index] === undefined || lines[index] === text) return null;
   const board = decodeNarrationBoard(STORYBOARD_PREFIX + JSON.stringify({ ...script.storyboard,

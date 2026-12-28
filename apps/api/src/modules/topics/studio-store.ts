@@ -123,6 +123,8 @@ export interface StudioRun {
   rejectedExamples?: string[];
   /** Scenes retaken after a failed speech check: once with clearer pauses, then once with a pause before the misheard word. */
   clearTakes?: { scene: string; lineDigest: string; word?: number }[];
+  /** Digest of each drawing the creator worded, by scene. It is never replaced by library footage; a rewritten script no longer matches. */
+  ownDrawings?: Record<string, string>;
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
 }
@@ -143,6 +145,9 @@ export interface StudioActionInput {
 export const studioActiveSteps = (run: StudioRun): StudioStep[] => run.steps.filter(s => !s.invalidated);
 /** The style this run currently produces, including a run-local style change. */
 export const studioRunStyle = (run: StudioRun): Style | undefined => run.topic.style ?? run.preparation?.topic.style;
+/** Zero-based scenes whose pinned visual is library footage instead of a drawing. */
+export const studioFootageScenes = (run: StudioRun): number[] => run.visualSelection?.style !== studioRunStyle(run) ? [] :
+  run.visualSelection?.beats.flatMap((id, index) => id === null ? [] : [index]) ?? [];
 export const studioCompletions = (run: StudioRun): number => run.steps.filter(s => s.billable &&
   s.consentDigest === run.consent.inputDigest).reduce((n, s) => n + s.attempts, 0);
 export const studioLatestCandidate = (run: StudioRun, output: StudioCandidate["output"]): StudioCandidate | null =>
@@ -500,18 +505,25 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           // is written from the post, so both exist before either is corrected:
           // otherwise the next AI request would carry the creator's words.
           const post = studioLatestCandidate(run, "Post"), video = studioLatestCandidate(run, "Video");
-          if (run.status === "stopped" || (run.topic.format !== "Post" && video === null) || (action.part === "scene" ? video : post)?.id !== action.candidateId ||
+          if (run.status === "stopped" || (run.topic.format !== "Post" && video === null) || (action.part === "paragraph" ? post : video)?.id !== action.candidateId ||
               run.scopeDigest !== state.scope.digest || studioCanonical(run.heads) !== studioCanonical(state.scope.heads) ||
+              // A scene that shows footage has no drawing to correct.
+              (action.part === "drawing" && studioFootageScenes(run).includes(action.index)) ||
               studioActiveSteps(run).some(step => step.billable && step.state === "running")) return conflict;
           const edited = studioEdited({ post, video, version: Math.max(0, ...run.candidates.map(item => item.version)) + 1 }, action);
           if (edited === null) return conflict;
           run.candidates.push(...edited);
-          if (action.part === "scene") {
+          if (action.part !== "paragraph") {
             // Every AI stage is done once a script exists, so only local work is
             // left. The creator just asked for it, so an old consent does not stop it.
             const scene = NARRATION_BEATS[action.index]!;
             for (const step of studioActiveSteps(run)) {
-              if (step.state !== "done" || step.stage === "render" || (step.scene === scene && (step.stage === "narration" || step.stage === "alignment"))) step.invalidated = true;
+              const redone = action.part === "drawing" ? step.stage === "visuals" : step.stage === "narration" || step.stage === "alignment";
+              if (step.state !== "done" || step.stage === "render" || (step.scene === scene && redone)) step.invalidated = true;
+            }
+            if (action.part === "drawing") {
+              const script = studioLatestCandidate(run, "Video");
+              run.ownDrawings = { ...run.ownDrawings, [scene]: studioDigest(script?.output === "Video" && script.shape === 2 ? script.sceneGraphics?.[action.index] : null) };
             }
             run.consent = { ...run.consent, expiresAt: Math.max(run.consent.expiresAt, state.now + 3_600_000) };
             run.generation = Math.max(run.generation, ...state.summaries.map(r => r.generation)) + 1;

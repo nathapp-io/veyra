@@ -8,7 +8,7 @@ import { writeStage, type StudioCompletion, type StudioWritingInput, type Studio
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
 import { studioExampleCheck, studioWordCheck } from "./studio-example";
 import { studioSpokenLine } from "./studio-spoken";
-import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioHydrateRun, studioLatestCandidate, studioPendingExample, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
+import { studioActiveSteps, studioCandidateView, studioCanonical, studioCompletions, studioDigest, studioFootageScenes, studioHydrateRun, studioLatestCandidate, studioPendingExample, studioSameVisuals, studioVisualSceneDigest, type StudioJson, type StudioRun, type StudioStep, type StudioStore, type StudioVisualSelection } from "./studio-store";
 
 /** Trusted local failure known NOT to have dispatched billable work. Never infer safety from SDK diagnostics. */
 export class StudioSafeTransientError extends Error {}
@@ -272,10 +272,13 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       }
       return pool.length === 0 ? null : pool[index % pool.length]!.id.toLowerCase();
     };
+    // The creator worded this drawing, so nothing from the library takes its place.
+    const drawings = candidate.shape === 2 ? candidate.sceneGraphics : undefined;
+    const own = (index: number) => { const digest = run.ownDrawings?.[NARRATION_BEATS[index]!]; return digest !== undefined && digest === studioDigest(drawings?.[index] ?? null); };
     let bytes: Buffer | null = null;
     for (;;) {
       for (const [index, id] of beats.entries()) {
-        if (id !== null || (pinned?.[index] === null && claimedScenes.has(NARRATION_BEATS[index]!))) continue;
+        if (id !== null || own(index) || (pinned?.[index] === null && claimedScenes.has(NARRATION_BEATS[index]!))) continue;
         const next = fill(index);
         // Documentary needs five distinct clips; stills fall back to an illustration.
         if (next === null) { if (style === "Documentary") return footageBlocked; continue; }
@@ -531,6 +534,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         video: studioCandidateView(latest(run, "Video"), run.topic.format) },
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],
       eligibility: { post: blockedByApproval, video: blockedByApproval, both: blockedByApproval },
+      footage: studioFootageScenes(run),
       worker: run.topic.format === "Post" ? null : { online: !receipt && this.online(), lastHeartbeatAt: receipt || this.lastHeartbeat === null ? null : new Date(this.lastHeartbeat).toISOString() },
     };
   }

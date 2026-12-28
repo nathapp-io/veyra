@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioPackageSelection, StudioPrepare, StudioSceneGraphic } from "@veyra/contracts";
-import { correctedText, correctionChanged, StudioCorrection, UnsavedCorrection, type Correction } from "./studio-correction";
+import { correctionBody, correctionChanged, StudioCorrection, StudioDrawingCorrection, UnsavedCorrection, type Correction } from "./studio-correction";
 import { decodeStoryboard, storyboardSceneName } from "./storyboard";
 
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -27,6 +27,7 @@ const onScreen = (g: StudioSceneGraphic): string => [g.title, g.subtitle, ...g.i
 export function validReviewArtifacts(v: Record<string, unknown>): boolean {
   if (!object(v.candidates) || !Array.isArray(v.citations) || !v.citations.every(citation) || !Array.isArray(v.files) ||
     !(v.renderJobId === undefined || v.renderJobId === null || uuid(v.renderJobId)) || !object(v.eligibility) ||
+    !(v.footage === undefined || (Array.isArray(v.footage) && v.footage.every(i => Number.isInteger(i)))) ||
     ![v.eligibility.post, v.eligibility.video, v.eligibility.both].every(e => object(e) && typeof e.eligible === "boolean" && (e.blockedBy === null || typeof e.blockedBy === "string"))) return false;
   // A shape 1 candidate predates the assertion mappings, so it carries copy and
   // its recorded citations only; a shape 2 candidate names every reference.
@@ -171,7 +172,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
       const value = await request(route + "/actions", body);
       if (!mounted.current || current.current.version !== version) return;
       onRun(value); setUncertain(null); setLocked(false); setPreview(null);
-      setNotice(body.kind === "save" ? "Drafts saved. Approval is a separate action." : body.kind === "approve" ? "Scripts approved. Cut approval remains separate." : body.kind === "edit" ? body.part === "scene" ? "Correction saved. The scene is being recorded again." : "Correction saved." : "Change accepted; observing the run.");
+      setNotice(body.kind === "save" ? "Drafts saved. Approval is a separate action." : body.kind === "approve" ? "Scripts approved. Cut approval remains separate." : body.kind === "edit" ? body.part === "scene" ? "Correction saved. The scene is being recorded again." : body.part === "drawing" ? "Correction saved. The drawing is being made again." : "Correction saved." : "Change accepted; observing the run.");
       if (body.kind === "revise") setText("");
       if (body.kind === "edit") {
         setCorrection(null);
@@ -227,14 +228,16 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
     return blocks.filter(b => b.kind === "factual").map((b, i) => <div key={i}><p>{b.text}</p>{b.citations.map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: key, id})}>Show citation {id}</button>)}</div>);
   }
   // The script is written from the post, so corrections wait until both exist.
+  const footage = run.footage ?? [];
   const correctable = run.status !== "stopped" && (run.format === "Post" || video !== null);
-  const corrected = correction?.part === "scene" ? video : post;
-  const orphaned = correction !== null && (!correctable || corrected?.id !== correction.candidateId);
+  const corrected = correction?.part === "paragraph" ? post : video;
+  const orphaned = correction !== null && (!correctable || corrected?.id !== correction.candidateId || (correction.part === "drawing" && footage.includes(correction.index)));
   const size = (value: string) => Array.from(value).length;
-  const correct = (part: Correction["part"], index: number, original: string, candidateId: string, limit: number, hint?: string) =>
+  const controls = { disabled, frozen: uncertain?.kind === "edit", pending, onChange: setCorrection,
+    onSave: (value: Correction) => void action({kind: "edit", requestId: crypto.randomUUID(), expectedVersion: run.version, ...correctionBody(value)}) };
+  const correct = (part: "paragraph" | "scene", index: number, original: string, candidateId: string, limit: number, hint?: string) =>
     <StudioCorrection key={`${part}:${index}`} part={part} index={index} original={original} candidateId={candidateId} hint={hint} limit={limit} value={correction}
-      disabled={disabled} frozen={uncertain?.kind === "edit"} pending={pending} onChange={setCorrection}
-      onSave={value => void action({kind: "edit", requestId: crypto.randomUUID(), expectedVersion: run.version, candidateId: value.candidateId, part, index, text: correctedText(value)})} />;
+      {...controls} />;
   // Both saved forms hold at most 4,000 characters, and one spoken line at most 2,000.
   const postRoom = post ? 4000 - size(post.blocks.map(b => b.text).join("\n\n")) : 0;
   const scriptRoom = video ? 4000 - size("VeyraStoryboard/1\n" + JSON.stringify(video.storyboard)) : 0;
@@ -286,8 +289,10 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
           <p>The video has burned-in captions. No second visible caption overlay is added.</p></> : <p>Video is incomplete: {run.reason ?? "Waiting for the render"}. Next: {run.nextAction?.label ?? "Recheck progress"}. Post review remains available.</p>}
         {video && <details><summary>Five scene script</summary>{video.storyboard.scenes.map((s, i) => <div key={i}>
           <h4>Scene {i + 1} · {storyboardSceneName(i)}</h4><p>{s.line}</p>
-          {video.shape === 2 && video.sceneGraphics?.[i] && <p>On screen: {onScreen(video.sceneGraphics[i])}</p>}
+          {video.shape === 2 && !footage.includes(i) && video.sceneGraphics?.[i] && <p>On screen: {onScreen(video.sceneGraphics[i])}</p>}
           {video.shape === 2 && correctable && correct("scene", i, s.line, video.id, Math.min(2000, size(s.line) + scriptRoom))}
+          {video.shape === 2 && correctable && video.storyboard.style !== "Documentary" && !footage.includes(i) &&
+            <StudioDrawingCorrection key={`drawing:${i}`} index={i} drawing={video.sceneGraphics?.[i] ?? null} candidateId={video.id} value={correction} {...controls} />}
           {video.shape === 2 && (video.sceneCitations[i] ?? []).map(id => <button type="button" className="secondary" key={id} onClick={() => setOpenCitation({candidate: candidateKey(video), id})}>Show citation {id}</button>)}
         </div>)}</details>}
         {video?.shape === 1 && <p>{unmapped}</p>}

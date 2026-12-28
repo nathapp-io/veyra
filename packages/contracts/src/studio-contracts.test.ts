@@ -379,6 +379,7 @@ const runViewKeys: Expect<
   Equal<
     keyof RunView,
     | "topicId"
+    | "footage"
     | "runId"
     | "version"
     | "format"
@@ -695,6 +696,9 @@ const actionKinds: Expect<
   Equal<StudioAction["kind"], "stop" | "resume" | "revise" | "example" | "edit" | "save" | "approve">
 > = true;
 const editAction: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", part: "scene", index: 0, text: "Said better." };
+const editDrawingAction: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", part: "drawing", index: 0, words: { title: "Title", subtitle: "", items: [] } };
+// @ts-expect-error A drawing is corrected with all of its words, not one text.
+const editDrawingWithText: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", part: "drawing", index: 0, text: "Title" };
 // @ts-expect-error A correction names the paragraph or scene it replaces.
 const editWithoutPlace: StudioAction = { ...actionFields, kind: "edit", candidateId: "C1", text: "Said better." };
 
@@ -1200,6 +1204,8 @@ void [
   stopAction,
   editAction,
   editWithoutPlace,
+  editDrawingAction,
+  editDrawingWithText,
   resumeAction,
   resumeWithToken,
   reviseAction,

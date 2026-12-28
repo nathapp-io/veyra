@@ -1,4 +1,4 @@
-import type { StudioSceneGraphic, StudioSceneLayout } from "@veyra/contracts";
+import type { StudioDrawingWords, StudioSceneGraphic, StudioSceneLayout } from "@veyra/contracts";
 
 /** Smallest and largest number of items each layout can show; the worker enforces the same bounds. */
 type WrittenLayout = Exclude<StudioSceneLayout, "versus">;
@@ -16,10 +16,22 @@ export const STUDIO_GRAPHICS_GUIDE = ` Return sceneGraphics as exactly five draw
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const keyed = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
   record(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-/** Short single-line text the worker can draw: no control, format or separator characters. */
+/** Short single-line text the worker can draw: no control, format or separator characters, except the joiners some scripts need. */
 function words(value: unknown, limit: number, empty = false): value is string {
   return typeof value === "string" && value.isWellFormed() && Array.from(value).length <= limit &&
-    (empty || value.trim().length > 0) && !/[\p{C}\p{Zl}\p{Zp}]|(?! )\p{Zs}/u.test(value);
+    (empty || value.trim().length > 0) && !/(?![\u200c\u200d])\p{C}|[\p{Zl}\p{Zp}]|(?! )\p{Zs}/u.test(value);
+}
+/** Words of any drawing, as a creator may type them: complete, trimmed and short enough to draw. */
+export function drawingWords(value: unknown): value is StudioDrawingWords {
+  const typed = (text: unknown, limit: number, empty = true) => words(text, limit, empty) && text.trim() === text;
+  return keyed(value, ["title", "subtitle", "items"]) && typed(value.title, LIMITS.title, false) && typed(value.subtitle, LIMITS.subtitle) &&
+    Array.isArray(value.items) && value.items.length <= 4 &&
+    value.items.every(item => keyed(item, ["name", "text"]) && typed(item.name, LIMITS.name, false) && typed(item.text, LIMITS.text));
+}
+/** The same drawing with other words, or null when its layout cannot show them. */
+export function reworded(drawing: StudioSceneGraphic, { title, subtitle, items }: StudioDrawingWords): StudioSceneGraphic | null {
+  if (!drawingWords({ title, subtitle, items }) || items.length !== drawing.items.length || (drawing.layout.startsWith("ask") && items.some(item => !item.text.trim()))) return null;
+  return { layout: drawing.layout, title, subtitle, items: items.map(({ name, text }) => ({ name, text })), highlight: drawing.highlight };
 }
 const SCALES: Record<string, string> = { percent: "%", thousand: "k", million: "m", billion: "b", trillion: "t" };
 /** Every number with its percent sign or scale, so "10" never supports "10%" or "10M". Spelled-out numbers are not seen. */
