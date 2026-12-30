@@ -139,3 +139,7 @@ Implemented locally in [Social studio → Weekly plan](social-operations.md#week
 ## S1–S7 and L1–L5 readiness review · 30 Dec 2026 MYT
 
 The [review and verification record](social-readiness.md) covers the reply race, sync conflicts, duplicate receipts and the worker test fixture. The local decision is to continue offline evaluation. Live acceptance and measured editorial benefit remain open.
+
+## Offline staging · 30 Dec 2026 MYT
+
+[Isolated staging](social-stage.md) passed the mobile browser check through Next, the API and PostgreSQL before and after restart. The sample board contains nine accounts, 24 drafts and six synthetic receipts. The comparison warned about a ten percentage point completion drop despite lower costs. All 59 social API tests passed with synthetic providers. No provider reads, external writes or real-world outcome comparisons were performed.
