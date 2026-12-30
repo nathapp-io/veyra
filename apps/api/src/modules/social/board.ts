@@ -60,7 +60,12 @@ function receipt(url: string, account: Account, board: SocialBoard) {
   link.searchParams.sort();
   link.pathname = link.pathname.replace(/\/+$/, "");
   check(
-    !board.posts.some((p) => p.account === account.id && p.url === link.href),
+    !board.posts.some(
+      (p) =>
+        p.account === account.id &&
+        p.url?.replace(/^https:\/\/www\./, "https://").replace(/\/$/, "") ===
+          link.href,
+    ),
     "This link is already in the account history.",
   );
   return link.href;

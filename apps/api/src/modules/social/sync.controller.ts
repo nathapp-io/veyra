@@ -202,6 +202,13 @@ export async function runSync(
     return result;
   }
   if (input.op === "sync") {
+    // A provider may already expose a publication whose receipt is still in flight.
+    // A claim started after this read will conflict with the snapshot save below.
+    check(
+      !board.posts.some(
+        (p) => p.account === a.id && p.dispatch?.state === "sending",
+      ),
+    );
     const fields = fb
       ? "id,message,created_time,permalink_url,likes.limit(0).summary(true),comments.limit(20).summary(true){id,message}"
       : "id,caption,timestamp,permalink,like_count,comments_count,comments.limit(20){id,text}";
@@ -211,7 +218,7 @@ export async function runSync(
         new URLSearchParams({ limit: "20", fields }),
     );
     const next = merge(board, a, list(result));
-    next.board.version = input.version + 1;
+    next.board.version = board.version + 1;
     await storage.save(next.board);
     return { message: next.message };
   }
@@ -240,13 +247,12 @@ export async function runSync(
   const stopped = {
     message: "Reply not sent. Review the conversation and account.",
   };
-  let claimed = false;
-  for (let i = 0; i < 5; i++) {
+  const preflight = async () => {
     const current = await grantFor(a);
     const fresh = await storage.read();
     const owner = fresh.accounts.find((v) => v.id === a.id);
     const target = fresh.inbox.find((t) => t.id === thread.id);
-    if (
+    const changed =
       !current ||
       current.nativeId !== grant.nativeId ||
       current.token !== grant.token ||
@@ -257,14 +263,17 @@ export async function runSync(
       owner.pauseGeneration !== a.pauseGeneration ||
       !target ||
       target.account !== a.id ||
-      target.delivery ||
       target.closed ||
       target.postId !== thread.postId ||
       target.remoteId !== thread.remoteId ||
       target.text !== thread.text ||
-      target.reply !== input.reply
-    )
-      return stopped;
+      target.reply !== input.reply;
+    return { fresh, target, changed };
+  };
+  let claimed = false;
+  for (let i = 0; i < 5; i++) {
+    const { fresh, target, changed } = await preflight();
+    if (changed || !target || target.delivery) return stopped;
     target.delivery = {
       state: "unknown",
       attempt,
@@ -281,6 +290,16 @@ export async function runSync(
     }
   }
   if (!claimed) return stopped;
+  // Committing the claim can wait behind another transaction. Recheck the
+  // grant, pause generation and comment after that wait, before any POST.
+  const { fresh, target, changed } = await preflight();
+  if (!target || target.delivery?.attempt !== attempt) return stopped;
+  if (changed) {
+    delete target.delivery;
+    fresh.version++;
+    await storage.save(fresh);
+    return stopped;
+  }
   // No retries of the provider POST. Only retry saving the same receipt.
   try {
     const result = await graph(

@@ -234,3 +234,89 @@ test("preflight failures release unsent replies and ambiguous writes can be clos
     ),
   );
 });
+
+test("sync after an unrelated edit commits against the snapshot it actually read", async () => {
+  const s = fixture();
+  s.board = changeBoard(s.board, { op: "brand", name: "Other" });
+  s.assertFresh = (b, v, targets) => {
+    assert.equal(v, 0);
+    assert.equal(b.version, 1);
+    assert.deepEqual(targets, ["Account:one"]);
+  };
+  await runSync(s, action, auth, respond(fb));
+  assert.equal(s.board.version, 2);
+  assert.deepEqual(s.board.brands, ["Other"]);
+  assert.equal(s.board.posts.length, 1);
+});
+
+for (const interruption of ["pause", "disconnect", "edit"])
+  test(
+    "reply checks for " + interruption + " after committing its claim",
+    async () => {
+      const s = fixture();
+      await runSync(s, action, auth, respond(fb));
+      const thread = s.board.inbox[0];
+      thread.reply = "Approved";
+      const save = s.save.bind(s);
+      let connected = true;
+      s.save = async (next) => {
+        await save(next);
+        if (!next.inbox[0].delivery) return;
+        if (interruption === "pause")
+          s.board = changeBoard(s.board, { op: "toggle", id: "one" });
+        if (interruption === "disconnect") connected = false;
+        if (interruption === "edit") s.board.inbox[0].text = "Updated comment";
+      };
+      let writes = 0;
+      const result = await runSync(
+        s,
+        { ...action, op: "send", version: 1, id: thread.id, reply: "Approved" },
+        async () => (connected ? auth() : undefined),
+        async () => {
+          writes++;
+          return Response.json({ id: "57" });
+        },
+      );
+      assert.equal(writes, 0);
+      assert.match(result.message, /not sent/i);
+      assert.equal(s.board.inbox[0].delivery, undefined);
+      assert.equal(s.board.inbox[0].reply, "Approved");
+    },
+  );
+
+test("sync waits for in-flight publication receipts on the selected account", async () => {
+  const s = fixture();
+  s.board.posts.push({ account: "one", dispatch: { state: "sending" } });
+  let requests = 0;
+  await assert.rejects(
+    runSync(s, action, auth, async () => {
+      requests++;
+      return respond(fb)();
+    }),
+  );
+  assert.equal(requests, 0);
+  s.board.posts[0].account = "another";
+  await runSync(s, action, auth, respond(fb));
+  assert.equal(s.board.posts.length, 2);
+});
+
+test("provider permalink with www and trailing slash cannot be imported twice", async () => {
+  const s = fixture("instagram");
+  s.board.posts.push({
+    account: "one",
+    state: "recorded",
+    url: "https://www.instagram.com/p/example/",
+  });
+  assert.throws(
+    () =>
+      changeBoard(s.board, {
+        op: "import",
+        account: "one",
+        url: "https://instagram.com/p/example",
+        text: "Example",
+        title: "Example",
+        at: "2025-01-01T00:00:00.000Z",
+      }),
+    /already in/,
+  );
+});

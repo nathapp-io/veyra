@@ -135,3 +135,7 @@ Implemented locally in [Social studio → Weekly plan](social-operations.md#week
 - [Planning tests](../apps/web/test/social-planning.test.mjs) cover scope, budget, locks, MYT boundaries, conflicting evidence and incomplete outcomes. [Mobile checks](../apps/web/test/social-browser.test.mjs) exercise review, download and comparison without saving posts.
 - Build, lint, type checks, ten planning and analytics tests and nine browser tests passed locally. No new migration or external service is required.
 - **Field evaluation remains open.** Compare manual and assisted weeks for planning time, corrections, cost per meaningful engagement and video completion using the [evaluation guide](social-operations.md#evaluate-assisted-planning). Return to manual planning if quality falls. Synthetic checks do not establish savings or improved results.
+
+## S1–S7 and L1–L5 readiness review · 30 Dec 2026 MYT
+
+The [review and verification record](social-readiness.md) covers the reply race, sync conflicts, duplicate receipts and the worker test fixture. The local decision is to continue offline evaluation. Live acceptance and measured editorial benefit remain open.

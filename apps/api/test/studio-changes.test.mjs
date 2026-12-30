@@ -16,8 +16,11 @@ const shared = { text: 'Change the shared claim to 650 KB', targets: ['brief'] }
 const active = run => run.steps.filter(s => !s.invalidated);
 async function fixture(t, format = 'Both') {
   delete process.env.VEYRA_DATABASE_URL;
-  const app = await createApp(); await app.init(); t.after(() => app.close());
-  const runner = app.get(StudioRunner); runner.onModuleDestroy();
+  const app = await createApp();
+  const runner = app.get(StudioRunner);
+  // Drive ticks manually. Destroying the runner permanently stops new work.
+  t.mock.method(runner, 'onModuleInit', () => {});
+  await app.init(); t.after(() => app.close());
   app.get(AiService).options = () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] });
   const store = app.get(TOPIC_STORE);
   let time = Date.now();
@@ -346,7 +349,8 @@ test('correcting a paragraph changes only the post and starts no work', async t 
 });
 test('a post is not corrected before the script that would be written from it', async t => {
   const h = await fixture(t);
-  while (!postOf(await h.read())) await h.drive(1);
+  for (let i = 0; i < 5 && !postOf(await h.read()); i++) await h.drive(1);
+  assert.ok(postOf(await h.read()), 'Post candidate should be ready before writing the script');
   const run = await h.read(); assert.equal(videoOf(run), undefined);
   const paragraph = { candidateId: postOf(run).id, part: 'paragraph', index: 0, text: 'First line.\nSecond line.' };
   assert.equal((await h.action('edit', paragraph)).statusCode, 409);
