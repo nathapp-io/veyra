@@ -206,3 +206,22 @@ Completed in [Demo Mode](social-demo.md#campaign-tools). All actions stay in the
 Implemented [owner campaign operations](social-operations.md#owner-campaign-workflow) on the versioned PostgreSQL board. V1 reschedules confirmed failures as manual reminders with fresh individual approval required for live delivery. V2 separates waiting, ready and measured windows. V3 and V5 compare named campaigns and export account summaries and comparable organic groups. V4 supports atomic draft or reminder batches with account-specific edits.
 
 Verified lint, types, production build, 1,021 API tests, 14 social browser tests, the [temporary PostgreSQL table check](social-stage.md#optional-campaign-storage-check), unchanged stage fixtures and the seven-day demo regression. No external publication or provider acceptance testing.
+
+## W1–W10 · Integrated AI video and social campaigns (proposed)
+
+Start in **New post** or **Campaigns** and choose **Create AI video**. Keep the brand, campaign, selected accounts, captions and proposed time in a saved draft while production runs. Reuse the [topic production workflow](MASTER-PLAN.md) and [motion workflow](specs/SPEC-016-motion-clips.md). Social Media currently lists original imports. A generated scene is an intermediate asset. The social handoff should reference the reviewed final cut.
+
+| Phase | Proposed deliverable | Acceptance check |
+| --- | --- | --- |
+| W1 | Save a campaign draft and create or link a Video or Both topic | Reopening either workspace restores the correct draft and destinations |
+| W2 | Connect the video library, resumable uploads, thumbnails, duration and rights | Imported footage, generated scenes and approved cuts are distinguishable |
+| W3 | Draft a script, opening, scene directions and call to action from the reviewed brief | Creator can edit or reject suggestions without losing the existing storyboard |
+| W4 | Generate individual scenes from approved stills with Wan via ComfyUI. Evaluate text-to-video separately | Review inputs, rights, destination and estimated cost before generation. Retry one scene or retain the still |
+| W5 | Combine generated scenes and uploaded clips with narration, trimming and editable timed subtitles | Preview the assembled cut and correct timing without regenerating unrelated scenes |
+| W6 | Create 9:16, 1:1 and 16:9 renditions with crop, cover and subtitle placement controls | Preview and approve each final rendition. Show failures and preserve earlier cuts |
+| W7 | Return the approved cut to the originating draft and select a rendition, caption and time per destination | Pin revision and render identity. Source changes require review. Bulk scheduling creates reminders only |
+| W8 | Compare campaign performance by video version and platform | Separate missing measurements from zero and show completion, interactions and generation costs where known |
+| W9 | Extend network delivery where supported, with manual export available | Recheck rights, identity, revision and approval before sending. Reconcile uncertain outcomes |
+| W10 | Verify offline workflow and separately track provider acceptance | Exercise a synthetic four-network campaign, cancellation, worker failure, reload, stale approvals and duplicate prevention |
+
+The first milestone is a synthetic campaign opens a linked storyboard, uses one simulated motion job, previews a rendered vertical cut and returns to its saved draft for manual scheduling. Verify this loop before introducing paid model calls. No generation request grants permission to publish.
