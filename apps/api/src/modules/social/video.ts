@@ -57,14 +57,18 @@ export function validateCut(c: VideoCut): VideoCut {
     ...(c.costSen === undefined ? {} : { costSen: c.costSen }),
   };
 }
-export async function approved(store: TopicStore, topic: string) {
+export async function approved(
+  store: TopicStore,
+  topic: string,
+  active?: ReadonlySet<string>,
+) {
   const v = await store.readRevisions(topic, "Video");
   const head = v && "history" in v ? v.history[0] : undefined;
   if (
     !head ||
     head.needsReview ||
     head.editorial?.status !== "Approved" ||
-    !(await store.list()).some((t) => t.id === topic)
+    !(active?.has(topic) ?? (await store.list()).some((t) => t.id === topic))
   )
     return;
   const revision = head.revision.id;

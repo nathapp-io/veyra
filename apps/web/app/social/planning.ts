@@ -40,6 +40,7 @@ export function candidates(b: SocialView, brand: string, account: string) {
     (p) =>
       active.has(p.account) &&
       p.state === "draft" &&
+      (!p.production || !!p.production.cut) &&
       !p.imported &&
       !p.dispatch &&
       !stale.has(p.id) &&

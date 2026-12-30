@@ -328,6 +328,31 @@ test("refresh with another writer's changes requires a decision before saving a 
   ]);
   assert.equal(changes[0].version, 2);
   assert.equal(changes[0].change.text, "My draft");
+  board.inbox = [
+    {
+      id: "m",
+      account: "a",
+      kind: "comment",
+      text: "Hello",
+      reply: "Original",
+      closed: false,
+    },
+  ];
+  board.version++;
+  await button("Refresh").click();
+  await button("Inbox · 1").click();
+  const reply = page.getByLabel("Reply draft");
+  await reply.fill("Private draft");
+  board.inbox[0].reply = "Saved elsewhere";
+  board.inbox[0].closed = true;
+  board.version++;
+  await button("Refresh").click();
+  await button("Load saved reply").waitFor();
+  assert.equal(await reply.inputValue(), "Private draft");
+  assert.ok(await button("Save privately").isDisabled());
+  await button("Load saved reply").click();
+  assert.equal(await reply.inputValue(), "Saved elsewhere");
+  assert.ok(await page.getByRole("checkbox", { name: "Resolved" }).isChecked());
 });
 
 test("two brands, five destinations, scheduler warnings and isolated variants", async (t) => {

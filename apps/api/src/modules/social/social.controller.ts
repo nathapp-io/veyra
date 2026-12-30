@@ -63,7 +63,7 @@ export class SocialController {
   async onModuleDestroy() {
     await this.storage.close();
   }
-  private async current(s: Source, job?: string) {
+  private async current(s: Source, job?: string, active?: ReadonlySet<string>) {
     if (
       s.captionRevision &&
       !(await this.current({
@@ -74,7 +74,7 @@ export class SocialController {
     )
       return false;
     if (job) {
-      const cut = await approved(this.topics, s.topic);
+      const cut = await approved(this.topics, s.topic, active);
       return cut?.job === job && cut.revision === s.revision;
     }
     const view = await this.topics.readRevisions(s.topic, s.kind);
@@ -94,28 +94,48 @@ export class SocialController {
     ]);
     return findMatches(b, active, archived);
   }
-  private async view(
-    b: SocialBoard,
-    includeMatches = true,
-  ): Promise<SocialView> {
-    const stale: string[] = [];
-    const checked = new Map<string, boolean>();
-    for (const p of b.posts) {
+  private async stale(posts: SocialBoard["posts"]) {
+    const sources = new Map<
+      string,
+      { source: Source; job?: string; ids: string[] }
+    >();
+    for (const p of posts) {
       if (!p.source || p.state === "cancelled" || p.state === "recorded")
         continue;
       const job = p.production?.cut?.job;
       const key = JSON.stringify([p.source, job]);
-      if (!checked.has(key))
-        checked.set(key, await this.current(p.source, job));
-      if (!checked.get(key)) stale.push(p.id);
+      const group = sources.get(key) ?? {
+        source: p.source,
+        job,
+        ids: [] as string[],
+      };
+      group.ids.push(p.id);
+      sources.set(key, group);
     }
+    const groups = [...sources.values()];
+    const active = groups.some((g) => g.job)
+      ? new Set((await this.topics.list()).map((t) => t.id))
+      : undefined;
+    const stale = new Set<string>();
+    // Bound concurrent revision projections to leave pool capacity for other requests.
+    const queue = groups.values();
+    await Promise.all(
+      Array.from({ length: Math.min(4, groups.length) }, async () => {
+        for (const { source, job, ids } of queue) {
+          if (!(await this.current(source, job, active)))
+            for (const id of ids) stale.add(id);
+        }
+      }),
+    );
+    return posts.filter((p) => stale.has(p.id)).map((p) => p.id);
+  }
+  private async view(b: SocialBoard): Promise<SocialView> {
+    const stale = await this.stale(b.posts);
     return {
       ...b,
       stale,
       ...(b.experiments?.length ? { results: experimentResults(b) } : {}),
-      ...(includeMatches && b.ideas?.length
-        ? { matches: await this.matches(b) }
-        : {}),
+      ...(b.ideas?.length ? { matches: await this.matches(b) } : {}),
       live:
         !!process.env.VEYRA_SOCIAL_OWNER_KEY &&
         this.storage.durable &&
@@ -306,10 +326,20 @@ export class SocialController {
       for (const id of c.ids) targets.push("Post:" + id);
     this.storage.assertFresh(b, body?.version, targets);
     try {
+      const ids = new Set(
+        c?.op === "move"
+          ? [c.id]
+          : c?.op === "addCycle"
+            ? [c.baseline, c.test]
+            : (c?.op === "schedule" || c?.op === "retryFailed") &&
+                Array.isArray(c.ids)
+              ? c.ids
+              : [],
+      );
       const next = changeBoard(
         b,
         body.change,
-        (await this.view(b, false)).stale,
+        await this.stale(b.posts.filter((p) => ids.has(p.id))),
       );
       if (c.op === "plan" && c.attachment) {
         const assets = await this.visuals(c.attachment.topic);
@@ -366,13 +396,19 @@ export class SocialController {
       }
       if (draft && this.topics.titleValidationError?.(draft.title))
         throw new InvalidPlan("Check the topic title.");
-      const view = await this.view(next, false);
       if (
-        body.change.op === "plan" &&
-        view.stale.some((id) => !b.posts.some((p) => p.id === id))
+        c.op === "plan" &&
+        (
+          await this.stale(
+            next.posts.slice(0, next.posts.length - b.posts.length),
+          )
+        ).length
       )
         throw new InvalidPlan("Select a current approved revision.");
-      if (c.op === "approveVideo" && view.stale.includes(c.id))
+      if (
+        c.op === "approveVideo" &&
+        (await this.stale(next.posts.filter((p) => p.id === c.id))).length
+      )
         throw new InvalidPlan("Video changed. Refresh first.");
       // Invalidate first. A concurrent writer may force a fresh approval,
       // but a restored snapshot must never revive a cancelled delivery.
@@ -411,9 +447,9 @@ export class SocialController {
       );
       if (draft) this.events.emit("topic.created", { id: draft.id });
       return JsonResponse.Ok(
-        this.storage.durable || next.ideas?.length
-          ? await this.view(await this.storage.read())
-          : view,
+        await this.view(
+          this.storage.durable ? await this.storage.read() : next,
+        ),
       );
     } catch (e) {
       if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);

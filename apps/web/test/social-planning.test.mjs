@@ -27,6 +27,14 @@ function board() {
   }));
   return { posts, accounts, stale: ["f"] };
 }
+test("production drafts need an approved cut before reserving a slot", () => {
+  const b = board();
+  b.posts[0].production = { topic: "mint" };
+  const eligible = () => candidates(b, "A", "").includes(b.posts[0]);
+  assert.equal(eligible(), false);
+  b.posts[0].production.cut = { job: "ready" };
+  assert.equal(eligible(), true);
+});
 test("brand boundaries, cost in sen, rotation and occupied MYT days", () => {
   const b = board();
   b.posts.push({

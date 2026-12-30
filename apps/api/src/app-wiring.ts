@@ -16,6 +16,8 @@ const MOTION_FINISH_WIRE_LIMIT = 16777216;
 
 /** The one route of each kind that may carry a wire body over the default limit. */
 const WIRE_LIMITS: Readonly<Record<string, number>> = {
+  // One 1 MiB video chunk expands to ~1.34 MiB in the JSON envelope.
+  "/social/upload": 2 * 1024 * 1024,
   "/social/archive": 16 * 1024 * 1024,
   // The media import POST may carry a 16 MiB JSON wire body.
   "/topics/:id/media": MEDIA_WIRE_LIMIT,

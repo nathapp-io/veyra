@@ -127,6 +127,40 @@ try {
     (await store.pool.query("SELECT id FROM pg_temp.topics")).rows[0].id,
     topic.id,
   );
+  for (let i = 0; i < 16; i++) {
+    await change({
+      op: "account",
+      brand: "Test garden",
+      name: "Bulk " + i,
+      language: "English",
+      network: "facebook",
+    });
+  }
+  const destinations = (await store.read()).accounts;
+  const bulk = await change({
+    op: "batch",
+    campaign: "Bulk",
+    schedule: false,
+    rows: Array.from({ length: 25 }, (_, i) => ({
+      title: "Draft " + i,
+      variants: destinations.map((a) => ({
+        account: a.id,
+        text: "Draft " + i,
+        at,
+      })),
+    })),
+  });
+  const ids = bulk.posts.filter((p) => p.campaign === "Bulk").map((p) => p.id);
+  assert.equal(ids.length, 500);
+  const bulkPaused = await change({ op: "pause", ids });
+  assert.equal(
+    bulkPaused.posts.filter(
+      (p) =>
+        p.campaign === "Bulk" && p.state === "paused" && p.history.length >= 2,
+    ).length,
+    500,
+  );
+  console.log("PASS · 500 draft inserts and updates with history");
   console.log(
     "PASS · shared video topic and four draft variants committed together",
   );

@@ -292,29 +292,39 @@ export class PlannerStorage {
           [topic.id, topic.title, topic.format, topic.style ?? null],
         );
       }
-      for (const e of deletes) {
+      for (const kind of [...tables].reverse()) {
+        const ids = deletes.filter((e) => e.kind === kind).map((e) => e.id);
+        if (!ids.length) continue;
         const r = await db.query(
-          `DELETE FROM ${this.table(e.kind)} WHERE id=$1 AND revision<=$2`,
-          [e.id, old.version],
+          `DELETE FROM ${this.table(kind)} WHERE id=ANY($1::text[]) AND revision<=$2`,
+          [ids, old.version],
         );
-        if (r.rowCount !== 1) throw new ConflictException();
+        if (r.rowCount !== ids.length) throw new ConflictException();
       }
-      for (const e of updates) {
-        const table = this.table(e.kind);
-        const data = JSON.stringify(e.data);
-        if (before.has(versionKey(e))) {
+      // Keep parent order and check every revision while holding the board lock.
+      for (const kind of tables) {
+        const table = this.table(kind);
+        const rows = updates.filter((e) => e.kind === kind);
+        const changed = rows.filter((e) => before.has(versionKey(e)));
+        const added = rows.filter((e) => !before.has(versionKey(e)));
+        if (changed.length) {
           const r = await db.query(
-            `UPDATE ${table} SET data=$2,revision=$3 WHERE id=$1 AND revision<=$4`,
-            [e.id, data, revision, old.version],
+            `UPDATE ${table} AS target SET data=src.data,revision=$2
+             FROM jsonb_to_recordset($1::jsonb) AS src(id text,data jsonb)
+             WHERE target.id=src.id AND target.revision<=$3`,
+            [JSON.stringify(changed), revision, old.version],
           );
-          if (r.rowCount !== 1) throw new ConflictException();
-        } else {
-          const params = [e.id, data, revision, e.ordinal];
-          if (e.parentId !== undefined) params.push(e.parentId);
-          await db.query(
-            `INSERT INTO ${table} (id,data,revision,created,ordinal${e.parentId === undefined ? "" : ',"parentId"'}) VALUES ($1,$2,$3,$3,$4${e.parentId === undefined ? "" : ",$5"})`,
-            params,
+          if (r.rowCount !== changed.length) throw new ConflictException();
+        }
+        if (added.length) {
+          const parent = added[0].parentId === undefined ? "" : ',"parentId"';
+          const r = await db.query(
+            `INSERT INTO ${table} (id,data,revision,created,ordinal${parent})
+             SELECT id,data,$2,$2,ordinal${parent}
+             FROM jsonb_to_recordset($1::jsonb) AS src(id text,data jsonb,ordinal integer,"parentId" text)`,
+            [JSON.stringify(added), revision],
           );
+          if (r.rowCount !== added.length) throw new ConflictException();
         }
       }
       await db.query("COMMIT");

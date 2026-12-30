@@ -114,7 +114,11 @@ test("video uploads resume and repeated chunks do not duplicate media", async (t
   const { store, change, post, plan } = await setup(t);
   const topic = (await change({ ...plan, video: { style: "Color" } })).data
     .posts[0].production.topic;
-  const bytes = Buffer.from("0000ftypmp42Synthetic");
+  const split = 1024 * 1024;
+  const bytes = Buffer.concat([
+    Buffer.from("0000ftypmp42Synthetic"),
+    Buffer.alloc(split),
+  ]);
   const digest = createHash("sha256").update(bytes).digest("hex");
   const upload = (offset) =>
     post("/social/upload", {
@@ -125,11 +129,13 @@ test("video uploads resume and repeated chunks do not duplicate media", async (t
       rights: "Synthetic",
       approved: true,
       size: bytes.length,
-      chunk: bytes.subarray(offset, offset ? undefined : 8).toString("base64"),
+      chunk: bytes
+        .subarray(offset, offset ? undefined : split)
+        .toString("base64"),
     });
-  assert.equal((await upload(0)).data.offset, 8);
-  assert.equal((await upload(0)).data.offset, 8);
-  const file = (await upload(8)).data.file;
+  assert.equal((await upload(0)).data.offset, split);
+  assert.equal((await upload(0)).data.offset, split);
+  const file = (await upload(split)).data.file;
   assert.equal((await upload(0)).data.file.id, file.id);
   assert.deepEqual(await store.readMediaBytes(topic, file.id), bytes);
   assert.equal((await store.listMedia(topic)).length, 1);

@@ -389,6 +389,8 @@ export function VideoProject({
             )}
             {pinned &&
               pinned.digest === media.cut.digest &&
+              pinned.revision === media.cut.revision &&
+              (pinned.placement ?? "auto") === (media.cut.placement ?? "auto") &&
               pinned.job === media.cut.job && (
                 <div className="line">
                   <a download={pinned.digest + ".mp4"} href={media.mp4}>

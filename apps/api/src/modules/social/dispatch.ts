@@ -219,6 +219,13 @@ export async function dispatchDue(
         ) {
           return { status: 403, body: null };
         }
+        return send({
+          ...request,
+          headers: {
+            ...request.headers,
+            Authorization: "Bearer " + fresh.token,
+          },
+        });
       }
       return send(request);
     };
@@ -230,7 +237,7 @@ export async function dispatchDue(
             {
               platform: a.network,
               nativeId: g.nativeId,
-              token: g.token,
+              token: current.token,
               text: p.text,
               mediaUrl: d.media,
               uploadId: d.upload,

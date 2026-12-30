@@ -153,6 +153,29 @@ const grant = async () => ({
   expiresAt: Date.now() + 100000,
 });
 const yes = async () => true;
+test("dispatch uses a token renewed during the final approval check", async () => {
+  const store = await queued();
+  let checks = 0,
+    header;
+  await dispatchDue(
+    store,
+    async () => ({
+      ...(await grant()),
+      token: checks === 3 ? "renewed" : "old",
+    }),
+    async () => {
+      checks++;
+      return true;
+    },
+    async (request) => {
+      header = request.headers.Authorization;
+      return { status: 200, body: { id: "123_45" } };
+    },
+    0,
+    () => true,
+  );
+  assert.equal(header, "Bearer renewed");
+});
 test("concurrent workers send once, unknown results cannot replay", async () => {
   const store = await queued();
   let sent = 0;

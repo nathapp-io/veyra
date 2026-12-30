@@ -163,6 +163,10 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await first.getByText("Preview and approve rendition").click();
   await click("Load approved video");
   await first.getByText("Download MP4").waitFor();
+  await first.getByLabel(/Subtitle position/).selectOption("top");
+  await click("Load approved video");
+  await video.waitFor();
+  assert.equal(await first.getByText("Download MP4").count(), 0);
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
