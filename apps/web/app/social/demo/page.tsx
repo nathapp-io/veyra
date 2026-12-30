@@ -22,6 +22,13 @@ import {
   type Scenario,
 } from "./simulation";
 import { Glyph, Platform, SampleChart } from "./visuals";
+import {
+  useBatchDraft,
+  Batch,
+  Progress,
+  CampaignReport,
+  names,
+} from "./campaigns";
 import "../social.css";
 import "./demo.css";
 
@@ -39,15 +46,20 @@ const number = (n: number) => n.toLocaleString("en-US");
 function Dashboard({
   b,
   includeSamples,
+  initialCampaign,
 }: {
   b: Simulation;
   includeSamples: boolean;
+  initialCampaign: string;
 }) {
   const [windowHours, setWindow] = useState(24);
   const [filter, setFilter] = useState(0);
   const [include, samples] = useState(includeSamples);
+  const [name, report] = useState(initialCampaign);
   const posts = b.posts.filter(
-    (p) => (include || !p.sample) && (!filter || p.account === filter),
+    (p) =>
+      (name ? p.campaign === name : include || !p.sample) &&
+      (!filter || p.account === filter),
   );
   const sum = totals(posts, b.now, windowHours);
   const rows = platforms
@@ -95,12 +107,21 @@ function Dashboard({
           <label>
             <input
               type="checkbox"
-              checked={include}
+              disabled={!!name}
+              checked={!name && include}
               onChange={(e) => samples(e.target.checked)}
             />{" "}
             Include sample history
           </label>
         </div>
+        <CampaignReport
+          b={b}
+          account={filter}
+          hours={windowHours}
+          name={name}
+          select={report}
+        />
+        <Progress posts={posts} now={b.now} hours={windowHours} />
         <div className="demo-numbers">
           {[
             ["Views", number(sum.views)],
@@ -184,6 +205,10 @@ function Dashboard({
 export default function Demo() {
   const [session, set] = useState<{ b: Simulation; log: Action[] }>();
   const [tab, go] = useState<(typeof tabs)[number]>("Publish");
+  const draft = useBatchDraft();
+  const [campaign, setCampaign] = useState("");
+  const [scope, filterCampaign] = useState("");
+  const [retryIds, mark] = useState<number[]>([]);
   const [ids, select] = useState([1]);
   const [copy, write] = useState("");
   const [at, schedule] = useState("");
@@ -243,6 +268,7 @@ export default function Demo() {
       persist(false);
     }
     set({ b: next, log: actions });
+    mark([]);
     return true;
   }
   function run(c: Action) {
@@ -265,6 +291,10 @@ export default function Demo() {
       return;
     if (!save(initial(), [])) return;
     go("Publish");
+    setCampaign("");
+    draft.clear();
+    filterCampaign("");
+    mark([]);
     setSamples(true);
     select([1]);
     write("");
@@ -277,7 +307,7 @@ export default function Demo() {
     warn("");
   }
   const list = b.posts
-    .filter((p) => !p.sample || all)
+    .filter((p) => (scope ? p.campaign === scope : !p.sample || all))
     .slice()
     .reverse();
   const visible = list.filter(
@@ -287,6 +317,10 @@ export default function Demo() {
         ? p.state === "scheduled" || p.state === "retrying"
         : p.state === filter),
   );
+  const failures = visible.filter(
+    (p) => p.state === "failed" && !b.accounts[p.account - 1].paused,
+  );
+  const selected = failures.filter((p) => retryIds.includes(p.id));
   const active = b.accounts.filter((a) => !a.paused);
   const destination =
     b.accounts[(ids.includes(previewId) ? previewId : ids[0]) - 1];
@@ -400,6 +434,21 @@ export default function Demo() {
                 Use a sample post
               </button>
             </div>
+            <label>
+              Campaign name
+              <input
+                list="demo-campaigns"
+                value={campaign}
+                maxLength={80}
+                onChange={(e) => setCampaign(e.target.value)}
+                placeholder="Optional for a single post"
+              />
+            </label>
+            <datalist id="demo-campaigns">
+              {names(b).map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </datalist>
             <div className="writing">
               <textarea
                 id="demo-text"
@@ -534,6 +583,19 @@ export default function Demo() {
                 </label>
               ))}
             </div>
+            <Batch
+              draft={draft}
+              ids={ids}
+              b={b}
+              campaign={campaign}
+              run={run}
+              done={() => {
+                limit("all");
+                history(false);
+                filterCampaign(campaign.trim());
+                move("demo-activity");
+              }}
+            />
             <div className="settings">
               <div>
                 <b>Publish time</b>
@@ -591,6 +653,7 @@ export default function Demo() {
                 if (
                   run({
                     op: "post",
+                    campaign: campaign.trim() || undefined,
                     accounts: ids,
                     copy,
                     at: later ? toTime(at) : b.now,
@@ -598,6 +661,7 @@ export default function Demo() {
                   })
                 ) {
                   write("");
+                  filterCampaign(campaign.trim());
                   schedule("");
                   choose("normal");
                   setLater(false);
@@ -654,7 +718,8 @@ export default function Demo() {
                 <label className="history">
                   <input
                     type="checkbox"
-                    checked={all}
+                    disabled={!!scope}
+                    checked={!scope && all}
                     onChange={(e) => {
                       history(e.target.checked);
                       limit("all");
@@ -663,13 +728,34 @@ export default function Demo() {
                   Show sample history
                 </label>
               </div>
+              {names(b).length > 0 && (
+                <label>
+                  Activity campaign
+                  <select
+                    value={scope}
+                    onChange={(e) => {
+                      filterCampaign(e.target.value);
+                      limit("all");
+                      mark([]);
+                    }}
+                  >
+                    <option value="">All campaigns</option>
+                    {names(b).map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {list.length > 0 && (
                 <div className="filters-demo">
                   {["all", "pending", "published", "failed"].map((state) => (
                     <button
                       key={state}
                       aria-pressed={filter === state}
-                      onClick={() => limit(state)}
+                      onClick={() => {
+                        limit(state);
+                        mark([]);
+                      }}
                     >
                       {state === "all"
                         ? "All"
@@ -723,6 +809,57 @@ export default function Demo() {
                   </button>
                 </div>
               )}
+              {!!failures.length && (
+                <div className="line">
+                  <button
+                    onClick={() =>
+                      mark(
+                        selected.length
+                          ? []
+                          : failures
+                              .filter(
+                                (p, i) =>
+                                  failures.findIndex(
+                                    (q) => q.account === p.account,
+                                  ) === i,
+                              )
+                              .map((p) => p.id),
+                      )
+                    }
+                  >
+                    {selected.length
+                      ? "Clear retries"
+                      : "Select latest failures"}
+                  </button>
+                  <button
+                    disabled={!selected.length}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Retry " +
+                            selected.length +
+                            " simulated deliveries now?\n" +
+                            selected
+                              .map(
+                                (p) =>
+                                  title(b.accounts[p.account - 1]) +
+                                  " · " +
+                                  (p.campaign ?? "Unassigned"),
+                              )
+                              .join("\n"),
+                        )
+                      )
+                        run({
+                          op: "retryMany",
+                          ids: selected.map((p) => p.id),
+                        });
+                    }}
+                  >
+                    Retry selected · {selected.length}
+                  </button>
+                  <small>One failure per active account at a time.</small>
+                </div>
+              )}
               {visible.map((p) => {
                 const a = b.accounts[p.account - 1],
                   m = metrics(p, b.now);
@@ -737,6 +874,24 @@ export default function Demo() {
                         {p.state}
                       </span>
                     </div>
+                    {p.campaign && <small>{p.campaign}</small>}
+                    {p.state === "failed" && !a.paused && (
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={retryIds.includes(p.id)}
+                          onChange={(e) =>
+                            mark([
+                              ...selected
+                                .filter((q) => q.account !== p.account)
+                                .map((q) => q.id),
+                              ...(e.target.checked ? [p.id] : []),
+                            ])
+                          }
+                        />{" "}
+                        Retry {title(a)} · #{p.id}
+                      </label>
+                    )}
                     <p>{p.copy}</p>
                     <span>
                       {time(p.at)} · Attempts {p.attempts}
@@ -788,7 +943,13 @@ export default function Demo() {
           </div>
         </div>
       )}
-      {tab === "Analytics" && <Dashboard b={b} includeSamples={withSamples} />}
+      {tab === "Analytics" && (
+        <Dashboard
+          b={b}
+          initialCampaign={withSamples ? "" : scope}
+          includeSamples={withSamples}
+        />
+      )}
       {tab === "Accounts" && (
         <>
           <form

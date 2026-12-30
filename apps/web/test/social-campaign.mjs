@@ -40,18 +40,22 @@ try {
     "Day 7 · From pot to notebook. Which garden habit will you keep?",
   ];
   await click("Select all");
-  for (const [i, text] of copy.entries()) {
-    await page.getByLabel("Post text").fill(text);
-    await click("Later");
-    await page
-      .getByLabel("Schedule in MYT")
-      .fill("2027-01-" + String(4 + i).padStart(2, "0") + "T10:00");
-    await page
-      .getByLabel("Delivery scenario")
-      .selectOption(i === 2 ? "throttle" : i === 4 ? "fail" : "normal");
-    await click("Schedule simulation · 8");
-    await button("Pending " + (i + 1) * 8).waitFor();
-  }
+  await page.getByLabel("Campaign name").fill("Mint week");
+  await page.getByText("Schedule multiple posts", { exact: true }).click();
+  await page.getByLabel("Bulk captions").fill(copy.join("\n"));
+  await click("Accounts");
+  await click("Publish");
+  await page.getByText("Schedule multiple posts", { exact: true }).click();
+  assert.equal(
+    await page.getByLabel("Bulk captions").inputValue(),
+    copy.join("\n"),
+  );
+  await page.getByLabel("Scenario for caption 3").selectOption("throttle");
+  await page.getByLabel("Scenario for caption 5").selectOption("fail");
+  await fits();
+  page.once("dialog", (d) => d.accept());
+  await click("Schedule batch · 56");
+  await button("Pending 56").waitFor();
   await fits();
   await page.reload();
   await button("Pending 56").waitFor();
@@ -64,7 +68,15 @@ try {
     }
     if (i === 4) {
       await button("Failed 8").waitFor();
-      for (let j = 0; j < 8; j++) await button("Retry now").first().click();
+      await click("Failed 8");
+      await click("Select latest failures");
+      page.once("dialog", (d) => d.dismiss());
+      await click("Retry selected · 8");
+      await button("Failed 8").waitFor();
+      page.once("dialog", (d) => d.accept());
+      await click("Retry selected · 8");
+      await button("Failed 0").waitFor();
+      await click("All 56");
     }
     await button("Published " + (i + 1) * 8).waitFor();
     console.log("Day", i + 1, "published", (i + 1) * 8);
@@ -93,13 +105,58 @@ try {
   await report("24h");
   await page.getByLabel("Analytics window").selectOption("168");
   await page.getByText(/8 completed posts/).waitFor();
+  await page.getByText(/48 awaiting data/).waitFor();
   await click("+7 days");
   await report("168h");
+  await page.getByLabel("Report campaign").selectOption("Mint week");
+  await page.getByText(/56 of 56 published posts measured/).waitFor();
+  await fits();
   await page.setViewportSize({ width: 1280, height: 900 });
   for (let id = 1; id <= 8; id++) {
     await page.getByLabel("Analytics account").selectOption(String(id));
     await page.getByText(/7 completed posts/).waitFor();
   }
+  await fits();
+  await click("Publish");
+  await click("Select all");
+  await page.getByLabel("Campaign name").fill('=Trial, "B"');
+  await page.getByLabel("Post text").fill("Fresh basil");
+  await click("Simulate publishing · 8");
+  await button("Published 8").waitFor();
+  await click("View analytics →");
+  assert.equal(
+    await page.getByLabel("Report campaign").inputValue(),
+    '=Trial, "B"',
+  );
+  await click("Publish");
+  await click("+1 day");
+  await click("Analytics");
+  await page.getByLabel("Report campaign").selectOption("Mint week");
+  await page.getByLabel("Compare with").selectOption('=Trial, "B"');
+  await page.getByText(/8 deliveries · 8 measured/).waitFor();
+  const download = page.waitForEvent("download");
+  await click("Export campaign CSV");
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "veyra-demo-24h.csv");
+  const csv = (await import("node:fs")).readFileSync(await file.path(), "utf8");
+  assert.equal(csv.split("\r\n").length, 11);
+  assert.ok(csv.includes('"39895"'));
+  assert.ok(csv.includes(`"'=Trial, ""B"""`));
+  await page.getByLabel("Analytics account").selectOption("1");
+  await page.getByText(/1 delivery · 1 measured/).waitFor();
+  await page.getByLabel("Analytics window").selectOption("168");
+  const second = page.waitForEvent("download");
+  await click("Export campaign CSV");
+  const scoped = await second;
+  assert.equal(scoped.suggestedFilename(), "veyra-demo-168h.csv");
+  const filtered = (await import("node:fs")).readFileSync(
+    await scoped.path(),
+    "utf8",
+  );
+  assert.equal(filtered.split("\r\n").length, 5);
+  assert.ok(filtered.includes('"168","Terrace","Instagram","7"'));
+  assert.ok(!filtered.includes("TikTok"));
+  await page.setViewportSize({ width: 320, height: 800 });
   await fits();
   assert.deepEqual(blocked, []);
   console.log("Verified eight accounts and no API or external traffic.");

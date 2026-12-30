@@ -135,3 +135,62 @@ test("an automatic retry never overwrites a reserved time on that account", () =
     "published",
   );
 });
+
+test("V4 schedules one atomic campaign, including replay and conflicts", () => {
+  const board = initial();
+  const row = { copy: "Mint", at: start + hour, scenario: "normal" };
+  const batch = {
+    op: "batch",
+    accounts: [1, 3],
+    campaign: "  Herbs  ",
+    rows: [row, { ...row, at: start + day, copy: "Basil" }],
+  };
+  const result = simulate(board, batch);
+  assert.deepEqual(result, replay([batch]));
+  assert.deepEqual(
+    result.posts.slice(-4).map((p) => [p.campaign, p.copy]),
+    ["Mint", "Mint", "Basil", "Basil"].map((c) => ["Herbs", c]),
+  );
+  for (const invalid of [
+    { rows: [row, row] },
+    { rows: [row, { ...row, at: start }] },
+    { campaign: " " },
+    { rows: Array(32).fill(row) },
+    { accounts: [1, 1] },
+    { rows: [row, { ...row, at: start + 366 * day }] },
+  ]) {
+    assert.throws(() => simulate(board, { ...batch, ...invalid }));
+    assert.deepEqual(board, initial());
+  }
+});
+test("V1 retries selected failed deliveries once and rejects invalid groups without partial changes", () => {
+  const failed = { ...post, at: start, scenario: "fail" };
+  const future = { ...post, accounts: [7] };
+  const board = replay([failed, future]);
+  const [a, b, c, d, e, pending] = board.posts.slice(-6);
+  const action = { op: "retryMany", ids: [a.id, c.id] };
+  const next = simulate(board, action);
+  assert.deepEqual(next, replay([failed, future, action]));
+  for (const p of [a, c]) {
+    assert.equal(next.posts[p.id - 1].state, "published");
+    assert.equal(next.posts[p.id - 1].attempts, 2);
+  }
+  for (const p of [b, d, e, pending]) assert.deepEqual(next.posts[p.id - 1], p);
+  for (const ids of [
+    [],
+    [a.id, a.id],
+    [a.id, pending.id],
+    [a.id, 1],
+    [b.id, 9999],
+  ])
+    assert.throws(() => simulate(board, { ...action, ids }));
+  assert.throws(() => simulate(next, action));
+  assert.throws(() =>
+    simulate(simulate(board, { op: "pause", id: c.account }), action),
+  );
+  const double = simulate(board, { ...failed, accounts: [a.account] });
+  assert.throws(() =>
+    simulate(double, { ...action, ids: [a.id, double.posts.at(-1).id] }),
+  );
+  assert.deepEqual(board, replay([failed, future]));
+});

@@ -41,8 +41,18 @@ The mint garden series scheduled seven daily captions at 10:00 MYT from 4–10 J
 
 The first 24 hours produced 5.15% engagement, 273 comments and 173 follows. The windows overlap. Both exclude seeded history and count only completed windows for each post. All numbers are synthetic and give no basis for choosing a platform or estimating returns.
 
-Suggested improvements in priority order
+Original recommendations, implemented in V1–V5
 
 1. Offer **Retry selected** in Demo Mode with a confirmation showing affected accounts and a count. Leave successful and pending deliveries untouched.
 2. Show how many posts are still waiting for a complete analytics window. One day after the last delivery only eight of 56 qualified for the seven-day report.
 3. Allow a named demo campaign filter so repeated trials can be compared without resetting browser history.
+
+## Campaign tools
+
+1. Under **Publish**, enter a campaign name and choose accounts. Reuse an exact name to add to a campaign. A single post can also be left unnamed.
+2. Open **Schedule multiple posts** below the destinations. Paste up to 31 captions, one per line. Choose a future MYT start and interval. Review dates and per-caption scenarios before confirming. An unavailable slot or invalid caption rejects the entire batch. Unsubmitted edits survive switching demo tabs but are lost on reload.
+3. Filter **Delivery activity** by campaign and status. Check individual failures or choose **Select latest failures** to pick the newest listed failure per active destination. Review the accounts before confirming **Retry selected**. Advance the clock before retrying another failure on the same account. A conflict leaves the entire selection unchanged.
+4. **View analytics** opens the current campaign. Progress counts published posts with complete windows, shows how many are still waiting and gives the next completion time. Choose **Report campaign** and **Compare with** for a side-by-side report. Account and window selections apply to both campaigns. Detailed charts show the primary campaign.
+5. **Export campaign CSV** downloads simulated totals and platform rows for the selected campaigns, including delivery status, window coverage and performance. Avoid adding total and platform rows together. The export excludes captions, replies and sample history.
+
+The updated trial scheduled all 56 deliveries in one batch and recovered eight failed attempts with a single confirmation. The results above were unchanged. A separate eight-delivery comparison checked the exported 24-hour report and a single-account seven-day report.

@@ -185,4 +185,18 @@ Field validation remains open. Use synthetic data until live testing is separate
 
 ### Offline campaign validation · 30 December 2026 MYT
 
-[Seven-day browser trial and results](social-demo.md#seven-day-campaign-trial--30-december-2026-myt) passed for all eight demo destinations with simulated recovery and complete measurement windows. Suggested follow-up is a confirmed group retry for failed demo posts. Live acceptance remains open.
+[Seven-day browser trial and results](social-demo.md#seven-day-campaign-trial--30-december-2026-myt) passed for all eight demo destinations with simulated recovery and complete measurement windows. The follow-up group retry is covered by V1. Live acceptance remains open.
+
+## V1–V5 · Demo campaigns · 30 December 2026 MYT
+
+Completed in [Demo Mode](social-demo.md#campaign-tools). All actions stay in the browser with no provider or owner API calls.
+
+| Phase | Delivered | Evidence |
+| --- | --- | --- |
+| V1 | Confirmed selection of failed deliveries | Cancelled confirmation, eight retries together, paused and occupied slots rejected |
+| V2 | Measurement progress and next result time | Eight measured and 48 awaiting the full week, then 56 measured |
+| V3 | Named campaigns and comparison | Independent activity scope and two campaigns under the same account filter |
+| V4 | Multi-caption scheduling and per-caption scenarios | Seven captions on eight accounts, replay and atomic conflict rejection |
+| V5 | Campaign performance CSV | Platform and total rows, quoted names, account and window filters |
+
+[Browser trial](../apps/web/test/social-campaign.mjs) passed alongside 19 logic tests, 13 browser regressions, lint, type checks and production build. Provider behavior and real performance remain untested.

@@ -26,6 +26,7 @@ export interface Post {
   published?: number;
   reply?: string;
   sample?: boolean;
+  campaign?: string;
 }
 export interface Simulation {
   accounts: Channel[];
@@ -35,9 +36,17 @@ export interface Simulation {
 export type Action =
   | { op: "add"; network: Network; name: string }
   | { op: "pause" | "cancel" | "retry"; id: number }
+  | { op: "retryMany"; ids: number[] }
+  | {
+      op: "batch";
+      accounts: number[];
+      campaign: string;
+      rows: { copy: string; at: number; scenario: Scenario }[];
+    }
   | { op: "advance"; ms: number }
   | {
       op: "post";
+      campaign?: string;
       accounts: number[];
       copy: string;
       at: number;
@@ -148,6 +157,40 @@ function processDue(b: Simulation) {
 }
 export function simulate(prev: Simulation, c: Action): Simulation {
   const b = structuredClone(prev);
+  if (c.op === "batch") {
+    check(
+      Array.isArray(c.rows) && c.rows.length > 0 && c.rows.length <= 31,
+      "Choose 1 to 31 captions.",
+    );
+    const campaign = clean(c.campaign, 80);
+    for (const row of c.rows) {
+      check(row.at > b.now, "Choose a future start time.");
+      apply(b, {
+        op: "post",
+        accounts: c.accounts,
+        campaign,
+        copy: row.copy,
+        at: row.at,
+        scenario: row.scenario,
+      });
+    }
+  } else if (c.op === "retryMany") {
+    check(
+      Array.isArray(c.ids) &&
+        c.ids.length > 0 &&
+        c.ids.length <= b.accounts.length &&
+        new Set(c.ids).size === c.ids.length,
+      "Select one failed delivery per account.",
+    );
+    for (const id of c.ids) apply(b, { op: "retry", id });
+  } else apply(b, c);
+  processDue(b);
+  return b;
+}
+function apply(
+  b: Simulation,
+  c: Exclude<Action, { op: "batch" | "retryMany" }>,
+) {
   switch (c.op) {
     case "add":
       add(b, c.network, c.name);
@@ -203,6 +246,9 @@ export function simulate(prev: Simulation, c: Action): Simulation {
           copy,
           at: c.at,
           scenario: c.scenario,
+          ...(c.campaign === undefined
+            ? {}
+            : { campaign: clean(c.campaign, 80) }),
           state: "scheduled",
           attempts: 0,
         });
@@ -238,8 +284,6 @@ export function simulate(prev: Simulation, c: Action): Simulation {
     default:
       throw Error("Unknown demo action.");
   }
-  processDue(b);
-  return b;
 }
 export function replay(data: unknown) {
   check(Array.isArray(data) && data.length <= 500);
