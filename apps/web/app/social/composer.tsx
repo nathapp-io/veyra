@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type {
   Delivery,
+  SocialAsset,
+  Account,
   SocialView,
   Topic,
   RevisionView,
@@ -18,11 +20,15 @@ import {
   type Ask,
 } from "./shared";
 
+import { AssetContent, useAsset } from "./library";
+import { Platform } from "./demo/visuals";
 export function Composer({
   b,
   initial,
   topic,
   copy,
+  media,
+  secret,
   save,
   ask,
 }: {
@@ -30,9 +36,14 @@ export function Composer({
   initial: string;
   topic: string;
   copy?: Delivery;
+  media?: SocialAsset;
+  secret: string;
   save: Save;
   ask: Ask;
 }) {
+  const [attachment, attach] = useState(media);
+  const preview = useAsset(attachment, secret);
+  const [campaign, setCampaign] = useState(copy?.campaign ?? "");
   const [brand, select] = useState(initial || b.brands[0]),
     [chosen, check] = useState<string[]>([]),
     [title, name] = useState(copy?.title ?? ""),
@@ -122,6 +133,8 @@ export function Composer({
         const f = new FormData(e.currentTarget);
         save({
           op: "plan",
+          attachment,
+          campaign: campaign.trim() || undefined,
           title,
           source,
           variants: chosen.map((account) => ({
@@ -138,6 +151,39 @@ export function Composer({
       <div className="grid">
         <div className="box">
           <h2>New post</h2>
+          {attachment && (
+            <>
+              <AssetContent {...preview} />
+              <button type="button" onClick={() => attach(undefined)}>
+                Remove media
+              </button>
+            </>
+          )}
+          <label>
+            Campaign (optional)
+            <input
+              maxLength={80}
+              list="campaigns"
+              value={campaign}
+              onChange={(e) => setCampaign(e.target.value)}
+            />
+          </label>
+          <datalist id="campaigns">
+            {Array.from(
+              new Set(
+                b.posts.flatMap((p) =>
+                  p.campaign &&
+                  b.accounts.some(
+                    (a) => a.id === p.account && a.brand === brand,
+                  )
+                    ? [p.campaign]
+                    : [],
+                ),
+              ),
+            ).map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </datalist>
           <label>
             Source
             <select
@@ -156,11 +202,13 @@ export function Composer({
                   ? "Copied revision · " + source.kind
                   : "Standalone"}
               </option>
-              {topics.map((t) => (
-                <option value={t.id} key={t.id}>
-                  {t.title}
-                </option>
-              ))}
+              {topics
+                .filter((t) => !attachment || t.id === attachment.topic)
+                .map((t) => (
+                  <option value={t.id} key={t.id}>
+                    {t.title}
+                  </option>
+                ))}
             </select>
           </label>
           {id && (
@@ -225,6 +273,7 @@ export function Composer({
             value={brand}
             onChange={(e) => {
               select(e.target.value);
+              setCampaign("");
               check([]);
             }}
           >
@@ -293,37 +342,14 @@ export function Composer({
         {chosen.map((k) => {
           const a = b.accounts.find((a) => a.id === k)!;
           return (
-            <div key={k} className="box">
-              <h3>{label(a)}</h3>
-              <textarea
-                name={k}
-                required
-                defaultValue={text}
-                aria-label={"Copy for " + a.name}
-              />
-              <input
-                name={"at" + k}
-                type="datetime-local"
-                required
-                defaultValue={at}
-                aria-label={"Time for " + a.name}
-              />
-              <button
-                type="button"
-                onClick={(event) =>
-                  ask(
-                    "Adapt the following copy for " +
-                      networks[a.network] +
-                      " in " +
-                      a.language +
-                      ". Preserve factual claims. Return only the caption.\n" +
-                      value(new FormData(event.currentTarget.form!), k),
-                  )
-                }
-              >
-                Suggest variant
-              </button>
-            </div>
+            <Variant
+              key={k}
+              a={a}
+              text={text}
+              at={at}
+              ask={ask}
+              attached={attachment ? preview : undefined}
+            />
           );
         })}
       </div>
@@ -335,5 +361,126 @@ export function Composer({
         <span>Nothing posts automatically.</span>
       </div>
     </form>
+  );
+}
+function Variant({
+  a,
+  text,
+  at,
+  ask,
+  attached,
+}: {
+  a: Account;
+  text: string;
+  at: string;
+  ask: Ask;
+  attached?: ReturnType<typeof useAsset>;
+}) {
+  const k = a.id,
+    [caption, edit] = useState(text);
+  const tags = Array.from(
+    new Set(caption.toLowerCase().match(/[\p{L}][\p{L}\p{N}]{3,}/gu) ?? []),
+  )
+    .filter((w) => !caption.toLowerCase().includes("#" + w))
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 4);
+  return (
+    <div className="box">
+      <h3>
+        <Platform network={a.network} /> {label(a)}
+      </h3>
+      <textarea
+        name={k}
+        required
+        value={caption}
+        onChange={(e) => edit(e.target.value)}
+        aria-label={"Copy for " + a.name}
+      />
+      <input
+        name={"at" + k}
+        type="datetime-local"
+        required
+        defaultValue={at}
+        aria-label={"Time for " + a.name}
+      />
+      <button
+        type="button"
+        onClick={(event) =>
+          ask(
+            "Adapt the following copy for " +
+              networks[a.network] +
+              " in " +
+              a.language +
+              ". Preserve factual claims. Return only the caption.\n" +
+              value(new FormData(event.currentTarget.form!), k),
+          )
+        }
+      >
+        Suggest variant
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          ask(
+            "Suggest three relevant hashtags for " +
+              networks[a.network] +
+              " in " +
+              a.language +
+              ". Return only hashtags.\n" +
+              caption,
+          )
+        }
+      >
+        Suggest hashtags
+      </button>
+      {tags.length > 0 && (
+        <div className="line">
+          Quick tags{" "}
+          {tags.map((w) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => edit(caption.trimEnd() + " #" + w)}
+            >
+              #{w}
+            </button>
+          ))}
+        </div>
+      )}
+      <p>
+        {Array.from(caption).length} characters · Approximate{" "}
+        {networks[a.network]} preview
+      </p>
+      <article className={"variant " + a.network}>
+        <b>{a.name}</b>
+        {["facebook", "x"].includes(a.network) && <p>{caption}</p>}
+        {(attached || ["instagram", "tiktok"].includes(a.network)) && (
+          <div>
+            {attached ? (
+              attached.src ? (
+                attached.movie ? (
+                  <video
+                    aria-label="Video preview"
+                    src={attached.src}
+                    controls
+                    playsInline
+                    preload="none"
+                  />
+                ) : (
+                  <img src={attached.src} alt="Media in post" />
+                )
+              ) : attached.error ? (
+                "Media unavailable"
+              ) : (
+                "Loading…"
+              )
+            ) : (
+              "Add media when posting"
+            )}
+          </div>
+        )}
+        {!["facebook", "x"].includes(a.network) && <p>{caption}</p>}
+      </article>
+    </div>
   );
 }

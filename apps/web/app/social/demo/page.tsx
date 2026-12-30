@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import type { Network } from "@veyra/contracts";
 import { form, networks, value } from "../shared";
 import {
@@ -198,13 +198,23 @@ export default function Demo() {
   const [filter, limit] = useState("all");
   const [previewId, preview] = useState(0);
   const [error, warn] = useState("");
+  const snapshot = useRef<string | null>(null);
   const [local, persist] = useState(true);
   const [all, history] = useState(false);
   const [network, platform] = useState<Network>("instagram");
   useEffect(() => {
     try {
-      const log = JSON.parse(sessionStorage.getItem(storage) ?? "[]");
-      set({ b: replay(log), log });
+      snapshot.current = localStorage.getItem(storage);
+      const log = JSON.parse(
+        snapshot.current ?? sessionStorage.getItem(storage) ?? "[]",
+      );
+      const restored = replay(log);
+      if (snapshot.current === null && log.length) {
+        localStorage.setItem(storage, JSON.stringify(log));
+        snapshot.current = JSON.stringify(log);
+      }
+      sessionStorage.removeItem(storage);
+      set({ b: restored, log });
     } catch {
       set({ b: initial(), log: [] });
       warn("Could not restore this demo. Started a new sample session.");
@@ -219,20 +229,28 @@ export default function Demo() {
   if (!session) return <div className="social">Opening Demo Mode…</div>;
   const { b, log } = session;
   function save(next: Simulation, actions: Action[]) {
-    set({ b: next, log: actions });
     try {
-      sessionStorage.setItem(storage, JSON.stringify(actions));
+      if (localStorage.getItem(storage) !== snapshot.current) {
+        warn("Demo changed in another tab. Reload to see the latest activity.");
+        return false;
+      }
+      const data = actions.length ? JSON.stringify(actions) : null;
+      if (data) localStorage.setItem(storage, data);
+      else localStorage.removeItem(storage);
+      snapshot.current = data;
       persist(true);
     } catch {
       persist(false);
     }
+    set({ b: next, log: actions });
+    return true;
   }
   function run(c: Action) {
     try {
       if (log.length >= 500)
         throw Error("Demo session full. Reset to continue.");
       const next = simulate(b, c);
-      save(next, [...log, c]);
+      if (!save(next, [...log, c])) return false;
       warn("");
       return true;
     } catch (e) {
@@ -241,9 +259,11 @@ export default function Demo() {
     }
   }
   function reset() {
-    if (!confirm("Replace this tab’s simulation with the original samples?"))
+    if (
+      !confirm("Replace this browser’s simulation with the original samples?")
+    )
       return;
-    save(initial(), []);
+    if (!save(initial(), [])) return;
     go("Publish");
     setSamples(true);
     select([1]);
@@ -304,7 +324,7 @@ export default function Demo() {
           <p>
             Nothing goes live.{" "}
             {local
-              ? "Activity stays in this tab."
+              ? "Activity is saved in this browser."
               : "Memory only. Reloading may lose changes."}
           </p>
         </div>

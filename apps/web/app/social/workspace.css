@@ -1,0 +1,224 @@
+.studio-login {
+  max-width: 530px;
+  margin: 10vh auto;
+  display: grid;
+  gap: 20px;
+}
+.studio-work {
+  max-width: 1280px;
+}
+.studio-work .wordmark {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--ink);
+  margin-right: auto;
+}
+.studio-work .tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.studio-work .tabs button {
+  padding: 8px 4px;
+}
+.studio-work :is(button, select, input:not([type="checkbox"])) {
+  min-height: 44px;
+}
+.studio-work :focus-visible,
+.studio-login :focus-visible {
+  outline: 3px solid #baafff;
+  outline-offset: 3px;
+}
+.studio-work .network-mark {
+  display: inline-grid;
+  vertical-align: middle;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: white;
+  background: #15151d;
+  margin-right: 5px;
+}
+.studio-work .network-mark.instagram {
+  background: linear-gradient(145deg, #7740bf, #d32c71, #eb892e);
+}
+.studio-work .network-mark.facebook {
+  background: #1268d7;
+}
+.studio-work .network-mark svg {
+  width: 19px;
+  height: 19px;
+}
+.studio-work .box,
+.studio-work .stats button {
+  background: linear-gradient(150deg, #8880ef0e, transparent 50%), var(--card);
+}
+.studio-work .work-row,
+.studio-work .move-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.studio-work .move-row {
+  flex-wrap: wrap;
+}
+.work-row div {
+  flex: 1;
+}
+.studio-work .work-row p {
+  margin: 3px 0;
+}
+.studio-work .work-row small {
+  color: var(--mist);
+}
+.studio-work .campaign-card,
+.studio-work .variant {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--rail);
+}
+.studio-work .variant p {
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.studio-work .variant div {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #353261, #191822);
+  color: #eeeaff;
+  min-height: 90px;
+  margin: 8px auto;
+  border-radius: 8px;
+}
+.variant.instagram div {
+  aspect-ratio: 1;
+  max-width: 240px;
+}
+.variant.tiktok div {
+  aspect-ratio: 9/16;
+  max-width: 160px;
+}
+.studio-work .scroll-list {
+  max-height: 420px;
+  overflow: auto;
+}
+.studio-work .scroll-list label {
+  display: block;
+  padding: 12px;
+}
+.studio-work .asset-preview :is(img, video) {
+  display: block;
+  max-width: 100%;
+  max-height: 350px;
+  margin: auto;
+}
+.studio-work .week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.studio-work .week-day {
+  padding: 9px;
+  border-radius: 12px;
+  background: var(--bg);
+  min-height: 176px;
+}
+.studio-work .week-day button {
+  display: grid;
+  text-align: left;
+  padding: 8px;
+  width: 100%;
+  gap: 6px;
+  margin-top: 10px;
+}
+.studio-work .week-day button:disabled {
+  opacity: 0.8;
+}
+.studio-work [draggable="true"] {
+  cursor: grab;
+}
+.studio-work .week-day:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+@media (max-width: 940px) {
+  .studio-work .week-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .studio-work .tabs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .studio-work {
+    padding: 16px 12px 70px;
+  }
+  .studio-work .week-grid {
+    grid-template-columns: 1fr;
+  }
+  .studio-work .week-day {
+    min-height: 48px;
+  }
+  .studio-work .tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    font-size: 14px;
+  }
+  .studio-work .filters select {
+    width: 100%;
+  }
+  .studio-work .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .studio-work .title {
+    margin-top: 12px;
+  }
+  .studio-work .stats button {
+    padding: 12px;
+  }
+  .studio-work :is(select, input, textarea) {
+    font-size: 16px;
+  }
+}
+.studio-work > details.box {
+  padding: 2px 14px;
+  margin: 12px 0;
+}
+.studio-work > details.box summary {
+  line-height: 28px;
+}
+.variant div :is(img, video) {
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.variant:is(.instagram, .tiktok) div {
+  position: relative;
+  overflow: hidden;
+}
+.variant:is(.instagram, .tiktok) div :is(img, video) {
+  position: absolute;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+.studio-work .stats button:hover {
+  border-color: var(--accent);
+  background: var(--rail);
+}
+@media (max-width: 620px) {
+  .studio-work .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .studio-work .filters select {
+    padding: 6px;
+  }
+  .studio-work .tabs {
+    margin-bottom: 12px;
+  }
+}

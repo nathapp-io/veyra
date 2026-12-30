@@ -11,7 +11,7 @@ Open [Demo Mode on the local stage](http://127.0.0.1:51847/social/demo) or choos
 5. Under **Accounts**, add another account or pause one. Missed slots on a paused account require manual retry after resuming. A retry blocked by another delivery needs a different clock time.
 6. **Reset demo** restores the original eight accounts and 96 sample posts. No real account data is read, changed or transferred.
 
-The clock starts on 4 January 2027 at 09:00 MYT. Only the advance buttons move time. Each tab uses browser session storage, subject to browser restore settings. Submitted actions survive refresh. Unsubmitted drafts and selections do not. Use synthetic text only. The demo caps a session at 40 accounts, 1,000 total posts and 500 actions. Reset to begin again.
+The clock starts on 4 January 2027 at 09:00 MYT. Only the advance buttons move time. Submitted actions are saved in local storage for this browser profile and site. They survive normal restarts. Anyone using that profile can see them. Reset demo clears the saved activity. Reload other open tabs before continuing. If storage is blocked or full, changes may last only until reload. Unsubmitted drafts and selections do not. Use synthetic text only. The demo caps a session at 40 accounts, 1,000 total posts and 500 actions. Reset to begin again.
 
 ## How the recommendations work
 

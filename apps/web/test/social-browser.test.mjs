@@ -878,6 +878,10 @@ test("P1–P6 mobile demo works without any API or provider, restores simulated 
     .first()
     .click();
   await page.getByText("Simulated reply · Try mint.").waitFor();
+  const sibling = await page.context().newPage();
+  await sibling.goto(studioBase() + "/social/demo");
+  await sibling.getByRole("button", { name: "Comments", exact: true }).click();
+  await sibling.getByText("Simulated reply · Try mint.").waitFor();
   await page.reload();
   await click("Comments");
   await page.getByText("Simulated reply · Try mint.").waitFor();
@@ -903,6 +907,13 @@ test("P1–P6 mobile demo works without any API or provider, restores simulated 
   await click("Reset demo");
   await page.getByLabel("Post text").waitFor();
   assert.equal(await page.getByText("Delivery failure").count(), 0);
+  await sibling.getByRole("button", { name: "+1 day", exact: true }).click();
+  await sibling.getByText(/Demo changed in another tab/).waitFor();
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("veyra.social.demo.v1")),
+    null,
+  );
+  await sibling.close();
   assert.deepEqual(outgoing, []);
 });
 test("P7 guided setup reviews an existing account without automatic OAuth or publication", async (t) => {
@@ -989,4 +1000,124 @@ test("demo shortcuts, preview, undo and delivery filters work on small screens",
       ),
     );
   }
+});
+
+test("workspace media to campaign, preview, calendar and weekly consent", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  page.setDefaultTimeout(6500);
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const api = app.getHttpAdapter().getInstance();
+  const post = async (url, payload) =>
+    (await api.inject({ url, method: "POST", payload })).json().data;
+  const { id: topic } = await post("/topics", {
+    title: "Plants",
+    format: "Video",
+    style: "Color",
+  });
+  await post("/social", {
+    version: 0,
+    change: { op: "brand", name: "Garden" },
+  });
+  let b = await post("/social", {
+    version: 1,
+    change: {
+      op: "account",
+      brand: "Garden",
+      name: "Mint",
+      network: "instagram",
+      language: "English",
+    },
+  });
+  let asset;
+  await page.route("**/api/**", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url()).pathname.slice(4);
+    const res = await api.inject({
+      url,
+      method: req.method(),
+      ...(req.postData() ? { payload: req.postDataJSON() } : {}),
+    });
+    if (url === "/social") b = res.json().data;
+    if (url.startsWith("/topics/") && url.endsWith("/media"))
+      asset = res.json().data?.id;
+    await route.fulfill({
+      status: res.statusCode,
+      contentType: "application/json",
+      body: res.body,
+    });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Overview");
+  await page.getByText("Organic performance").waitFor();
+  await click("Media");
+  await page.getByLabel("Media topic").selectOption(topic);
+  await page
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "mint.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    });
+  await page.getByLabel("Rights or license").fill("Sample");
+  await page.getByLabel(/I have permission/).check();
+  await click("Import into topic");
+  await click("mint.png · 1 KB");
+  await click("Create post with media");
+  await page.getByAltText("Attached post preview").waitFor();
+  await page.getByLabel("Title", { exact: true }).fill("Launch");
+  await page.getByLabel("Starting copy").fill("Growing herbs");
+  await page.getByLabel("Instagram · Mint · English").check();
+  await click("#growing");
+  await page
+    .locator(".variant.instagram")
+    .getByText("Growing herbs #growing")
+    .waitFor();
+  await click("Suggest hashtags");
+  assert.ok(
+    await page.getByRole("button", { name: "Send to model" }).isDisabled(),
+  );
+  await click("Close");
+  await click("Save drafts");
+  await page
+    .getByText(/Attached media/)
+    .first()
+    .waitFor();
+  assert.deepEqual(b.posts[0].attachment, { topic, asset });
+  await click("Campaigns");
+  await page.getByLabel("Campaign name").fill("Spring");
+  await page.locator('[name="posts"]').check();
+  await click("Update selected posts");
+  await click("View campaign posts");
+  await click("Calendar");
+  const card = page.locator(".week-day button").first();
+  if (!(await card.count())) await click("Next →");
+  await card.click();
+  const at =
+    new Date(Date.now() + 86400000 * 10).toISOString().slice(0, 10) + "T12:00";
+  await page.getByLabel(/New time for/).fill(at);
+  await click("Confirm move");
+  await page.getByText("Confirm move").waitFor({ state: "hidden" });
+  assert.equal(b.posts[0].at, at.slice(0, 10) + "T04:00:00.000Z");
+  assert.equal(b.posts[0].campaign, "Spring");
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await card.dragTo(page.locator(".week-day").last());
+  await click("Discard move");
+  await click("Weekly plan");
+  await click("Suggest a weekly plan");
+  assert.doesNotMatch(
+    await page.getByLabel("AI request").inputValue(),
+    /Mint|Launch|Spring/,
+  );
 });

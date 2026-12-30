@@ -257,11 +257,64 @@ export function changeBoard(
           metrics: [],
           history: [],
           ...(source ? { source } : {}),
+          ...(c.campaign !== undefined
+            ? { campaign: field(c.campaign, 80) }
+            : {}),
+          ...(c.attachment !== undefined
+            ? {
+                attachment: {
+                  topic: field(c.attachment?.topic),
+                  asset: field(c.attachment?.asset),
+                },
+              }
+            : {}),
         };
         event(p, "Created");
         b.posts.unshift(p);
         if (c.schedule) schedule(p);
       }
+      break;
+    }
+    case "campaign": {
+      check(
+        Array.isArray(c.ids) &&
+          c.ids.length > 0 &&
+          c.ids.length <= 500 &&
+          new Set(c.ids).size === c.ids.length,
+      );
+      const brand = account(post(c.ids[0]).account).brand;
+      for (const id of c.ids) {
+        const p = post(id);
+        check(
+          account(p.account).brand === brand,
+          "Select posts within one brand.",
+        );
+        if (c.name === null) delete p.campaign;
+        else p.campaign = field(c.name, 80);
+      }
+      break;
+    }
+    case "move": {
+      const p = post(c.id);
+      check(
+        !p.dispatch &&
+          (p.state === "draft" || p.state === "scheduled") &&
+          !stale.includes(p.id) &&
+          !account(p.account).paused,
+        "Only active drafts and manual reminders can move.",
+      );
+      check(
+        !b.experiments?.some((e) =>
+          e.cycles.some(
+            (pair) => pair.baseline.post === p.id || pair.test.post === p.id,
+          ),
+        ),
+        "Experiment assignments cannot move.",
+      );
+      p.at = date(c.at);
+      check(Date.parse(p.at) > now.getTime(), "Choose a future time.");
+      if (p.state === "scheduled") schedule(p);
+      else event(p, "Draft time changed");
       break;
     }
     case "edit": {

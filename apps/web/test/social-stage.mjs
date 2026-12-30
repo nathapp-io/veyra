@@ -65,6 +65,10 @@ try {
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await click("Retry");
+  await page.getByText("Organic performance", { exact: true }).waitFor();
+  await click("Calendar");
+  assert.equal(await page.locator("[data-day]").count(), 7);
+  await click("Overview");
   await page.getByText(/Scheduler · disabled/).waitFor();
   await page.getByLabel("Account filter").selectOption(account.id);
   await click("Weekly plan");

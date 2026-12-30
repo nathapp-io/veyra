@@ -150,7 +150,7 @@ The [review and verification record](social-readiness.md) covers the reply race,
 
 | Phase | Delivered | Local verification |
 |---|---|---|
-| P1 | Two simulated accounts per network, add and pause controls, isolated tab state | Duplicate, paused and invalid destinations rejected |
+| P1 | Two simulated accounts per network, add and pause controls, isolated simulation (persistence updated in U8) | Duplicate, paused and invalid destinations rejected |
 | P2 | Simulated scheduling, delivery, cancellation, rate limits and manual retries | Clock jumps, overlapping slots and replay checked |
 | P3 | Views, likes, sample comments, replies and follower gains | Time progression and fixed reporting windows checked |
 | P4 | Platform comparison, account filter and top posts | Aggregate rates and immature cohorts checked |
@@ -163,3 +163,22 @@ Build, lint, type checks, 17 web logic tests and 11 browser tests passed. The si
 ## Demo usability review · 30 Dec 2026 MYT
 
 [Demo Mode](social-demo.md) now has a sample shortcut, account selection controls, a destination preview, reversible AI edits, immediate or scheduled delivery and filtered results. The activity shortcut opens analytics without seeded history. Verified the browser flow at widths from 320 to 1280 pixels. All 12 social browser checks and 17 logic tests passed, along with build, lint and type checks.
+
+## U1–U10 · Social workspace · 30 Dec 2026 MYT
+
+Implemented for offline use. See the [operating guide](social-operations.md#social-workspace) and [Demo Mode guide](social-demo.md).
+
+| Phase | Delivered | Verification |
+| --- | --- | --- |
+| U1 | Overview with filters, account health, drafts, reminders, inbox and organic results | Synthetic eight-account dashboard |
+| U2 | Shared platform icons, grouped navigation, dashboard shortcuts and redesigned sign-in | Desktop and mobile staging |
+| U3 | Weekly MYT grid, drag or tap, explicit confirmation | Collision, stale, approved and experiment guards, mobile edits and desktop drag |
+| U4 | Independent account copy, time and approximate platform previews | Variant isolation and edited prompt tests |
+| U5 | Topic media import, preview and manual attachment | PNG upload through the test API, owner access, MP4 read and recovery checks |
+| U6 | Brand-scoped campaigns, reassignment, counts and organic performance | Mixed-brand rejection, filtering and recovery |
+| U7 | Local quick tags, optional model prompts for captions, tags and weekly ideas | Edited prompts, aggregate-only weekly request and disabled sending without a model |
+| U8 | Browser-local demo replay, reset and stale-tab warning | Full browser restart, separate tab and reset checks |
+| U9 | Responsive controls, focus outlines and keyboard-accessible alternative to dragging | Widths 320, 390 and 1280, browser interaction checks |
+| U10 | Review of persistence, validation, user consent and schedule safeguards | Lint, type checks, production build, 1,019 API and 1,050 web tests. All 13 Social Studio browser tests rerun after preview refinements |
+
+Field validation remains open. Use synthetic data until live testing is separately approved. A useful next trial is to prepare a campaign across four networks, revise one caption, move a reminder and check whether another operator can find the media and explain which deliveries are manual.

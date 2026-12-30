@@ -1,6 +1,11 @@
 "use client";
 import { useEffect, useState } from "react";
-import type { Account, Delivery, SocialView } from "@veyra/contracts";
+import type {
+  Account,
+  Delivery,
+  SocialAsset,
+  SocialView,
+} from "@veyra/contracts";
 import { form, label, local, request, value, type Save } from "./shared";
 import { Health } from "./health";
 import { Accounts } from "./accounts";
@@ -13,11 +18,17 @@ import { Planner } from "./planner";
 import { Weekly } from "./weekly";
 import { Reports } from "./reports";
 import { useDeliveryDrafts } from "./delivery-editor";
+import { Calendar, Campaigns, Overview } from "./workspace";
+import { Library } from "./library";
 import "./social.css";
+import "./workspace.css";
 
 const tabs = [
+  "Overview",
   "Posts",
   "Calendar",
+  "Campaigns",
+  "Media",
   "Accounts",
   "Analytics",
   "Weekly brief",
@@ -29,6 +40,8 @@ const tabs = [
 type Tab = (typeof tabs)[number] | "Compose";
 export default function Social() {
   const drafts = useDeliveryDrafts();
+  const [media, attach] = useState<SocialAsset>();
+  const [campaign, scope] = useState("");
   const [board, set] = useState<SocialView>(),
     [tab, go] = useState<Tab>("Posts"),
     [brand, filter] = useState(""),
@@ -59,6 +72,7 @@ export default function Social() {
       set(b);
       unlock(secret);
       if (!b.brands.length) go("Accounts");
+      else if (!board && b.durable) go((t) => (t === "Posts" ? "Overview" : t));
     });
   }
   useEffect(() => {
@@ -76,14 +90,18 @@ export default function Social() {
   }, []);
   if (!board)
     return (
-      <div className="social">
+      <div className="social studio-login">
         <a href="/">← Veyra</a>
         <h1>Social studio</h1>
+        <p>Plan posts, manage accounts and review results in one workspace.</p>
         <a href="/social/demo" target="_blank" rel="noopener">
           Try Demo Mode ↗
         </a>
         {error ? (
-          <form onSubmit={form((f) => refresh(value(f, "key")))}>
+          <form
+            className="box"
+            onSubmit={form((f) => refresh(value(f, "key")))}
+          >
             <p role="alert">
               {error} Persistent storage requires a configured social owner key.
             </p>
@@ -140,25 +158,31 @@ export default function Social() {
     !b.stale.includes(p.id) &&
     Date.parse(p.at) <= now;
   const filtered = posts.filter(
-    (p) => !status || p.state === status || (status === "due" && due(p)),
+    (p) =>
+      (!campaign || p.campaign === campaign) &&
+      (!status || p.state === status || (status === "due" && due(p))),
   );
   const accountOf = (p: Delivery) =>
     b.accounts.find((a) => a.id === p.account)!;
   function changeBrand(s: string) {
+    scope("");
     filter(s);
     choose("");
     limit("");
   }
-  function compose(p?: Delivery) {
+  function compose(p?: Delivery, asset?: SocialAsset) {
+    attach(asset ?? p?.attachment);
     duplicate(p);
     pick("");
     changeBrand(p ? accountOf(p).brand : brand);
     go("Compose");
   }
   return (
-    <div className="social">
-      <div className="line">
-        <a href="/">← Veyra</a>
+    <div className="social studio-work">
+      <div className="line studio-top">
+        <a href="/" className="wordmark">
+          Veyra
+        </a>
         <a href="/social/demo" target="_blank" rel="noopener">
           Try Demo Mode ↗
         </a>
@@ -181,13 +205,18 @@ export default function Social() {
         </button>
       </div>
       <Health board={board} secret={key} />
-      <div className="line tabs">
+      <div
+        className="line tabs"
+        role="navigation"
+        aria-label="Social workspace"
+      >
         {tabs.map((t) => (
           <button
             key={t}
             aria-pressed={t === tab}
             onClick={() => {
               go(t);
+              scope("");
               warn("");
               limit("");
             }}
@@ -205,7 +234,7 @@ export default function Social() {
         </p>
       )}
       <fieldset disabled={busy}>
-        {tab !== "Compose" && (
+        {tab !== "Compose" && tab !== "Media" && (
           <div className="line filters">
             <select
               aria-label="Brand filter"
@@ -250,8 +279,50 @@ export default function Social() {
                 ))}
               </select>
             )}
+            {!!campaign && (
+              <button onClick={() => scope("")}>Campaign · {campaign} ×</button>
+            )}
             <span>MYT · UTC+8</span>
           </div>
+        )}
+        {tab === "Overview" && (
+          <Overview
+            b={b}
+            posts={posts}
+            accounts={visible}
+            now={now}
+            open={(t, state) => {
+              go(t);
+              limit(state ?? "");
+              scope("");
+            }}
+          />
+        )}
+        {tab === "Calendar" && (
+          <Calendar
+            b={b}
+            posts={filtered}
+            now={now}
+            save={save}
+            dirty={(id) => !!drafts.get(id).baseline}
+          />
+        )}
+        {tab === "Campaigns" && (
+          <Campaigns
+            b={b}
+            key={JSON.stringify([brand, account])}
+            accounts={visible}
+            posts={posts}
+            save={save}
+            open={(s, n) => {
+              changeBrand(s);
+              scope(n);
+              go("Posts");
+            }}
+          />
+        )}
+        {tab === "Media" && (
+          <Library secret={key} onPick={(s) => compose(undefined, s)} />
         )}
         {tab === "Accounts" && (
           <Accounts
@@ -263,6 +334,8 @@ export default function Social() {
           <Composer
             b={b}
             initial={brand}
+            media={media}
+            secret={key}
             topic={topic}
             copy={copy}
             ask={ask}
@@ -288,9 +361,10 @@ export default function Social() {
                   {name}
                   <strong>
                     {
-                      posts.filter((p) =>
-                        s === "due" ? due(p) : p.state === s,
-                      ).length
+                      posts
+                        .filter((p) => !campaign || p.campaign === campaign)
+                        .filter((p) => (s === "due" ? due(p) : p.state === s))
+                        .length
                     }
                   </strong>
                 </button>
@@ -340,7 +414,8 @@ export default function Social() {
                   set(await request<SocialView>("social", key));
                 })
               }
-              key={JSON.stringify([brand, account, tab, status])}
+              key={JSON.stringify([brand, account, tab, status, campaign])}
+              secret={key}
               drafts={drafts}
               {...{ filtered, save, compose, accountOf, due, b }}
               calendar={tab === "Calendar"}
@@ -349,6 +424,19 @@ export default function Social() {
         )}
         {now > 0 && (
           <div hidden={tab !== "Weekly plan"}>
+            <button
+              onClick={() =>
+                ask(
+                  "Suggest a seven-day content plan in MYT for " +
+                    visible.length +
+                    " accounts with " +
+                    posts.filter((p) => p.state === "scheduled").length +
+                    " scheduled posts overall. Give a theme, caption idea and suggested time each day. Avoid invented claims. I will check conflicts locally.",
+                )
+              }
+            >
+              Suggest a weekly plan
+            </button>
             <Planner
               key={JSON.stringify([brand, account, b.version, b.stale])}
               board={b}
@@ -398,6 +486,7 @@ export default function Social() {
               Remove personal information before sending.
             </p>
             <textarea
+              aria-label="AI request"
               value={prompt}
               onChange={(e) => {
                 ask(e.target.value);

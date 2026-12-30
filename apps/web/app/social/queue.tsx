@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { form, label, local, networks, value, type Save } from "./shared";
+import { Attachment } from "./library";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
 
 export function Queue({
@@ -13,7 +14,9 @@ export function Queue({
   calendar,
   live,
   drafts,
+  secret,
 }: {
+  secret: string;
   drafts: DeliveryDrafts;
   live: (p: Delivery, a: Account, media?: string) => void;
   filtered: Delivery[];
@@ -98,6 +101,10 @@ export function Queue({
                 </span>
               </div>
               <h3>{p.title}</h3>
+              {p.campaign && <span>Campaign · {p.campaign}</span>}
+              {p.attachment && (
+                <Attachment file={p.attachment} secret={secret} />
+              )}
               {!calendar &&
                 filtered.filter((q) => q.plan === p.plan).length > 1 && (
                   <span>
@@ -160,6 +167,7 @@ export function Queue({
                 </p>
               )}
               {b.live &&
+                !p.attachment &&
                 p.source?.kind ===
                   (a.network === "instagram" ? "Video" : "Post") &&
                 !a.paused &&

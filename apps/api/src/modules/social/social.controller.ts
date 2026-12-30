@@ -114,6 +114,36 @@ export class SocialController {
       model: this.storage.durable ? this.ai.options().pairs[0] : undefined,
     };
   }
+  private async visuals(topic: string) {
+    if (
+      typeof topic !== "string" ||
+      !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(topic) ||
+      !(await this.topics.list()).some((t) => t.id === topic)
+    )
+      throw new BadRequestException();
+    return ((await this.topics.listMedia(topic)) ?? []).filter(
+      (a) => a.mime !== "audio/wav" && !a.generated,
+    );
+  }
+  @Post("media")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  async media(
+    @Headers("authorization") auth: string | undefined,
+    @Body() body: { topic: string; asset?: string },
+  ) {
+    authorize(auth);
+    const assets = await this.visuals(body?.topic);
+    if (body.asset === undefined) return JsonResponse.Ok(assets);
+    const asset = assets.find((a) => a.id === body.asset);
+    if (!asset) throw new BadRequestException();
+    const data = await this.topics.readMediaBytes(body.topic, asset.id);
+    if (!data) throw new BadRequestException();
+    return JsonResponse.Ok({
+      mime: asset.mime,
+      base64: data.toString("base64"),
+    });
+  }
   @Get()
   @Header("Cache-Control", "no-store")
   async read(@Headers("authorization") auth?: string) {
@@ -150,6 +180,16 @@ export class SocialController {
         body.change,
         (await this.view(b, false)).stale,
       );
+      if (c.op === "plan" && c.attachment) {
+        const assets = await this.visuals(c.attachment.topic);
+        if (
+          !assets.some((a) => a.id === c.attachment?.asset) ||
+          (c.source && c.source.topic !== c.attachment.topic)
+        )
+          throw new InvalidPlan(
+            "Choose an image or video from the same topic.",
+          );
+      }
       const draft = c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;
       if (draft && this.topics.titleValidationError?.(draft.title))
         throw new InvalidPlan("Check the topic title.");

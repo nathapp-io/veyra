@@ -356,6 +356,7 @@ export class DispatchController {
       !p ||
       !a ||
       a.paused ||
+      p.attachment ||
       a.network === "tiktok" ||
       p.state !== "scheduled" ||
       p.dispatch ||

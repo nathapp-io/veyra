@@ -374,3 +374,96 @@ test("reconciliation preserves the plan, metrics and linked conversation, with a
   assert.equal(next.inbox[0].postId, p.id);
   assert.ok(!linked.dispatch);
 });
+
+import { archive, recover } from "../dist/modules/social/archive.js";
+import { SocialController } from "../dist/modules/social/social.controller.js";
+test("calendar moves preserve state and protect approval, assignments and occupied slots", () => {
+  let b = fixture();
+  b = changeBoard(b, plan(b));
+  const id = b.posts[0].id,
+    at = new Date(Date.now() + 7200000).toISOString(),
+    move = { op: "move", id, at };
+  assert.throws(() => changeBoard(b, move, [id]));
+  assert.throws(() =>
+    changeBoard(b, { ...move, at: new Date(0).toISOString() }),
+  );
+  const locked = structuredClone(b);
+  locked.posts[0].dispatch = { state: "approved" };
+  assert.throws(() => changeBoard(locked, move));
+  assert.throws(() =>
+    changeBoard(
+      {
+        ...b,
+        experiments: [
+          { cycles: [{ baseline: { post: id }, test: { post: "other" } }] },
+        ],
+      },
+      move,
+    ),
+  );
+  b = changeBoard(b, move);
+  assert.equal(b.posts[0].state, "scheduled");
+  assert.equal(b.posts[0].at, at);
+  b = changeBoard(
+    b,
+    plan(b, [b.accounts.find((a) => a.id === b.posts[0].account)]),
+  );
+  assert.throws(() => changeBoard(b, { ...move, at: future }));
+  b = changeBoard(b, { ...plan(b), schedule: false });
+  assert.equal(
+    changeBoard(b, { ...move, id: b.posts[0].id }).posts[0].state,
+    "draft",
+  );
+});
+test("campaigns and media survive recovery, and cannot mix brands", () => {
+  let b = fixture();
+  const attachment = { topic: crypto.randomUUID(), asset: crypto.randomUUID() };
+  b = changeBoard(b, { ...plan(b), campaign: "Launch", attachment });
+  const ids = b.posts.map((p) => p.id);
+  b = changeBoard(b, { op: "campaign", ids, name: "Spring" });
+  const copy = recover(JSON.parse(JSON.stringify(archive(b, () => undefined))));
+  assert.deepEqual(copy.posts[0].attachment, attachment);
+  assert.equal(copy.posts[1].campaign, "Spring");
+  b = changeBoard(b, plan(b, b.accounts.slice(2)));
+  assert.throws(() =>
+    changeBoard(b, {
+      op: "campaign",
+      ids: [...ids, b.posts[0].id],
+      name: null,
+    }),
+  );
+  assert.equal(b.posts.at(-1).campaign, "Spring");
+  assert.equal(
+    changeBoard(b, { op: "campaign", ids, name: null }).posts.at(-1).campaign,
+    undefined,
+  );
+});
+test("social media reads require configured owner and exclude foreign or generated assets", async (t) => {
+  t.after(() => {
+    delete process.env.VEYRA_SOCIAL_OWNER_KEY;
+  });
+  const key = (process.env.VEYRA_SOCIAL_OWNER_KEY = "v".repeat(40)),
+    auth = "Bearer " + key,
+    topic = crypto.randomUUID();
+  const controller = new SocialController(
+    {
+      list: async () => [{ id: topic }],
+      listMedia: async () => [
+        { id: "a", mime: "audio/wav" },
+        { id: "b", mime: "image/png", generated: true },
+        { id: "c", mime: "video/mp4" },
+      ],
+      readMediaBytes: async () => Buffer.from("clip"),
+    },
+    {},
+    {},
+  );
+  await assert.rejects(controller.media(undefined, { topic }));
+  await assert.rejects(controller.media(auth, { topic: crypto.randomUUID() }));
+  for (const asset of ["a", "b", "d"])
+    await assert.rejects(controller.media(auth, { topic, asset }));
+  assert.equal(
+    (await controller.media(auth, { topic, asset: "c" })).data.base64,
+    "Y2xpcA==",
+  );
+});

@@ -12,6 +12,7 @@ export default {
   experimental: { proxyClientMaxBodySize: "16mb" },
   async rewrites() {
     return [
+      { source: "/api/social/media", destination: `${API}/social/media` },
       { source: "/api/social/health", destination: `${API}/social/health` },
       { source: "/api/social/dispatch", destination: `${API}/social/dispatch` },
       { source: "/api/social/sync", destination: `${API}/social/sync` },

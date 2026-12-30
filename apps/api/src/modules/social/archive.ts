@@ -123,7 +123,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
   for (const p of b.posts) {
     shape(
       p,
-      "id account title plan at state text source remoteId latest url imported metrics history",
+      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment",
     );
     const a = accounts.get(p.account);
     check(
@@ -133,6 +133,17 @@ function validate(b: SocialBoard, uncertain: string[]) {
         ),
     );
     id(p.plan);
+    if (p.campaign !== undefined)
+      check(
+        str(p.campaign).trim() === p.campaign &&
+          p.campaign.length > 0 &&
+          p.campaign.length <= 80,
+      );
+    if (p.attachment !== undefined) {
+      shape(p.attachment, "topic asset");
+      id(p.attachment.topic);
+      id(p.attachment.asset);
+    }
     str(p.title);
     str(p.text);
     date(p.at);

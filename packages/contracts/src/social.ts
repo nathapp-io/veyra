@@ -36,7 +36,13 @@ export interface Measurement {
   views: number;
   interactions: number;
 }
+export interface SocialAsset {
+  topic: string;
+  asset: string;
+}
 export interface Delivery extends Variant {
+  campaign?: string;
+  attachment?: SocialAsset;
   id: string;
   plan: string;
   title: string;
@@ -205,11 +211,15 @@ export type SocialChange =
   | { op: "toggle"; id: string }
   | {
       op: "plan";
+      campaign?: string;
+      attachment?: SocialAsset;
       title: string;
       source?: Source;
       variants: Variant[];
       schedule: boolean;
     }
+  | { op: "move"; id: string; at: string }
+  | { op: "campaign"; ids: string[]; name: string | null }
   | { op: "edit"; id: string; text: string; at: string }
   | { op: "schedule" | "pause" | "cancel"; ids: string[] }
   | { op: "reconcile"; id: string; receiptId: string }
