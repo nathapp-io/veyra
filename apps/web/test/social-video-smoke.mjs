@@ -142,9 +142,103 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   assert.equal(await page.locator(".video-project").count(), 4);
   await page.goto(studioBase() + "/social?production=" + h.topic.id);
   const first = page.locator(".video-project").first();
-  await first.getByRole("button", { name: "Generate & review" }).click();
+  const enter = first.getByRole("button", { name: "Generate & review" });
+  // A late response from a closed dialog must not unmount a reopened editor.
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  await page.route(
+    "**/api/topics",
+    async (route) => {
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ status: 503, body: "unavailable" }).catch(() => {});
+      finished.resolve();
+    },
+    { times: 1 },
+  );
+  await enter.click();
+  await held.promise;
+  await click("Return to campaign");
+  await enter.click();
   await page.getByRole("region", { name: "Guided studio" }).waitFor();
   await page.getByRole("button", { name: "Recheck progress" }).waitFor();
+  const room = page.getByRole("dialog", { name: "Video production studio" });
+  const assetId = "55555555-5555-4555-8555-555555555555";
+  await page.route("**/revisions/*/media", (route) =>
+    route.fulfill({
+      json: {
+        ret: 0,
+        data: {
+          revisionId: new URL(route.request().url()).pathname.split("/").at(-2),
+          assets: [
+            {
+              id: assetId,
+              name: "fixture.png",
+              rights: "Synthetic",
+              size: 8,
+              mime: "image/png",
+            },
+          ],
+          slots: {
+            Hook: assetId,
+            Setup: null,
+            Change: null,
+            Result: null,
+            Takeaway: null,
+            Audio: null,
+          },
+        },
+      },
+    }),
+  );
+  await page.route("**/revisions/*/motion", (route) =>
+    route.request().method() === "POST"
+      ? route.abort()
+      : route.fulfill({
+          json: {
+            ret: 0,
+            data: {
+              revisionId: new URL(route.request().url()).pathname
+                .split("/")
+                .at(-2),
+              jobs: [],
+            },
+          },
+        }),
+  );
+  await room
+    .getByRole("button", { name: "Media & motion", exact: true })
+    .click();
+  await room.locator('[data-role="outputs"][data-tool="media"]').waitFor();
+  release.resolve();
+  await finished.promise;
+  const direction = room.locator('[data-role="motion-direction"]');
+  await direction.fill("A quiet pan");
+  const messages = [];
+  page.once("dialog", async (d) => {
+    messages.push(d.message());
+    await d.dismiss();
+  });
+  await room.locator("nav").getByRole("button", { name: "Narration" }).click();
+  assert.match(messages[0], /unsaved motion/);
+  assert.equal(await direction.inputValue(), "A quiet pan");
+  await room.locator('[data-role="motion-consent"]').check();
+  await room.locator('[data-role="motion-queue"]').click();
+  await room.locator('[data-role="motion-waiting"]').waitFor();
+  page.once("dialog", async (d) => {
+    messages.push(d.message());
+    await d.dismiss();
+  });
+  await click("Return to campaign");
+  assert.match(messages[1], /unconfirmed/);
+  await room.locator('[data-role="motion-retry"]').waitFor();
+  page.once("dialog", (d) => d.accept());
+  await room
+    .getByRole("button", { name: "Review cut", exact: true })
+    .first()
+    .click();
+  await room.locator('[data-role="outputs"][data-tool="preview"]').waitFor();
   await click("Return to campaign");
   await first.getByText("Preview and approve rendition").click();
   await first.getByLabel("Aspect ratio").selectOption("9:16");

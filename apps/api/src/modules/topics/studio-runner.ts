@@ -243,9 +243,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
    * to the imported-footage pool of an unrelated scene.
    */
   private qualifying(library: MediaAsset[], style: Style | undefined): MediaAsset[] {
-    const mimes = style === "Documentary" ? ["video/mp4"] : ["image/png", "image/jpeg"];
+    const mimes = style === "Documentary" ? ["video/mp4"] : ["image/png", "image/jpeg", "video/mp4"];
     return library.filter(asset => asset.rights.trim().length > 0 && asset.size > 0 &&
-        asset.generated === undefined && mimes.includes(asset.mime))
+        asset.generated === undefined && mimes.includes(asset.mime) &&
+        // Studio promotion writes these derived clips without motion provenance.
+        !(asset.mime === "video/mp4" && (asset.rights === "Original programmatic illustration" ||
+          asset.rights.startsWith("Approved library footage: "))))
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
@@ -297,7 +300,13 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         const taken = new Set(beats.filter((id): id is string => id !== null));
         return pool.find(asset => !taken.has(asset.id.toLowerCase()))?.id.toLowerCase() ?? null;
       }
-      return pool.length === 0 ? null : pool[index % pool.length]!.id.toLowerCase();
+      // A named insert belongs to one beat. Never repeat a single clip across
+      // all five scenes or consume an unrelated upload from the same library.
+      const insert = pool.find(asset => asset.mime === "video/mp4" &&
+        asset.name.toLowerCase().split(/[^a-z0-9]+/)[0] === NARRATION_BEATS[index]!.toLowerCase());
+      if (insert) return insert.id.toLowerCase();
+      const stills = pool.filter(asset => asset.mime !== "video/mp4");
+      return stills.length === 0 ? null : stills[index % stills.length]!.id.toLowerCase();
     };
     // The creator worded this drawing, so nothing from the library takes its place.
     const drawings = candidate.shape === 2 ? candidate.sceneGraphics : undefined;

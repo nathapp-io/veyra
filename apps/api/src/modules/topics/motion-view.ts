@@ -11,7 +11,7 @@ import type { SavedSlots } from "./render-view";
 /** The five visual beats a generated clip can replace, in scene order. */
 export const MOTION_BEATS = ["Hook", "Setup", "Change", "Result", "Takeaway"] as const;
 
-/** The only workflow version a motion job is ever admitted for. */
+/** Default profile for existing jobs. */
 export const MOTION_WORKFLOW: MotionWorkflow = "wan22-i2v-v1";
 
 /** The longest direction a job may store, in code points after trimming. */
@@ -104,7 +104,7 @@ export function isMotionSeed(value: unknown): value is number {
 
 /** Whether one workflow name is the pinned version this build renders. */
 export function isMotionWorkflow(value: unknown): value is MotionWorkflow {
-  return value === MOTION_WORKFLOW;
+  return value === MOTION_WORKFLOW || value === "wan22-5b-shift5-v1" || value === "wan22-a14b-v1";
 }
 
 /** Whether one MIME type is a still a motion job can animate. */

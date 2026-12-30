@@ -314,3 +314,26 @@ def test_cover_accepts_the_api_bounded_subtitle(modules: tuple[Any, Any]) -> Non
         assert image.format == "PNG" and image.size == (1080, 1920)
     with pytest.raises(media.MediaError):
         media.cover({"title": "Synthetic compression", "subtitle": "x" * 241, "style": "Simple"})
+
+
+def test_short_insert_resolves_to_card_without_stretching_documentary(
+    modules: tuple[Any, Any], tmp_path: Path,
+) -> None:
+    _, media = modules
+    source = tmp_path / "insert.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                    "color=blue:size=180x320:rate=24", "-frames:v", "49", "-an",
+                    "-c:v", "libx264", str(source)], check=True, timeout=30)
+    data = source.read_bytes()
+    job = claim()
+    job["payload"]["scene"]["seconds"] = 4
+    job["payload"]["asset"] = {"inputId": INPUT, "mime": "video/mp4", "bytes": len(data), "rights": "Synthetic"}
+    job["inputs"] = [{"source": "media", "id": INPUT, "mime": "video/mp4", "bytes": len(data),
+                      "base64": base64.b64encode(data).decode()}]
+    result = media.process(job, threading.Event())
+    frames = decode_frames(base64.b64decode(result["clip"]), tmp_path)
+    assert len(frames) == 120
+    assert frames[0][2] > 230 and frames[-1][0] > 140
+    job["payload"]["style"] = "Documentary"
+    with pytest.raises(media.MediaError):
+        media.process(job, threading.Event())

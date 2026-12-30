@@ -2127,3 +2127,76 @@ def test_an_unusable_history_reply_fails_without_a_second_poll(
     assert len([r for r in comfy.requests if r.path == f"/history/{PROMPT_ID}"]) == 1
     assert not any(request.path.startswith("/view") for request in comfy.requests)
     assert_one_null_finish(api)
+
+
+def test_paired_trial_uses_identical_stills_and_real_worker_protocol(
+    tmp_path: Path, media: Media
+) -> None:
+    """Exercise twelve paired requests against loopback, with no GPU calls."""
+    import csv
+    import hashlib
+
+    from veyra_worker.motion_trial import prepare
+
+    root = tmp_path / "trial"
+    prepare(root)
+    with pytest.raises(FileExistsError):
+        prepare(root)
+    with (root / "key.csv").open() as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 15
+    review = (root / "review.html").read_text()
+    seen: set[tuple[str, int, str]] = set()
+    for row in rows:
+        png = (root / row["input_file"]).read_bytes()
+        assert png == (root / (row["fixture"] + ".png")).read_bytes()
+        assert hashlib.sha256(png).hexdigest() == row["input_digest"]
+        if row["recipe"] == "still":
+            continue
+        assert row["blind_id"] + ".mp4" in review
+        assert row["direction"] not in review
+        seed = int(row["seed"])
+        direction = row["direction"]
+        seen.add((row["fixture"], seed, row["recipe"]))
+        claim = make_claim(seed=seed, direction=direction,
+                           still_b64=base64.b64encode(png).decode("ascii"))
+        with services(
+            api_responder(api_envelope(claim)), comfy_responder(media.clip)
+        ) as (api, comfy):
+            assert run_motion(api, comfy) == (0, "ready\n", "")
+        # The loopback API uses a fixed job UUID. Normalize only that ID.
+        graph = (root / (row["job_id"] + ".json")).read_text()
+        assert body_json(comfy.requests[1]) == {
+            "prompt": json.loads(graph.replace(row["job_id"], JOB))
+        }
+    assert seen == {
+        (name, seed, recipe)
+        for name in ("Bottle", "Socket", "Herb")
+        for seed in (4201, 4202)
+        for recipe in ("A", "B")
+    }
+
+
+def test_motion_profiles_and_a14b_interlock(media: Media, monkeypatch: pytest.MonkeyPatch) -> None:
+    from veyra_worker import motion_graph as graph
+
+    for profile in (graph.SHIFT_TRIAL, graph.DUAL):
+        claim = make_claim(workflow=profile)
+        if profile == graph.DUAL:
+            monkeypatch.delenv("VEYRA_ENABLE_WAN_A14B", raising=False)
+            with services(api_responder(api_envelope(claim)), comfy_responder(media.clip)) as (api, comfy):
+                assert run_motion(api, comfy)[0] == 1
+                assert not comfy.requests
+            monkeypatch.setenv("VEYRA_ENABLE_WAN_A14B", "yes")
+        with services(api_responder(api_envelope(claim), api_envelope(public_job(workflow=profile))),
+                      comfy_responder(media.clip)) as (api, comfy):
+            assert run_motion(api, comfy)[0] == 0
+        nodes = cast(dict[str, Any], body_json(comfy.requests[1])["prompt"])
+        assert nodes["8"]["inputs"]["shift"] == 5
+        if profile == graph.DUAL:
+            assert nodes["7"]["class_type"] == "WanImageToVideo"
+            assert nodes["9"]["inputs"]["latent_image"] == ["15", 0]
+            assert nodes["9"]["inputs"]["start_at_step"] == nodes["15"]["inputs"]["end_at_step"]
+            assert nodes["9"]["inputs"]["add_noise"] == "disable"
+        else:
+            assert nodes["9"]["class_type"] == "KSampler"

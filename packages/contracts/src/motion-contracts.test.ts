@@ -38,7 +38,7 @@ const queueKeys: Expect<
   >
 > = true;
 const queueSeed: Expect<Equal<QueueMotion["seed"], number>> = true;
-const queueWorkflow: Expect<Equal<QueueMotion["workflow"], "wan22-i2v-v1">> = true;
+const queueWorkflow: Expect<Equal<QueueMotion["workflow"], "wan22-i2v-v1" | "wan22-5b-shift5-v1" | "wan22-a14b-v1">> = true;
 const queueConsent: Expect<Equal<QueueMotion["allowTransfer"], true>> = true;
 const zeroSeedQueue: QueueMotion = { ...hookQueue, seed: 0 };
 const maxSeedQueue: QueueMotion = { ...hookQueue, seed: 2147483647 };
@@ -63,7 +63,7 @@ const falseConsentQueue: QueueMotion = {
 // AC-4 — QueueMotion rejects a different workflow or a string seed.
 const otherWorkflowQueue: QueueMotion = {
   ...hookQueue,
-  // @ts-expect-error Only the pinned wan22-i2v-v1 workflow is accepted.
+  // @ts-expect-error Only registered workflow versions are accepted.
   workflow: "wan22-i2v-v0",
 };
 const stringSeedQueue: QueueMotion = {
@@ -95,7 +95,7 @@ const motionJobStates: Expect<
 > = true;
 const motionJobAssetId: Expect<Equal<MotionJob["assetId"], string | null>> = true;
 const motionJobBeat: Expect<Equal<MotionJob["beat"], MotionBeat>> = true;
-const motionJobWorkflow: Expect<Equal<MotionJob["workflow"], "wan22-i2v-v1">> = true;
+const motionJobWorkflow: Expect<Equal<MotionJob["workflow"], "wan22-i2v-v1" | "wan22-5b-shift5-v1" | "wan22-a14b-v1">> = true;
 const motionJobKeys: Expect<
   Equal<
     keyof MotionJob,
@@ -197,7 +197,7 @@ const motionClaimImageKeys: Expect<Equal<keyof MotionClaim["image"], "mime" | "b
 const motionClaimImageMime: Expect<
   Equal<MotionClaim["image"]["mime"], "image/png" | "image/jpeg">
 > = true;
-const motionClaimWorkflow: Expect<Equal<MotionClaim["workflow"], "wan22-i2v-v1">> = true;
+const motionClaimWorkflow: Expect<Equal<MotionClaim["workflow"], "wan22-i2v-v1" | "wan22-5b-shift5-v1" | "wan22-a14b-v1">> = true;
 const motionClaimWithoutBytes: MotionClaim = {
   ...motionClaim,
   // @ts-expect-error The claim carries the still bytes as base64.
@@ -219,7 +219,7 @@ const audioImageClaim: MotionClaim = {
 const unsupportedVersionClaim: MotionClaim = { ...motionClaim, version: 2 };
 const unknownWorkflowClaim: MotionClaim = {
   ...motionClaim,
-  // @ts-expect-error Only the pinned wan22-i2v-v1 workflow is claimed.
+  // @ts-expect-error Only registered workflow versions are claimed.
   workflow: "wan22-i2v-v0",
 };
 
@@ -275,7 +275,7 @@ const provenanceKeys: Expect<
   Equal<keyof MotionProvenance, "jobId" | "sourceAssetId" | "revisionId" | "beat" | "workflow">
 > = true;
 const provenanceBeat: Expect<Equal<MotionProvenance["beat"], MotionBeat>> = true;
-const provenanceWorkflow: Expect<Equal<MotionProvenance["workflow"], "wan22-i2v-v1">> = true;
+const provenanceWorkflow: Expect<Equal<MotionProvenance["workflow"], "wan22-i2v-v1" | "wan22-5b-shift5-v1" | "wan22-a14b-v1">> = true;
 const assetGenerated: Expect<
   Equal<MediaAsset["generated"], MotionProvenance | undefined>
 > = true;
@@ -347,7 +347,7 @@ const unpinnedWorkflowProvenance: MediaAsset = {
   ...generatedAssetFields,
   generated: {
     ...completeProvenance,
-    // @ts-expect-error Provenance records the pinned wan22-i2v-v1 workflow only.
+    // @ts-expect-error Provenance requires a registered workflow version.
     workflow: "wan22-i2v-v0",
   },
 };

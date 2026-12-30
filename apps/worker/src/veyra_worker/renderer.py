@@ -155,6 +155,7 @@ class _MediaInfo:
     kind: MediaKind
     width: int
     height: int
+    seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,7 @@ class _AudioContainer:
 class _Visual:
     path: str
     is_clip: bool
+    seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -532,7 +534,7 @@ def _probe_media(
         "-show_entries",
         (
             "format=format_name:"
-            "stream=codec_type,codec_name,width,height,sample_rate,channels,avg_frame_rate"
+            "stream=codec_type,codec_name,width,height,sample_rate,channels,avg_frame_rate,duration"
         ),
         "-of",
         "json",
@@ -567,6 +569,7 @@ def _probe_media(
     width: int | None = None
     height: int | None = None
     has_audio = False
+    seconds: float | None = None
     streams_value = info.get("streams")
     if not isinstance(streams_value, list):
         raise RenderError("media", "invalid or unsupported input media")
@@ -583,6 +586,10 @@ def _probe_media(
             if type(stream_width) is int and type(stream_height) is int:
                 width = stream_width
                 height = stream_height
+                with suppress(ValueError, OverflowError):
+                    duration = float(str(stream.get("duration")))
+                    if 0 < duration < 86400:
+                        seconds = duration
 
     token_set = set(tokens)
     if token_set <= _IMAGE_FORMATS:
@@ -594,7 +601,7 @@ def _probe_media(
         if width is None or height is None:
             raise RenderError("media", "invalid or unsupported input media")
         _check_clip_dimensions(width, height)
-        return _MediaInfo(kind="clip", width=width, height=height)
+        return _MediaInfo(kind="clip", width=width, height=height, seconds=seconds)
     if token_set == {"wav"}:
         if not has_audio:
             raise RenderError("media", "invalid or unsupported input media")
@@ -1224,9 +1231,16 @@ def _encode_video(
                     visual.path,
                 ]
             )
+            # Preserve short end holds. For a long gap, resolve to the
+            # existing caption field before the overlay so words stay sharp.
+            transition = ""
+            if (visual.seconds is not None and board.style != "Documentary"
+                    and duration - visual.seconds >= 1 and captions[index]):
+                start = max(0.0, visual.seconds - 0.12)
+                transition = f"fade=t=out:st={start:.4f}:d=0.32:c=0x{field},"
             parts.append(
                 f"[{visual_input}:v]{first_only}{scale_pad},fps={_FPS},setpts=PTS-STARTPTS,"
-                f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},"
+                f"tpad=stop_mode=clone:stop_duration={duration + 0.5:.3f},{transition}"
                 f"trim=end_frame={count},setpts=PTS-STARTPTS[b{index}]"
             )
         base = f"b{index}"
@@ -1391,7 +1405,7 @@ def render(
             is_clip = info.kind == "clip"
             if parsed_board.style == "Documentary" and not is_clip:
                 raise RenderError("media", "Documentary requires real footage in every beat")
-            visual_specs.append(_Visual(path=slot, is_clip=is_clip))
+            visual_specs.append(_Visual(path=slot, is_clip=is_clip, seconds=info.seconds))
         visuals: tuple[
             _Visual | None, _Visual | None, _Visual | None, _Visual | None, _Visual | None
         ] = (

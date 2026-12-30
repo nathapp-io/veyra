@@ -1,5 +1,8 @@
+import { MotionReview } from "./motion-review";
+import { MotionPlanner } from "./motion-plan";
 import { useEffect, useRef, useState } from "react";
 import type {
+  PreviewBoardScene,
   MediaAsset,
   MediaView,
   MotionBeat,
@@ -14,6 +17,8 @@ import type {
 } from "@veyra/contracts";
 import {
   VISUAL_BEATS,
+  profiles,
+  isProfile,
   generatedOf,
   isCanonicalUuid,
   isMotionBeat,
@@ -22,7 +27,7 @@ import {
   validMediaView,
 } from "./media-view";
 
-/** The only workflow version this studio may request. */
+/** Default model for new jobs. */
 const WORKFLOW: MotionWorkflow = "wan22-i2v-v1";
 /** The largest seed the worker's 32-bit generator accepts. */
 const MAX_SEED = 2147483647;
@@ -159,7 +164,7 @@ function validJob(value: unknown, revisionId: string): value is MotionJob {
     Number.isInteger(value.seed) &&
     value.seed >= 0 &&
     value.seed <= MAX_SEED &&
-    value.workflow === WORKFLOW &&
+    isProfile(value.workflow) &&
     isMotionState(value.state) &&
     (value.assetId === null || isCanonicalUuid(value.assetId))
   );
@@ -288,12 +293,14 @@ export function Motion({
   revisionId,
   view,
   style,
+  scenes,
   needsReview,
   active,
   refreshKey = 0,
   guard,
   mediaPending,
   onAdoptView,
+  onLeaveWarning,
   onReloadView,
 }: {
   topicId: string;
@@ -302,6 +309,7 @@ export function Motion({
   view: MediaView;
   /** The saved board's treatment: only Color and Simple animate a still. */
   style: Style;
+  scenes: PreviewBoardScene[];
   /** Whether the brief behind this saved revision is flagged for review. */
   needsReview: boolean;
   /** Whether the topic is in the active collection. */
@@ -312,6 +320,7 @@ export function Motion({
   guard: MediaGuard;
   /** True while an ordinary media mutation or refresh is in flight. */
   mediaPending: boolean;
+  onLeaveWarning?: (message: string) => void;
   /**
    * Adopt a MediaView a confirmed choice returned, only while the displayed
    * view is still the generation the choice was based on.
@@ -325,7 +334,9 @@ export function Motion({
   const [pending, setPending] = useState<Pending>("");
   const [problem, setProblem] = useState("");
   const [beat, setBeat] = useState<MotionBeat | null>(null);
-  const [direction, setDirection] = useState("");
+  const [workflow, selectWorkflow] = useState<MotionWorkflow>(WORKFLOW);
+  const [draftDirection, setDirection] = useState("");
+  const [suggestedFor, setSuggestedFor] = useState("");
   const [seedText, setSeedText] = useState(DEFAULT_SEED);
   // A permission is granted for one concrete source of this panel; every
   // change of the beat or of its still, including a detour through an
@@ -382,6 +393,8 @@ export function Motion({
     consentEpochRef.current += 1;
   }
   const consentStampNow = `${consentEpochRef.current}:${sourceKey}`;
+  // Manual directions can be reused. Planner suggestions belong to one still.
+  const direction = !suggestedFor || suggestedFor === consentStampNow ? draftDirection : "";
   const consent = sourceKey !== "" && consentStamp === consentStampNow;
   function setConsent(given: boolean) {
     setConsentStamp(given ? consentStampNow : "");
@@ -401,6 +414,7 @@ export function Motion({
     setPending("");
     setProblem("");
     setBeat(null);
+    selectWorkflow(WORKFLOW);
     setDirection("");
     setSeedText(DEFAULT_SEED);
     setConsentStamp("");
@@ -602,6 +616,16 @@ export function Motion({
     }
   }
 
+  const leaveWarning = waiting.length || unresolved || pending === "queue" || pending === "choice"
+    ? "A motion request is unconfirmed. Leaving can lose the recovery controls and will not cancel the job. Leave anyway?"
+    : direction || seedText !== DEFAULT_SEED || workflow !== WORKFLOW
+      ? "Discard the unsaved motion settings?"
+      : "";
+  useEffect(() => {
+    onLeaveWarning?.(leaveWarning);
+    return () => onLeaveWarning?.("");
+  }, [onLeaveWarning, leaveWarning]);
+
   const trimmedDirection = directionValue(direction);
   const seed = seedValue(seedText);
   const liveJob =
@@ -643,7 +667,7 @@ export function Motion({
         sourceAssetId: source.id,
         direction: trimmedDirection,
         seed,
-        workflow: WORKFLOW,
+        workflow,
         allowTransfer: true,
       },
       false,
@@ -933,6 +957,35 @@ export function Motion({
           </div>
           {source !== null && (
             <>
+              <label>ComfyUI model and workflow
+                <select aria-label="ComfyUI model and workflow" value={workflow}
+                  disabled={pending !== "" || mediaPending}
+                  onChange={event => {
+                    if (isProfile(event.target.value)) {
+                      selectWorkflow(event.target.value);
+                      setConsent(false);
+                    }
+                  }}>
+                  {Object.entries(profiles).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+              <p className="info">{workflow === "wan22-a14b-v1"
+                ? "Experimental. Requires two 14B weights, the Wan 2.1 VAE and operator enablement. Confirm capacity first."
+                : workflow === "wan22-5b-shift5-v1"
+                  ? "Experimental. Compare shift 5 against standard shift 8 with the same still and seed."
+                  : "Standard uses 20 steps and shift 8."} Worker availability is unverified. Queue only for a supervised run.</p>
+              <MotionPlanner
+                key={consentStampNow}
+                beat={activeBeat}
+                scene={scenes[VISUAL_BEATS.indexOf(activeBeat)]}
+                url={`${motionUrl}/still/${encodeURIComponent(source.id)}`}
+                disabled={pending !== "" || mediaPending}
+                apply={(text) => {
+                  setSuggestedFor(consentStampNow);
+                  setDirection(text);
+                  setConsent(false);
+                }}
+              />
               <div className="motion-fields">
                 <label>
                   Direction
@@ -940,7 +993,10 @@ export function Motion({
                     data-role="motion-direction"
                     value={direction}
                     disabled={pending !== ""}
-                    onChange={(event) => setDirection(event.target.value)}
+                    onChange={(event) => {
+                      setSuggestedFor("");
+                      setDirection(event.target.value);
+                    }}
                   />
                 </label>
                 <label>
@@ -974,7 +1030,7 @@ export function Motion({
                 data-beat={activeBeat}
                 data-source-asset-id={source.id}
                 data-seed={seed === null ? "" : String(seed)}
-                data-workflow={WORKFLOW}
+                data-workflow={workflow}
                 aria-label="Motion request preview"
               >
                 <p>
@@ -1001,7 +1057,7 @@ export function Motion({
                 </p>
                 <p>
                   Workflow{" "}
-                  <span data-part="motion-workflow">{WORKFLOW}</span>
+                  <span data-part="motion-workflow">{workflow}</span>
                 </p>
                 <p>
                   Destination{" "}
@@ -1072,6 +1128,7 @@ export function Motion({
               aria-label="Motion comparison"
             >
               <h6>Compare</h6>
+              <p>{profiles[candidate.workflow]} · Seed {candidate.seed}</p>
               <figure>
                 <img
                   data-role="motion-source-image"
@@ -1101,6 +1158,11 @@ export function Motion({
                   </span>
                 </figcaption>
               </figure>
+              <MotionReview
+                url={motionUrl}
+                job={candidate}
+                peers={jobs.filter(j => j.state === "ready" && j.beat === candidate.beat && j.sourceAssetId === candidate.sourceAssetId)}
+              />
               <p className="info" data-role="motion-artifact-warning">
                 {ARTIFACT_WARNING}
               </p>
@@ -1147,7 +1209,7 @@ export function Motion({
                 >
                   <span data-part="job-beat">{job.beat}</span> ·{" "}
                   <span data-part="job-state">{STATE_LABELS[job.state]}</span> ·
-                  seed <span data-part="job-seed">{job.seed}</span>
+                  seed <span data-part="job-seed">{job.seed}</span> · {profiles[job.workflow]}
                   {source !== null &&
                     job.state === "ready" &&
                     job.beat === activeBeat &&

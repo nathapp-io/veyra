@@ -337,3 +337,8 @@
     margin-top: 5px;
   }
 }
+
+.production-room nav { margin: 12px 0 20px; }
+.production-room nav button[aria-pressed="true"] { background: var(--accent); color:white; }
+.production-room .outputs { min-width:0; max-width:100%; }
+.production-room .motion-panel select { width:100%; }

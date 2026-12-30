@@ -510,6 +510,46 @@ test("AC-1: a saved board with no eligible still offers no motion at all", async
 
 // --- AC-2 -----------------------------------------------------------------
 
+test("crop and text-only advice require explicit actions and never queue a job", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({assets:[still(1), still(2)], slots:{ Hook:assetId(1), Setup:assetId(2) }}),
+  });
+  const page = h.page;
+  const pair = {provider:"test", modelId:"local"};
+  const sent = [];
+  await page.route("**/api/ai/options", route => route.fulfill({json:{ret:0,data:{pairs:[pair]}}}));
+  await page.route("**/api/ai/motion-plan", route => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({json:{ret:0,data:{treatment:"motion",reason:"A quiet opening",direction:"Slide right."}}});
+  });
+  let available = false;
+  await page.route("**/motion/still/*", route => available
+    ? route.fulfill({contentType:"image/png",body:PNG_BYTES})
+    : route.fulfill({status:503,body:"temporary"}));
+  await openMotion(h);
+  const click = name => page.getByRole("button",{name,exact:true}).click();
+  await page.getByText(/Plan another 1.96 s/).waitFor();
+  await click("Preview input crop");
+  await page.getByText(/Image unavailable/).waitFor();
+  available = true;
+  await click("Retry crop");
+  await page.getByText(/keeps about 58%/).waitFor();
+  await click("Slow push");
+  await consentBox(h).check();
+  await click("Plan with AI");
+  await page.getByText(/Send this saved scene/).waitFor();
+  assert.equal(sent.length,0);
+  await click("Send scene text for advice");
+  await click("Use suggested direction");
+  assert.deepEqual(sent,[{...pair,scene:SCENES[0],beat:"Hook",confirmed:true}]);
+  assert.equal(await directionInput(h).inputValue(),"Slide right.");
+  assert.equal(await consentBox(h).isChecked(),false);
+  assert.equal(h.api.posts().length,0);
+  await beatSelect(h).selectOption("Setup");
+  assert.equal(await page.getByText("A quiet opening").count(),0);
+  assert.equal(await directionInput(h).inputValue(), "");
+});
+
 test("AC-2: the request shows source, rights, beat, direction, seed, workflow, destination and retention", async (t) => {
   const h = await openStudio(t, {
     media: mediaView({
@@ -767,6 +807,56 @@ test("AC-6: refresh shows the job states with the interrupted warning and a fres
   assert.equal(posts.length, 2);
   assert.notEqual(JSON.parse(posts[1].body).requestId, JSON.parse(posts[0].body).requestId);
   assert.equal(JSON.parse(posts[1].body).beat, "Hook");
+});
+
+test("switching ComfyUI profiles requires fresh consent and preserves the selection", async t => {
+  const h = await openStudio(t, {
+    media: mediaView({assets:[still(1)], slots:{Hook:assetId(1)}}),
+  });
+  await openMotion(h);
+  await fillRequest(h);
+  const select = h.page.getByLabel("ComfyUI model and workflow");
+  await select.selectOption("wan22-5b-shift5-v1");
+  assert.equal(await consentBox(h).isChecked(),false);
+  assert.equal(await queueButton(h).isDisabled(),true);
+  await consentBox(h).check();
+  await Promise.all([waitsForPost(h,"/motion"),queueButton(h).click()]);
+  assert.equal(JSON.parse(h.api.posts()[0].body).workflow,"wan22-5b-shift5-v1");
+});
+
+test("ratings follow each candidate without selecting it",async t=>{
+  const h=await openStudio(t,{
+    media:mediaView({assets:[still(1)],slots:{Hook:assetId(1)}}),
+    jobs:[job(1),job(2,{workflow:"wan22-a14b-v1"})],
+  });
+  await openMotion(h);
+  const panel=compare(h).locator("details");
+  await panel.locator("summary").click();
+  for(const select of await panel.locator("select").all()) await select.selectOption("5");
+  await panel.locator("summary").filter({hasText:"Strong"}).waitFor();
+  await jobRow(h,1).getByRole("button").click();
+  await panel.locator("summary").filter({hasText:"Unrated"}).waitFor();
+  await panel.locator("input").check();
+  await panel.locator("summary").filter({hasText:"Rejected"}).waitFor();
+  await jobRow(h,2).getByRole("button").click();
+  await panel.locator("summary").filter({hasText:"Strong"}).waitFor();
+  assert.equal(h.api.choicePosts().length,0);
+});
+
+test("browser decodes a synthetic Wan-shaped clip and flags a freeze", {
+  skip:process.env.VEYRA_TEST_MOTION_SCAN!=="yes",
+},async t=>{
+  const result=spawnSync("ffmpeg",["-v","error","-f","lavfi","-i","color=blue:size=480x832:rate=24",
+    "-frames:v","49","-c:v","libx264","-movflags","frag_keyframe+empty_moov","-f","mp4","pipe:1"]);
+  assert.equal(result.status,0);
+  const h=await openStudio(t,{
+    media:mediaView({assets:[still(1)],slots:{Hook:assetId(1)}}),jobs:[job(1)],
+  });
+  await h.page.route("**/motion/*/clip",route=>route.fulfill({contentType:"video/mp4",body:result.stdout}));
+  await openMotion(h);
+  await compare(h).locator("summary").click();
+  await compare(h).getByRole("button",{name:"Check frames"}).click();
+  await compare(h).getByText(/Little movement/).waitFor({timeout:30000});
 });
 
 // --- AC-7 -----------------------------------------------------------------
@@ -1946,10 +2036,12 @@ test(
     assert.deepEqual(
       motionRules.map((rule) => rule.source).sort(),
       [
+        "/api/ai/motion-plan",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/choice",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/clip",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/source",
+        "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/still/:assetId",
       ],
     );
     for (const rule of motionRules) {

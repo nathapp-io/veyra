@@ -338,6 +338,7 @@ model MotionJob {
   source         MediaAsset       @relation("MotionSource", fields: [topicId, sourceAssetId], references: [topicId, id])
   direction      String
   seed           Int
+  /// Versioned allowlist enforced by motion_jobs_workflow_check in migration 0024.
   workflow       String           @default("wan22-i2v-v1")
   // The explicit permission to animate this still; never inferred from an import.
   allowTransfer  Boolean

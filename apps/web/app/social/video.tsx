@@ -13,14 +13,51 @@ const GuidedStudio = dynamic(
   () => import("../studio-run").then((m) => m.StudioRun),
   { loading: () => <p>Loading AI Studio…</p> },
 );
-function ProductionRoom({ topicId }: { topicId: string }) {
+const SceneTools = dynamic(
+  () => import("../outputs").then((m) => m.OutputsPanel),
+  {
+    loading: () => <p>Loading saved video…</p>,
+  },
+);
+const productionSteps = {
+  studio: "AI Studio",
+  video: "Storyboard",
+  media: "Media & motion",
+  narration: "Narration",
+  preview: "Review cut",
+};
+type Step = keyof typeof productionSteps;
+function ProductionRoom({
+  topicId,
+  invalidate,
+}: {
+  topicId: string;
+  invalidate: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
   const [topic, set] = useState<Topic>();
   const [error, warn] = useState("");
   const [dirty, mark] = useState(false);
+  const [step, select] = useState<Step>("studio");
+  const [motionWarning, setMotionWarning] = useState("");
+  function switchStep(next: Step) {
+    if (
+      next === step ||
+      (motionWarning && !confirm(motionWarning)) ||
+      (dirty && !confirm("Discard unsaved edits before changing steps?"))
+    )
+      return;
+    mark(false);
+    select(next);
+  }
   function close() {
+    if (motionWarning && !confirm(motionWarning)) return;
     if (dirty && !confirm("Discard unsaved corrections?")) return;
+    opening.current?.abort();
     dialog.current?.close();
+    select("studio");
     set(undefined);
     mark(false);
   }
@@ -29,15 +66,19 @@ function ProductionRoom({ topicId }: { topicId: string }) {
       <button
         onClick={async () => {
           warn("");
+          invalidate();
+          opening.current?.abort();
+          const controller = new AbortController();
+          opening.current = controller;
           dialog.current?.showModal();
           try {
-            const t = (await request<Topic[]>("topics", "")).find(
-              (t) => t.id === topicId && t.format !== "Post",
-            );
+            const t = (
+              await request<Topic[]>("topics", "", undefined, controller.signal)
+            ).find((t) => t.id === topicId && t.format !== "Post");
             if (!t) throw Error("This topic is no longer active.");
-            if (dialog.current?.open) set(t);
+            if (!controller.signal.aborted && dialog.current?.open) set(t);
           } catch (e) {
-            warn((e as Error).message);
+            if (!controller.signal.aborted) warn((e as Error).message);
           }
         }}
       >
@@ -59,7 +100,45 @@ function ProductionRoom({ topicId }: { topicId: string }) {
         {error ? (
           <p role="alert">{error}</p>
         ) : topic ? (
-          <GuidedStudio topic={topic} onDirtyChange={mark} />
+          <>
+            <nav className="line" aria-label="Video production steps">
+              {(Object.keys(productionSteps) as Step[]).map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-pressed={step === id}
+                  onClick={() => switchStep(id)}
+                >
+                  {productionSteps[id]}
+                </button>
+              ))}
+            </nav>
+            {step === "studio" ? (
+              <GuidedStudio topic={topic} onDirtyChange={mark} />
+            ) : (
+              <SceneTools
+                key={step}
+                topicId={topic.id}
+                format={topic.format}
+                style={topic.style}
+                start={step}
+                onMotionWarning={setMotionWarning}
+                go={(target) =>
+                  switchStep(
+                    Object.hasOwn(productionSteps, target)
+                      ? (target as Step)
+                      : "studio",
+                  )
+                }
+                // OutputsPanel already confirmed the discard before calling back.
+                onBack={() => {
+                  mark(false);
+                  select("studio");
+                }}
+                onDirtyChange={mark}
+              />
+            )}
+          </>
         ) : (
           <p>Opening topic…</p>
         )}
@@ -190,7 +269,14 @@ export function VideoProject({
             : "Finish the script and approve the cut before scheduling."}
       </p>
       <div className="line">
-        <ProductionRoom topicId={project.topic} />
+        <ProductionRoom
+          topicId={project.topic}
+          invalidate={() => {
+            stop.current?.abort();
+            wait(false);
+            update({});
+          }}
+        />
         {[
           ["studio", "Full workspace"],
           ["video", "Storyboard"],
@@ -390,7 +476,8 @@ export function VideoProject({
             {pinned &&
               pinned.digest === media.cut.digest &&
               pinned.revision === media.cut.revision &&
-              (pinned.placement ?? "auto") === (media.cut.placement ?? "auto") &&
+              (pinned.placement ?? "auto") ===
+                (media.cut.placement ?? "auto") &&
               pinned.job === media.cut.job && (
                 <div className="line">
                   <a download={pinned.digest + ".mp4"} href={media.mp4}>

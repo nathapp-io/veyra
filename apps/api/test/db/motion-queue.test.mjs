@@ -497,3 +497,14 @@ databaseCase("0013 an imported still and its saved assignment survive applying 0
   const rows = await motionRows(fixture, seeded.subject.id);
   assert.deepEqual(rows.map((row) => row.id), [job.id]);
 });
+
+databaseCase("experimental motion profiles round-trip through the database", async (t) => {
+  const { store } = await context(t);
+  const seed = await motionSeed(store, { title: "Motion profiles" });
+  for (const [beat, workflow] of [["Hook", "wan22-5b-shift5-v1"], ["Setup", "wan22-a14b-v1"]]) {
+    const job = await store.queueMotion(seed.subject.id, seed.revisionId, motionBody(seed, beat, {workflow}));
+    assert.equal(job.workflow, workflow);
+    const view = await store.readMotion(seed.subject.id, seed.revisionId);
+    assert.equal(view.jobs.find(j => j.id === job.id).workflow, workflow);
+  }
+});

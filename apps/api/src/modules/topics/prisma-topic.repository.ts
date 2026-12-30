@@ -142,6 +142,7 @@ import { decodeNarrationAudio } from "./narration-audio";
 import {
   MOTION_LEASE_MS,
   motionRequestInput,
+  isMotionWorkflow,
   planMotionQueue,
   projectMotionJob,
   projectMotionView,
@@ -3388,8 +3389,8 @@ function storedMotionBeat(value: string): MotionBeat {
 }
 
 /** One stored workflow name as the pinned version the schema allows. */
-function storedMotionWorkflow(value: string): "wan22-i2v-v1" {
-  if (value === "wan22-i2v-v1") return value;
+function storedMotionWorkflow(value: string): StoredMotionJob["workflow"] {
+  if (isMotionWorkflow(value)) return value;
   throw new TypeError(`Stored motion workflow is unknown: ${value}`);
 }
 

@@ -18,8 +18,15 @@ export const VISUAL_BEATS: readonly MotionBeat[] = [
 /** The six slot names every saved media view carries. */
 export const MEDIA_SLOTS = [...VISUAL_BEATS, "Audio"] as const;
 
-/** The only workflow version a motion job may report. */
-const MOTION_WORKFLOW: MotionWorkflow = "wan22-i2v-v1";
+export const profiles: Record<MotionWorkflow, string> = {
+  "wan22-i2v-v1": "Wan 2.2 · 5B · Standard",
+  "wan22-5b-shift5-v1": "Wan 2.2 · 5B · Shift 5 trial",
+  "wan22-a14b-v1": "Wan 2.2 · A14B · Dual model trial",
+};
+
+export function isProfile(value: unknown): value is MotionWorkflow {
+  return typeof value === "string" && Object.hasOwn(profiles, value);
+}
 
 const MIMES = ["image/png", "image/jpeg", "audio/wav", "video/mp4"] as const;
 const ASSET_KEYS = ["id", "name", "mime", "size", "rights"];
@@ -77,7 +84,7 @@ export function validProvenance(
     isCanonicalUuid(value.sourceAssetId) &&
     isCanonicalUuid(value.revisionId) &&
     isMotionBeat(value.beat) &&
-    value.workflow === MOTION_WORKFLOW &&
+    isProfile(value.workflow) &&
     (revisionId === undefined || value.revisionId === revisionId)
   );
 }

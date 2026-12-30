@@ -1,6 +1,7 @@
 import { useToolEntry } from "./use-tool-entry";
 import { type Ref, useImperativeHandle, useEffect, useRef, useState } from "react";
 import type {
+  PreviewBoardScene,
   MediaImport,
   MediaView,
   RenderJob,
@@ -209,9 +210,11 @@ export function MediaLibrary({
   topicId,
   revisionId,
   style,
+  scenes,
   needsReview = false,
   archived = false,
   onInputsChanged,
+  onMotionWarning,
 }: {
   autoOpen?: boolean;
   stageAudio?: Ref<(file: File) => boolean>;
@@ -219,10 +222,12 @@ export function MediaLibrary({
   revisionId: string;
   /** The saved board's treatment; motion is offered on Color and Simple. */
   style: Style;
+  scenes: PreviewBoardScene[];
   /** Whether the saved brief behind this revision is flagged for review. */
   needsReview?: boolean;
   /** Whether the topic is archived; an archived topic admits no motion. */
   archived?: boolean;
+  onMotionWarning?: (message: string) => void;
   /** Notify a sibling preview after a confirmed assignment change. */
   onInputsChanged?: () => void;
 }) {
@@ -718,6 +723,8 @@ export function MediaLibrary({
             revisionId={revisionId}
             view={view}
             style={style}
+            scenes={scenes}
+            onLeaveWarning={onMotionWarning}
             needsReview={needsReview}
             active={!archived}
             refreshKey={motionRefresh}

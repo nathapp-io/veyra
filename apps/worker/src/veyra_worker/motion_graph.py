@@ -1,11 +1,11 @@
-"""The pinned ComfyUI graph of the wan22-i2v-v1 motion workflow.
+"""Pinned ComfyUI graphs for versioned Wan image-to-video profiles.
 
-One workflow version is a fixed preset: three pinned model files, one 480 x 832
+The default workflow is a fixed preset: three pinned model files, one 480 x 832
 still animated for 49 frames at 24 fps and 20 sampler steps. Only the seed, the
 creator's direction and the job identity of one deliberate attempt vary, so a
 render is reproducible from the stored job metadata alone. Any change to a
 model file, a sampler setting, a dimension or an output format is a new
-version and must bump WORKFLOW and WORKFLOW_VERSION.
+versioned profile. WORKFLOW_VERSION is the claim protocol shared by these profiles.
 
 The preset is written from the documented workflow constants rather than
 adapted from a template file, so no third-party template attribution or MIT
@@ -17,6 +17,9 @@ from __future__ import annotations
 # The literal workflow name and revision the API stores on every motion job.
 WORKFLOW = "wan22-i2v-v1"
 WORKFLOW_VERSION = 1
+SHIFT_TRIAL = "wan22-5b-shift5-v1"
+DUAL = "wan22-a14b-v1"
+PROFILES = (WORKFLOW, SHIFT_TRIAL, DUAL)
 
 # The three pinned model files of the preset.
 UNET_NAME = "wan2.2_ti2v_5B_fp16.safetensors"
@@ -71,7 +74,9 @@ def output_prefix(job_id: str) -> str:
     return f"{OUTPUT_SUBFOLDER}/{job_id}"
 
 
-def prompt_graph(job_id: str, direction: str, seed: int) -> dict[str, object]:
+def prompt_graph(
+    job_id: str, direction: str, seed: int, workflow: str = WORKFLOW
+) -> dict[str, object]:
     """The complete prompt graph of one job, built from the pinned constants.
 
     The pinned VAE feeds both the image-to-video latent and the decoder, the
@@ -79,7 +84,9 @@ def prompt_graph(job_id: str, direction: str, seed: int) -> dict[str, object]:
     latent's start image and the shifted model and the latent both reach the
     sampler.
     """
-    return {
+    if workflow not in PROFILES:
+        raise ValueError("Unknown motion workflow")
+    nodes: dict[str, object] = {
         UNET_NODE: {
             "class_type": "UNETLoader",
             "inputs": {"unet_name": UNET_NAME, "weight_dtype": "default"},
@@ -117,7 +124,7 @@ def prompt_graph(job_id: str, direction: str, seed: int) -> dict[str, object]:
         },
         SHIFT_NODE: {
             "class_type": "ModelSamplingSD3",
-            "inputs": {"model": [UNET_NODE, 0], "shift": SHIFT},
+            "inputs": {"model": [UNET_NODE, 0], "shift": 5 if workflow == SHIFT_TRIAL else SHIFT},
         },
         SAMPLER_NODE: {
             "class_type": "KSampler",
@@ -152,3 +159,52 @@ def prompt_graph(job_id: str, direction: str, seed: int) -> dict[str, object]:
             },
         },
     }
+    if workflow == DUAL:
+        _dual_sampler(nodes, seed)
+    return nodes
+
+
+def _dual_sampler(nodes: dict[str, object], seed: int) -> None:
+    """Switch from the high-noise expert to the low-noise expert halfway."""
+    nodes[VAE_NODE] = {
+        "class_type": "VAELoader",
+        "inputs": {"vae_name": "wan_2.1_vae.safetensors"},
+    }
+    nodes[LATENT_NODE] = {
+        "class_type": "WanImageToVideo",
+        "inputs": {
+            "positive": [POSITIVE_NODE, 0], "negative": [NEGATIVE_NODE, 0],
+            "vae": [VAE_NODE, 0], "start_image": [LOAD_IMAGE_NODE, 0],
+            "width": WIDTH, "height": HEIGHT, "length": FRAMES, "batch_size": 1,
+        },
+    }
+    for high, loader, shift, sampler in (
+        (True, UNET_NODE, SHIFT_NODE, "15"),
+        (False, "13", "14", SAMPLER_NODE),
+    ):
+        stage = "high" if high else "low"
+        nodes[loader] = {
+            "class_type": "UNETLoader",
+            "inputs": {
+                "unet_name": f"wan2.2_i2v_{stage}_noise_14B_fp8_scaled.safetensors",
+                "weight_dtype": "default",
+            },
+        }
+        nodes[shift] = {
+            "class_type": "ModelSamplingSD3",
+            "inputs": {"model": [loader, 0], "shift": 5},
+        }
+        nodes[sampler] = {
+            "class_type": "KSamplerAdvanced",
+            "inputs": {
+                "model": [shift, 0], "positive": [LATENT_NODE, 0],
+                "negative": [LATENT_NODE, 1],
+                "latent_image": [LATENT_NODE, 2] if high else ["15", 0],
+                "noise_seed": seed, "steps": 20, "cfg": 3.5,
+                "sampler_name": "euler", "scheduler": "simple",
+                "start_at_step": 0 if high else 10,
+                "end_at_step": 10 if high else 20,
+                "add_noise": "enable" if high else "disable",
+                "return_with_leftover_noise": "enable" if high else "disable",
+            },
+        }

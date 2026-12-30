@@ -22,6 +22,7 @@ export default {
       { source: "/api/social", destination: `${API}/social` },
       { source: "/api/social/suggest", destination: `${API}/social/suggest` },
       { source: "/api/topics", destination: `${API}/topics` },
+      { source: "/api/ai/motion-plan", destination: `${API}/ai/motion-plan` },
       { source: "/api/ai/options", destination: `${API}/ai/options` },
       { source: "/api/studio/prepare", destination: `${API}/studio/prepare` },
       { source: "/api/studio/runs", destination: `${API}/studio/runs` },
@@ -69,6 +70,7 @@ export default {
         // /api/motion-jobs routes are deliberately absent: only the browser's
         // creator routes are proxied.
         "outputs/Video/revisions/:revisionId/motion",
+        "outputs/Video/revisions/:revisionId/motion/still/:assetId",
         "outputs/Video/revisions/:revisionId/motion/:jobId/source",
         "outputs/Video/revisions/:revisionId/motion/:jobId/clip",
         "outputs/Video/revisions/:revisionId/motion/:jobId/choice",
