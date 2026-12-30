@@ -109,7 +109,58 @@ export interface IdeaMatch {
   archived: boolean;
   exact: boolean;
 }
+export interface ExperimentPlan {
+  account: string;
+  name: string;
+  format: "Post" | "Video";
+  variable: "hook" | "hour";
+  baselineHook: "Question" | "Statement";
+  baselineHour: number;
+  testHour?: number;
+  outcome: "Views" | "Interactions per 100 views" | "Video completion";
+  definition?: "All interactions" | "Likes and comments";
+  hours: 24 | 168;
+  target: number;
+}
+export interface ExperimentSlot {
+  post: string;
+  at: string;
+  copyHash: string;
+}
+export interface ExperimentCycle {
+  registeredAt: string;
+  baseline: ExperimentSlot;
+  test: ExperimentSlot;
+  notes: { at: string; text: string }[];
+}
+export interface Experiment {
+  id: string;
+  createdAt: string;
+  plan: ExperimentPlan;
+  cycles: ExperimentCycle[];
+  stopped?: { at: string; reason: string };
+}
+export interface ExperimentReading {
+  value?: number;
+  reason?: string;
+  invalid?: boolean;
+}
+export interface ExperimentResult {
+  id: string;
+  state: "Collecting" | "Inconclusive" | "Baseline higher" | "Test higher";
+  reason: string;
+  measured: number;
+  baselineMedian?: number;
+  testMedian?: number;
+  medianDifference?: number;
+  cycles: {
+    baseline: ExperimentReading;
+    test: ExperimentReading;
+    difference?: number;
+  }[];
+}
 export interface SocialBoard {
+  experiments?: Experiment[];
   ideas?: SocialIdea[];
   groups?: { brand: string; name: string; ids: string[] }[];
   charges?: { month: string; amount: number }[];
@@ -120,6 +171,7 @@ export interface SocialBoard {
   inbox: Conversation[];
 }
 export interface SocialView extends SocialBoard {
+  results?: ExperimentResult[];
   matches?: IdeaMatch[];
   live?: boolean;
   durable: boolean;
@@ -127,6 +179,10 @@ export interface SocialView extends SocialBoard {
   stale: string[];
 }
 export type SocialChange =
+  | { op: "startExperiment"; plan: ExperimentPlan }
+  | { op: "addCycle"; id: string; baseline: string; test: string }
+  | { op: "noteCycle"; id: string; cycle: number; text: string }
+  | { op: "stopExperiment"; id: string; reason: string }
   | {
       op: "propose";
       account: string;

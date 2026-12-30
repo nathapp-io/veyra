@@ -13,6 +13,7 @@ import {
 } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import { experimentResults } from "./experiments";
 import { draftFor, findMatches } from "./ideas";
 import { timingSafeEqual } from "node:crypto";
 import { revokeApproval } from "./vault";
@@ -101,6 +102,7 @@ export class SocialController {
     return {
       ...b,
       stale,
+      ...(b.experiments?.length ? { results: experimentResults(b) } : {}),
       ...(includeMatches && b.ideas?.length
         ? { matches: await this.matches(b) }
         : {}),

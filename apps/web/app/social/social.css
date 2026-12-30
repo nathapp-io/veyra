@@ -274,3 +274,19 @@
 .social .ideas textarea {
   min-height: 150px;
 }
+
+.social .experiments select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.social .experiments .line label {
+  flex-basis: 180px;
+}
+.social .experiments .cycle {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.social .experiments .comparison button {
+  align-self: flex-start;
+}

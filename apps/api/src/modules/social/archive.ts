@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { validateExperiments } from "./experiments";
 import { validateProposal } from "./ideas";
 import type { Account, SocialBoard } from "@veyra/contracts";
 export const limit = 16 * 1024 * 1024;
@@ -32,7 +33,10 @@ function unique(values: string[]) {
   check(Array.isArray(values) && new Set(values).size === values.length);
 }
 function validate(b: SocialBoard, uncertain: string[]) {
-  shape(b, "version brands accounts groups posts inbox charges ideas");
+  shape(
+    b,
+    "version brands accounts groups posts inbox charges ideas experiments",
+  );
   count(b.version);
   for (const rows of [
     b.brands,
@@ -196,6 +200,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
       str(e.action);
     }
   }
+  validateExperiments(b);
   unique(b.inbox.map((t) => id(t.id)));
   for (const t of b.inbox) {
     shape(t, "id remoteId postId account kind text reply closed delivery");
@@ -280,6 +285,7 @@ export function recover(input: unknown): SocialBoard {
     a.pauseGeneration = 0;
   }
   for (const g of b.groups ?? []) g.ids = g.ids.map(remap);
+  for (const e of b.experiments ?? []) e.plan.account = remap(e.plan.account);
   for (const i of b.ideas ?? []) i.account = remap(i.account);
   for (const t of b.inbox) t.account = remap(t.account);
   for (const p of b.posts) {

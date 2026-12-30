@@ -1,5 +1,11 @@
 import { useState } from "react";
-import type { Account, Delivery, Attribution } from "@veyra/contracts";
+import { assignmentLabels } from "./experiments";
+import type {
+  Account,
+  Delivery,
+  Attribution,
+  Experiment,
+} from "@veyra/contracts";
 import {
   Destinations,
   form,
@@ -27,11 +33,13 @@ function exportReport(report: ReturnType<typeof performanceReport>) {
 }
 
 export function Reports({
+  experiments,
   accounts,
   posts,
   save,
   ask,
 }: {
+  experiments?: Experiment[];
   accounts: Account[];
   posts: Delivery[];
   save: Save;
@@ -42,6 +50,7 @@ export function Reports({
   const weeks = [...new Set(posts.map((p) => monday(p.at)))].sort().reverse();
   const week = weeks.includes(selected) ? selected : "";
   const report = performanceReport(accounts, posts, hours, week);
+  const assignments = assignmentLabels(experiments);
   const lookup = new Map(posts.map((p) => [p.id, p]));
   return (
     <>
@@ -181,6 +190,7 @@ export function Reports({
               <MeasurementRow
                 key={r.variant + hours}
                 p={lookup.get(r.variant)!}
+                assignment={assignments.get(r.variant)}
                 hours={hours}
                 save={save}
                 excluded={r.excluded}
@@ -193,11 +203,13 @@ export function Reports({
   );
 }
 function MeasurementRow({
+  assignment,
   p,
   hours,
   save,
   excluded,
 }: {
+  assignment?: string;
   p: Delivery;
   hours: 24 | 168;
   save: Save;
@@ -221,6 +233,12 @@ function MeasurementRow({
           </a>
         )}
       </div>
+      {assignment && (
+        <p className="comparison">
+          Planned · {assignment}. Record what actually happened, including any
+          changes.
+        </p>
+      )}
       {m ? (
         <>
           <p>

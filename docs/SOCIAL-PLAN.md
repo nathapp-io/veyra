@@ -120,4 +120,12 @@ Implemented and verified locally in [Social studio → Ideas](social-operations.
 - [Browser checks](../apps/web/test/social-browser.test.mjs) cover mobile review, model consent, draft creation and isolation when switching destinations. [Migration 0022](../apps/api/prisma/migrations/0022_social_ideas/migration.sql) stores the original and current suggestions with their decisions. [PostgreSQL recovery](../apps/api/test/social-recovery.mjs) checks competing acceptances, duplicate rollback and restored history.
 - Build, Prisma validation, lint, type checks, 255 focused API tests, six analytics tests, seven browser checks and a seeded upgrade from 0020 passed. Only synthetic model responses were used. Title similarity is lexical and real editorial quality remains unevaluated.
 
-Next planned milestone is L4, single-variable experiments with an outcome, sample target and baseline selected before the test.
+## L4 · Experiments · 30 Dec 2026 MYT
+
+Implemented and verified locally in [Social studio → Experiments](social-operations.md#experiments). A fixed plan compares opening styles or MYT posting hours across 3–12 pairs of distinct reminders on one account. The report uses organic measurements and shows a direction only when all planned pairs agree. Confounders and early stops stay on record.
+
+- [Experiment tests](../apps/api/test/social-experiments.test.mjs) cover assignments and paired results. [Browser checks](../apps/web/test/social-browser.test.mjs) cover mobile registration, notes and Analytics labels.
+- [Migration 0023](../apps/api/prisma/migrations/0023_social_experiments/migration.sql) persists plans and cycles. [PostgreSQL recovery](../apps/api/test/social-recovery.mjs) checks concurrent assignment and restored references. A seeded upgrade from 0020 passed.
+- Build, Prisma validation, lint, type checks, 259 focused API tests, six analytics tests and eight browser tests passed with synthetic data. No real posts were published. The agreement rule is descriptive and cannot establish causality.
+
+Next planned milestone is L5, a proposed weekly calendar within budget, frequency and brand constraints, with controls to lock, undo and dismiss suggestions.

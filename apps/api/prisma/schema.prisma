@@ -465,8 +465,21 @@ model SocialAccount {
   posts SocialPost[]
   conversations SocialConversation[]
   ideas SocialIdea[]
+  experiments SocialExperiment[]
   parentId String
   parent SocialBrand @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialExperiment {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  parentId String
+  parent SocialAccount @relation(fields: [parentId], references: [id])
 
   @@index([parentId])
 }

@@ -7,6 +7,7 @@ import { Accounts } from "./accounts";
 import { Composer } from "./composer";
 import { Inbox } from "./inbox";
 import { Queue } from "./queue";
+import { Experiments } from "./experiments";
 import { Ideas } from "./ideas";
 import { Weekly } from "./weekly";
 import { Reports } from "./reports";
@@ -20,6 +21,7 @@ const tabs = [
   "Analytics",
   "Weekly brief",
   "Ideas",
+  "Experiments",
   "Inbox",
 ] as const;
 type Tab = (typeof tabs)[number] | "Compose";
@@ -335,6 +337,9 @@ export default function Social() {
             />
           </>
         )}
+        {tab === "Experiments" && (
+          <Experiments board={b} accounts={visible} now={now} save={save} />
+        )}
         {tab === "Ideas" && (
           <Ideas
             now={now}
@@ -350,6 +355,7 @@ export default function Social() {
         )}
         {tab === "Analytics" && (
           <Reports
+            experiments={b.experiments}
             accounts={visible}
             posts={posts.filter((p) => p.state === "recorded")}
             save={save}

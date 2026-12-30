@@ -9,6 +9,7 @@ import type {
 } from "@veyra/contracts";
 import { xConflict } from "./providers";
 
+import { updateExperiment } from "./experiments";
 import { InvalidPlan, updateIdeas } from "./ideas";
 export { InvalidPlan };
 function check(
@@ -127,6 +128,12 @@ export function changeBoard(
     event(p, "Reminder scheduled");
   }
   switch (c.op) {
+    case "startExperiment":
+    case "addCycle":
+    case "noteCycle":
+    case "stopExperiment":
+      updateExperiment(b, c, now.toISOString(), stale);
+      break;
     case "propose":
     case "acceptIdea":
     case "editIdea":

@@ -661,3 +661,81 @@ test("weekly evidence is optional and resets when changing the idea destination"
     /Try a question opening/,
   );
 });
+
+test("mobile experiment locks a target, pairs existing reminders and records a confounder", async (t) => {
+  const { reminders } =
+    await import("../../api/test/social-experiment-fixture.mjs");
+  const { experimentResults } =
+    await import("../../api/dist/modules/social/experiments.js");
+  const { page } = await studio(t, { width: 390, height: 844 });
+  const now = new Date("2029-12-31T00:00:00.000Z");
+  await page.clock.setFixedTime(now);
+  let board = reminders();
+  const original = structuredClone(board.posts);
+  const changes = [];
+  await page.route("**/api/social", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const { version, change } = req.postDataJSON();
+      assert.equal(version, board.version);
+      changes.push(change.op);
+      board = changeBoard(board, change, [], now);
+    }
+    await route.fulfill({
+      json: {
+        ret: 0,
+        data: {
+          ...board,
+          results: experimentResults(board),
+          stale: [],
+          durable: false,
+        },
+      },
+    });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Experiments");
+  await click("New experiment");
+  await page.getByLabel("Experiment name").fill("Garden openings");
+  await page.getByLabel("Variable").selectOption("hour");
+  await page.getByLabel("Test hour (MYT)").waitFor();
+  await page.getByLabel("Variable").selectOption("hook");
+  await page
+    .getByLabel("Primary outcome")
+    .selectOption("Interactions per 100 views");
+  await click("Lock plan");
+  await page.getByText("Garden openings", { exact: true }).waitFor();
+  await page.getByLabel("Baseline reminder").selectOption("r0");
+  await page.getByLabel("Test reminder").selectOption("r1");
+  await click("Register pair");
+  await page.getByText(/1 of 3 pairs assigned/).waitFor();
+  await page.getByText(/Pair 1 · Review status/).click();
+  await page.getByLabel("Confounder", { exact: true }).fill("Holiday traffic");
+  page.once("dialog", (dialog) => dialog.accept());
+  await click("Log confounder");
+  await page.getByText("Inconclusive", { exact: true }).waitFor();
+  assert.deepEqual(board.posts, original);
+  assert.deepEqual(changes, ["startExperiment", "addCycle", "noteCycle"]);
+  board = changeBoard(
+    board,
+    { op: "record", id: "r0", url: "https://instagram.com/p/demo" },
+    [],
+    new Date(board.posts[0].at),
+  );
+  await page.reload();
+  await click("Analytics");
+  await page.getByText(/Planned · Garden openings · Pair 1 baseline/).waitFor();
+  await page.reload();
+  await click("Experiments");
+  await page.getByText(/Confounder noted/).click();
+  await page.getByText(/Holiday traffic/).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.getByLabel("Brand filter").selectOption("Second");
+  assert.equal(await page.getByText("Garden openings").count(), 0);
+});

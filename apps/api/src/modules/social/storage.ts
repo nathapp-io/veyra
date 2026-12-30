@@ -12,6 +12,7 @@ const tables = [
   "Account",
   "Group",
   "Idea",
+  "Experiment",
   "Post",
   "Metric",
   "Event",
@@ -44,6 +45,9 @@ function entries(b: SocialBoard) {
   b.brands.forEach((s, i) => add("Brand", s, i, s));
   b.accounts.forEach((a, i) => add("Account", a.id, i, a, a.brand));
   b.groups?.forEach((g, i) => add("Group", String(i + 1), i, g, g.brand));
+  b.experiments?.forEach((e, i) =>
+    add("Experiment", e.id, i, e, e.plan.account),
+  );
   b.ideas?.forEach((idea, i) => add("Idea", idea.id, i, idea, idea.account));
   b.posts.forEach(({ metrics, history, ...p }, i) => {
     add("Post", p.id, i, p, p.account);
@@ -60,7 +64,10 @@ function assemble(version: number, rows: Row[]) {
   const posts = new Map<string, Delivery>();
   for (const kind of tables) {
     const newestFirst =
-      kind === "Conversation" || kind === "Post" || kind === "Idea";
+      kind === "Conversation" ||
+      kind === "Post" ||
+      kind === "Idea" ||
+      kind === "Experiment";
     const records = rows
       .filter((r) => r.kind === kind)
       .sort(
@@ -79,6 +86,11 @@ function assemble(version: number, rows: Row[]) {
         case "Group":
           (b.groups ??= []).push(
             r.data as NonNullable<SocialBoard["groups"]>[number],
+          );
+          break;
+        case "Experiment":
+          (b.experiments ??= []).push(
+            r.data as NonNullable<SocialBoard["experiments"]>[number],
           );
           break;
         case "Idea":

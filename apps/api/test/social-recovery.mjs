@@ -6,6 +6,7 @@ import { createApp } from "../dist/app-wiring.js";
 import { run } from "../dist/modules/backup/cli.js";
 import { PlannerStorage } from "../dist/modules/social/storage.js";
 import { sample } from "./social-fixture.mjs";
+import { plan, reminders } from "./social-experiment-fixture.mjs";
 const url = new URL(process.env.VEYRA_DATABASE_URL);
 assert.ok(
   url.pathname.endsWith("_test") && url.hostname === "127.0.0.1" && !url.search,
@@ -48,13 +49,35 @@ async function exercise(action) {
           headers: { ...headers, "content-type": "application/json" },
           body: JSON.stringify({ version, change }),
         });
+      const created = (
+        await (
+          await change(health.version, { op: "startExperiment", plan })
+        ).json()
+      ).data;
+      const pair = {
+        op: "addCycle",
+        id: created.experiments[0].id,
+        baseline: "r0",
+        test: "r1",
+      };
+      const attempts = await Promise.all([
+        change(created.version, pair),
+        change(created.version, pair),
+      ]);
+      assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409]);
+      const current = (
+        await (await fetch(origin + "/social", { headers })).json()
+      ).data;
+      assert.equal(current.experiments[0].cycles.length, 1);
+      assert.equal(current.results[0].state, "Collecting");
       const propose = {
         op: "propose",
         account: "a0",
         seed: "Gardening",
         audience: "Beginners",
       };
-      const first = (await (await change(health.version, propose)).json()).data;
+      const first = (await (await change(current.version, propose)).json())
+        .data;
       const accept = { op: "acceptIdea", id: first.ideas[0].id };
       const competing = await Promise.all([
         change(first.version, accept),
@@ -97,6 +120,7 @@ try {
     const old = await source.read();
     assert.equal(old.version, 0);
     const board = sample();
+    board.posts.push(...reminders().posts.slice(0, 2));
     Object.assign(board.posts[3].metrics[0], {
       capturedAt: "2026-12-30T00:00:00.000Z",
       details: {
@@ -123,6 +147,8 @@ try {
   try {
     const b = await target.read();
     assert.equal(b.accounts.length, 6);
+    assert.equal(b.experiments[0].plan.account, b.accounts[0].id);
+    assert.equal(b.experiments[0].cycles[0].test.post, "r1");
     assert.equal(b.ideas.length, 10);
     assert.equal(b.ideas.filter((i) => i.status === "accepted").length, 1);
     assert.ok(b.ideas.every((i) => i.account === b.accounts[0].id));
