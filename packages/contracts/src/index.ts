@@ -1303,3 +1303,4 @@ export type StudioPackage =
       videoRevisionId: string;
       jobId: string;
     };
+export type * from "./social";

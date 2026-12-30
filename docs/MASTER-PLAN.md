@@ -85,3 +85,7 @@ Target 3–7 stories per spec. **Cap each nax run at 15 stories.** Split indepen
 5. Before V14, decide the worker packaging and wire its real toolchain into nax. Before any remote exposure, separately design authentication and access control.
 
 Public publishing, scheduling, analytics, billing, multi-tenant hosting and direct social-account connections require separate decisions. They are outside this release.
+
+## Social studio expansion
+
+Track phases S1–S7 and the subsequent learning workflow in the [social master plan](SOCIAL-PLAN.md). Live delivery remains separately gated.

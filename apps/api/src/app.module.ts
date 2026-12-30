@@ -1,3 +1,7 @@
+import { SyncController } from "./modules/social/sync.controller";
+import { DispatchController } from "./modules/social/dispatch";
+import { GrantsController } from "./modules/social/grants";
+import { SocialController } from "./modules/social/social.controller";
 import { Controller, Get, Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { LoggingModule } from "@nathapp/nestjs-logging";
@@ -35,7 +39,7 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [StatusController, AiController, StudioController, StudioJobsController],
+  controllers: [SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
     provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
   }, {

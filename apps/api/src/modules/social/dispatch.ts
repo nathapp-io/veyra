@@ -1,0 +1,353 @@
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpCode,
+  Inject,
+  Post,
+  ServiceUnavailableException,
+  ConflictException,
+  BadRequestException,
+} from "@nestjs/common";
+import { createHash, randomUUID } from "node:crypto";
+import type { SocialBoard, Delivery, Account } from "@veyra/contracts";
+import { TOPIC_STORE, type TopicStore } from "../topics/topic-store";
+import { PlannerStorage, authorize } from "./social.controller";
+import { readGrant } from "./grants";
+import { reserveStep } from "./vault";
+import {
+  deliver,
+  xConflict,
+  xCostMilliUsd,
+  type ProviderTransport,
+} from "./providers";
+
+const transport: ProviderTransport = async ({ url, ...options }) => {
+  const response = await fetch(url, {
+    ...options,
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  const retry = response.headers.get("retry-after");
+  return {
+    status: response.status,
+    body: await response.json().catch(() => null),
+    retryAfterSeconds: retry
+      ? Number(retry) || Math.ceil((Date.parse(retry) - Date.now()) / 1000)
+      : undefined,
+  };
+};
+function event(p: Delivery, action: string) {
+  p.history.push({ at: new Date().toISOString(), action });
+}
+function hold(p: Delivery, reason: string) {
+  delete p.dispatch;
+  p.state = "paused";
+  event(p, reason);
+}
+async function eligible(topics: TopicStore, p: Delivery) {
+  if (!p.source) return false;
+  const { topic, kind, revision } = p.source;
+  if (p.source.captionRevision) {
+    const post = await topics.readRevisions(topic, "Post");
+    const head = post && "history" in post ? post.history[0] : undefined;
+    if (
+      !head ||
+      head.needsReview ||
+      head.editorial?.status !== "Approved" ||
+      head.revision.id !== p.source.captionRevision
+    )
+      return false;
+  }
+  const view = await topics.readRevisions(topic, kind);
+  const h = view && "history" in view ? view.history[0] : undefined;
+  if (
+    !h ||
+    h.revision.id !== revision ||
+    h.editorial?.status !== "Approved" ||
+    h.needsReview
+  )
+    return false;
+  if (!(await topics.list()).some((t) => t.id === topic)) return false;
+  if (kind === "Post") return !p.dispatch?.media;
+  const job = (await topics.readPreview(topic, revision))?.lastReady;
+  if (!job || !p.dispatch?.media) return false;
+  const cut = await topics.exportCut(topic, revision, job.id, "video");
+  if (!Buffer.isBuffer(cut)) return false;
+  const digest = createHash("sha256").update(cut).digest("hex");
+  return (
+    p.dispatch.media === process.env.VEYRA_REEL_ORIGIN + "/" + digest + ".mp4"
+  );
+}
+type Repository = Pick<PlannerStorage, "read" | "save">;
+type Grant = (
+  a: Account,
+) => Promise<
+  | { nativeId: string; token: string; expiresAt: number; generation: string }
+  | undefined
+>;
+const later = (sec: number) => new Date(Date.now() + sec * 1000).toISOString();
+
+// Save a non-replayable claim before making any request. A lost receipt stays
+// uncertain until the operator reconciles it in the network's own history.
+export async function dispatchDue(
+  store: Repository,
+  grant: Grant,
+  check: (p: Delivery) => Promise<boolean>,
+  send: ProviderTransport,
+  budget: number,
+  reserve: (id: string, step: number) => boolean,
+) {
+  const b = await store.read();
+  const p = b.posts.find(
+    (p) =>
+      p.dispatch &&
+      ["queued", "sending"].includes(p.dispatch.state) &&
+      p.dispatch.next <= later(0),
+  );
+  const d = p?.dispatch;
+  if (!p || !d) return;
+  if (d.state === "sending") {
+    d.state = "uncertain";
+    event(p, "Expired delivery claim. Verify before recording a link.");
+    await store.save({ ...b, version: b.version + 1 });
+    return;
+  }
+  const a = b.accounts.find((a) => a.id === p.account);
+  const g = a && !a.paused ? await grant(a) : undefined;
+  const others = b.posts
+    .filter(
+      (q) =>
+        q.id !== p.id &&
+        ["recorded", "scheduled"].includes(q.state) &&
+        b.accounts.some((v) => v.network === "x" && v.id === q.account),
+    )
+    .map((q) => q.text);
+  const month = later(0).slice(0, 7);
+  const remaining =
+    budget -
+    (b.charges ?? [])
+      .filter((c) => c.month === month)
+      .reduce((n, c) => n + c.amount, 0);
+  const cost = a?.network === "x" ? xCostMilliUsd(p.text) : 0;
+  if (
+    !a ||
+    !g ||
+    g.generation !== d.generation ||
+    g.nativeId !== d.identity ||
+    g.expiresAt <= Date.now() ||
+    p.state !== "scheduled" ||
+    !(await check(p))
+  ) {
+    hold(p, "Check account, grant and source approval.");
+  } else if (d.tries >= 20 || Date.parse(d.next) < Date.now() - 15 * 60000) {
+    hold(p, "Time missed or processing limit reached. Review schedule.");
+  } else if (
+    cost &&
+    (!Number.isSafeInteger(remaining) ||
+      remaining < cost ||
+      xConflict(p.text, others))
+  ) {
+    hold(p, "Review X budget or duplicate text.");
+  } else {
+    if (cost) (b.charges ??= []).push({ month, amount: cost });
+    d.state = "sending";
+    d.attempt = randomUUID();
+    d.next = later(120);
+    d.tries++;
+    event(p, "Claimed for delivery");
+    await store.save({ ...b, version: b.version + 1 });
+    const approved = await check(p);
+    const current = await grant(a);
+    const valid =
+      current?.generation === g.generation &&
+      current?.nativeId === g.nativeId &&
+      current.expiresAt > Date.now() &&
+      approved;
+    const guarded: ProviderTransport = async (request) => {
+      if (request.method === "POST") {
+        const latest = await store.read();
+        const row = latest.posts.find((q) => q.id === p.id);
+        const active = latest.accounts.find((q) => q.id === a.id);
+        const ok =
+          active &&
+          !active.paused &&
+          row?.dispatch?.attempt === d.attempt &&
+          row.dispatch.state === "sending" &&
+          (await check(row));
+        const fresh = ok ? await grant(a) : undefined;
+        if (
+          !fresh ||
+          fresh.generation !== g.generation ||
+          fresh.nativeId !== g.nativeId ||
+          fresh.expiresAt <= Date.now()
+        ) {
+          return { status: 403, body: null };
+        }
+      }
+      return send(request);
+    };
+    const result = !valid
+      ? { status: "failed" as const, reason: "Connection or approval changed." }
+      : !reserve(d.approval, d.tries)
+        ? { status: "uncertain" as const, reason: "Previously attempted." }
+        : await deliver(
+            {
+              platform: a.network,
+              nativeId: g.nativeId,
+              token: g.token,
+              text: p.text,
+              mediaUrl: d.media,
+              uploadId: d.upload,
+              x: { remainingMilliUsd: remaining, otherTexts: others },
+            },
+            guarded,
+          );
+    for (let i = 0; i < 5; i++) {
+      const fresh = await store.read();
+      const row = fresh.posts.find((q) => q.id === p.id);
+      const job = row?.dispatch;
+      if (!row || job?.attempt !== d.attempt || job.state !== "sending") return;
+      if (result.status === "published") {
+        job.state = "published";
+        delete job.media;
+        row.state = "recorded";
+        row.url = result.url;
+        row.remoteId = result.nativeId;
+        row.at = later(0);
+        event(row, "Publication confirmed");
+      } else if (result.status === "processing") {
+        job.upload = result.uploadId;
+        job.next = later(30);
+        job.state = "queued";
+        event(row, "Reel processing");
+      } else if (result.status === "retry" && job.tries < 4) {
+        job.state = "queued";
+        job.next = later(
+          Math.max(30 * 2 ** job.tries, result.retryAfterSeconds ?? 0),
+        );
+        event(row, "Transient provider error. Waiting before retry.");
+      } else if (result.status === "uncertain") {
+        job.state = "uncertain";
+        event(row, "Outcome unknown. Verify on the network.");
+      } else
+        hold(row, result.status === "manual" ? "Post manually" : result.reason);
+      try {
+        await store.save({ ...fresh, version: fresh.version + 1 });
+        return;
+      } catch (e) {
+        if (!(e instanceof ConflictException)) throw e;
+      }
+    }
+    return;
+  }
+  await store.save({ ...b, version: b.version + 1 });
+}
+function enabled() {
+  return (
+    process.env.VEYRA_SOCIAL_LIVE === "yes" &&
+    !!process.env.VEYRA_DATABASE_URL &&
+    /^[!-~]{32,256}$/.test(process.env.VEYRA_SOCIAL_OWNER_KEY ?? "")
+  );
+}
+@Controller("social")
+export class DispatchController {
+  private store = new PlannerStorage(process.env.VEYRA_DATABASE_URL);
+  private timer?: NodeJS.Timeout;
+  constructor(@Inject(TOPIC_STORE) private topics: TopicStore) {}
+  onModuleInit() {
+    if (!enabled()) return;
+    this.timer = setInterval(() => {
+      void dispatchDue(
+        this.store,
+        readGrant,
+        (p) => eligible(this.topics, p),
+        transport,
+        Number(process.env.VEYRA_X_MONTHLY_MILLIUSD ?? 0),
+        reserveStep,
+      ).catch(() =>
+        console.warn("Social worker could not complete its check."),
+      );
+    }, 10000);
+    this.timer.unref();
+  }
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await this.store.close();
+  }
+  @Post("dispatch")
+  @HttpCode(200)
+  async queue(
+    @Headers("authorization") auth: string | undefined,
+    @Body()
+    body: {
+      id: string;
+      identity: string;
+      confirmed: boolean;
+      version: number;
+      media?: string;
+    },
+  ) {
+    authorize(auth);
+    if (!enabled()) throw new ServiceUnavailableException();
+    const b: SocialBoard = await this.store.read();
+    if (b.version !== body?.version) throw new ConflictException();
+    const p = b.posts.find((p) => p.id === body.id);
+    const a = b.accounts.find((a) => a.id === p?.account);
+    if (
+      body.confirmed !== true ||
+      !p ||
+      !a ||
+      a.paused ||
+      a.network === "tiktok" ||
+      p.state !== "scheduled" ||
+      p.dispatch ||
+      Date.parse(p.at) <= Date.now() ||
+      !p.source
+    )
+      throw new BadRequestException();
+    const g = await readGrant(a);
+    if (!g || g.nativeId !== body.identity || g.expiresAt <= Date.parse(p.at))
+      throw new BadRequestException();
+    const media = body.media;
+    if (a.network === "instagram") {
+      const u =
+        typeof media === "string" && media.length < 2048
+          ? URL.parse(media)
+          : null;
+      if (
+        !u ||
+        u.protocol !== "https:" ||
+        u.username ||
+        u.password ||
+        u.search ||
+        u.hash ||
+        u.origin !== process.env.VEYRA_REEL_ORIGIN
+      )
+        throw new BadRequestException();
+    } else if (media !== undefined || p.source?.kind === "Video")
+      throw new BadRequestException();
+    p.dispatch = {
+      approval: randomUUID(),
+      generation: g.generation,
+      identity: g.nativeId,
+      state: "queued",
+      media,
+      next: p.at,
+      tries: 0,
+      attempt: "",
+    };
+    if (!(await eligible(this.topics, p))) throw new BadRequestException();
+    event(
+      p,
+      "Owner approved live delivery to " +
+        a.network +
+        " " +
+        g.nativeId +
+        " at " +
+        p.at,
+    );
+    await this.store.save({ ...b, version: b.version + 1 });
+    return { ret: 0, data: { ok: true } };
+  }
+}

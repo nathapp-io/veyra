@@ -754,6 +754,10 @@ export default function Studio() {
             </svg>
             Archive
           </button>
+          <button type="button" onClick={() => window.open("/social", "_blank", "noopener")}>
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5" /></svg>
+            Social studio
+          </button>
           <button type="button" aria-label="Nax-AI" onClick={() => { setDrawerOpen(false); setAiOpen(true); }}>
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1M8 9h8v6H8z" /></svg>
             Nax-AI
@@ -1033,6 +1037,7 @@ export default function Studio() {
               <span className="topic-brand"><img src="/icon.svg" width={24} height={24} alt="" />Veyra</span>
             </div>
             <div className="topic-header">
+            <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
               <div>
                 <p className="eyebrow" data-part="detail-meta">{topicSummary(detail)}</p>
                 <h1 id="topic-detail-heading" data-part="detail-title" tabIndex={-1}>{detail.title}</h1>

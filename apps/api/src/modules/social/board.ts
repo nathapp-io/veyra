@@ -1,0 +1,355 @@
+import { randomUUID } from "node:crypto";
+import type {
+  Account,
+  Delivery,
+  Network,
+  SocialBoard,
+  SocialChange,
+  Source,
+} from "@veyra/contracts";
+import { xConflict } from "./providers";
+
+export class InvalidPlan extends Error {}
+function check(
+  value: unknown,
+  message = "Check the required fields.",
+): asserts value {
+  if (!value) throw new InvalidPlan(message);
+}
+function field(s: unknown, max = 120) {
+  check(
+    typeof s === "string" && s.trim() && s.length <= max && !s.includes("\0"),
+  );
+  return s.trim();
+}
+function date(s: string) {
+  check(
+    typeof s === "string" &&
+      Number.isFinite(Date.parse(s)) &&
+      new Date(s).toISOString() === s,
+    "Choose a valid time.",
+  );
+  return s;
+}
+const hosts: Record<Network, string> = {
+  facebook: "facebook.com",
+  instagram: "instagram.com",
+  x: "x.com",
+  tiktok: "tiktok.com",
+};
+function receipt(url: string, account: Account, board: SocialBoard) {
+  const root = hosts[account.network];
+  const link = URL.parse(field(url, 2048));
+  check(
+    link &&
+      link.protocol === "https:" &&
+      !link.username &&
+      !link.password &&
+      !link.port &&
+      (link.hostname === root || link.hostname === "www." + root) &&
+      link.pathname.length > 1,
+    "Use a post link from the selected network.",
+  );
+  link.hostname = root;
+  link.hash = "";
+  const keys = [...link.searchParams.keys()];
+  for (const k of keys)
+    if (!["story_fbid", "id", "v"].includes(k)) link.searchParams.delete(k);
+  link.searchParams.sort();
+  link.pathname = link.pathname.replace(/\/+$/, "");
+  check(
+    !board.posts.some((p) => p.account === account.id && p.url === link.href),
+    "This link is already in the account history.",
+  );
+  return link.href;
+}
+export function emptyBoard(): SocialBoard {
+  return { version: 0, brands: [], accounts: [], posts: [], inbox: [] };
+}
+export function changeBoard(
+  previous: SocialBoard,
+  c: SocialChange,
+  stale: string[] = [],
+  now = new Date(),
+): SocialBoard {
+  const b = structuredClone(previous);
+  check(c && typeof c === "object");
+  const account = (id: string) => {
+    const a = b.accounts.find((a) => a.id === id);
+    check(a, "Choose an account.");
+    return a;
+  };
+  const post = (id: string) => {
+    const p = b.posts.find((p) => p.id === id);
+    check(p);
+    return p;
+  };
+  const event = (p: Delivery, action: string) =>
+    p.history.push({ at: now.toISOString(), action });
+  const editable = (p: Delivery) => {
+    check(
+      !p.dispatch || p.dispatch.state === "queued",
+      "Delivery is already in progress or requires reconciliation.",
+    );
+    delete p.dispatch;
+    check(
+      p.state !== "recorded" && p.state !== "cancelled",
+      "That post is already closed.",
+    );
+  };
+  function schedule(p: Delivery) {
+    const a = account(p.account);
+    check(
+      !a.paused && !stale.includes(p.id),
+      "Account paused or source needs review.",
+    );
+    check(Date.parse(p.at) > now.getTime(), "Choose a future time.");
+    const others = b.posts.filter(
+      (q) =>
+        q.id !== p.id && (q.state === "scheduled" || q.state === "recorded"),
+    );
+    check(
+      !others.some((q) => q.account === a.id && q.at === p.at),
+      "That account already has a post in this slot.",
+    );
+    if (a.network === "x")
+      check(
+        !xConflict(
+          p.text,
+          others
+            .filter((q) => account(q.account).network === "x")
+            .map((q) => q.text),
+        ),
+        "Review similar X posts before scheduling.",
+      );
+    p.state = "scheduled";
+    event(p, "Reminder scheduled");
+  }
+  switch (c.op) {
+    case "brand": {
+      const name = field(c.name);
+      check(
+        !b.brands.some((n) => n.toLowerCase() === name.toLowerCase()),
+        "Brand already exists.",
+      );
+      b.brands.push(name);
+      break;
+    }
+    case "account": {
+      const name = field(field(c.name).replace(/^@+/, ""));
+      check(
+        b.brands.includes(c.brand) &&
+          typeof c.network === "string" &&
+          Object.hasOwn(hosts, c.network),
+      );
+      check(
+        !b.accounts.some(
+          (a) =>
+            a.network === c.network &&
+            a.name.toLowerCase() === name.toLowerCase(),
+        ),
+        "Account already exists.",
+      );
+      b.accounts.push({
+        brand: c.brand,
+        network: c.network,
+        name,
+        language: field(c.language, 50),
+        paused: false,
+        id: randomUUID(),
+      });
+      break;
+    }
+    case "group": {
+      const name = field(c.name);
+      check(
+        Array.isArray(c.ids) &&
+          c.ids.length &&
+          c.ids.length <= 50 &&
+          c.ids.every((id) => account(id).brand === c.brand) &&
+          new Set(c.ids).size === c.ids.length,
+      );
+      const groups = (b.groups ??= []);
+      check(
+        !groups.some((g) => g.brand === c.brand && g.name === name),
+        "Group name already exists.",
+      );
+      groups.push({ brand: c.brand, name, ids: [...c.ids] });
+      break;
+    }
+    case "toggle": {
+      const a = account(c.id);
+      a.paused = !a.paused;
+      if (a.paused)
+        for (const p of b.posts)
+          if (
+            p.account === a.id &&
+            p.state === "scheduled" &&
+            p.dispatch?.state !== "sending" &&
+            p.dispatch?.state !== "uncertain"
+          ) {
+            delete p.dispatch;
+            p.state = "paused";
+            event(p, "Account paused");
+          }
+      break;
+    }
+    case "plan": {
+      check(
+        Array.isArray(c.variants) &&
+          c.variants.length > 0 &&
+          c.variants.length <= 50 &&
+          typeof c.schedule === "boolean",
+      );
+      const plan = randomUUID(),
+        seen = new Set<string>();
+      let source: Source | undefined;
+      if (c.source !== undefined) {
+        check(c.source && ["Post", "Video"].includes(c.source.kind));
+        source = {
+          topic: field(c.source.topic),
+          kind: c.source.kind,
+          revision: field(c.source.revision),
+        };
+        if (c.source.captionRevision !== undefined) {
+          check(source.kind === "Video");
+          source.captionRevision = field(c.source.captionRevision);
+        }
+      }
+      let brand: string | undefined;
+      for (const v of c.variants) {
+        check(v);
+        const a = account(v.account);
+        brand ??= a.brand;
+        check(
+          a.brand === brand && !seen.has(a.id),
+          "Choose distinct destinations within one brand.",
+        );
+        seen.add(a.id);
+        const p: Delivery = {
+          plan,
+          id: randomUUID(),
+          title: field(c.title, 250),
+          account: a.id,
+          text: field(v.text, 10000),
+          at: date(v.at),
+          state: "draft",
+          metrics: [],
+          history: [],
+          ...(source ? { source } : {}),
+        };
+        event(p, "Created");
+        b.posts.unshift(p);
+        if (c.schedule) schedule(p);
+      }
+      break;
+    }
+    case "edit": {
+      const p = post(c.id);
+      editable(p);
+      p.text = field(c.text, 10000);
+      p.at = date(c.at);
+      p.state = "draft";
+      event(p, "Edited • schedule cleared");
+      break;
+    }
+    case "schedule":
+    case "pause":
+    case "cancel": {
+      check(
+        Array.isArray(c.ids) &&
+          c.ids.length > 0 &&
+          new Set(c.ids).size === c.ids.length,
+      );
+      for (const id of c.ids) {
+        const p = post(id);
+        editable(p);
+        if (c.op === "schedule") schedule(p);
+        else {
+          p.state = c.op === "pause" ? "paused" : "cancelled";
+          event(p, p.state);
+        }
+      }
+      break;
+    }
+    case "record": {
+      const p = post(c.id);
+      if (p.dispatch?.state === "uncertain") delete p.dispatch;
+      editable(p);
+      p.url = receipt(c.url, account(p.account), b);
+      p.state = "recorded";
+      p.at = now.toISOString();
+      event(p, "Manually reported");
+      break;
+    }
+    case "import": {
+      const a = account(c.account);
+      const at = date(c.at);
+      check(at <= now.toISOString(), "Choose a past time.");
+      b.posts.unshift({
+        id: randomUUID(),
+        plan: randomUUID(),
+        account: a.id,
+        title: field(c.title, 250),
+        text: field(c.text, 10000),
+        url: receipt(c.url, a, b),
+        state: "recorded",
+        imported: true,
+        at,
+        history: [{ at: now.toISOString(), action: "Manual import" }],
+        metrics: [],
+      });
+      break;
+    }
+    case "measure": {
+      const p = post(c.id),
+        m = c.measurement;
+      check(
+        p.state === "recorded" &&
+          m &&
+          [24, 168].includes(m.hours) &&
+          [m.views, m.interactions].every(
+            (v) => Number.isSafeInteger(v) && v >= 0,
+          ),
+      );
+      p.metrics = p.metrics.filter((x) => x.hours !== m.hours);
+      p.metrics.push({
+        hours: m.hours,
+        views: m.views,
+        interactions: m.interactions,
+      });
+      event(p, "Recorded " + m.hours + "h metrics");
+      break;
+    }
+    case "receive": {
+      check(c.kind === "comment" || c.kind === "message");
+      b.inbox.unshift({
+        account: account(c.account).id,
+        id: randomUUID(),
+        kind: c.kind,
+        text: field(c.text, 4000),
+        reply: "",
+        closed: false,
+      });
+      break;
+    }
+    case "reply": {
+      const t = b.inbox.find((t) => t.id === c.id);
+      check(
+        t &&
+          !t.delivery &&
+          typeof c.closed === "boolean" &&
+          typeof c.reply === "string" &&
+          c.reply.length <= 4000 &&
+          !c.reply.includes("\0"),
+      );
+      t.reply = c.reply;
+      t.closed = c.closed;
+      break;
+    }
+    default:
+      throw new InvalidPlan("Unknown operation.");
+  }
+  b.version++;
+  return b;
+}

@@ -1,0 +1,119 @@
+import type { AiPair, OutputKind } from "./index";
+export type Network = "facebook" | "instagram" | "x" | "tiktok";
+export interface Account {
+  id: string;
+  brand: string;
+  network: Network;
+  name: string;
+  language: string;
+  paused: boolean;
+}
+export interface Source {
+  topic: string;
+  kind: OutputKind;
+  revision: string;
+  captionRevision?: string;
+}
+export interface Variant {
+  account: string;
+  text: string;
+  at: string;
+}
+export interface Measurement {
+  hours: 24 | 168;
+  views: number;
+  interactions: number;
+}
+export interface Delivery extends Variant {
+  id: string;
+  plan: string;
+  title: string;
+  source?: Source;
+  state: "draft" | "scheduled" | "paused" | "cancelled" | "recorded";
+  remoteId?: string;
+  latest?: { at: string; likes?: number; comments?: number };
+  dispatch?: {
+    approval: string;
+    generation: string;
+    state: "queued" | "sending" | "uncertain" | "published";
+    identity: string;
+    media?: string;
+    upload?: string;
+    next: string;
+    attempt: string;
+    tries: number;
+    remote?: string;
+  };
+  url?: string;
+  imported?: boolean;
+  metrics: Measurement[];
+  history: { at: string; action: string }[];
+}
+export interface Conversation {
+  remoteId?: string;
+  postId?: string;
+  delivery?: {
+    state: "unknown" | "confirmed";
+    text: string;
+    at: string;
+    receipt?: string;
+  };
+  id: string;
+  account: string;
+  kind: "comment" | "message";
+  text: string;
+  reply: string;
+  closed: boolean;
+}
+export interface SocialBoard {
+  groups?: { brand: string; name: string; ids: string[] }[];
+  charges?: { month: string; amount: number }[];
+  version: number;
+  brands: string[];
+  accounts: Account[];
+  posts: Delivery[];
+  inbox: Conversation[];
+}
+export interface SocialView extends SocialBoard {
+  live?: boolean;
+  durable: boolean;
+  model?: AiPair;
+  stale: string[];
+}
+export type SocialChange =
+  | { op: "brand"; name: string }
+  | {
+      op: "account";
+      brand: string;
+      network: Network;
+      name: string;
+      language: string;
+    }
+  | { op: "group"; brand: string; name: string; ids: string[] }
+  | { op: "toggle"; id: string }
+  | {
+      op: "plan";
+      title: string;
+      source?: Source;
+      variants: Variant[];
+      schedule: boolean;
+    }
+  | { op: "edit"; id: string; text: string; at: string }
+  | { op: "schedule" | "pause" | "cancel"; ids: string[] }
+  | { op: "record"; id: string; url: string }
+  | {
+      op: "import";
+      account: string;
+      url: string;
+      title: string;
+      text: string;
+      at: string;
+    }
+  | { op: "measure"; id: string; measurement: Measurement }
+  | {
+      op: "receive";
+      account: string;
+      kind: "comment" | "message";
+      text: string;
+    }
+  | { op: "reply"; id: string; reply: string; closed: boolean };
