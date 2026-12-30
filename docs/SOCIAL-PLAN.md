@@ -182,3 +182,7 @@ Implemented for offline use. See the [operating guide](social-operations.md#soci
 | U10 | Review of persistence, validation, user consent and schedule safeguards | Lint, type checks, production build, 1,019 API and 1,050 web tests. All 13 Social Studio browser tests rerun after preview refinements |
 
 Field validation remains open. Use synthetic data until live testing is separately approved. A useful next trial is to prepare a campaign across four networks, revise one caption, move a reminder and check whether another operator can find the media and explain which deliveries are manual.
+
+### Offline campaign validation · 30 December 2026 MYT
+
+[Seven-day browser trial and results](social-demo.md#seven-day-campaign-trial--30-december-2026-myt) passed for all eight demo destinations with simulated recovery and complete measurement windows. Suggested follow-up is a confirmed group retry for failed demo posts. Live acceptance remains open.

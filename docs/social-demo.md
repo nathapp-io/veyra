@@ -24,3 +24,25 @@ The optimizer compares average absolute error against a simple account mean whil
 The **Go live checklist** (labeled **Setup** on phones) links to **Accounts → Guided setup** in the ordinary studio. That wizard selects a saved destination, reviews network requirements and offers connection options where available. Creating a manual destination does not connect an account. On the synthetic stage provider controls are disabled. TikTok remains manual.
 
 Use a separate owner-protected installation for [provider setup](social-grants.md). Verify permissions, identity, callback handling, billing controls and backup recovery before live use. Each external action needs its own approval. See the [readiness review](social-readiness.md).
+
+## Seven-day campaign trial · 30 December 2026 MYT
+
+With the [local stage](social-stage.md) running, execute `node apps/web/test/social-campaign.mjs` from the repository root. The [browser trial](../apps/web/test/social-campaign.mjs) uses a fresh profile and blocks external and API requests. It exercises Demo Mode separately from the owner’s campaign, calendar and media tools.
+
+The mint garden series scheduled seven daily captions at 10:00 MYT from 4–10 January 2027 on the simulated clock. Each caption went to two accounts per platform. All 56 pending deliveries survived a reload. Eight rate-limited attempts on Wednesday recovered after one simulated hour. Friday’s eight forced failures each needed a manual retry. One simulated comment received a reply. Every account finished with seven posts.
+
+| Platform | Posts | First 24h views | First 7d views | 7d engagement | 7d comments | 7d follows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Instagram | 14 | 8,840 | 14,742 | 4.55% | 90 | 59 |
+| Facebook | 14 | 9,171 | 15,295 | 5.71% | 119 | 77 |
+| TikTok | 14 | 10,353 | 17,262 | 5.97% | 141 | 93 |
+| X | 14 | 11,531 | 19,229 | 4.60% | 122 | 79 |
+| Total | 56 | 39,895 | 66,528 | 5.20% | 472 | 308 |
+
+The first 24 hours produced 5.15% engagement, 273 comments and 173 follows. The windows overlap. Both exclude seeded history and count only completed windows for each post. All numbers are synthetic and give no basis for choosing a platform or estimating returns.
+
+Suggested improvements in priority order
+
+1. Offer **Retry selected** in Demo Mode with a confirmation showing affected accounts and a count. Leave successful and pending deliveries untouched.
+2. Show how many posts are still waiting for a complete analytics window. One day after the last delivery only eight of 56 qualified for the seven-day report.
+3. Allow a named demo campaign filter so repeated trials can be compared without resetting browser history.
