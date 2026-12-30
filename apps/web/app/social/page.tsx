@@ -67,6 +67,8 @@ export default function Social() {
       pick(t);
       go("Compose");
     }
+    if (!t && new URLSearchParams(location.search).get("setup") === "1")
+      go("Accounts");
     refresh("");
     tick(Date.now());
     const i = setInterval(() => tick(Date.now()), 30000);
@@ -77,6 +79,9 @@ export default function Social() {
       <div className="social">
         <a href="/">← Veyra</a>
         <h1>Social studio</h1>
+        <a href="/social/demo" target="_blank" rel="noopener">
+          Try Demo Mode ↗
+        </a>
         {error ? (
           <form onSubmit={form((f) => refresh(value(f, "key")))}>
             <p role="alert">
@@ -154,6 +159,9 @@ export default function Social() {
     <div className="social">
       <div className="line">
         <a href="/">← Veyra</a>
+        <a href="/social/demo" target="_blank" rel="noopener">
+          Try Demo Mode ↗
+        </a>
         <span className="pill">
           {b.durable ? "PostgreSQL" : "Temporary demo · resets on restart"} ·{" "}
           {b.live ? "Live controls enabled" : "Manual delivery"}

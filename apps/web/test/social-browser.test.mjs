@@ -833,3 +833,113 @@ test("mobile weekly proposal stays local, respects locks and compares weeks", as
   );
   assert.equal(writes, 0);
 });
+
+test("P1–P6 mobile demo works without any API or provider, restores simulated results and resets", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  // The shared fixture opens the library first. Unload it before observing the demo.
+  await page.goto("about:blank");
+  const outgoing = [];
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.origin !== new URL(studioBase()).origin ||
+      url.pathname.startsWith("/api/")
+    ) {
+      outgoing.push(url.pathname);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const fits = async () =>
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  await page.goto(studioBase() + "/social/demo");
+  await page.getByLabel("Post text").fill("Growing herbs indoors.");
+  await page.getByText("Optimize with local AI").click();
+  await click("Apply opening and time");
+  assert.match(await page.getByLabel("Post text").inputValue(), /\?/);
+  await page.getByLabel("Instagram · Orchard").check();
+  await page.getByLabel("Delivery scenario").selectOption("throttle");
+  await click("Schedule simulation · 2");
+  await page.getByText("scheduled", { exact: true }).first().waitFor();
+  await fits();
+  await click("+1 day");
+  await page.getByText("published", { exact: true }).first().waitFor();
+  await click("+1 day");
+  await click("Comments");
+  await page.getByLabel("Simulated reply").first().fill("Try mint.");
+  await page
+    .getByRole("button", { name: "Simulate reply", exact: true })
+    .first()
+    .click();
+  await page.getByText("Simulated reply · Try mint.").waitFor();
+  await page.reload();
+  await click("Comments");
+  await page.getByText("Simulated reply · Try mint.").waitFor();
+  await click("Analytics");
+  await page.getByLabel("Include sample history").uncheck();
+  await page.getByText(/2 completed posts/).waitFor();
+  await fits();
+  await click("Accounts");
+  await page.getByLabel("Demo account name").fill("My test");
+  await click("Add to demo");
+  await page.getByLabel("Post text").fill("Delivery failure");
+  await page.getByLabel("Delivery scenario").selectOption("fail");
+  await click("Simulate publishing · 1");
+  await click("Retry now");
+  await page
+    .getByText(/Attempts 2/)
+    .first()
+    .waitFor();
+  await click("Go live checklist");
+  await page.getByLabel("Network").selectOption("tiktok");
+  await page.getByText(/TikTok uses manual/).waitFor();
+  page.once("dialog", (d) => d.accept());
+  await click("Reset demo");
+  await page.getByLabel("Post text").waitFor();
+  assert.equal(await page.getByText("Delivery failure").count(), 0);
+  assert.deepEqual(outgoing, []);
+});
+test("P7 guided setup reviews an existing account without automatic OAuth or publication", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  const methods = [];
+  await page.route("**/api/social**", (route) => {
+    const url = new URL(route.request().url());
+    methods.push(route.request().method() + " " + url.pathname);
+    return route.fulfill({
+      json: {
+        ret: 0,
+        data: {
+          brands: ["Example"],
+          accounts: [
+            {
+              brand: "Example",
+              id: "a",
+              name: "Demo",
+              language: "English",
+              network: "tiktok",
+              paused: false,
+            },
+          ],
+          version: 1,
+          posts: [],
+          inbox: [],
+          stale: [],
+          durable: false,
+        },
+      },
+    });
+  });
+  await page.goto(studioBase() + "/social?setup=1");
+  await page.getByLabel("Setup destination").selectOption("a");
+  await page.getByRole("button", { name: "Review requirements" }).click();
+  await page.getByRole("button", { name: "Review connection options" }).click();
+  await page.getByText(/Manual handoff only/).waitFor();
+  await page.getByRole("button", { name: "Finish setup review" }).click();
+  assert.deepEqual(methods, ["GET /api/social"]);
+});

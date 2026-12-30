@@ -1,0 +1,122 @@
+.social.demo nav.tabs {
+  flex-direction: row;
+  align-items: center;
+}
+.demo-intro {
+  display: grid;
+  gap: 16px;
+}
+.demo-intro .demo-item .line {
+  justify-content: space-between;
+}
+.social.demo header {
+  padding: 0 0 16px;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 30px 0;
+}
+.demo header p {
+  margin-top: 6px;
+}
+.social.demo .pill {
+  background: #163d40;
+  color: #9decdc;
+  font-weight: 600;
+}
+.demo-clock {
+  display: grid;
+  gap: 9px;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.demo-clock b {
+  color: #9decdc;
+}
+.social.demo .demo-clock button {
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.demo .demo-columns {
+  align-items: start;
+}
+.demo .demo-options,
+.demo .demo-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.demo .demo-options label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--rail);
+  font-size: 14px;
+}
+.demo-options input {
+  flex-shrink: 0;
+}
+.demo .demo-item {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 14px 0;
+  min-width: 0;
+}
+.demo .demo-item p {
+  color: var(--ink);
+}
+.demo .demo-item form.line {
+  margin-top: 0;
+}
+.demo .comparison p {
+  margin: 8px 0;
+}
+.demo label select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.demo .demo-numbers {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.demo-numbers div {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+.demo .track {
+  height: 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+  margin: 8px 0;
+}
+.demo .track div {
+  height: 100%;
+  background: linear-gradient(90deg, #977aff, #72dbcc);
+  border-radius: 8px;
+}
+.demo .demo-bar .line {
+  justify-content: space-between;
+}
+@media (max-width: 640px) {
+  .demo .demo-numbers {
+    grid-template-columns: 1fr 1fr;
+  }
+  .demo .demo-options {
+    grid-template-columns: 1fr;
+  }
+  .demo .demo-clock {
+    width: 100%;
+  }
+  .demo .demo-clock .line {
+    gap: 6px;
+  }
+}

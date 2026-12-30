@@ -188,7 +188,11 @@ assert.ok(migration.status === 0, "Staging migration failed.");
 const { createApp } = await import("../dist/app-wiring.js");
 const app = await createApp();
 const next = join(modules, "next/dist/bin/next");
-const env = { ...clean, VEYRA_TEST_API_PORT: String(apiPort) };
+const env = {
+  ...clean,
+  NEXT_PUBLIC_VEYRA_OFFLINE_STAGE: "1",
+  VEYRA_TEST_API_PORT: String(apiPort),
+};
 const project = mkdtempSync(join(web, ".social-stage-"));
 let child,
   timer,

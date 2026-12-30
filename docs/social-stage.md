@@ -4,6 +4,8 @@ This workspace runs the [staging launcher](../apps/api/test/social-stage.mjs) wi
 
 ## Open the stage
 
+For an account-free walkthrough, [open Demo Mode](http://127.0.0.1:51847/social/demo). It uses separate browser-only samples and needs no owner key. See the [demo guide](social-demo.md).
+
 Open [Social Studio](http://127.0.0.1:51847/social) on this machine. Enter the key from the private staging directory's `owner.key` in the owner prompt. Keep the key out of chat and logs. Reloading clears the key from page memory.
 
 - **Sample Garden** has two accounts on each of Instagram, Facebook, X and TikTok. Choose an account under Weekly plan. Set MYR 30 remaining and MYR 12.50 for each of the three drafts. Generate the week to see two proposals totaling MYR 25. Lock one, dismiss the other and undo. The calendar stays unchanged.

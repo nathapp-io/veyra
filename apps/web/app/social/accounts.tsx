@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Account, Network, SocialView } from "@veyra/contracts";
 import {
   form,
@@ -29,6 +29,7 @@ export function Accounts({
 }) {
   return (
     <>
+      <Setup board={b} accounts={accounts} secret={secret} />
       <div className="grid">
         <form
           className="box"
@@ -103,7 +104,7 @@ export function Accounts({
           <button onClick={() => save({ op: "toggle", id: a.id })}>
             {a.paused ? "Resume account" : "Pause account"}
           </button>
-          {secret && b.durable && a.network !== "tiktok" && (
+          {!offline && secret && b.durable && a.network !== "tiktok" && (
             <>
               <Connection a={a} secret={secret} />
               {a.network !== "x" && (
@@ -190,5 +191,150 @@ function Connection({ a, secret }: { a: Account; secret: string }) {
       ))}
       <p>{note}</p>
     </details>
+  );
+}
+
+const offline = process.env.NEXT_PUBLIC_VEYRA_OFFLINE_STAGE === "1";
+
+function Setup({
+  board,
+  accounts,
+  secret,
+}: {
+  board: SocialView;
+  accounts: Account[];
+  secret: string;
+}) {
+  const [open, show] = useState(false);
+  const [id, pick] = useState("");
+  const [step, next] = useState(1);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("setup") === "1") show(true);
+  }, []);
+  const account = accounts.find((a) => a.id === id);
+  const ready = board.durable && !!secret && !offline && !board.live;
+  return (
+    <section className="box">
+      <div className="line">
+        <button aria-expanded={open} onClick={() => show(!open)}>
+          Guided setup
+        </button>
+        {offline && <b>Offline stage · Synthetic accounts only</b>}
+      </div>
+      {open && (
+        <>
+          <h2>Set up a destination · Step {account ? step : 1} of 3</h2>
+          {(!account || step === 1) && (
+            <>
+              <p>
+                Use the forms below to create a brand and a manual destination
+                first. Keep passwords and tokens out of profile fields. Select
+                the saved account to continue.
+              </p>
+              <select
+                aria-label="Setup destination"
+                value={account?.id ?? ""}
+                onChange={(e) => {
+                  pick(e.target.value);
+                  next(1);
+                }}
+              >
+                <option value="">Choose a saved destination</option>
+                {accounts.map((a) => (
+                  <option value={a.id} key={a.id}>
+                    {a.brand} · {label(a)}
+                  </option>
+                ))}
+              </select>
+              <button disabled={!account} onClick={() => next(2)}>
+                Review requirements
+              </button>
+            </>
+          )}
+          {account && step > 1 && (
+            <>
+              <b>
+                {account.brand} · {label(account)}
+              </b>
+              {step === 2 ? (
+                <>
+                  <p>
+                    {
+                      {
+                        facebook:
+                          "Verify your Page and publishing permissions.",
+                        instagram:
+                          "Use a professional account and confirm its identity.",
+                        x: "Review app permissions and billing limits before any provider reads.",
+                        tiktok:
+                          "TikTok delivery is manual. Review each caption and media file before posting in the native app.",
+                      }[account.network]
+                    }
+                  </p>
+                  {account.network !== "tiktok" && (
+                    <p>
+                      For OAuth, use an owner-protected PostgreSQL installation
+                      with a private grant vault, provider app and approved
+                      redirect address. Disable publishing, sync and renewal
+                      during initial setup. Verify the expected numeric identity
+                      before accepting a connection.
+                    </p>
+                  )}
+                  <button onClick={() => next(3)}>
+                    Review connection options
+                  </button>
+                </>
+              ) : (
+                <>
+                  {account.network === "tiktok" ? (
+                    <p>
+                      Manual handoff only. Use Posts to save a draft and
+                      schedule a reminder.
+                    </p>
+                  ) : !ready ? (
+                    <p>
+                      {offline
+                        ? "Connections are disabled on this synthetic stage."
+                        : board.live
+                          ? "Disable live delivery before guided setup."
+                          : "Use an owner-protected PostgreSQL installation for connections."}{" "}
+                      You can still use manual reminders.
+                    </p>
+                  ) : (
+                    <>
+                      <p>
+                        Prepare login only after authorization for this
+                        provider. Opening the provider page and submitting its
+                        redirect contact the provider. Compare the identity with
+                        your intended destination before choosing Connect.
+                      </p>
+                      <Connection
+                        key={account.id}
+                        a={account}
+                        secret={secret}
+                      />
+                    </>
+                  )}
+                  <p>
+                    Check the destination and verify identity separately. A
+                    connection does not approve publishing or replies.
+                  </p>
+                  <button
+                    onClick={() => {
+                      pick("");
+                      next(1);
+                      show(false);
+                    }}
+                  >
+                    Finish setup review
+                  </button>
+                </>
+              )}
+              <button onClick={() => next(step - 1)}>Previous step</button>
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }

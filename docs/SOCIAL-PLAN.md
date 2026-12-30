@@ -143,3 +143,19 @@ The [review and verification record](social-readiness.md) covers the reply race,
 ## Offline staging · 30 Dec 2026 MYT
 
 [Isolated staging](social-stage.md) passed the mobile browser check through Next, the API and PostgreSQL before and after restart. The sample board contains nine accounts, 24 drafts and six synthetic receipts. The comparison warned about a ten percentage point completion drop despite lower costs. All 59 social API tests passed with synthetic providers. No provider reads, external writes or real-world outcome comparisons were performed.
+
+## P1–P7 · Account-free simulation · 30 Dec 2026 MYT
+
+[Demo Mode walkthrough](social-demo.md) • [Simulation engine](../apps/web/app/social/demo/simulation.ts) • [Browser checks](../apps/web/test/social-browser.test.mjs)
+
+| Phase | Delivered | Local verification |
+|---|---|---|
+| P1 | Two simulated accounts per network, add and pause controls, isolated tab state | Duplicate, paused and invalid destinations rejected |
+| P2 | Simulated scheduling, delivery, cancellation, rate limits and manual retries | Clock jumps, overlapping slots and replay checked |
+| P3 | Views, likes, sample comments, replies and follower gains | Time progression and fixed reporting windows checked |
+| P4 | Platform comparison, account filter and top posts | Aggregate rates and immature cohorts checked |
+| P5 | Local nearest-neighbor model with editable opening and time | Per-account learning, minimum sample size and validation checked |
+| P6 | [Engine tests](../apps/web/test/social-simulation.test.mjs), mobile user flow and staging verification | No API or provider requests during browser simulation. Staging board version unchanged |
+| P7 | Network checklist and guided destination setup | Manual TikTok path and disabled staging connection controls checked. Live acceptance remains open |
+
+Build, lint, type checks, 17 web logic tests and 11 browser tests passed. The simulation intentionally stays separate from PostgreSQL. Real OAuth, provider behavior, customer data handling and measurable editorial improvements remain subject to the [readiness gates](social-readiness.md).

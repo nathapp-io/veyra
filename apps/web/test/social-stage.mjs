@@ -106,6 +106,29 @@ try {
   console.log(
     "PASS · synthetic time savings and cheaper interactions did not suppress retention warning.",
   );
+  await click("Accounts");
+  await click("Guided setup");
+  await page.getByLabel("Setup destination").selectOption(kitchen.id);
+  await click("Review requirements");
+  await click("Review connection options");
+  await page
+    .getByText(/Connections are disabled on this synthetic stage/)
+    .waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: "Prepare login" }).count(),
+    0,
+  );
+  await page.goto(origin + "/social/demo");
+  await page.getByLabel("Post text").fill("Synthetic demonstration");
+  await click("Simulate publishing · 1");
+  await click("+7 days");
+  await click("Analytics");
+  await page.getByLabel("Include sample history").uncheck();
+  await page.getByLabel("Analytics window").selectOption("168");
+  await page.getByText(/1 completed post/).waitFor();
+  console.log(
+    "PASS · guided setup blocks provider access and the isolated demo completes a seven-day window.",
+  );
   assert.equal((await (await call()).json()).data.version, b.version);
   console.log(
     "PASS · PostgreSQL, owner gate, disabled provider operations, 8 destinations, mobile plan and unchanged board.",
