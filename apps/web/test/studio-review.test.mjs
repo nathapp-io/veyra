@@ -339,8 +339,11 @@ test("ambiguous feedback requires clarification and unsaved feedback guards navi
   await h.review.getByText("Name one scene and its pace", {exact: true}).waitFor();
   assert.equal(await h.button("Confirm change").isDisabled(), true); assert.equal(h.action("revise").length, 0);
   let prompts = 0; h.page.on("dialog", async d => { prompts++; await d.dismiss(); });
-  await h.button("Edit details").click();
-  assert.equal(prompts, 1); assert.equal(await changeField(h).inputValue(), "Make it better");
+  for (const [index, action] of ["Edit details", "Rename", "Archive topic"].entries()) {
+    await h.button(action).click();
+    assert.equal(prompts, index + 1, action);
+    assert.equal(await changeField(h).inputValue(), "Make it better");
+  }
 });
 
 for (const invalid of ["foreign media", "malformed candidate", "malformed drawing", "malformed eligibility"]) test(`invalid review data fails closed: ${invalid}`, async t => {

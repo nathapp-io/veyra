@@ -81,7 +81,8 @@ for (const delayed of ["read", "source", "claim", "status"]) {
     }
     if (delayed === "status")
       await page.getByLabel("Status for First").selectOption("verified");
-    await button("Close").click();
+    page.once("dialog", d=>d.accept());
+    await button("Back to Topics").click();
     await open("Beta");
     await page.getByText(/Add a source before/).waitFor();
     const done = page.waitForResponse((r) => r.url().includes("/topics/1/"));
@@ -99,3 +100,18 @@ for (const delayed of ["read", "source", "claim", "status"]) {
     );
   });
 }
+
+test("Prepare brief preserves pending research without submitting it", async t=>{
+  const {page,open,button,state,writes}=await studio(t);
+  state.sources.push({id:"s0",kind:"citation",value:"Saved source"});
+  state.claims.push({id:"c0",sourceId:"s0",text:"Saved claim",status:"verified"});
+  await page.route("**/api/topics/1/brief",route=>route.fulfill({json:{ret:0,data:{history:[],verified:[],openCount:0,disputedCount:0,previewToken:"one"}}}));
+  await open();
+  await page.getByLabel("Source URL").fill("https://example.org/second");
+  await page.getByLabel("Claim text").fill("Pending");
+  await button("Prepare brief →").click();
+  await button("Check sources").click();
+  assert.equal(await page.getByLabel("Source URL").inputValue(),"https://example.org/second");
+  assert.equal(await page.getByLabel("Claim text").inputValue(),"Pending");
+  assert.deepEqual(writes,[]);
+});

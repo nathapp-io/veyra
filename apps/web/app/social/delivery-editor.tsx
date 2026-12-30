@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Delivery } from "@veyra/contracts";
 import { form, iso, local, type Save } from "./shared";
 
 interface Draft {
+  rendition?: import("./video").RenditionDraft;
   baseline?: string;
   text?: string;
   at?: string;
@@ -13,9 +14,33 @@ interface Draft {
 
 // Keep local edits across filters and tab changes. Only a successful save
 // clears the fields it persisted, leaving unrelated forms untouched.
-export function useDeliveryDrafts() {
+export function useDeliveryDrafts(posts?: Delivery[]) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  useEffect(() => {
+    if (!posts) return;
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    setDrafts((current) => {
+      let next = current;
+      for (const [id, draft] of Object.entries(current)) {
+        const post = byId.get(id);
+        if (
+          !draft.rendition ||
+          (post?.state === "draft" &&
+            !post.dispatch &&
+            draft.rendition.source === JSON.stringify(post.production))
+        )
+          continue;
+        if (next === current) next = { ...current };
+        next[id] = { ...draft, rendition: undefined };
+      }
+      return next;
+    });
+  }, [posts]);
+  const pending = (id: string) =>
+    !!(drafts[id]?.baseline || drafts[id]?.rendition);
   return {
+    pending,
+    dirty: Object.keys(drafts).some(pending),
     get: (id: string): Draft => drafts[id] ?? {},
     update: (id: string, patch: Draft) =>
       setDrafts((previous) => ({
@@ -166,6 +191,16 @@ export function DeliveryEditor({
             </div>
           )}
           <button disabled={conflict}>Save as draft</button>
+          {draft.baseline && !conflict && (
+            <button
+              type="button"
+              onClick={() => {
+                if (confirm("Discard the edited copy and time?")) reset();
+              }}
+            >
+              Discard post edits
+            </button>
+          )}
         </form>
       )}
       <form
@@ -182,7 +217,7 @@ export function DeliveryEditor({
           value={draft.url ?? ""}
           onChange={(e) => update({ url: e.target.value })}
         />
-        <button>Record manual post</button>
+        <button disabled={drafts.pending(p.id)}>Record manual post</button>
       </form>
     </details>
   );

@@ -46,7 +46,51 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Instagram · English · English").check();
   await page.getByLabel("Instagram · Malay · English").check();
   await page.getByLabel("Copy for Malay").fill("Second variant");
-  await page.getByRole("button", { name: "Suggest variant" }).nth(1).click();
+  const malay = page.getByLabel("Instagram · Malay · English");
+  const time = page.getByLabel("Time for Malay");
+  const originalTime = await time.inputValue();
+  await time.fill("2031-03-01T10:45");
+  await malay.uncheck();
+  await click("Calendar");
+  assert.equal(new URL(page.url()).searchParams.get("section"), "Calendar");
+  await page.goBack();
+  await page.getByLabel("Starting copy").waitFor();
+  await click("Calendar");
+  await click("＋ New post");
+  assert.equal(await page.getByLabel("Title").inputValue(), "Demo");
+  assert.equal(
+    await page.getByLabel("Starting copy").inputValue(),
+    "First variant",
+  );
+  assert.equal(await malay.isChecked(), false);
+  await page.route(
+    "**/api/social",
+    async (route) => {
+      const variants = route.request().postDataJSON().change.variants;
+      assert.equal(variants.length, 1);
+      assert.equal(variants[0].text, "First variant");
+      await route.fulfill({ status: 409, json: { ret: 1 } });
+    },
+    { times: 1 },
+  );
+  await click("Save drafts");
+  await page.getByRole("alert").filter({ hasText: "Another tab" }).waitFor();
+  assert.equal(await page.getByLabel("Title").inputValue(), "Demo");
+  await malay.check();
+  assert.equal(await time.inputValue(), "2031-03-01T10:45");
+  assert.equal(
+    await page.getByLabel("Copy for Malay").inputValue(),
+    "Second variant",
+  );
+  const suggest = page.getByRole("button", { name: "Suggest variant" }).nth(1);
+  await suggest.click();
+  await page.locator("dialog textarea:focus").waitFor();
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator("dialog :focus").count());
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.ok(await suggest.evaluate((el) => el === document.activeElement));
+  await suggest.click();
   const prompt = await page
     .getByRole("dialog")
     .getByRole("textbox")
@@ -54,7 +98,13 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   assert.match(prompt, /Second variant$/);
   assert.doesNotMatch(prompt, /First variant/);
   await click("Close");
+  await time.fill(originalTime);
   await click("Schedule 2 reminders");
+  await page.locator(".save-result:focus").waitFor();
+  assert.equal(
+    await page.getByText("Discard draft", { exact: true }).count(),
+    0,
+  );
   await page
     .locator("p")
     .filter({ hasText: "Second variant" })
@@ -62,15 +112,14 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
     .waitFor();
   const first = page.locator(".box").filter({ hasText: "First variant" });
   const second = page.locator(".box").filter({ hasText: "Second variant" });
-  await first.getByText("Manage post").click();
+  await first.getByText("Manage post", { exact: true }).click();
   await second.getByText("Manage post").click();
   await first.getByLabel("Edited copy").fill("Private edit");
   await first.getByLabel("Change time").fill("2030-01-01T10:45");
   await first
     .getByPlaceholder("Public post URL")
     .fill("https://example.com/wrong");
-  await first.getByText("Record manual post").click();
-  await page.locator(".social").getByRole("alert").waitFor();
+  assert.equal(await first.getByText("Record manual post").isDisabled(), true);
   assert.equal(
     await first.getByLabel("Edited copy").inputValue(),
     "Private edit",
@@ -85,7 +134,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Status filter").selectOption("draft");
   assert.equal(await first.count(), 0);
   await click("Calendar");
-  await first.getByText("Manage post").click();
+  await first.getByText("Manage post", { exact: true }).click();
   assert.equal(
     await first.getByLabel("Edited copy").inputValue(),
     "Private edit",
@@ -104,11 +153,16 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  page.once("dialog", (d) => d.accept());
+  await first.getByText("Discard post edits").click();
+  await first.getByText("Record manual post").click();
+  await page.locator(".social").getByRole("alert").waitFor();
   await first
     .getByPlaceholder("Public post URL")
     .fill("https://www.instagram.com/p/demo/");
   await first.getByRole("button", { name: "Record manual post" }).click();
   await page.getByText("Reported link", { exact: false }).waitFor();
+  await click("More tools");
   await click("Analytics");
   await page
     .getByText(/Window ends/)
@@ -477,6 +531,7 @@ test("weekly brief isolates its review, filters accounts and previews aggregate-
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Weekly brief");
   await page.getByLabel("Brief week").fill("2025-02-03");
   await page.getByText("Test a question opening").waitFor();
@@ -562,6 +617,7 @@ test("ideas preview model input and review five suggestions without scheduling",
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Ideas");
   await page.getByLabel("Subject").fill("Basil");
   await page.getByLabel("Target audience").fill("Beginners");
@@ -599,6 +655,7 @@ test("ideas preview model input and review five suggestions without scheduling",
   await items.nth(1).getByRole("button", { name: "Reject" }).click();
   await page.getByText("rejected", { exact: true }).waitFor();
   await page.reload();
+  await click("More tools");
   await click("Ideas");
   await page.getByLabel("Idea status").selectOption("edited");
   await page.getByText("Basil without a balcony", { exact: true }).waitFor();
@@ -667,6 +724,7 @@ test("weekly evidence is optional and resets when changing the idea destination"
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Ideas");
   await page.getByLabel("Subject").fill("Gardening");
   await page.getByLabel("Target audience").fill("Students");
@@ -721,6 +779,7 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Experiments");
   await click("New experiment");
   await page.getByLabel("Experiment name").fill("Garden openings");
@@ -750,9 +809,11 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
     new Date(board.posts[0].at),
   );
   await page.reload();
+  await click("More tools");
   await click("Analytics");
   await page.getByText(/Planned · Garden openings · Pair 1 baseline/).waitFor();
   await page.reload();
+  await click("More tools");
   await click("Experiments");
   await page.getByText(/Confounder noted/).click();
   await page.getByText(/Holiday traffic/).waitFor();
@@ -807,6 +868,7 @@ test("mobile weekly proposal stays local, respects locks and compares weeks", as
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Weekly plan");
   await page.getByText(/Select one brand or account/).waitFor();
   await page.getByLabel("Account filter").selectOption("Garden");
@@ -1078,6 +1140,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.goto(studioBase() + "/social");
   await click("Overview");
   await page.getByText("Organic performance").waitFor();
+  await click("More tools");
   await click("Media");
   await page.getByLabel("Media topic").selectOption(topic);
   await page.locator("input[type=file]").setInputFiles({
@@ -1113,6 +1176,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
     .first()
     .waitFor();
   assert.deepEqual(b.posts[0].attachment, { topic, asset });
+  await click("More tools");
   await click("Campaigns");
   await page.getByLabel("Campaign name").fill("Spring");
   await page.locator('[name="posts"]').check();
@@ -1137,6 +1201,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.setViewportSize({ width: 1280, height: 900 });
   await card.dragTo(page.locator(".week-day").last());
   await click("Discard move");
+  await click("More tools");
   await click("Weekly plan");
   await click("Suggest a weekly plan");
   assert.doesNotMatch(
@@ -1221,6 +1286,7 @@ test("owner campaigns batch, compare, export, measure and retry without approvin
       ),
     );
   await page.goto(studioBase() + "/social");
+  await click("More tools");
   await click("Campaigns");
   await page.getByText(/1 of 2 recorded posts measured · 1 ready/).waitFor();
   await page.getByText("Schedule multiple posts", { exact: true }).click();
@@ -1270,4 +1336,159 @@ test("owner campaigns batch, compare, export, measure and retry without approvin
     board.posts.filter((p) => p.state === "scheduled" && !p.dispatch).length,
     6,
   );
+});
+
+test("linked composer protects inputs until topic and approval reads finish", async (t) => {
+  const { page } = await studio(t);
+  const reply = (data) => ({ json: { ret: 0, data } });
+  const topic = { id: "example", title: "Linked topic", format: "Post" };
+  await page.route("**/api/social", (r) =>
+    r.fulfill(
+      reply({
+        version: 1,
+        brands: ["Brand"],
+        stale: [],
+        accounts: [],
+        posts: [],
+        inbox: [],
+        durable: false,
+      }),
+    ),
+  );
+  const gate = Promise.withResolvers();
+  await page.route("**/api/topics", async (r) => {
+    await gate.promise;
+    await r.fulfill(reply([topic]));
+  });
+  await page.route("**/outputs/Post/revisions", (r) =>
+    r.fulfill(
+      reply({
+        history: [
+          {
+            revision: { id: "r1", version: 1, text: "Approved text" },
+            editorial: { status: "Approved" },
+          },
+        ],
+      }),
+    ),
+  );
+  await page.goto(studioBase() + "/social?topic=example");
+  const title = page.getByLabel("Title", { exact: true });
+  const copy = page.getByLabel("Starting copy");
+  await title.waitFor();
+  const protectedInputs = await Promise.all([
+    title.isDisabled(),
+    copy.isDisabled(),
+  ]);
+  gate.resolve();
+  await page.getByText("Approved Post r1", { exact: true }).waitFor();
+  assert.deepEqual(protectedInputs, [true, true]);
+  assert.equal(await title.inputValue(), topic.title);
+  assert.equal(await copy.inputValue(), "Approved text");
+  await copy.fill("Edited copy");
+  await page.getByRole("button", { name: "Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Resume unfinished post" }).click();
+  assert.equal(await copy.inputValue(), "Edited copy");
+});
+
+test("Brand changes, replacement history and delayed saves keep the current workspace", async (t) => {
+  const { page } = await studio(t, { width: 320, height: 844 });
+  const brands = ["Field Notes", "Other Studio"];
+  const accounts = brands.map((brand, i) => ({
+    id: "a" + i,
+    brand,
+    network: "instagram",
+    name: i ? "West" : "North",
+    language: "English",
+    paused: false,
+  }));
+  let board = {
+    version: 0,
+    brands,
+    accounts,
+    posts: [],
+    inbox: [],
+    stale: [],
+    durable: false,
+  };
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route("**/api/social", async (route) => {
+    const cmd = route.request().postDataJSON()?.change;
+    if (cmd) {
+      if (cmd.op === "plan") {
+        started.resolve();
+        await gate.promise;
+      }
+      board = changeBoard(board, cmd);
+    }
+    await route.fulfill({ json: { ret: 0, data: board } });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.goto(studioBase() + "/social");
+  const more = button("More tools");
+  await more.waitFor();
+  assert.ok(
+    await more.evaluate(
+      (el) =>
+        el.getBoundingClientRect().right <= innerWidth &&
+        el.parentElement.scrollWidth <= el.parentElement.clientWidth,
+    ),
+  );
+  await more.press("Enter");
+  await button("Analytics").press("Enter");
+  await page.locator(".section-title:focus").waitFor();
+  await button("＋ New post").click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("North campaign");
+  await page.getByLabel(/Instagram · North/).check();
+  await button("Calendar").click();
+  await page.getByLabel("Brand filter").selectOption(brands[1]);
+  const messages = [];
+  page.once("dialog", (d) => {
+    messages.push(d.message());
+    return d.dismiss();
+  });
+  await button("＋ New post").click();
+  assert.match(messages[0], /Field Notes.*Other Studio/);
+  await button("Resume unfinished post · Field Notes").waitFor();
+  await page.getByLabel("Brand filter").selectOption("");
+  await page.getByLabel("Account filter").selectOption("a1");
+  page.once("dialog", (d) => {
+    messages.push(d.message());
+    return d.dismiss();
+  });
+  await button("＋ New post").click();
+  assert.match(messages[1], /Field Notes.*Other Studio.*West/);
+  page.once("dialog", (d) => d.accept());
+  await button("＋ New post").click();
+  assert.equal(await title.inputValue(), "");
+  assert.equal(await page.getByLabel(/Instagram · North/).count(), 0);
+  await title.fill("West campaign");
+  await page.getByLabel("Starting copy").fill("West copy");
+  await page.getByLabel(/Instagram · West/).check();
+  await page.goBack();
+  await page.goBack();
+  await page.getByText(/That draft is no longer available/).waitFor();
+  await button("Resume unfinished post · Other Studio").click();
+  assert.equal(await title.inputValue(), "West campaign");
+  await button("Save drafts").click();
+  await started.promise;
+  await button("Calendar").click();
+  gate.resolve();
+  await page.getByText(/1 draft saved/).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("section"), "Calendar");
+  assert.equal(board.posts[0].account, "a1");
+  await button("Posts").click();
+  await page.getByLabel("Select West campaign West").check();
+  await page.getByText("Manage post").click();
+  await page.getByLabel("Edited copy").fill("Do not schedule");
+  assert.equal(await button("Schedule reminders").isDisabled(), true);
+  assert.equal(await button("Cancel reminders").isDisabled(), true);
+  page.once("dialog", (d) => d.accept());
+  await button("Discard post edits").click();
+  assert.equal(await page.getByLabel("Edited copy").inputValue(), "West copy");
+  await button("Schedule reminders").click();
+  await page.getByText(/reminders? scheduled · Nothing published/).waitFor();
+  assert.equal(await page.getByText(/No reminders scheduled/).count(), 0);
 });

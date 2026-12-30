@@ -404,7 +404,7 @@ test("AC-5: a successful Save revision displays the confirmed head as the clean 
   assert.equal(await save.isDisabled(), false, "the form is usable after saving");
 
   // A clean baseline needs no discard confirmation when the editor closes.
-  await detail().getByRole("button", { name: "Close", exact: true }).click();
+  await detail().getByRole("button", { name: "Back to Topics", exact: true }).click();
   await detail().waitFor({ state: "hidden" });
   assert.deepEqual(dialogs.messages, [], "closing a clean editor asks nothing");
   assert.equal(saves(requests).length, 1);
@@ -1108,7 +1108,7 @@ test("AC-11: cancelling the dirty-draft confirmation on Back preserves the curre
   assert.match(dialogs.messages[0], /discard/i);
   assert.equal(await outputs().isVisible(), true, "Outputs stays mounted");
   assert.equal(
-    await detail().getByRole("button", { name: "Close", exact: true }).isVisible(),
+    await detail().getByRole("button", { name: "Back to Topics", exact: true }).isVisible(),
     true,
   );
   assert.equal(

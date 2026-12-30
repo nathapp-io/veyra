@@ -165,6 +165,14 @@ test("AC-5: Tab stays inside the confirmation dialog", async (t) => {
   const topic = post(1, "T");
   const h = await open(t, topic, { [`${topic.id}:Post`]: viewOf(topic, "Post", [head(topic, "Post", inReview())]) });
   await act(h, "Approve r2").click();
+  await confirmBtn(h).focus();
+  await h.page.keyboard.press("Tab");
+  const disclosure = dialog(h).locator("summary");
+  assert.equal(await disclosure.evaluate(el => el === document.activeElement), true);
+  await h.page.keyboard.press("Enter");
+  assert.equal(await dialog(h).locator("details").evaluate(el => el.open), true);
+  await h.page.keyboard.press("Shift+Tab");
+  assert.equal(await confirmBtn(h).evaluate(el => el === document.activeElement), true);
   for (let i = 0; i < 4; i++) {
     await h.page.keyboard.press("Tab");
     assert.equal(await dialog(h).evaluate((el) => el.contains(document.activeElement)), true);

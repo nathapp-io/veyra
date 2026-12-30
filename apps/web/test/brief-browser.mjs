@@ -235,6 +235,7 @@ export async function studio(
       // A request without a parseable URL is not a topic request.
     }
   });
+  await page.route("**/api/topic-progress", route=>route.fulfill({json:{ret:0,data:[]}}));
   await page.route(isTopicsPath, async (route) => {
     const request = route.request();
     const url = new URL(request.url());

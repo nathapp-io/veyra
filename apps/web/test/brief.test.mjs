@@ -64,7 +64,7 @@ test("AC-2: opening Brief from active and archived detail fetches the topic's br
     assert.deepEqual(briefRequests(requests, topic.id), [
       { method: "GET", path: `/api/topics/${topic.id}/brief`, body: null },
     ]);
-    await button("Close").click();
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
   }
 
@@ -86,7 +86,7 @@ test("AC-2: opening Brief from active and archived detail fetches the topic's br
     assert.deepEqual(briefRequests(requests, topic.id), [
       { method: "GET", path: `/api/topics/${topic.id}/brief`, body: null },
     ]);
-    await button("Close").click();
+    await button("Back to Archive").click();
     await detail().waitFor({ state: "hidden" });
   }
 });
@@ -707,7 +707,7 @@ test("AC-11: a delayed brief response for a previous topic does not replace the 
     await openTopic(slow.id);
     await button("Brief").click();
     await brief().waitFor();
-    await button("Close").click();
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
 
     await openTopic(fast.id);
@@ -725,7 +725,7 @@ test("AC-11: a delayed brief response for a previous topic does not replace the 
     );
 
     // Returning to the topic loads fresh server data again.
-    await button("Close").click();
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
     await openTopic(fast.id);
     await button("Brief").click();
@@ -775,7 +775,7 @@ test("AC-11: reopening the same topic loads fresh data and ignores its delayed e
     await openTopic(topic.id);
     await button("Brief").click();
     await brief().waitFor();
-    await button("Close").click();
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
 
     fixture.setBrief(topic.id, fresh);

@@ -176,6 +176,11 @@ function integerField(value: unknown): number {
   return value;
 }
 
+function checkLosses(value:unknown):void {
+  const losses = integerField(value);
+  if (losses < 0 || losses > 2147483647) recordFailure();
+}
+
 function nullableInteger(value: unknown): number | null {
   if (value === null) return null;
   return integerField(value);
@@ -307,7 +312,7 @@ function readEvidence(value: unknown): void {
     identifier(evidence.sourceId);
     stringField(evidence.kind);
     stringField(evidence.value);
-    integerField(evidence.verificationLosses);
+    checkLosses(evidence.verificationLosses);
   }
 }
 
@@ -461,7 +466,7 @@ export function createBackupValidator(): BackupRecordValidator {
         const sourceId = identifier(fields.sourceId);
         stringField(fields.text);
         stringField(fields.status);
-        integerField(fields.verificationLosses);
+        checkLosses(fields.verificationLosses);
         uniqueValue(seen.claims, id);
         if (seen.sources.get(sourceId) !== topicId) referenceFailure();
         break;
@@ -502,7 +507,7 @@ export function createBackupValidator(): BackupRecordValidator {
       case "decision": {
         const fields = expectObject(row, DECISION_KEYS);
         const revisionId = identifier(fields.revisionId);
-        stringField(fields.status);
+        stateField(fields.status, ["In review", "Approved", "Changes requested"]);
         nullableString(fields.note);
         uniqueValue(seen.decisions, revisionId);
         if (!seen.revisions.has(revisionId)) referenceFailure();

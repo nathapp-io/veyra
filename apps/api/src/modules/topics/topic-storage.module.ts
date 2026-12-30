@@ -542,6 +542,43 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       .map(({ topic }) => ({ ...topic }));
   }
 
+  async progress(): Promise<import("@veyra/contracts").TopicProgress[]> {
+    return this.topics.filter(row => !row.archived).map(record => {
+      const losses = new Map(record.claims.map(c => [c.id.toLowerCase(), c.verificationLosses]));
+      // A restore preserves archive order, which need not be version order.
+      const usable = new Set<string>();
+      let brief: number | null = null;
+      for (const snapshot of record.snapshots) {
+        if (evidenceNeedsReview(snapshot.evidence, losses)) continue;
+        usable.add(snapshot.id);
+        if (brief === null || snapshot.version > brief) brief = snapshot.version;
+      }
+      const head = (kind: OutputKind) => {
+        const revision = this.head(record, kind);
+        if (!revision) return null;
+        const decision = record.decisions.find(d => d.revisionId.toLowerCase() === revision.id.toLowerCase());
+        return {
+          version: revision.version,
+          status: decision?.status ?? "Draft" as const,
+          needsReview: !usable.has(revision.snapshotId),
+          ...(kind === "Video" && decodeNarrationBoard(revision.text) ? {
+            storyboard: true,
+            // Preview keeps the last ready cut while a replacement runs or fails.
+            previewReady: record.previewJobs.some(
+              job => job.revisionId === revision.id && job.state === "ready",
+            ),
+          } : {}),
+        };
+      };
+      return {
+        id: record.topic.id, hasSource: record.sources.length > 0,
+        verified: record.claims.some(c => c.status === "verified"),
+        brief,
+        Post: head("Post"), Video: head("Video"),
+      };
+    });
+  }
+
   async research(topicId: string): Promise<Research | null> {
     const record = this.byId.get(topicId);
     if (!record) return null;
@@ -774,7 +811,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   private renderAdmission(record: MemoryTopic, revision: StoredRevision): RenderAdmission {
     const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
     const liveLosses = new Map(
-      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+      record.claims.map((claim) => [claim.id.toLowerCase(), claim.verificationLosses]),
     );
     const decision = record.decisions.find(
       (row) => row.revisionId.toLowerCase() === revision.id.toLowerCase(),
@@ -1404,7 +1441,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   private motionAdmission(record: MemoryTopic, revision: StoredRevision): MotionAdmission {
     const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
     const liveLosses = new Map(
-      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+      record.claims.map((claim) => [claim.id.toLowerCase(), claim.verificationLosses]),
     );
     return {
       topicId: record.topic.id,
@@ -1718,7 +1755,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   ): CutReviewScope {
     const snapshot = record.snapshots.find((row) => row.id === revision.snapshotId);
     const liveLosses = new Map(
-      record.claims.map((claim) => [claim.id, claim.verificationLosses]),
+      record.claims.map((claim) => [claim.id.toLowerCase(), claim.verificationLosses]),
     );
     const scriptDecision = record.decisions.find(
       (row) => row.revisionId.toLowerCase() === revision.id.toLowerCase(),
@@ -1942,7 +1979,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       openCount,
       disputedCount,
       snapshots: record.snapshots,
-      liveLosses: new Map(record.claims.map((claim) => [claim.id, claim.verificationLosses])),
+      liveLosses: new Map(record.claims.map((claim) => [claim.id.toLowerCase(), claim.verificationLosses])),
     };
   }
 

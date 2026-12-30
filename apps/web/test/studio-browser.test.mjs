@@ -142,6 +142,7 @@ async function openStudio({
       // A request without a parseable URL is not a collection query.
     }
   });
+  await page.route("**/api/topic-progress", route=>route.fulfill({json:{ret:0,data:[]}}));
   await page.route(
     (url) => url.pathname === "/api/topics",
     async (route) => {

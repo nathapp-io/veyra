@@ -33,7 +33,7 @@ async function setup(t,width) {
 
 for (const width of [390,768,1440]) test("Generate opens a shareable topic page at "+width,async t=>{
   const {page,button,requests}=await setup(t,width);
-  await button("Generate").click();
+  await button("Production tools").click();
   const preview=page.locator('[data-role="timing-preview"]');
   await preview.waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
@@ -53,7 +53,7 @@ for (const width of [390,768,1440]) test("Generate opens a shareable topic page 
   await button("Overview").click();
   await button("Storyboard").click();
   await page.locator('[data-role="storyboard-preview"]').waitFor();
-  await button("Close").click();
+  await button("Back to Topics").click();
   await page.locator(".open-topic").waitFor();
 });
 
@@ -110,4 +110,47 @@ test("an approved script guides the creator to a ready continuous take and missi
   });
   await page.getByText(/ends 6.0s early/).waitFor();
   assert.equal(requests.every(r=>r.method==="GET"),true);
+});
+
+test("Library shows independent output heads and refreshes evidence on return",async t=>{
+  const row={id:topic.id,hasSource:true,verified:true,brief:1,Post:{version:2,status:"Approved",needsReview:false},Video:null};
+  let reads=0;
+  const h=await studio(t,{width:320,active:[topic,both(27,"Other")],
+    views:{[topic.id+":Video"]:revisionView(topic.id,"Video",{choices:[choice(1)]})},
+    async intercept({route,url}){
+      if(url.pathname!=="/api/topic-progress")return false;
+      reads++;
+      const legacy = {...row, id:both(27,"Other").id, Post:{...row.Post,status:"Drafting"}};
+      await route.fulfill(ok([row,legacy]));
+      return true;
+    }});
+  const {page}=h;
+  await page.getByText("Approved",{exact:true}).waitFor();
+  assert.equal(reads,1);
+  assert.equal(await page.locator("h1").first().evaluate(e=>e.offsetHeight < 48),true);
+  await page.getByLabel("List view").click();
+  await page.getByText("Start storyboard →",{exact:true}).click();
+  await page.getByText("Video editor",{exact:true}).waitFor();
+  row.Post.needsReview=true;
+  await page.getByRole("button",{name:"Back to Topics",exact:true}).click();
+  await page.getByText("Needs recheck",{exact:true}).waitFor();
+  assert.equal(await page.getByText("Approved",{exact:true}).count(),0);
+  assert.ok(await page.getByText("Review evidence →").isVisible());
+});
+
+test("Approved scripts only offer video review after a ready storyboard preview",async t=>{
+  const Video={version:1,status:"Approved",needsReview:false};
+  const row={id:topic.id,hasSource:true,verified:true,brief:1,Post:{...Video},Video};
+  const {page}=await studio(t,{active:[topic],async intercept({route,url}){
+    if(url.pathname!=="/api/topic-progress")return false;
+    await route.fulfill(ok([row]));
+    return true;
+  }});
+  await page.getByText("Start storyboard →",{exact:true}).waitFor();
+  Video.storyboard=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.getByText("Prepare preview →",{exact:true}).waitFor();
+  Video.previewReady=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await page.getByText("Review video →",{exact:true}).waitFor();
 });

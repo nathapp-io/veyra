@@ -143,7 +143,7 @@ test("AC-4 confirmed new form starts once even on same-tick double activation", 
   const { page, button, requests } = await setup(t, {}, false);
   await button("New topic").click();
   await page.getByLabel("Title", { exact: true }).fill("Synthetic new topic");
-  await button("Create draft").click();
+  await button("Preview AI draft request").click();
   await button("Confirm create draft").evaluate(el => { el.click(); el.click(); });
   await region(page).getByText("queued", { exact: true }).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");
@@ -389,7 +389,7 @@ test("uncertain new-topic confirmation offers an identical retry, not a new prep
   const { page, button, requests } = await setup(t, { failStart: true }, false);
   await button("New topic").click();
   await page.getByLabel("Title", {exact: true}).fill("Synthetic uncertain topic");
-  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Preview AI draft request").click(); await button("Confirm create draft").click();
   await button("Retry confirmation").click();
   await region(page).getByText("queued", {exact: true}).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");

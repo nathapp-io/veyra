@@ -142,7 +142,7 @@ test("AC-1: a new topic starts blank and a topic with history starts with its la
     "a brief without history starts with a blank direction",
   );
 
-  await button("Close").click();
+  await button("Back to Topics").click();
   await detail().waitFor({ state: "hidden" });
 
   await openBrief(frozen.id);
@@ -264,7 +264,7 @@ test("AC-2: after checking sources, freezing sends the preserved draft with the 
 
 // --- AC-3: closing or changing the topic discards the draft ----------------
 
-test("AC-3: closing or changing the topic discards the unsaved direction without carrying it to another session", async (t) => {
+test("AC-3: confirming topic exit discards the unsaved direction without carrying it to another session", async (t) => {
   const first = post(1, "Topic with history");
   const second = post(2, "Topic without history");
   const items = [evidence("c1", "First claim", "https://example.org/first")];
@@ -288,7 +288,11 @@ test("AC-3: closing or changing the topic discards the unsaved direction without
   await brief().getByText("First claim", { exact: true }).waitFor();
   await waitForInput(page, "Direction", "Frozen direction");
   await page.getByLabel("Direction").fill("Unsaved direction");
-  await button("Close").click();
+  page.once("dialog", d=>d.dismiss());
+  await button("Back to Topics").click();
+  assert.equal(await page.getByLabel("Direction").inputValue(),"Unsaved direction");
+  page.once("dialog", d=>d.accept());
+  await button("Back to Topics").click();
   await detail().waitFor({ state: "hidden" });
 
   await openBrief(first.id);
@@ -296,7 +300,8 @@ test("AC-3: closing or changing the topic discards the unsaved direction without
   await waitForInput(page, "Direction", "Frozen direction");
 
   await page.getByLabel("Direction").fill("Another unsaved direction");
-  await button("Close").click();
+  page.once("dialog", d=>d.accept());
+  await button("Back to Topics").click();
   await detail().waitFor({ state: "hidden" });
   await openBrief(second.id);
   await brief().getByText("Second claim", { exact: true }).waitFor();
@@ -361,7 +366,8 @@ test("AC-4: blank, over-limit raw input and zero verified claims prevent a freez
     );
   }
 
-  await button("Close").click();
+  page.once("dialog", d=>d.accept());
+  await button("Back to Topics").click();
   await detail().waitFor({ state: "hidden" });
 
   await openBrief(empty.id);
@@ -470,6 +476,7 @@ test("AC-11: a 404 on the freeze request shows the unavailable brief with a way 
     0,
     "the draft controls are gone once the topic is unavailable",
   );
+  page.once("dialog", d=>d.accept());
   await unavailable
     .getByRole("button", { name: "Back to topics", exact: true })
     .click();
@@ -1198,7 +1205,8 @@ test("AC-13: a late freeze response after changing the topic cannot replace the 
     await button("Freeze brief").click();
     await started.promise;
 
-    await button("Close").click();
+    page.once("dialog", d=>d.accept());
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
     await openBrief(destination.id);
     await brief().getByText("Destination claim", { exact: true }).waitFor();
@@ -1288,7 +1296,8 @@ test("AC-13: a late freeze response after closing and reopening the same topic c
     await button("Freeze brief").click();
     await started.promise;
 
-    await button("Close").click();
+    page.once("dialog", d=>d.accept());
+    await button("Back to Topics").click();
     await detail().waitFor({ state: "hidden" });
     await openBrief(topic.id);
     await brief().getByText("Verified claim", { exact: true }).waitFor();

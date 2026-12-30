@@ -314,6 +314,7 @@ export interface TopicStore extends StudioStore {
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
   insert(topic: Topic): Promise<Topic>;
+  progress(): Promise<import("@veyra/contracts").TopicProgress[]>;
   list(archived?: boolean): Promise<Topic[]>;
   research(topicId: string): Promise<Research | null>;
   addSource(topicId: string, source: ResearchSource): Promise<ResearchSource | null>;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { form, label, local, networks, value, type Save } from "./shared";
-import { VideoProject } from "./video";
+import { ProductionActions, VideoProject } from "./video";
 import { Attachment } from "./library";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
 
@@ -40,20 +40,29 @@ export function Queue({
     !accountOf(p).paused &&
     !p.dispatch &&
     !b.stale.includes(p.id) &&
-    !drafts.get(p.id).baseline &&
+    !drafts.pending(p.id) &&
     !b.experiments?.some((e) =>
       e.cycles.some((c) => c.baseline.post === p.id || c.test.post === p.id),
     );
   const failed = filtered.filter(canRetry);
   const selected = filtered.filter((p) => ids.includes(p.id));
+  const pendingSelection = selected.some((p) => drafts.pending(p.id));
   const ready =
     selected.length > 0 &&
     selected.every(canRetry) &&
     new Set(selected.map((p) => accountOf(p).brand)).size === 1 &&
     new Set(selected.map((p) => p.account)).size === selected.length;
+  // Calendar preserves chronology. Posts groups linked destinations after filtering.
+  const groups = new Map<string, Delivery[]>();
+  for (const p of filtered) {
+    const id = p.production?.topic ?? p.id;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(p);
+  }
+  const [refresh, reset] = useState<Record<string, number>>({});
   const rows = calendar
     ? [...filtered].sort((a, b) => a.at.localeCompare(b.at))
-    : filtered;
+    : [...groups.values()].flat();
   return (
     <>
       {failed.length > 0 && (
@@ -127,18 +136,37 @@ export function Queue({
       )}
       {!!ids.length && (
         <div className="line">
-          <b>{ids.length} selected</b>
+          <b>
+            {ids.length} selected ·{" "}
+            {selected
+              .map((p) => {
+                const a = accountOf(p);
+                return a.brand + " / " + a.name;
+              })
+              .join(", ")}
+          </b>
+          {pendingSelection && (
+            <p role="status">
+              Resolve pending edits on selected posts before scheduling or
+              canceling reminders.
+            </p>
+          )}
           {(["schedule", "pause", "cancel"] as const).map((op) => (
             <button
               key={op}
               disabled={
-                op === "schedule" &&
-                selected.some(
-                  (p) =>
-                    p.retryable ||
-                    (p.production && !p.production.cut) ||
-                    b.stale.includes(p.id),
-                )
+                (pendingSelection &&
+                  !(
+                    op === "pause" &&
+                    selected.every((p) => p.state === "scheduled")
+                  )) ||
+                (op === "schedule" &&
+                  selected.some(
+                    (p) =>
+                      p.retryable ||
+                      (p.production && !p.production.cut) ||
+                      b.stale.includes(p.id),
+                  ))
               }
               onClick={() => {
                 if (op !== "cancel" || confirm("Cancel these reminders?"))
@@ -155,13 +183,53 @@ export function Queue({
         </div>
       )}
       {rows.map((p, i) => {
+        const production = p.production?.topic;
+        const title =
+          (production && b.productionTitles?.[production]) || p.title;
+        const linked = production ? groups.get(production)! : [];
+        const lead = !!production && linked[0] === p;
+        const actions = production && (
+          <ProductionActions
+            topicId={production}
+            title={title}
+            invalidate={() =>
+              reset((prev) => ({
+                ...prev,
+                [production]: (prev[production] ?? 0) + 1,
+              }))
+            }
+          />
+        );
         const a = accountOf(p),
           date = local(p.at).slice(0, 10),
           open = !["recorded", "cancelled"].includes(p.state),
           editable = open && (!p.dispatch || p.dispatch.state === "queued"),
           stale = b.stale.includes(p.id);
         return (
-          <div key={p.id}>
+          <div
+            key={p.id}
+            className={production && !calendar ? "production-row" : undefined}
+          >
+            {lead && !calendar && (
+              <div className="production-summary">
+                <strong>
+                  {title} · Shared video · {linked.length}{" "}
+                  {linked.length === 1 ? "destination" : "destinations"} in view
+                </strong>
+                <span>
+                  {
+                    linked.filter(
+                      (q) => q.production?.cut && !b.stale.includes(q.id),
+                    ).length
+                  }{" "}
+                  renditions reviewed · Each account needs separate approval
+                </span>
+                <span>
+                  Review the script and cut once for all linked accounts.
+                </span>
+                {actions}
+              </div>
+            )}
             {calendar &&
               (!i || local(rows[i - 1].at).slice(0, 10) !== date) && (
                 <h2 className="day">{date}</h2>
@@ -200,10 +268,23 @@ export function Queue({
                 </span>
               </div>
               <h3>{p.title}</h3>
+              {drafts.get(p.id).baseline && (
+                <p>
+                  Save or discard edits in Manage post before changing delivery.
+                </p>
+              )}
+              {drafts.get(p.id).rendition && (
+                <p>
+                  Approve or discard rendition changes before changing delivery.
+                </p>
+              )}
               {p.campaign && <span>Campaign · {p.campaign}</span>}
+              {calendar && actions}
               {p.production && (
                 <VideoProject
                   key={JSON.stringify([p.production, p.state])}
+                  drafts={drafts}
+                  generation={refresh[p.production.topic] ?? 0}
                   p={p}
                   account={a}
                   stale={stale}
@@ -215,6 +296,7 @@ export function Queue({
                 <Attachment file={p.attachment} secret={secret} />
               )}
               {!calendar &&
+                !production &&
                 filtered.filter((q) => q.plan === p.plan).length > 1 && (
                   <span>
                     {
@@ -257,7 +339,7 @@ export function Queue({
                         encodeURIComponent(p.text)
                       }
                     >
-                      Save caption
+                      Download caption (.txt)
                     </a>
                     <a
                       href={"https://www." + a.network + ".com/"}
@@ -309,7 +391,9 @@ export function Queue({
                         placeholder="Approved Reel URL on configured media origin"
                       />
                     )}
-                    <button>Review live publishing</button>
+                    <button disabled={drafts.pending(p.id)}>
+                      Review live publishing
+                    </button>
                   </form>
                 )}
               {(editable || p.dispatch?.state === "uncertain") && (

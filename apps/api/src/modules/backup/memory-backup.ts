@@ -192,9 +192,10 @@ export async function restoreMemoryBackup(
         case "brief": {
           const row = record.row;
           const owner = ownerOf(staging, row.topicId);
+          // Match PostgreSQL UUID equality for restored brief/revision links.
           owner.snapshots.push({
-            id: row.id,
-            topicId: row.topicId,
+            id: row.id.toLowerCase(),
+            topicId: owner.topic.id,
             version: row.version,
             direction: row.direction,
             evidence: row.evidence.map((entry) => ({
@@ -214,8 +215,8 @@ export async function restoreMemoryBackup(
           const owner = ownerOf(staging, row.topicId);
           const revision = {
             id: row.id,
-            topicId: row.topicId,
-            snapshotId: row.snapshotId,
+            topicId: owner.topic.id,
+            snapshotId: row.snapshotId.toLowerCase(),
             kind: row.kind,
             version: row.version,
             text: row.text,

@@ -242,7 +242,7 @@ async function openAssistance(panel, name, kind) {
 
 async function leaveResearch(page, button) {
   await button("Back to topic").click();
-  await button("Close").click();
+  await button("Back to Topics").click();
 }
 
 test("AC-14: Alpha–Beta–Alpha invalidates a ready claim preview", async (t) => {

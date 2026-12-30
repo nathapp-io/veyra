@@ -14,7 +14,7 @@ Archive addresses also include `&archive=1`. The library filters stay mounted
 while a topic is open. Browser Back returns to the library after opening a
 topic from a card. Protect unsaved output text when changing sections.
 
-The Generate button opens the actions available for that saved topic. See
+The Production tools button opens the actions available for that saved topic. See
 [Topic pages](../../README.md#topic-pages) for the implemented behavior.
 The static prototype below still illustrates the earlier navigation.
 

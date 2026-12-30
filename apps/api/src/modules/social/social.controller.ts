@@ -94,7 +94,7 @@ export class SocialController {
     ]);
     return findMatches(b, active, archived);
   }
-  private async stale(posts: SocialBoard["posts"]) {
+  private async stale(posts: SocialBoard["posts"], activeIds?: Set<string>) {
     const sources = new Map<
       string,
       { source: Source; job?: string; ids: string[] }
@@ -113,9 +113,9 @@ export class SocialController {
       sources.set(key, group);
     }
     const groups = [...sources.values()];
-    const active = groups.some((g) => g.job)
+    const active = activeIds ?? (groups.some((g) => g.job)
       ? new Set((await this.topics.list()).map((t) => t.id))
-      : undefined;
+      : undefined);
     const stale = new Set<string>();
     // Bound concurrent revision projections to leave pool capacity for other requests.
     const queue = groups.values();
@@ -130,9 +130,14 @@ export class SocialController {
     return posts.filter((p) => stale.has(p.id)).map((p) => p.id);
   }
   private async view(b: SocialBoard): Promise<SocialView> {
-    const stale = await this.stale(b.posts);
+    const linked = new Set(b.posts.flatMap(p => p.production ? [p.production.topic] : []));
+    const active = linked.size ? await this.topics.list() : [];
+    const stale = await this.stale(b.posts, new Set(active.map(t => t.id)));
     return {
       ...b,
+      ...(linked.size ? {
+        productionTitles: Object.fromEntries(active.filter(t => linked.has(t.id)).map(t => [t.id,t.title])),
+      } : {}),
       stale,
       ...(b.experiments?.length ? { results: experimentResults(b) } : {}),
       ...(b.ideas?.length ? { matches: await this.matches(b) } : {}),

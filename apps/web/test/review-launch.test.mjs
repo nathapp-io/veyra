@@ -1405,6 +1405,7 @@ test("AC-12: studio instructions name only review port 8090, pairing, stopping a
   await h.waitForCollection([topic.id]);
   await openOutputsFor(h, topic.id, "Post");
   const instructions = h.outputs().locator('[data-role="review-instructions"]');
+  await h.page.getByText("Set up phone review",{exact:true}).click();
   await instructions.waitFor();
   const text = await instructions.innerText();
   assert.match(text, /tunnel/i);

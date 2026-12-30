@@ -364,7 +364,7 @@ async function openStudio(t, options = {}) {
   /** Close any open topic, then open the Outputs panel and its media. */
   async function open(topicId) {
     if (await detail.isVisible()) {
-      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await detail.getByRole("button", { name: "Back to Topics", exact: true }).click();
       await detail.waitFor({ state: "hidden" });
     }
     await page
