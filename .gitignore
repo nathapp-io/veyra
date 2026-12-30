@@ -49,3 +49,5 @@ nax.lock
 .nax/tool-audit/
 **/.nax/cache/
 **/.nax/scratchpad/
+# Temporary Next builds for the isolated offline social launcher
+apps/web/.social-stage-*/

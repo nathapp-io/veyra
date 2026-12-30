@@ -142,3 +142,9 @@ The API's dedicated `test:db` suite requires a disposable PostgreSQL database su
 ## License
 
 A license has yet to be selected.
+
+## Social studio
+
+Choose **Create AI video** to connect a campaign to guided production. [AI video in Social Studio](docs/social-video.md) covers scene generation, approval, per-account rendering and delivery limits.
+
+Open **Social studio** from the library, or **Plan social posts** from a topic. Try [Demo Mode](docs/social-demo.md) without credentials or a provider account. Use [isolated staging](docs/social-stage.md) to exercise a synthetic multi-account board. See the [Social Studio roadmap](docs/SOCIAL-PLAN.md) and [operating guide](docs/social-operations.md). Use [Overview, Calendar, Campaigns and Media](docs/social-operations.md#social-workspace) for the multi-account workflow. Demo Mode saves simulated activity in your browser. The temporary planner resets on server restart. The [Ideas tab](docs/social-operations.md#topic-ideas) creates five suggestions for review and lets you accept an unverified topic draft. The [Experiments tab](docs/social-operations.md#experiments) compares opening styles or posting hours across paired posts. [Weekly plan](docs/social-operations.md#weekly-plan) proposes a calendar from saved drafts under an estimated MYR budget. PostgreSQL use requires migration 0023 and an owner key for the social routes. Connections, token renewal, live publication and provider sync are separate opt-ins. Use the [owner-only social archive](docs/social-operations.md#portable-social-recovery) alongside the topic backup. The rest of Studio remains loopback-only and unauthenticated.

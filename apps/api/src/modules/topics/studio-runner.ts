@@ -56,7 +56,8 @@ interface StudioPlanBlocked { blocked: string; nextAction?: StudioNextAction }
 /** Lifecycle polling only discovers durable work. Claims, attempts and results are store-fenced. */
 export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
-  private ticking = false;
+  private stopping = false;
+  private activePoll?: Promise<void>;
   private lastHeartbeat: number | null = null;
   private capabilities: StudioWorkerHeartbeat["capabilities"] = {};
   private readonly now: () => number;
@@ -68,10 +69,21 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     this.writer = options.writeStage ?? (input => writeStage(input, options.complete ?? (async () => { throw new Error("AI unavailable"); })));
   }
   onModuleInit() {
-    this.timer = setInterval(() => { void this.tick().catch(() => this.logger.error("Studio polling unavailable; retrying on next poll")); }, 1000);
+    if (this.timer || this.stopping) return;
+    this.timer = setInterval(() => {
+      void this.tick().catch(() => {
+        if (!this.stopping) this.logger.error("Studio polling unavailable; retrying on next poll");
+      });
+    }, 1000);
     this.timer.unref();
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  async onModuleDestroy() {
+    this.stopping = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    // Nest can close the store and logger concurrently with this hook.
+    await this.activePoll?.catch(() => undefined);
+  }
   workerHeartbeatAt = () => this.lastHeartbeat;
   heartbeat(input: StudioWorkerHeartbeat) { this.lastHeartbeat = this.now(); this.capabilities = structuredClone(input.capabilities); }
   private online() { return this.lastHeartbeat !== null && this.now() - this.lastHeartbeat < 45_000; }
@@ -103,28 +115,33 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick(): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
-    try {
-      // The store enumerates only runs that can still schedule work, and a poll
-      // reads scheduling metadata only: one writing stage loads one step body.
-      for (const ref of await this.store.listStudioRuns()) {
-        const run = await this.store.readRunMeta(ref.topicId, ref.runId);
-        if (!run || !["queued", "running"].includes(run.status)) continue;
-        const reason = await this.fenceReason(run);
-        if (reason) { await this.block(run, reason); continue; }
-        const stage = writingStages(run).find(stage => !done(run, stage));
-        if (stage) {
-          // The copy and the video are built on the example, so the creator sees it first.
-          if ((stage === "post" || stage === "storyboard") && studioPendingExample(run)) continue;
-          await this.write(run, stage);
-          continue;
-        }
-        if (run.topic.format === "Post" || done(run, "render")) {
-          await this.store.setStudioState(run.topicId, run.runId, run.version, "review", null);
-        }
+    if (this.stopping || this.activePoll) return;
+    this.activePoll = this.poll();
+    try { await this.activePoll; }
+    finally { this.activePoll = undefined; }
+  }
+  private async poll(): Promise<void> {
+    // The store enumerates only runs that can still schedule work, and a poll
+    // reads scheduling metadata only: one writing stage loads one step body.
+    for (const ref of await this.store.listStudioRuns()) {
+      if (this.stopping) return;
+      const run = await this.store.readRunMeta(ref.topicId, ref.runId);
+      if (this.stopping) return;
+      if (!run || !["queued", "running"].includes(run.status)) continue;
+      const reason = await this.fenceReason(run);
+      if (this.stopping) return;
+      if (reason) { await this.block(run, reason); continue; }
+      const stage = writingStages(run).find(stage => !done(run, stage));
+      if (stage) {
+        // The copy and the video are built on the example, so the creator sees it first.
+        if ((stage === "post" || stage === "storyboard") && studioPendingExample(run)) continue;
+        await this.write(run, stage);
+        continue;
       }
-    } finally { this.ticking = false; }
+      if (run.topic.format === "Post" || done(run, "render")) {
+        await this.store.setStudioState(run.topicId, run.runId, run.version, "review", null);
+      }
+    }
   }
 
   private async write(run: StudioRun, stage: WritingStage) {
@@ -146,13 +163,23 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const inputDigest = studioDigest(inputs);
     const dependencies = studioActiveSteps(run).filter(s => s.state === "done" && s.billable && s.scene === null).map(s => s.key);
     // The claim names the generation and consent this plan was built from.
+    if (this.stopping) return;
     const step = await this.store.claimStep(run.topicId, run.runId, { stage, scene: null, inputDigest, dependencies, inputs, billable: true,
       generation: run.generation, consentDigest: run.consent.inputDigest });
-    if (!step || !await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) return;
+    if (!step) return;
+    if (this.stopping) {
+      await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId);
+      return;
+    }
+    if (!await this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)) return;
+    if (this.stopping) {
+      await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId);
+      return;
+    }
     // Recheck the durable lease after claim resolves: stop may have won during storage I/O.
     // Heartbeat even while a provider is slow. An expired or fenced lease never commits.
     const renewal = setInterval(() => { void this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)
-      .catch(() => this.logger.error("Studio lease renewal unavailable")); }, 10_000);
+      .catch(() => { if (!this.stopping) this.logger.error("Studio lease renewal unavailable"); }); }, 10_000);
     renewal.unref();
     try {
       const result = await this.writer({ preparation: run.preparation, stage, intermediate,

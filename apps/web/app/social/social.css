@@ -1,0 +1,292 @@
+.social {
+  max-width: 1100px;
+  margin: auto;
+  padding: 32px 28px 96px;
+  overflow-wrap: anywhere;
+}
+.social a,
+.social-link {
+  color: var(--mist);
+  text-decoration: none;
+  font-weight: 600;
+}
+.social a:hover,
+.social-link:hover {
+  text-decoration: underline;
+}
+.social .line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.social .title {
+  margin: 32px 0 18px;
+  justify-content: space-between;
+}
+.social h1 {
+  font-size: clamp(28px, 5vw, 42px);
+  letter-spacing: -1.5px;
+}
+.social h2 {
+  font-size: 21px;
+}
+.social h3 {
+  font-size: 17px;
+}
+.social .tabs {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+  margin-bottom: 24px;
+}
+.social fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.social button,
+.social input:not([type="checkbox"]),
+.social select,
+.social textarea {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  max-width: 100%;
+  background: var(--rail);
+  font: inherit;
+  color: var(--ink);
+}
+.social button:hover,
+.social button[aria-pressed="true"] {
+  background: #39345f;
+  color: #eeeaff;
+  border-color: var(--accent);
+}
+.social button.primary {
+  background: #7051d9;
+  border-color: #9b84ff;
+  font-weight: 600;
+}
+.social input:not([type="checkbox"]),
+.social textarea {
+  display: block;
+  width: 100%;
+  background: var(--bg);
+}
+.social input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+  vertical-align: middle;
+}
+.social textarea {
+  resize: vertical;
+  min-height: 115px;
+}
+.social label {
+  color: var(--mist);
+  min-width: 0;
+}
+.social .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+}
+.social .stats {
+  grid-template-columns: repeat(4, 1fr);
+  margin: 18px 0;
+}
+.social .stats button {
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  color: var(--soft);
+  padding: 18px;
+}
+.social strong {
+  font-size: 26px;
+  color: var(--ink);
+}
+.social .box {
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  margin: 14px 0;
+  min-width: 0;
+}
+.social .box:not(.line),
+.social form:not(.line) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+.social form.line {
+  margin-top: 16px;
+}
+.social .line label {
+  flex: 1 1 130px;
+}
+.social p,
+.social span {
+  color: var(--soft);
+  white-space: pre-wrap;
+}
+.social .pill {
+  padding: 4px 10px;
+  border-radius: 18px;
+  background: #312d57;
+  color: #d6cfff;
+  margin-left: auto;
+  font-size: 13px;
+}
+.social .notice {
+  color: var(--coral);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+  padding: 12px;
+}
+.social summary {
+  cursor: pointer;
+  color: var(--mist);
+  padding: 8px 0;
+}
+.social .shade {
+  position: fixed;
+  inset: 0;
+  background: #08081cbb;
+  display: grid;
+  place-items: center;
+  z-index: 6;
+}
+.social .dialog {
+  width: min(640px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.social .day {
+  margin-top: 28px;
+}
+@media (max-width: 650px) {
+  .social {
+    padding: 18px 14px 72px;
+  }
+  .social .stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .social .box {
+    padding: 16px;
+  }
+  .social .tabs {
+    gap: 6px;
+  }
+  .social button {
+    padding: 8px 10px;
+  }
+  .social .pill {
+    margin-left: 0;
+  }
+}
+.social .comparison {
+  background: var(--bg);
+  border-left: 3px solid var(--mist);
+  border-radius: 8px;
+  padding: 16px;
+}
+.social .outcome {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.social .outcome label,
+.social .outcome select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.social .weekly .title {
+  margin-top: 20px;
+}
+.social .hook-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.social .hook-sample {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.social .hook-sample strong {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.social .hook-sample a {
+  text-decoration: underline;
+}
+.social .brief-review {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 560px) {
+  .social .hook-pair {
+    grid-template-columns: 1fr;
+  }
+  .social .weekly .line {
+    gap: 8px;
+  }
+}
+
+.social .ideas select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.social .ideas .grid {
+  align-items: start;
+}
+.social .ideas .grid article {
+  margin: 0;
+}
+.social .ideas .idea-copy h3 {
+  font-size: 20px;
+  margin: 0;
+}
+.social .ideas .idea-copy ul {
+  color: var(--soft);
+  padding-left: 20px;
+}
+.social .ideas .idea-copy li + li {
+  margin-top: 6px;
+}
+.social .ideas .line > select {
+  width: auto;
+}
+.social .ideas a {
+  text-decoration: underline;
+}
+.social .ideas textarea {
+  min-height: 150px;
+}
+
+.social .experiments select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.social .experiments .line label {
+  flex-basis: 180px;
+}
+.social .experiments .cycle {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+.social .experiments .comparison button {
+  align-self: flex-start;
+}
