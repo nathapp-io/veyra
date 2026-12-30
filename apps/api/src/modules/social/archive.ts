@@ -140,7 +140,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
       if (m.capturedAt !== undefined) date(m.capturedAt);
       if (m.details !== undefined) {
         const d = m.details;
-        shape(d, "format hook promotion definition costSen");
+        shape(d, "format hook promotion definition costSen completionPercent");
         check(
           m.capturedAt &&
             ["Unknown", "Post", "Video"].includes(d.format) &&
@@ -150,6 +150,14 @@ function validate(b: SocialBoard, uncertain: string[]) {
               d.definition,
             ),
         );
+        if (d.completionPercent !== undefined)
+          check(
+            d.format === "Video" &&
+              m.views > 0 &&
+              Number.isFinite(d.completionPercent) &&
+              d.completionPercent >= 0 &&
+              d.completionPercent <= 100,
+          );
         if (d.costSen !== undefined) count(d.costSen);
       }
       check([24, 168].includes(m.hours));

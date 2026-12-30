@@ -206,3 +206,39 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.social .weekly .title {
+  margin-top: 20px;
+}
+.social .hook-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.social .hook-sample {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.social .hook-sample strong {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.social .hook-sample a {
+  text-decoration: underline;
+}
+.social .brief-review {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 560px) {
+  .social .hook-pair {
+    grid-template-columns: 1fr;
+  }
+  .social .weekly .line {
+    gap: 8px;
+  }
+}

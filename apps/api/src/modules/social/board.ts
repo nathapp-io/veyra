@@ -367,6 +367,12 @@ export function changeBoard(
             ["Likes and comments", "All interactions", "Unknown"].includes(
               d.definition,
             ) &&
+            (d.completionPercent === undefined ||
+              (d.format === "Video" &&
+                m.views > 0 &&
+                Number.isFinite(d.completionPercent) &&
+                d.completionPercent >= 0 &&
+                d.completionPercent <= 100)) &&
             (d.costSen === undefined ||
               (Number.isSafeInteger(d.costSen) && d.costSen >= 0)),
           "Check the measurement details.",
@@ -384,6 +390,9 @@ export function changeBoard(
                 hook: d.hook,
                 promotion: d.promotion,
                 definition: d.definition,
+                ...(d.completionPercent !== undefined
+                  ? { completionPercent: d.completionPercent }
+                  : {}),
                 ...(d.costSen !== undefined ? { costSen: d.costSen } : {}),
               },
             }

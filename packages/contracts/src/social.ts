@@ -27,6 +27,7 @@ export interface Attribution {
   promotion: "Organic" | "Paid" | "Unknown";
   definition: "Likes and comments" | "All interactions" | "Unknown";
   costSen?: number;
+  completionPercent?: number;
 }
 export interface Measurement {
   capturedAt?: string;

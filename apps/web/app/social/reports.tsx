@@ -207,6 +207,9 @@ function MeasurementRow({
   const end = Date.parse(p.at) + hours * 3600000;
   const d = m?.details;
   const prior = p.metrics.find((snapshot) => snapshot.details)?.details;
+  const [format, chooseFormat] = useState(
+    p.source?.kind ?? prior?.format ?? "Unknown",
+  );
   return (
     <div className="outcome">
       <div className="line">
@@ -234,6 +237,9 @@ function MeasurementRow({
                 d.format,
                 d.hook,
                 d.promotion,
+                ...(d.completionPercent !== undefined
+                  ? [d.completionPercent + "% completed"]
+                  : []),
                 d.definition,
                 d.costSen === undefined
                   ? "Cost unknown"
@@ -252,9 +258,12 @@ function MeasurementRow({
           className="line"
           onSubmit={form((f) => {
             const cost = value(f, "cost");
+            const completion = value(f, "completion");
             const details: Attribution = {
-              format:
-                p.source?.kind ?? (value(f, "format") as Attribution["format"]),
+              format,
+              ...(completion !== ""
+                ? { completionPercent: Number(completion) }
+                : {}),
               hook: value(f, "hook") as Attribution["hook"],
               promotion: value(f, "promotion") as Attribution["promotion"],
               definition: value(f, "definition") as Attribution["definition"],
@@ -285,13 +294,29 @@ function MeasurementRow({
             <select
               name="format"
               disabled={!!p.source}
-              defaultValue={p.source?.kind ?? prior?.format ?? "Unknown"}
+              value={format}
+              onChange={(e) =>
+                chooseFormat(e.target.value as Attribution["format"])
+              }
             >
               <option>Unknown</option>
               <option>Post</option>
               <option>Video</option>
             </select>
           </label>
+          {format === "Video" && (
+            <label>
+              Video completion (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                name="completion"
+                placeholder="Optional"
+              />
+            </label>
+          )}
           <label>
             Opening hook
             <select name="hook" defaultValue={prior?.hook}>

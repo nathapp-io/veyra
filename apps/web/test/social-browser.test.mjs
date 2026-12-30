@@ -128,6 +128,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Views", { exact: true }).fill("90");
   await page.getByLabel("Opening hook").selectOption("Question");
   await page.getByLabel("Post format").selectOption("Video");
+  await page.getByLabel("Video completion (%)").fill("42.5");
   await page.getByLabel("Promotion").selectOption("Organic");
   await page
     .getByLabel("Interaction definition")
@@ -139,6 +140,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
     .first()
     .waitFor();
   await page.getByText(/Saved permanently/).waitFor();
+  await page.getByText(/42.5% completed/).waitFor();
   await page.getByLabel("Publication week").selectOption("2025-03-31");
   await page
     .getByText(/Window ends/)
@@ -383,4 +385,103 @@ test("two brands, five destinations, scheduler warnings and isolated variants", 
   );
   await page.getByLabel("Brand filter").selectOption("Second");
   assert.equal(await page.getByText("Manage post").count(), 0);
+});
+
+test("weekly brief isolates its review, filters accounts and previews aggregate-only AI requests", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  const accounts = ["a", "b"].map((id) => ({
+    id,
+    name: "Private-" + id,
+    language: "Malay",
+    brand: "Brand " + id,
+    network: "instagram",
+    paused: false,
+  }));
+  const posts = Array.from({ length: 12 }, (_, i) => {
+    const review = i >= 6,
+      question = i % 6 < 3;
+    return {
+      id: "p" + i,
+      plan: "proposal",
+      account: "a",
+      title: "Secret variant " + i,
+      text: "unreleased",
+      history: [],
+      state: "recorded",
+      url: "https://instagram.com/p/" + i,
+      at: review ? "2025-02-03T03:00:00.000Z" : "2025-01-24T03:00:00.000Z",
+      metrics: [
+        {
+          hours: 24,
+          views: 100,
+          interactions: review === question ? 2 : 8,
+          capturedAt: review
+            ? "2025-02-04T04:00:00.000Z"
+            : "2025-01-25T04:00:00.000Z",
+          details: {
+            hook: question ? "Question" : "Statement",
+            format: "Video",
+            definition: "Likes and comments",
+            promotion: "Organic",
+            completionPercent: question ? 45 : 61,
+          },
+        },
+      ],
+    };
+  });
+  const b = {
+    version: 1,
+    durable: false,
+    brands: ["Brand a", "Brand b"],
+    accounts,
+    posts,
+    inbox: [],
+    stale: [],
+    model: { provider: "fixture", modelId: "local" },
+  };
+  const sent = [];
+  await page.route("**/api/social", (route) =>
+    route.fulfill({ json: { ret: 0, data: b } }),
+  );
+  await page.route("**/api/social/suggest", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { ret: 0, data: { text: "Compare paired posts." } },
+    });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Weekly brief");
+  await page.getByLabel("Brief week").fill("2025-02-03");
+  await page.getByText("Test a question opening").waitFor();
+  await page.getByText(/completion favored/).waitFor();
+  await page.getByText(/other opening had the higher median/).waitFor();
+  assert.equal(await page.locator(".weekly a").count(), 2);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await click("Preview AI brief");
+  const input = page.getByRole("dialog").getByRole("textbox");
+  const prompt = await input.inputValue();
+  assert.doesNotMatch(
+    prompt,
+    /Secret|Private-|Brand a|unreleased|https|2025|reversed/,
+  );
+  assert.match(prompt, /trade-off/);
+  assert.equal(sent.length, 0);
+  await click("Send to model");
+  await page.getByText("Compare paired posts.").waitFor();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].confirmed, true);
+  assert.equal(sent[0].prompt, prompt);
+  await click("Close");
+  await click("7 days");
+  await page.getByText("No eligible openings yet").waitFor();
+  await click("24 hours");
+  await page.getByLabel("Brand filter").selectOption("Brand b");
+  await page.getByText("No eligible openings yet").waitFor();
+  assert.equal(await page.getByText("Preview AI brief").count(), 0);
 });

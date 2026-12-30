@@ -100,6 +100,14 @@ Local checks passed for both builds, lint, type checks, 167 social and backup te
 
 - Fixed shutdown by draining the current poll and preventing new work and late logger calls. Removed the S7.2 polling workaround. [Regression tests](../apps/api/test/studio-shutdown.test.mjs) and [PostgreSQL recovery](../apps/api/test/social-recovery.mjs) passed with the worker enabled.
 - [Synthetic provider tests](../apps/api/test/social-grants-renew.test.mjs) cover Facebook Pages, Instagram and X through authorization, simulated delivery, disconnect and identity mismatches. The [controlled identity check](social-grants.md#controlled-identity-check) awaits approved accounts and configured grants. Live acceptance remains open.
-- L1 now includes [weekly private reports](social-operations.md#weekly-measurement-and-content-experiments), locked 24-hour and seven-day measurements, MYT grouping, attribution, explicit exclusions and a local hook experiment. [Report tests](../apps/web/test/social-performance.test.mjs) cover sparse cohorts and different formats and definitions. [Measurement tests](../apps/api/test/social-measure.test.mjs) cover timing, immutability and archive recovery. Next, compare a held-out week and audit attribution before L2.
+- L1 now includes [weekly private reports](social-operations.md#weekly-measurement-and-content-experiments), locked 24-hour and seven-day measurements, MYT grouping, attribution, explicit exclusions and a local hook experiment. [Report tests](../apps/web/test/social-performance.test.mjs) cover sparse cohorts and different formats and definitions. [Measurement tests](../apps/api/test/social-measure.test.mjs) cover timing, immutability and archive recovery. The L2 checks below cover attribution and a held-out week with synthetic data.
 
 Verification passed for build, lint, type checks, 248 focused API tests, two report tests, four browser checks and a disposable PostgreSQL recovery drill. The full unrelated suite was not repeated.
+
+## L2 · Weekly editorial brief · 30 Dec 2026 MYT
+
+Implemented and verified locally. [Operating guide](social-operations.md#weekly-editorial-brief) covers the four-week lookback, account filters, video completion, comparison rules and opt-in model request.
+
+- [Editorial tests](../apps/web/test/social-editorial.test.mjs) separate training and review weeks, reject late entries, suppress sparse or fragile comparisons and exercise both directions of a held-out result. Synthetic medians of 8 versus 2 interactions per 100 views favored questions. The following week's 2 versus 8 reversed the result without changing the original prompt.
+- [Measurement tests](../apps/api/test/social-measure.test.mjs) validate optional video completion and archive recovery. [Mobile walkthrough](../apps/web/test/social-browser.test.mjs) checks linked examples, local filters, a completion trade-off and consent with a simulated model.
+- Build, lint, types, 249 focused API tests, six analytics tests and five browser checks passed. No real model, provider or publication was used. Real-world usefulness remains unverified. The next planned milestone is L3 topic suggestions.
