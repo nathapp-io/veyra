@@ -18,6 +18,7 @@ import {
   type Ask,
 } from "./shared";
 
+import { VideoResults } from "./video";
 import { Coverage } from "./campaign-tools";
 import { monday, performanceReport } from "./performance";
 
@@ -121,6 +122,11 @@ export function Reports({
         {hours} hours only. Saving locks that window. Reports include private
         titles and links.
       </p>
+      <VideoResults
+        accounts={accounts}
+        posts={posts.filter((p) => !week || monday(p.at) === week)}
+        hours={hours}
+      />
       <Coverage
         posts={posts.filter((p) => !week || monday(p.at) === week)}
         hours={hours}

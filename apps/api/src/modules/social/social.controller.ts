@@ -13,13 +13,17 @@ import {
 } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import { approved, produce, validateCut } from "./video";
 import { experimentResults } from "./experiments";
 import { draftFor, findMatches } from "./ideas";
-import { timingSafeEqual } from "node:crypto";
+import { mediaImport } from "../topics/topics.controller";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { revokeApproval } from "./vault";
 import { PlannerStorage } from "./storage";
 export { PlannerStorage } from "./storage";
 import type {
+  Topic,
+  VideoEdit,
   SocialBoard,
   SocialChange,
   Source,
@@ -59,7 +63,7 @@ export class SocialController {
   async onModuleDestroy() {
     await this.storage.close();
   }
-  private async current(s: Source) {
+  private async current(s: Source, job?: string) {
     if (
       s.captionRevision &&
       !(await this.current({
@@ -69,6 +73,10 @@ export class SocialController {
       }))
     )
       return false;
+    if (job) {
+      const cut = await approved(this.topics, s.topic);
+      return cut?.job === job && cut.revision === s.revision;
+    }
     const view = await this.topics.readRevisions(s.topic, s.kind);
     const head = view && "history" in view ? view.history[0] : undefined;
     return (
@@ -95,8 +103,10 @@ export class SocialController {
     for (const p of b.posts) {
       if (!p.source || p.state === "cancelled" || p.state === "recorded")
         continue;
-      const key = JSON.stringify(p.source);
-      if (!checked.has(key)) checked.set(key, await this.current(p.source));
+      const job = p.production?.cut?.job;
+      const key = JSON.stringify([p.source, job]);
+      if (!checked.has(key))
+        checked.set(key, await this.current(p.source, job));
       if (!checked.get(key)) stale.push(p.id);
     }
     return {
@@ -114,7 +124,7 @@ export class SocialController {
       model: this.storage.durable ? this.ai.options().pairs[0] : undefined,
     };
   }
-  private async visuals(topic: string) {
+  private async visuals(topic: string, includeMotion = false) {
     if (
       typeof topic !== "string" ||
       !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(topic) ||
@@ -122,18 +132,139 @@ export class SocialController {
     )
       throw new BadRequestException();
     return ((await this.topics.listMedia(topic)) ?? []).filter(
-      (a) => a.mime !== "audio/wav" && !a.generated,
+      (a) => a.mime !== "audio/wav" && (includeMotion || !a.generated),
     );
+  }
+  private uploads = new Map<
+    string,
+    { data: Buffer; until: number; complete?: Promise<unknown> }
+  >();
+  @Post("upload")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  async upload(
+    @Headers("authorization") auth: string | undefined,
+    @Body()
+    body: {
+      topic: string;
+      digest: string;
+      offset: number;
+      chunk: string;
+      size: number;
+      name: string;
+      rights: string;
+      approved: boolean;
+    },
+  ) {
+    authorize(auth);
+    if (
+      !body ||
+      body.approved !== true ||
+      typeof body.name !== "string" ||
+      body.name.length > 120 ||
+      typeof body.rights !== "string" ||
+      body.rights.length > 500 ||
+      typeof body.digest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(body.digest) ||
+      !Number.isSafeInteger(body.size) ||
+      body.size < 1 ||
+      body.size > 10485760 ||
+      !Number.isSafeInteger(body.offset) ||
+      body.offset < 0 ||
+      typeof body.chunk !== "string" ||
+      body.chunk.length > 1400000
+    )
+      throw new BadRequestException();
+    await this.visuals(body.topic);
+    const key = JSON.stringify([
+      body.topic,
+      body.digest,
+      body.size,
+      body.name,
+      body.rights,
+    ]);
+    for (const [k, item] of this.uploads)
+      if (item.until < Date.now()) this.uploads.delete(k);
+    const entry = this.uploads.get(key) ?? {
+      data: Buffer.alloc(0),
+      until: 0,
+      complete: undefined,
+    };
+    if (
+      !this.uploads.has(key) &&
+      (this.uploads.size >= 100 ||
+        [...this.uploads.values()].filter((x) => !x.complete).length >= 4)
+    )
+      throw new ServiceUnavailableException();
+    const bytes = Buffer.from(body.chunk, "base64");
+    if (
+      bytes.toString("base64") !== body.chunk ||
+      !bytes.length ||
+      bytes.length > 1048576 ||
+      body.offset + bytes.length > body.size
+    )
+      throw new BadRequestException();
+    if (!entry.complete && body.offset === entry.data.length)
+      entry.data = Buffer.concat([entry.data, bytes]);
+    entry.until = Date.now() + 15 * 60000;
+    if (!entry.complete && entry.data.length === body.size) {
+      if (
+        createHash("sha256").update(entry.data).digest("hex") !== body.digest
+      ) {
+        this.uploads.delete(key);
+        throw new BadRequestException();
+      }
+      const input = mediaImport({
+        approved: true,
+        mime: "video/mp4",
+        name: body.name,
+        rights: body.rights,
+        base64: entry.data.toString("base64"),
+      });
+      entry.complete = this.topics.importMedia(body.topic, input).catch((e) => {
+        this.uploads.delete(key);
+        throw e;
+      });
+      entry.data = Buffer.alloc(0);
+    }
+    this.uploads.set(key, entry);
+    return JsonResponse.Ok(
+      entry.complete
+        ? { offset: body.size, file: await entry.complete }
+        : { offset: entry.data.length },
+    );
+  }
+  @Post("video")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  async video(
+    @Headers("authorization") auth: string | undefined,
+    @Body() body: { id: string; edit: VideoEdit },
+  ) {
+    authorize(auth);
+    const p = (await this.storage.read()).posts.find((p) => p.id === body?.id);
+    if (!p?.production) throw new BadRequestException();
+    try {
+      return JsonResponse.Ok(
+        await produce(this.topics, p.production.topic, body.edit),
+      );
+    } catch (e) {
+      if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);
+      throw e;
+    }
   }
   @Post("media")
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
   async media(
     @Headers("authorization") auth: string | undefined,
-    @Body() body: { topic: string; asset?: string },
+    @Body() body: { topic: string; asset?: string; catalog?: boolean },
   ) {
     authorize(auth);
-    const assets = await this.visuals(body?.topic);
+    const assets = await this.visuals(
+      body?.topic,
+      body?.catalog === true && body.asset === undefined,
+    );
     if (body.asset === undefined) return JsonResponse.Ok(assets);
     const asset = assets.find((a) => a.id === body.asset);
     if (!asset) throw new BadRequestException();
@@ -190,7 +321,49 @@ export class SocialController {
             "Choose an image or video from the same topic.",
           );
       }
-      const draft = c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;
+      let draft: Topic | undefined =
+        c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;
+      if (c.op === "plan" && c.video) {
+        const p = next.posts[0];
+        if ("topic" in c.video) {
+          if (
+            !(await this.topics.list()).some(
+              (t) => t.id === p.production!.topic && t.format !== "Post",
+            )
+          )
+            throw new InvalidPlan("Choose an active video topic.");
+        } else {
+          draft = {
+            id: p.production!.topic,
+            title: p.title,
+            format: "Both",
+            style: c.video.style,
+          };
+          if (
+            (await this.topics.list()).some(
+              (t) => t.title.toLowerCase() === p.title.toLowerCase(),
+            )
+          )
+            throw new InvalidPlan("That topic exists. Link it instead.");
+        }
+      }
+      if (c.op === "approveVideo") {
+        const p = next.posts.find((p) => p.id === c.id)!;
+        const expected = validateCut(c.cut);
+        const { cut } = await produce(
+          this.topics,
+          p.production!.topic,
+          expected,
+        );
+        if (
+          cut.digest !== expected.digest ||
+          cut.job !== expected.job ||
+          cut.revision !== expected.revision
+        )
+          throw new InvalidPlan(
+            "The preview changed. Review the current cut again.",
+          );
+      }
       if (draft && this.topics.titleValidationError?.(draft.title))
         throw new InvalidPlan("Check the topic title.");
       const view = await this.view(next, false);
@@ -199,6 +372,8 @@ export class SocialController {
         view.stale.some((id) => !b.posts.some((p) => p.id === id))
       )
         throw new InvalidPlan("Select a current approved revision.");
+      if (c.op === "approveVideo" && view.stale.includes(c.id))
+        throw new InvalidPlan("Video changed. Refresh first.");
       // Invalidate first. A concurrent writer may force a fresh approval,
       // but a restored snapshot must never revive a cancelled delivery.
       for (const prior of b.posts) {

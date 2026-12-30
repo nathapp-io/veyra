@@ -207,11 +207,11 @@ Implemented [owner campaign operations](social-operations.md#owner-campaign-work
 
 Verified lint, types, production build, 1,021 API tests, 14 social browser tests, the [temporary PostgreSQL table check](social-stage.md#optional-campaign-storage-check), unchanged stage fixtures and the seven-day demo regression. No external publication or provider acceptance testing.
 
-## W1–W10 · Integrated AI video and social campaigns (proposed)
+## W1–W10 · Integrated AI video and social campaigns
 
-Start in **New post** or **Campaigns** and choose **Create AI video**. Keep the brand, campaign, selected accounts, captions and proposed time in a saved draft while production runs. Reuse the [topic production workflow](MASTER-PLAN.md) and [motion workflow](specs/SPEC-016-motion-clips.md). Social Media currently lists original imports. A generated scene is an intermediate asset. The social handoff should reference the reviewed final cut.
+Choose **Create AI video** or **Campaigns → Add AI video**. Keep the brand, campaign, selected accounts, captions and proposed time in a saved draft while production runs. Reuse the [topic production workflow](MASTER-PLAN.md) and [motion workflow](specs/SPEC-016-motion-clips.md). The media library distinguishes original imports, generated scenes and linked productions. Each social handoff references a reviewed cut.
 
-| Phase | Proposed deliverable | Acceptance check |
+| Phase | Deliverable | Acceptance check |
 | --- | --- | --- |
 | W1 | Save a campaign draft and create or link a Video or Both topic | Reopening either workspace restores the correct draft and destinations |
 | W2 | Connect the video library, resumable uploads, thumbnails, duration and rights | Imported footage, generated scenes and approved cuts are distinguishable |
@@ -224,4 +224,12 @@ Start in **New post** or **Campaigns** and choose **Create AI video**. Keep the 
 | W9 | Extend network delivery where supported, with manual export available | Recheck rights, identity, revision and approval before sending. Reconcile uncertain outcomes |
 | W10 | Verify offline workflow and separately track provider acceptance | Exercise a synthetic four-network campaign, cancellation, worker failure, reload, stale approvals and duplicate prevention |
 
-The first milestone is a synthetic campaign opens a linked storyboard, uses one simulated motion job, previews a rendered vertical cut and returns to its saved draft for manual scheduling. Verify this loop before introducing paid model calls. No generation request grants permission to publish.
+The offline trial uses synthetic Studio steps, renders a vertical cut and schedules reminders for four destinations. No generation request grants permission to publish.
+
+### Workspace rollout and remaining validation
+
+The [AI video guide](social-video.md) covers the owner workspace. W1–W3 link campaign drafts, topics, resumable MP4 import and the existing guided Studio. W4–W5 reuse the model and worker consent flows for scenes, voice and reviewed cuts. W6–W8 add FFmpeg framing and trimming, WebVTT placement, cover selection, versioned approval and per-destination reporting. W9 extends the Instagram Reel eligibility check to the exact approved rendition. Facebook, X and TikTok videos remain manual. W10 includes the [synthetic four-destination test](../apps/web/test/social-video-smoke.mjs) and a PostgreSQL transaction check.
+
+Open validation includes real worker and model output, GPU cost and provider acceptance. Costs are entered by the owner. Wan supports animation of approved stills. Text-to-video evaluation and additional network adapters remain future work. No generation or publishing credentials are needed for the synthetic tests.
+
+Lint, types, build and 1,025 API tests passed. The full web run passed 1,052 of 1,053 tests. One editorial confirmation click timed out and all 25 tests in that file passed on an isolated rerun. The separate FFmpeg browser test and PostgreSQL temporary-table check passed.

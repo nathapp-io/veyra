@@ -1,3 +1,4 @@
+import { validateCut } from "./video";
 import { createHash, randomUUID } from "node:crypto";
 import { validateExperiments } from "./experiments";
 import { validateProposal } from "./ideas";
@@ -123,7 +124,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
   for (const p of b.posts) {
     shape(
       p,
-      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable",
+      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable production",
     );
     const a = accounts.get(p.account);
     check(
@@ -133,6 +134,23 @@ function validate(b: SocialBoard, uncertain: string[]) {
         ),
     );
     id(p.plan);
+    if (p.production !== undefined) {
+      shape(p.production, "topic cut");
+      id(p.production.topic);
+      check(!p.attachment);
+      if (p.production.cut !== undefined) {
+        shape(
+          p.production.cut,
+          "revision job digest ratio fit start end cover placement costSen",
+        );
+        validateCut(p.production.cut);
+        check(
+          p.source?.kind === "Video" &&
+            p.source.topic === p.production.topic &&
+            p.source.revision === p.production.cut.revision,
+        );
+      } else check(!p.source && !["scheduled", "recorded"].includes(p.state));
+    }
     if (p.retryable !== undefined)
       check(p.retryable === true && p.state === "paused");
     if (p.campaign !== undefined)

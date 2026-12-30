@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { form, label, local, networks, value, type Save } from "./shared";
+import { VideoProject } from "./video";
 import { Attachment } from "./library";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
 
@@ -130,7 +131,15 @@ export function Queue({
           {(["schedule", "pause", "cancel"] as const).map((op) => (
             <button
               key={op}
-              disabled={op === "schedule" && selected.some((p) => p.retryable)}
+              disabled={
+                op === "schedule" &&
+                selected.some(
+                  (p) =>
+                    p.retryable ||
+                    (p.production && !p.production.cut) ||
+                    b.stale.includes(p.id),
+                )
+              }
               onClick={() => {
                 if (op !== "cancel" || confirm("Cancel these reminders?"))
                   save({ op, ids });
@@ -192,6 +201,16 @@ export function Queue({
               </div>
               <h3>{p.title}</h3>
               {p.campaign && <span>Campaign · {p.campaign}</span>}
+              {p.production && (
+                <VideoProject
+                  key={JSON.stringify([p.production, p.state])}
+                  p={p}
+                  account={a}
+                  stale={stale}
+                  secret={secret}
+                  save={save}
+                />
+              )}
               {p.attachment && (
                 <Attachment file={p.attachment} secret={secret} />
               )}

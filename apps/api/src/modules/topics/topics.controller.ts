@@ -325,7 +325,7 @@ function startsWith(bytes: Buffer, at: number, ascii: number[]): boolean {
   return bytes.length >= at + ascii.length && ascii.every((b, i) => bytes[at + i] === b);
 }
 
-function mediaImport(body: unknown): MediaImport {
+export function mediaImport(body: unknown): MediaImport {
   const input = fields(body, ["name", "mime", "base64", "approved", "rights"]);
   if (typeof input.mime !== "string" || typeof input.base64 !== "string" || input.approved !== true) {
     throw new BadRequestException();

@@ -39,6 +39,9 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number] | "Compose";
 export default function Social() {
+  const [videoCampaign, seedCampaign] = useState("");
+  const [videoMode, video] = useState(false),
+    [production, focusTopic] = useState("");
   const drafts = useDeliveryDrafts();
   const [media, attach] = useState<SocialAsset>();
   const [campaign, scope] = useState("");
@@ -72,7 +75,14 @@ export default function Social() {
       set(b);
       unlock(secret);
       if (!b.brands.length) go("Accounts");
-      else if (!board && b.durable) go((t) => (t === "Posts" ? "Overview" : t));
+      else if (
+        !board &&
+        new URLSearchParams(location.search).get("production")
+      ) {
+        focusTopic(new URLSearchParams(location.search).get("production")!);
+        go("Posts");
+      } else if (!board && b.durable)
+        go((t) => (t === "Posts" ? "Overview" : t));
     });
   }
   useEffect(() => {
@@ -159,6 +169,7 @@ export default function Social() {
     Date.parse(p.at) <= now;
   const filtered = posts.filter(
     (p) =>
+      (!production || p.production?.topic === production) &&
       (!campaign || p.campaign === campaign) &&
       (!status ||
         (status === "failed" && p.retryable) ||
@@ -173,7 +184,10 @@ export default function Social() {
     choose("");
     limit("");
   }
-  function compose(p?: Delivery, asset?: SocialAsset) {
+  function compose(p?: Delivery, asset?: SocialAsset, ai = false) {
+    video(ai || !!p?.production);
+    seedCampaign(campaign);
+    focusTopic("");
     attach(asset ?? p?.attachment);
     duplicate(p);
     pick("");
@@ -200,6 +214,12 @@ export default function Social() {
       <div className="line title">
         <h1>Social studio</h1>
         <button
+          disabled={!b.accounts.length || tab === "Compose"}
+          onClick={() => compose(undefined, undefined, true)}
+        >
+          Create AI video
+        </button>
+        <button
           className="primary"
           onClick={() => compose()}
           disabled={!b.accounts.length || tab === "Compose"}
@@ -219,6 +239,7 @@ export default function Social() {
             aria-pressed={t === tab}
             onClick={() => {
               go(t);
+              focusTopic("");
               scope("");
               warn("");
               limit("");
@@ -286,6 +307,11 @@ export default function Social() {
             {!!campaign && (
               <button onClick={() => scope("")}>Campaign · {campaign} ×</button>
             )}
+            {production && (
+              <button onClick={() => focusTopic("")}>
+                Linked video drafts ×
+              </button>
+            )}
             <span>MYT · UTC+8</span>
           </div>
         )}
@@ -313,6 +339,11 @@ export default function Social() {
         )}
         {tab === "Campaigns" && (
           <Campaigns
+            createVideo={(s, n) => {
+              compose(undefined, undefined, true);
+              changeBrand(s);
+              seedCampaign(n);
+            }}
             now={now}
             b={b}
             key={JSON.stringify([brand, account])}
@@ -327,7 +358,16 @@ export default function Social() {
           />
         )}
         {tab === "Media" && (
-          <Library secret={key} onPick={(s) => compose(undefined, s)} />
+          <Library
+            board={b}
+            open={(id) => {
+              changeBrand("");
+              focusTopic(id);
+              go("Posts");
+            }}
+            secret={key}
+            onPick={(s) => compose(undefined, s)}
+          />
         )}
         {tab === "Accounts" && (
           <Accounts
@@ -337,6 +377,8 @@ export default function Social() {
         )}
         {tab === "Compose" && (
           <Composer
+            videoMode={videoMode}
+            videoCampaign={videoCampaign}
             b={b}
             initial={brand}
             media={media}
@@ -367,6 +409,10 @@ export default function Social() {
                   <strong>
                     {
                       posts
+                        .filter(
+                          (p) =>
+                            !production || p.production?.topic === production,
+                        )
                         .filter((p) => !campaign || p.campaign === campaign)
                         .filter((p) => (s === "due" ? due(p) : p.state === s))
                         .length

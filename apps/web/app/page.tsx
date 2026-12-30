@@ -1037,6 +1037,7 @@ export default function Studio() {
               <span className="topic-brand"><img src="/icon.svg" width={24} height={24} alt="" />Veyra</span>
             </div>
             <div className="topic-header">
+            {detail.format!=="Post"&&<a className="social-link" href={"/social?production="+encodeURIComponent(detail.id)} target="_blank" rel="noopener">Linked video drafts ↗</a>}
             <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
               <div>
                 <p className="eyebrow" data-part="detail-meta">{topicSummary(detail)}</p>

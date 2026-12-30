@@ -163,6 +163,7 @@ export function Overview({
 }
 
 export function Campaigns({
+  createVideo,
   b,
   now,
   accounts,
@@ -174,6 +175,7 @@ export function Campaigns({
   now: number;
   save: Save;
   open: (brand: string, name: string) => void;
+  createVideo: (brand: string, name: string) => void;
 }) {
   const brands = Array.from(new Set(accounts.map((a) => a.brand)));
   const [brand, choose] = useState(brands[0] ?? "");
@@ -234,6 +236,9 @@ export function Campaigns({
                 </p>
                 <button onClick={() => open(brand, name)}>
                   View campaign posts
+                </button>
+                <button onClick={() => createVideo(brand, name)}>
+                  Add AI video
                 </button>
               </article>
             );

@@ -40,7 +40,27 @@ export interface SocialAsset {
   topic: string;
   asset: string;
 }
+export interface VideoEdit {
+  placement?: "auto" | "top" | "bottom";
+  ratio: "original" | "9:16" | "1:1" | "16:9";
+  fit: "contain" | "cover";
+  start: number;
+  end: number;
+  cover: number;
+}
+export interface VideoCut extends VideoEdit {
+  job: string;
+  revision: string;
+  digest: string;
+  costSen?: number;
+}
+export interface VideoPreview {
+  cut: VideoCut;
+  base64: string;
+  captions?: string;
+}
 export interface Delivery extends Variant {
+  production?: { topic: string; cut?: VideoCut };
   retryable?: true;
   campaign?: string;
   attachment?: SocialAsset;
@@ -212,6 +232,7 @@ export type SocialChange =
   | { op: "toggle"; id: string }
   | {
       op: "plan";
+      video?: { topic: string } | { style: "Color" | "Simple" | "Documentary" };
       campaign?: string;
       attachment?: SocialAsset;
       title: string;
@@ -226,6 +247,7 @@ export type SocialChange =
       rows: { title: string; variants: Variant[] }[];
     }
   | { op: "retryFailed"; ids: string[]; at: string; confirmed: true }
+  | { op: "approveVideo"; id: string; cut: VideoCut; confirmed: true }
   | { op: "move"; id: string; at: string }
   | { op: "campaign"; ids: string[]; name: string | null }
   | { op: "edit"; id: string; text: string; at: string }

@@ -11,6 +11,7 @@ import {
   ConflictException,
   BadRequestException,
 } from "@nestjs/common";
+import { matchesVideo } from "./video";
 import { createHash, randomUUID } from "node:crypto";
 import type { SocialBoard, Delivery, Account } from "@veyra/contracts";
 import { TOPIC_STORE, type TopicStore } from "../topics/topic-store";
@@ -73,6 +74,25 @@ async function eligible(topics: TopicStore, p: Delivery) {
     return false;
   if (!(await topics.list()).some((t) => t.id === topic)) return false;
   if (kind === "Post") return !p.dispatch?.media;
+  if (p.production) {
+    const expected = p.production.cut;
+    if (
+      !expected ||
+      expected.revision !== revision ||
+      p.production.topic !== topic ||
+      !p.dispatch?.media
+    )
+      return false;
+    try {
+      return (
+        p.dispatch.media ===
+          process.env.VEYRA_REEL_ORIGIN + "/" + expected.digest + ".mp4" &&
+        (await matchesVideo(topics, topic, expected))
+      );
+    } catch {
+      return false;
+    }
+  }
   const job = (await topics.readPreview(topic, revision))?.lastReady;
   if (!job || !p.dispatch?.media) return false;
   const cut = await topics.exportCut(topic, revision, job.id, "video");

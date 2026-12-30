@@ -248,3 +248,92 @@
 .studio-work .bulk-plan textarea {
   min-height: 80px;
 }
+.studio-work .video-project {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  padding: 16px;
+  background: var(--rail);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.studio-work .video-project details[open] {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-work .video-project video {
+  width: 100%;
+  max-height: 480px;
+  background: #0a0a14;
+  border-radius: 12px;
+}
+.studio-work .video-project img {
+  max-width: 100%;
+  max-height: 126px;
+  border-radius: 10px;
+}
+.studio-work .video-project summary {
+  font-weight: 650;
+}
+.studio-work .video-project .line label {
+  min-width: 120px;
+}
+.production-room {
+  margin: auto;
+  max-width: 96vw;
+  width: 960px;
+  max-height: 90vh;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.production-room::backdrop {
+  background: #060612cf;
+}
+.production-room > .line {
+  justify-content: space-between;
+  padding: 10px 0;
+  position: sticky;
+  top: -20px;
+  background: var(--bg);
+  z-index: 2;
+}
+.production-room pre {
+  white-space: pre-wrap;
+}
+.production-room video,
+.production-room img {
+  max-width: 100%;
+}
+.production-room .studio-run {
+  min-width: 0;
+}
+.studio-work > .title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.studio-work > .title h1 {
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .studio-work > .title {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .studio-work > .title h1 {
+    grid-column: 1/-1;
+  }
+  .studio-work > .title button {
+    font-size: 14px;
+    padding: 8px;
+  }
+  .studio-work .box label select {
+    width: 100%;
+    display: block;
+    margin-top: 5px;
+  }
+}

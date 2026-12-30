@@ -25,6 +25,8 @@ import { Platform } from "./demo/visuals";
 export function Composer({
   b,
   initial,
+  videoMode = false,
+  videoCampaign = "",
   topic,
   copy,
   media,
@@ -34,6 +36,8 @@ export function Composer({
 }: {
   b: SocialView;
   initial: string;
+  videoMode?: boolean;
+  videoCampaign?: string;
   topic: string;
   copy?: Delivery;
   media?: SocialAsset;
@@ -41,9 +45,13 @@ export function Composer({
   save: Save;
   ask: Ask;
 }) {
+  const [videoTopic, chooseVideo] = useState(copy?.production?.topic ?? ""),
+    [style, chooseStyle] = useState<"Color" | "Simple" | "Documentary">(
+      "Color",
+    );
   const [attachment, attach] = useState(media);
   const preview = useAsset(attachment, secret);
-  const [campaign, setCampaign] = useState(copy?.campaign ?? "");
+  const [campaign, setCampaign] = useState(copy?.campaign ?? videoCampaign);
   const [brand, select] = useState(initial || b.brands[0]),
     [chosen, check] = useState<string[]>([]),
     [title, name] = useState(copy?.title ?? ""),
@@ -51,7 +59,9 @@ export function Composer({
   const [topics, list] = useState<Topic[]>([]),
     [id, pick] = useState(topic),
     [kind, format] = useState<OutputKind>("Post"),
-    [source, link] = useState<Source | undefined>(copy?.source),
+    [source, link] = useState<Source | undefined>(
+      videoMode ? undefined : copy?.source,
+    ),
     [info, note] = useState("");
   const [combined, both] = useState(false);
   const [at, time] = useState(() =>
@@ -133,6 +143,11 @@ export function Composer({
         const f = new FormData(e.currentTarget);
         save({
           op: "plan",
+          video: videoMode
+            ? videoTopic
+              ? { topic: videoTopic }
+              : { style }
+            : undefined,
           attachment,
           campaign: campaign.trim() || undefined,
           title,
@@ -150,7 +165,51 @@ export function Composer({
     >
       <div className="grid">
         <div className="box">
-          <h2>New post</h2>
+          <h2>{videoMode ? "Create AI video" : "New post"}</h2>
+          {videoMode && (
+            <>
+              <p>
+                Save drafts for your chosen accounts, then select Generate &amp;
+                review to start a private video. You can edit the caption and
+                time for each account.
+              </p>
+              <label>
+                Production topic
+                <select
+                  value={videoTopic}
+                  onChange={(e) => {
+                    chooseVideo(e.target.value);
+                    const t = topics.find((t) => t.id === e.target.value);
+                    if (t) name(t.title);
+                  }}
+                >
+                  <option value="">Create a new topic · Video and Post</option>
+                  {topics
+                    .filter((t) => t.format !== "Post")
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {!videoTopic && (
+                <label>
+                  Video style
+                  <select
+                    value={style}
+                    onChange={(e) =>
+                      chooseStyle(e.target.value as typeof style)
+                    }
+                  >
+                    <option>Color</option>
+                    <option>Simple</option>
+                    <option>Documentary</option>
+                  </select>
+                </label>
+              )}
+            </>
+          )}
           {attachment && (
             <>
               <AssetContent {...preview} />
@@ -184,33 +243,35 @@ export function Composer({
               <option key={n}>{n}</option>
             ))}
           </datalist>
-          <label>
-            Source
-            <select
-              value={id}
-              onChange={(e) => {
-                pick(e.target.value);
-                link(undefined);
-                note("");
-                write("");
-                name("");
-                check([]);
-              }}
-            >
-              <option value="">
-                {source && !id
-                  ? "Copied revision · " + source.kind
-                  : "Standalone"}
-              </option>
-              {topics
-                .filter((t) => !attachment || t.id === attachment.topic)
-                .map((t) => (
-                  <option value={t.id} key={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-            </select>
-          </label>
+          {!videoMode && (
+            <label>
+              Source
+              <select
+                value={id}
+                onChange={(e) => {
+                  pick(e.target.value);
+                  link(undefined);
+                  note("");
+                  write("");
+                  name("");
+                  check([]);
+                }}
+              >
+                <option value="">
+                  {source && !id
+                    ? "Copied revision · " + source.kind
+                    : "Standalone"}
+                </option>
+                {topics
+                  .filter((t) => !attachment || t.id === attachment.topic)
+                  .map((t) => (
+                    <option value={t.id} key={t.id}>
+                      {t.title}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {id && (
             <>
               <select
@@ -245,6 +306,7 @@ export function Composer({
             <input
               required
               value={title}
+              maxLength={videoMode && !videoTopic ? 160 : 250}
               onChange={(e) => name(e.target.value)}
             />
           </label>
@@ -345,7 +407,7 @@ export function Composer({
             <Variant
               key={k}
               a={a}
-              text={text}
+              text={videoMode && !text.trim() ? title : text}
               at={at}
               ask={ask}
               attached={attachment ? preview : undefined}
@@ -354,10 +416,21 @@ export function Composer({
         })}
       </div>
       <div className="line">
-        <button disabled={!chosen.length}>Save drafts</button>
-        <button disabled={!chosen.length} value="schedule" className="primary">
-          Schedule {chosen.length} reminders
+        <button
+          className={videoMode ? "primary" : ""}
+          disabled={!chosen.length}
+        >
+          {videoMode ? "Save video drafts" : "Save drafts"}
         </button>
+        {!videoMode && (
+          <button
+            disabled={!chosen.length}
+            value="schedule"
+            className="primary"
+          >
+            Schedule {chosen.length} reminders
+          </button>
+        )}
         <span>Nothing posts automatically.</span>
       </div>
     </form>

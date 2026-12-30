@@ -1,3 +1,4 @@
+import { validateCut } from "./video";
 import { randomUUID } from "node:crypto";
 import type {
   Account,
@@ -108,6 +109,10 @@ export function changeBoard(
   function schedule(p: Delivery) {
     const a = account(p.account);
     check(
+      !p.production || p.production.cut,
+      "Approve the final video for this account first.",
+    );
+    check(
       !a.paused && !stale.includes(p.id),
       "Account paused or source needs review.",
     );
@@ -140,6 +145,23 @@ export function changeBoard(
         c.variants.length <= 50 &&
         typeof c.schedule === "boolean",
     );
+    let topic: string | undefined;
+    if (c.video !== undefined) {
+      check(
+        c.video &&
+          typeof c.video === "object" &&
+          !c.schedule &&
+          !c.source &&
+          !c.attachment,
+        "Start a video as a standalone draft.",
+      );
+      if ("topic" in c.video) topic = field(c.video.topic);
+      else {
+        check(["Color", "Simple", "Documentary"].includes(c.video.style));
+        field(c.title, 160);
+        topic = randomUUID();
+      }
+    }
     const plan = randomUUID(),
       seen = new Set<string>();
     let source: Source | undefined;
@@ -176,6 +198,7 @@ export function changeBoard(
         metrics: [],
         history: [],
         ...(source ? { source } : {}),
+        ...(topic ? { production: { topic } } : {}),
         ...(c.campaign !== undefined
           ? { campaign: field(c.campaign, 80) }
           : {}),
@@ -285,6 +308,26 @@ export function changeBoard(
     case "plan":
       createPlan(c);
       break;
+    case "approveVideo": {
+      const p = post(c.id);
+      check(
+        p.production &&
+          p.state === "draft" &&
+          !p.dispatch &&
+          !assigned(p) &&
+          c.confirmed === true,
+        "Only an unassigned video draft can accept a cut.",
+      );
+      const cut = validateCut(c.cut);
+      p.production.cut = cut;
+      p.source = {
+        topic: p.production.topic,
+        kind: "Video",
+        revision: cut.revision,
+      };
+      event(p, "Reviewed video " + cut.job + " · " + cut.ratio);
+      break;
+    }
     case "batch": {
       check(
         Array.isArray(c.rows) && c.rows.length > 0 && c.rows.length <= 31,
@@ -452,6 +495,7 @@ export function changeBoard(
     }
     case "record": {
       const p = post(c.id);
+      check(!p.production || p.production.cut, "Review the video first.");
       if (p.dispatch?.state === "uncertain") delete p.dispatch;
       editable(p);
       p.url = receipt(c.url, account(p.account), b);

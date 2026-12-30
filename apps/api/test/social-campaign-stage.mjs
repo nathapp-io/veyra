@@ -100,6 +100,36 @@ try {
     ),
   );
   assert.equal(next.version, scheduled.version + 2);
+  await store.pool.query(
+    "CREATE TEMP TABLE topics (LIKE public.topics INCLUDING ALL)",
+  );
+  const draft = changeBoard(next, {
+    op: "plan",
+    title: "Synthetic AI video",
+    schedule: false,
+    campaign: "Spring",
+    video: { style: "Simple" },
+    variants: rows[0].variants,
+  });
+  const topic = {
+    id: draft.posts[0].production.topic,
+    title: "Synthetic AI video",
+    format: "Both",
+    style: "Simple",
+  };
+  await store.save(draft, next, { topic, insertMemory: async () => topic });
+  const linked = await store.read();
+  assert.equal(
+    linked.posts.filter((p) => p.production?.topic === topic.id).length,
+    4,
+  );
+  assert.equal(
+    (await store.pool.query("SELECT id FROM pg_temp.topics")).rows[0].id,
+    topic.id,
+  );
+  console.log(
+    "PASS · shared video topic and four draft variants committed together",
+  );
   console.log(
     "PASS · PostgreSQL campaign, conflict rollback, retry eligibility and fresh manual reminders",
   );

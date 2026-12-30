@@ -1,0 +1,467 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+  Account,
+  Topic,
+  Delivery,
+  VideoEdit,
+  VideoPreview,
+} from "@veyra/contracts";
+import { local, networks, request, type Save } from "./shared";
+
+import dynamic from "next/dynamic";
+const GuidedStudio = dynamic(
+  () => import("../studio-run").then((m) => m.StudioRun),
+  { loading: () => <p>Loading AI Studio…</p> },
+);
+function ProductionRoom({ topicId }: { topicId: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [topic, set] = useState<Topic>();
+  const [error, warn] = useState("");
+  const [dirty, mark] = useState(false);
+  function close() {
+    if (dirty && !confirm("Discard unsaved corrections?")) return;
+    dialog.current?.close();
+    set(undefined);
+    mark(false);
+  }
+  return (
+    <>
+      <button
+        onClick={async () => {
+          warn("");
+          dialog.current?.showModal();
+          try {
+            const t = (await request<Topic[]>("topics", "")).find(
+              (t) => t.id === topicId && t.format !== "Post",
+            );
+            if (!t) throw Error("This topic is no longer active.");
+            if (dialog.current?.open) set(t);
+          } catch (e) {
+            warn((e as Error).message);
+          }
+        }}
+      >
+        Generate & review
+      </button>
+      <dialog
+        className="production-room"
+        ref={dialog}
+        aria-label="Video production studio"
+        onCancel={(e) => {
+          e.preventDefault();
+          close();
+        }}
+      >
+        <div className="line">
+          <h2>{topic?.title ?? "Video production"}</h2>
+          <button onClick={close}>Return to campaign</button>
+        </div>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : topic ? (
+          <GuidedStudio topic={topic} onDirtyChange={mark} />
+        ) : (
+          <p>Opening topic…</p>
+        )}
+      </dialog>
+    </>
+  );
+}
+const initial: VideoEdit = {
+  ratio: "original",
+  fit: "contain",
+  start: 0,
+  end: 0,
+  cover: 0,
+};
+function files(data: VideoPreview) {
+  const bytes = Uint8Array.from(atob(data.base64), (c) => c.charCodeAt(0));
+  return {
+    mp4: URL.createObjectURL(new Blob([bytes], { type: "video/mp4" })),
+    vtt: data.captions
+      ? URL.createObjectURL(new Blob([data.captions], { type: "text/vtt" }))
+      : undefined,
+    cut: data.cut,
+  };
+}
+export function VideoProject({
+  p,
+  account,
+  secret,
+  save,
+  stale,
+}: {
+  p: Delivery;
+  account: Account;
+  secret: string;
+  save: Save;
+  stale: boolean;
+}) {
+  const project = p.production!;
+  const pinned = project.cut;
+  const [edit, change] = useState<VideoEdit>(pinned ?? initial);
+  const [cost, setCost] = useState(
+    pinned?.costSen === undefined ? "" : String(pinned.costSen / 100),
+  );
+  const [media, show] = useState<ReturnType<typeof files>>();
+  const [error, warn] = useState("");
+  const [busy, wait] = useState(false);
+  const [watched, review] = useState(false);
+  const [duration, length] = useState(0);
+  const [cover, setCover] = useState("");
+  const player = useRef<HTMLVideoElement>(null);
+  const stop = useRef<AbortController | null>(null);
+  const base = "/?topic=" + encodeURIComponent(project.topic) + "&section=";
+  const editable = p.state === "draft" && !p.dispatch;
+  useEffect(() => () => stop.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (media) {
+        URL.revokeObjectURL(media.mp4);
+        if (media.vtt) URL.revokeObjectURL(media.vtt);
+      }
+    },
+    [media],
+  );
+  function update(patch: Partial<VideoEdit>) {
+    change({ ...edit, ...patch });
+    show(undefined);
+    review(false);
+    warn("");
+    setCover("");
+    length(0);
+  }
+  async function load() {
+    const controller = new AbortController();
+    stop.current = controller;
+    wait(true);
+    warn("");
+    show(undefined);
+    review(false);
+    length(0);
+    setCover("");
+    try {
+      const result = await request<VideoPreview>(
+        "social/video",
+        secret,
+        { id: p.id, edit },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (
+        !editable &&
+        (!pinned ||
+          pinned.job !== result.cut.job ||
+          pinned.revision !== result.cut.revision ||
+          pinned.digest !== result.cut.digest)
+      )
+        throw Error(
+          "The saved render changed. Return to draft and review again.",
+        );
+      show(files(result));
+    } catch (e) {
+      if (!controller.signal.aborted) warn((e as Error).message);
+    } finally {
+      if (!controller.signal.aborted) wait(false);
+    }
+  }
+  function still() {
+    const el = player.current;
+    if (!el?.videoWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = el.videoWidth;
+    canvas.height = el.videoHeight;
+    canvas.getContext("2d")?.drawImage(el, 0, 0);
+    setCover(canvas.toDataURL("image/jpeg", 0.9));
+  }
+  return (
+    <section className="video-project">
+      <h3>
+        {pinned ? "Reviewed video · " + pinned.ratio : "Video production"}
+      </h3>
+      <p>
+        {stale
+          ? "Approval changed. Check the topic and review again."
+          : pinned
+            ? "Cut " +
+              pinned.job.slice(0, 8) +
+              " · " +
+              networks[account.network]
+            : "Finish the script and approve the cut before scheduling."}
+      </p>
+      <div className="line">
+        <ProductionRoom topicId={project.topic} />
+        {[
+          ["studio", "Full workspace"],
+          ["video", "Storyboard"],
+          ["media", "Media & motion"],
+          ["narration", "Narration"],
+          ["preview", "Review cut"],
+        ].map(([path, text]) => (
+          <a key={path} target="_blank" rel="noopener" href={base + path}>
+            {text} ↗
+          </a>
+        ))}
+      </div>
+      <details>
+        <summary>
+          {editable ? "Preview and approve rendition" : "Preview saved video"}
+        </summary>
+        <p>
+          Review the current approved cut from the linked topic. Cropping may
+          hide captions. Subtitle position affects the separate VTT file.
+          Embedded text stays in the video.
+        </p>
+        {editable && (
+          <fieldset disabled={busy}>
+            <div className="line">
+              <label>
+                Aspect ratio
+                <select
+                  value={edit.ratio}
+                  onChange={(e) =>
+                    update({ ratio: e.target.value as VideoEdit["ratio"] })
+                  }
+                >
+                  {["original", "9:16", "1:1", "16:9"].map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Framing
+                <select
+                  disabled={edit.ratio === "original"}
+                  value={edit.fit}
+                  onChange={(e) =>
+                    update({ fit: e.target.value as VideoEdit["fit"] })
+                  }
+                >
+                  <option value="contain">Fit with bars</option>
+                  <option value="cover">Center crop</option>
+                </select>
+              </label>
+              <label>
+                Subtitle position · VTT
+                <select
+                  value={edit.placement ?? "auto"}
+                  onChange={(e) =>
+                    update({
+                      placement: e.target.value as VideoEdit["placement"],
+                    })
+                  }
+                >
+                  <option value="auto">Original</option>
+                  <option value="top">Top</option>
+                  <option value="bottom">Bottom</option>
+                </select>
+              </label>
+              <label>
+                Start seconds
+                <input
+                  type="number"
+                  min="0"
+                  step=".1"
+                  value={edit.start}
+                  onChange={(e) =>
+                    update({ start: Number(e.target.value), cover: 0 })
+                  }
+                />
+              </label>
+              <label>
+                End · 0 for full
+                <input
+                  type="number"
+                  min="0"
+                  step=".1"
+                  value={edit.end}
+                  onChange={(e) =>
+                    update({ end: Number(e.target.value), cover: 0 })
+                  }
+                />
+              </label>
+            </div>
+          </fieldset>
+        )}
+        <button disabled={busy || (!editable && !pinned)} onClick={load}>
+          {busy ? "Preparing video…" : "Load approved video"}
+        </button>
+        {error && <p role="alert">{error}</p>}
+        {media && (
+          <>
+            <video
+              ref={player}
+              controls
+              playsInline
+              preload="metadata"
+              src={media.mp4}
+              aria-label={networks[account.network] + " video preview"}
+              onLoadedMetadata={(e) => {
+                length(e.currentTarget.duration);
+                if (edit.cover) e.currentTarget.currentTime = edit.cover;
+              }}
+              onLoadedData={() => {
+                if (!edit.cover) still();
+              }}
+              onSeeked={() => {
+                if (
+                  Math.abs((player.current?.currentTime ?? 0) - edit.cover) <
+                  0.05
+                )
+                  still();
+              }}
+              onEnded={() => review(true)}
+              onError={() =>
+                warn(
+                  "This video cannot play. Check the trim range and browser codec.",
+                )
+              }
+            >
+              {media.vtt && (
+                <track
+                  kind="captions"
+                  default={
+                    edit.placement === "top" || edit.placement === "bottom"
+                  }
+                  src={media.vtt}
+                  label="Topic captions"
+                />
+              )}
+            </video>
+            <p>
+              {duration.toFixed(1)} seconds · {p.text}
+            </p>
+            {cover && <img alt="Selected video cover" src={cover} />}
+            {editable && (
+              <>
+                <button
+                  onClick={() => {
+                    const el = player.current;
+                    if (el) {
+                      change({ ...edit, cover: el.currentTime });
+                      still();
+                    }
+                  }}
+                >
+                  Use current frame as cover
+                </button>
+                <label>
+                  Allocated cost · MYR (optional)
+                  <input
+                    type="number"
+                    min="0"
+                    step=".01"
+                    value={cost}
+                    onChange={(e) => setCost(e.target.value)}
+                  />
+                </label>
+                <p>
+                  Play through to the end, then confirm this rendition for{" "}
+                  {account.name}. Approval does not publish or schedule.
+                </p>
+                <button
+                  className="primary"
+                  disabled={
+                    !watched ||
+                    !duration ||
+                    edit.cover >= duration ||
+                    Number(cost) < 0
+                  }
+                  onClick={() => {
+                    if (confirm("Approve this video for " + account.name + "?"))
+                      save({
+                        op: "approveVideo",
+                        id: p.id,
+                        confirmed: true,
+                        cut: {
+                          ...media.cut,
+                          cover: edit.cover,
+                          ...(cost
+                            ? { costSen: Math.round(Number(cost) * 100) }
+                            : {}),
+                        },
+                      });
+                  }}
+                >
+                  Approve rendition
+                </button>
+              </>
+            )}
+            {pinned &&
+              pinned.digest === media.cut.digest &&
+              pinned.job === media.cut.job && (
+                <div className="line">
+                  <a download={pinned.digest + ".mp4"} href={media.mp4}>
+                    Download MP4
+                  </a>
+                  {media.vtt && (
+                    <a download="captions.vtt" href={media.vtt}>
+                      Captions
+                    </a>
+                  )}
+                  {cover && edit.cover === pinned.cover && (
+                    <a download="cover.jpg" href={cover}>
+                      Cover
+                    </a>
+                  )}
+                </div>
+              )}
+          </>
+        )}
+      </details>
+    </section>
+  );
+}
+
+export function VideoResults({
+  posts,
+  accounts,
+  hours,
+}: {
+  posts: Delivery[];
+  accounts: Account[];
+  hours: number;
+}) {
+  const videos = posts.filter(
+    (p) => p.production?.cut || p.source?.kind === "Video",
+  );
+  if (!videos.length) return null;
+  return (
+    <details className="box">
+      <summary>Video performance · {videos.length}</summary>
+      {videos.map((p) => {
+        const a = accounts.find((a) => a.id === p.account)!;
+        const m = p.metrics.find((m) => m.hours === hours),
+          cut = p.production?.cut;
+        const completion = m?.details?.completionPercent;
+        return (
+          <article key={p.id}>
+            <h3>
+              {p.title} · {networks[a.network]} · {a.name}
+            </h3>
+            <p>
+              {local(p.at).replace("T", " ")} MYT ·{" "}
+              {cut
+                ? cut.ratio + " · " + cut.digest.slice(0, 12)
+                : "Topic video"}{" "}
+              · {p.campaign ?? "Unassigned"}
+            </p>
+            <p>
+              {m
+                ? m.views + " views · " + m.interactions + " interactions"
+                : "Awaiting measurement"}{" "}
+              ·{" "}
+              {completion === undefined
+                ? "Completion unavailable"
+                : completion + "% completion"}{" "}
+              ·{" "}
+              {cut?.costSen === undefined
+                ? "Cost unavailable"
+                : "Allocated MYR " + (cut.costSen / 100).toFixed(2)}
+            </p>
+          </article>
+        );
+      })}
+    </details>
+  );
+}
