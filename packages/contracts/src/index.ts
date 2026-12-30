@@ -414,8 +414,8 @@ export interface CutReview {
 /** The five visual beats a generated motion clip can replace. */
 export type MotionBeat = "Hook" | "Setup" | "Change" | "Result" | "Takeaway";
 
-/** The only Wan image-to-video workflow version a motion job may request. */
-export type MotionWorkflow = "wan22-i2v-v1";
+/** Versioned, worker-owned graphs with the same clip and claim format. */
+export type MotionWorkflow = "wan22-i2v-v1" | "wan22-5b-shift5-v1" | "wan22-a14b-v1";
 
 /**
  * Where a generated clip came from: the job that produced it, the still it

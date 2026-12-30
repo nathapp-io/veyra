@@ -110,7 +110,7 @@ export function MotionPlanner({
       <p className="shot-timing">
         Wan generates 2.04 s of motion.{" "}
         {gap > 0
-          ? `Plan another ${gap.toFixed(2)} s of visuals. A longer scene may hold the last frame or fail the duration check.`
+          ? `Plan another ${gap.toFixed(2)} s of visuals. Longer gaps transition to captions or a scene card. Check the final timing.`
           : "Check the final cut for trimmed movement."}
       </p>
       {!preview ? (

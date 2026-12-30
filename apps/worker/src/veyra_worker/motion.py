@@ -2,7 +2,7 @@
 
 The entry point claims one queued motion attempt from the local API, checks
 the frozen still it carries, uploads one sanitized frame to the operator's
-ComfyUI instance, submits the pinned wan22-i2v-v1 graph once, follows the one
+ComfyUI instance, submits the selected pinned graph once, follows the one
 prompt it was given, verifies the candidate that prompt names and reports one
 terminal outcome. Nothing of the still, the prompt, the lease or a local path
 ever reaches an operator log.
@@ -141,6 +141,7 @@ class _Claim:
     seed: int
     mime: str
     still: bytes
+    workflow: str = motion_graph.WORKFLOW
 
 
 @dataclass(frozen=True)
@@ -298,7 +299,8 @@ def _validate_claim(value: object) -> _Claim:
     ident, lease = claim["id"], claim["lease"]
     if not _is_uuid(ident) or not _is_uuid(lease):
         raise _Failure("invalid claim identifier")
-    if claim["workflow"] != motion_graph.WORKFLOW:
+    workflow = claim["workflow"]
+    if not isinstance(workflow, str) or workflow not in motion_graph.PROFILES:
         raise _Failure("unsupported claim workflow")
     direction = _direction(claim["direction"])
     seed = claim["seed"]
@@ -323,6 +325,7 @@ def _validate_claim(value: object) -> _Claim:
         seed=seed,
         mime=mime,
         still=still,
+        workflow=workflow,
     )
 
 
@@ -721,7 +724,7 @@ def _upload_still(claim: _Claim, png: bytes, deadline: float) -> None:
 
 def _submit_prompt(claim: _Claim, deadline: float) -> str:
     """Submit the pinned graph exactly once and return the prompt it was given."""
-    graph = motion_graph.prompt_graph(claim.id, claim.direction, claim.seed)
+    graph = motion_graph.prompt_graph(claim.id, claim.direction, claim.seed, claim.workflow)
     reply = _comfy_json("POST", "/prompt", {"prompt": graph}, deadline)
     if not isinstance(reply, Mapping):
         raise _Failure("invalid prompt reply")
@@ -1018,7 +1021,7 @@ def _public_job(value: object, claim: _Claim, expected: str) -> None:
     seed = job["seed"]
     if type(seed) is not int or seed != claim.seed:
         raise _Failure("invalid public job")
-    if job["workflow"] != motion_graph.WORKFLOW:
+    if job["workflow"] != claim.workflow:
         raise _Failure("invalid public job")
     state = job["state"]
     if not isinstance(state, str) or state not in _STATES:
@@ -1043,6 +1046,8 @@ def _finish(claim: _Claim, clip_base64: str | None) -> None:
 def _generate(claim: _Claim, workdir: str, deadline: float) -> bytes:
     """One still, one upload, one prompt, one verified candidate clip."""
     tools = _resolve_tools()
+    if claim.workflow == motion_graph.DUAL and os.environ.get("VEYRA_ENABLE_WAN_A14B") != "yes":
+        raise _Failure("A14B is disabled")
     png = _prepare_still(claim, workdir, tools, deadline)
     _upload_still(claim, png, deadline)
     prompt_id = _submit_prompt(claim, deadline)

@@ -1547,3 +1547,12 @@ def test_timed_caption_render(media: Media, tmp_path: Path) -> None:
     assert text.count(" --> ") == 6
     assert "00:00:01.000 --> 00:00:01.567\nOne" in text
     assert "00:00:01.567 --> 00:00:02.000\nTwo &amp; three" in text
+
+
+def test_long_gap_resolves_to_caption_field(media: Media, tmp_path: Path) -> None:
+    still = str(media.wide_green_png)
+    assets = _assets((str(media.two_tone_clip), still, still, still, still))
+    mp4, _ = renderer.render(_board("Color", [3, 1, 1, 1, 1]), _silent(), assets, tmp_path, None)
+    assert _is_blue(*_mean_pixel(_extract_frame(Path(mp4), 0.05), WIDTH // 2, HEIGHT // 2, 4))
+    late = _mean_pixel(_extract_frame(Path(mp4), 2.5), WIDTH // 2, HEIGHT // 2, 4)
+    assert max(late) < 40

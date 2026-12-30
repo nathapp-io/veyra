@@ -145,6 +145,16 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await first.getByRole("button", { name: "Generate & review" }).click();
   await page.getByRole("region", { name: "Guided studio" }).waitFor();
   await page.getByRole("button", { name: "Recheck progress" }).waitFor();
+  const room = page.getByRole("dialog", { name: "Video production studio" });
+  await room
+    .getByRole("button", { name: "Media & motion", exact: true })
+    .click();
+  await room.locator('[data-role="outputs"][data-tool="media"]').waitFor();
+  await room
+    .getByRole("button", { name: "Review cut", exact: true })
+    .first()
+    .click();
+  await room.locator('[data-role="outputs"][data-tool="preview"]').waitFor();
   await click("Return to campaign");
   await first.getByText("Preview and approve rendition").click();
   await first.getByLabel("Aspect ratio").selectOption("9:16");

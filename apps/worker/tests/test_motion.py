@@ -2175,3 +2175,28 @@ def test_paired_trial_uses_identical_stills_and_real_worker_protocol(
         for seed in (4201, 4202)
         for recipe in ("A", "B")
     }
+
+
+def test_motion_profiles_and_a14b_interlock(media: Media, monkeypatch: pytest.MonkeyPatch) -> None:
+    from veyra_worker import motion_graph as graph
+
+    for profile in (graph.SHIFT_TRIAL, graph.DUAL):
+        claim = make_claim(workflow=profile)
+        if profile == graph.DUAL:
+            monkeypatch.delenv("VEYRA_ENABLE_WAN_A14B", raising=False)
+            with services(api_responder(api_envelope(claim)), comfy_responder(media.clip)) as (api, comfy):
+                assert run_motion(api, comfy)[0] == 1
+                assert not comfy.requests
+            monkeypatch.setenv("VEYRA_ENABLE_WAN_A14B", "yes")
+        with services(api_responder(api_envelope(claim), api_envelope(public_job(workflow=profile))),
+                      comfy_responder(media.clip)) as (api, comfy):
+            assert run_motion(api, comfy)[0] == 0
+        nodes = cast(dict[str, Any], body_json(comfy.requests[1])["prompt"])
+        assert nodes["8"]["inputs"]["shift"] == 5
+        if profile == graph.DUAL:
+            assert nodes["7"]["class_type"] == "WanImageToVideo"
+            assert nodes["9"]["inputs"]["latent_image"] == ["15", 0]
+            assert nodes["9"]["inputs"]["start_at_step"] == nodes["15"]["inputs"]["end_at_step"]
+            assert nodes["9"]["inputs"]["add_noise"] == "disable"
+        else:
+            assert nodes["9"]["class_type"] == "KSampler"

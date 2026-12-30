@@ -243,6 +243,8 @@ def _visual(job: dict[str, Any], work: Path, cancel: threading.Event) -> dict[st
     if p["style"] == "Documentary" and asset is None:
         raise MediaError("needs-media")
     tools = renderer._resolve_tools(cancel, str(work))
+    fit = "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1"
+    video_args = ["-map", "0:v:0", "-vf", fit]
     if asset is None:
         source = work / "illustration.png"
         illustration(p, BEAT_ORDER.index(job["scene"])).save(source, format="PNG")
@@ -268,11 +270,22 @@ def _visual(job: dict[str, Any], work: Path, cancel: threading.Event) -> dict[st
         if p["style"] == "Documentary" and not is_clip:
             raise MediaError("needs-media")
         input_args = ([] if is_clip else ["-loop", "1", "-framerate", "30"]) + ["-i", str(source)]
+        if (is_clip and p["style"] != "Documentary" and info.seconds is not None
+                and seconds - info.seconds >= 0.5 and info.seconds >= 0.3):
+            # Follow the insert with a labelled graphic drawn from the saved
+            # caption. Never stretch the action or invent documentary footage.
+            card = work / "end-card.png"
+            illustration({**p, "asset": None, "label": "Illustration"},
+                         BEAT_ORDER.index(job["scene"])).save(card, format="PNG")
+            input_args += ["-loop", "1", "-framerate", "30", "-i", str(card)]
+            normalize = fit + ",format=yuv420p,settb=1/30,setpts=PTS-STARTPTS"
+            transition = (f"[0:v]{normalize}[insert];[1:v]{normalize}[card];"
+                          f"[insert][card]xfade=transition=fade:duration=0.2:offset={info.seconds-0.27:.4f}[out]")
+            video_args = ["-filter_complex", transition, "-map", "[out]"]
     output = work / "scene.mp4"
     renderer._run_command(
         [tools.ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", renderer._DEMUXER_WHITELIST,
-         *input_args, "-t", str(seconds), "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
-         "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,fps=30,setsar=1",
+         *input_args, "-t", str(seconds), *video_args, "-an", "-sn", "-dn", "-map_metadata", "-1",
          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(output)],
         180, cancel, str(output), ASSET_LIMIT,
     )

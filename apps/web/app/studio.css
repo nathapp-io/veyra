@@ -1483,3 +1483,14 @@ dialog.outputting { width: min(1040px, 94vw); }
 .shot-images figure { margin: 0; min-width: 0; text-align: center; color: var(--soft); }
 .shot-images img { display:block; width:100%; aspect-ratio:480/832; object-fit:contain; background:var(--bg); border-radius:8px; margin-bottom:6px; }
 .shot-images figure:last-child img { object-fit:cover; }
+
+.motion-scores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.motion-scores select, .motion-panel select { max-width: 100%; }
+.motion-compare figure { margin: 8px 0; }
+.motion-compare img, .motion-compare video { width: min(100%, 300px); }
+.shot-plan summary { cursor: pointer; color: var(--mist); }
