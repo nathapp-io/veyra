@@ -9,7 +9,8 @@ import type {
 } from "@veyra/contracts";
 import { xConflict } from "./providers";
 
-export class InvalidPlan extends Error {}
+import { InvalidPlan, updateIdeas } from "./ideas";
+export { InvalidPlan };
 function check(
   value: unknown,
   message = "Check the required fields.",
@@ -126,6 +127,12 @@ export function changeBoard(
     event(p, "Reminder scheduled");
   }
   switch (c.op) {
+    case "propose":
+    case "acceptIdea":
+    case "editIdea":
+    case "rejectIdea":
+      updateIdeas(b, c, now.toISOString());
+      break;
     case "brand": {
       const name = field(c.name);
       check(

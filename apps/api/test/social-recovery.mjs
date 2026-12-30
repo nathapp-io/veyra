@@ -41,6 +41,49 @@ async function exercise(action) {
       health.issues.some((i) => i.reason === "uncertain") ||
         action === "restore",
     );
+    if (action === "create") {
+      const change = async (version, change) =>
+        fetch(origin + "/social", {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({ version, change }),
+        });
+      const propose = {
+        op: "propose",
+        account: "a0",
+        seed: "Gardening",
+        audience: "Beginners",
+      };
+      const first = (await (await change(health.version, propose)).json()).data;
+      const accept = { op: "acceptIdea", id: first.ideas[0].id };
+      const competing = await Promise.all([
+        change(first.version, accept),
+        change(first.version, accept),
+      ]);
+      assert.deepEqual(competing.map((r) => r.status).sort(), [200, 409]);
+      const saved = (
+        await (await fetch(origin + "/social", { headers })).json()
+      ).data;
+      const topics = (await (await fetch(origin + "/topics")).json()).data;
+      assert.equal(topics.length, 1);
+      assert.equal(saved.ideas[0].topic, topics[0].id);
+      const next = (await (await change(saved.version, propose)).json()).data;
+      assert.equal(next.matches[0].exact, true);
+      const duplicate = await change(next.version, {
+        op: "acceptIdea",
+        id: next.ideas[0].id,
+      });
+      assert.match((await duplicate.json()).message, /already exists/);
+      const unchanged = (
+        await (await fetch(origin + "/social", { headers })).json()
+      ).data;
+      assert.equal(unchanged.version, next.version);
+      assert.equal(unchanged.ideas[0].status, "pending");
+      assert.equal(
+        (await (await fetch(origin + "/topics")).json()).data.length,
+        1,
+      );
+    }
     const args = ["social", action, path];
     assert.equal(await run(args, { origin }), 0);
     assert.equal(await run(args, { origin }), 1);
@@ -80,6 +123,9 @@ try {
   try {
     const b = await target.read();
     assert.equal(b.accounts.length, 6);
+    assert.equal(b.ideas.length, 10);
+    assert.equal(b.ideas.filter((i) => i.status === "accepted").length, 1);
+    assert.ok(b.ideas.every((i) => i.account === b.accounts[0].id));
     assert.ok(b.accounts.every((a) => a.paused));
     assert.equal(
       b.posts.filter((p) => p.dispatch?.state === "uncertain").length,

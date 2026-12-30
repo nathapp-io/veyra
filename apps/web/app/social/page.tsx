@@ -7,6 +7,7 @@ import { Accounts } from "./accounts";
 import { Composer } from "./composer";
 import { Inbox } from "./inbox";
 import { Queue } from "./queue";
+import { Ideas } from "./ideas";
 import { Weekly } from "./weekly";
 import { Reports } from "./reports";
 import { useDeliveryDrafts } from "./delivery-editor";
@@ -18,6 +19,7 @@ const tabs = [
   "Accounts",
   "Analytics",
   "Weekly brief",
+  "Ideas",
   "Inbox",
 ] as const;
 type Tab = (typeof tabs)[number] | "Compose";
@@ -332,6 +334,16 @@ export default function Social() {
               calendar={tab === "Calendar"}
             />
           </>
+        )}
+        {tab === "Ideas" && (
+          <Ideas
+            now={now}
+            accounts={visible}
+            board={b}
+            save={save}
+            secret={key}
+            run={run}
+          />
         )}
         {tab === "Weekly brief" && (
           <Weekly accounts={visible} posts={posts} ask={ask} now={now} />

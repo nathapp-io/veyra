@@ -1,7 +1,8 @@
 import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import { isDeepStrictEqual } from "node:util";
 import { Pool } from "pg";
-import type { SocialBoard, Delivery } from "@veyra/contracts";
+import { titleKey, InvalidPlan } from "./ideas";
+import type { SocialBoard, Delivery, Topic } from "@veyra/contracts";
 import { requirePostgresUrl, topicSchemaFromUrl } from "../../config/topics";
 import { emptyBoard } from "./board";
 
@@ -10,6 +11,7 @@ const tables = [
   "Brand",
   "Account",
   "Group",
+  "Idea",
   "Post",
   "Metric",
   "Event",
@@ -42,6 +44,7 @@ function entries(b: SocialBoard) {
   b.brands.forEach((s, i) => add("Brand", s, i, s));
   b.accounts.forEach((a, i) => add("Account", a.id, i, a, a.brand));
   b.groups?.forEach((g, i) => add("Group", String(i + 1), i, g, g.brand));
+  b.ideas?.forEach((idea, i) => add("Idea", idea.id, i, idea, idea.account));
   b.posts.forEach(({ metrics, history, ...p }, i) => {
     add("Post", p.id, i, p, p.account);
     metrics.forEach((m, j) => add("Metric", p.id + ":" + m.hours, j, m, p.id));
@@ -56,7 +59,8 @@ function assemble(version: number, rows: Row[]) {
   b.version = version;
   const posts = new Map<string, Delivery>();
   for (const kind of tables) {
-    const newestFirst = kind === "Conversation" || kind === "Post";
+    const newestFirst =
+      kind === "Conversation" || kind === "Post" || kind === "Idea";
     const records = rows
       .filter((r) => r.kind === kind)
       .sort(
@@ -75,6 +79,11 @@ function assemble(version: number, rows: Row[]) {
         case "Group":
           (b.groups ??= []).push(
             r.data as NonNullable<SocialBoard["groups"]>[number],
+          );
+          break;
+        case "Idea":
+          (b.ideas ??= []).push(
+            r.data as NonNullable<SocialBoard["ideas"]>[number],
           );
           break;
         case "Post": {
@@ -108,6 +117,7 @@ function assemble(version: number, rows: Row[]) {
 }
 
 export class PlannerStorage {
+  private accepting = false;
   private memory = emptyBoard();
   private pool?: Pool;
   private schema = "";
@@ -178,7 +188,11 @@ export class PlannerStorage {
     )
       throw new ConflictException();
   }
-  async save(next: SocialBoard, base?: SocialBoard) {
+  async save(
+    next: SocialBoard,
+    base?: SocialBoard,
+    acceptance?: { topic: Topic; insertMemory: () => Promise<Topic> },
+  ) {
     const old = base ?? (await this.read());
     if (next.version !== old.version + 1) throw new ConflictException();
     const before = entries(old),
@@ -219,7 +233,16 @@ export class PlannerStorage {
         );
       });
     if (!this.pool) {
-      if (this.memory.version !== old.version) throw new ConflictException();
+      if (this.accepting || this.memory.version !== old.version)
+        throw new ConflictException();
+      if (acceptance) {
+        this.accepting = true;
+        try {
+          await acceptance.insertMemory();
+        } finally {
+          this.accepting = false;
+        }
+      }
       this.memory = structuredClone(next);
       for (const e of updates)
         this.memoryVersions.set(versionKey(e), next.version);
@@ -237,6 +260,26 @@ export class PlannerStorage {
       const revision = stamp.rows[0].version;
       if (revision !== next.version && !independent)
         throw new ConflictException();
+      if (acceptance) {
+        // Keep the final library check, draft and decision in one transaction.
+        const topic = acceptance.topic;
+        const table = this.schema + '"topics"';
+        await db.query("LOCK TABLE " + table + " IN SHARE ROW EXCLUSIVE MODE");
+        const { rows } = await db.query<{ title: string }>(
+          "SELECT title FROM " + table,
+        );
+        const key = titleKey(topic.title);
+        if (rows.some((t) => titleKey(t.title) === key))
+          throw new InvalidPlan(
+            "This title already exists in the library. Edit the idea first.",
+          );
+        await db.query(
+          "INSERT INTO " +
+            table +
+            " (id,title,format,style) VALUES ($1,$2,$3,$4)",
+          [topic.id, topic.title, topic.format, topic.style ?? null],
+        );
+      }
       for (const e of deletes) {
         const r = await db.query(
           `DELETE FROM ${this.table(e.kind)} WHERE id=$1 AND revision<=$2`,
@@ -265,6 +308,7 @@ export class PlannerStorage {
       await db.query("COMMIT");
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});
+      if (e instanceof InvalidPlan) throw e;
       if (
         e instanceof ConflictException ||
         (e as { code?: string }).code === "23505"

@@ -1,4 +1,4 @@
-// Run seed on migration 0020 and verify on 0021, using a disposable database.
+// Run seed on migration 0020 and verify through 0022, using a disposable database.
 import assert from "node:assert/strict";
 import pg from "pg";
 const connectionString = process.env.VEYRA_DATABASE_URL;

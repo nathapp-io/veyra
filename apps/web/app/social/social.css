@@ -242,3 +242,35 @@
     gap: 8px;
   }
 }
+
+.social .ideas select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.social .ideas .grid {
+  align-items: start;
+}
+.social .ideas .grid article {
+  margin: 0;
+}
+.social .ideas .idea-copy h3 {
+  font-size: 20px;
+  margin: 0;
+}
+.social .ideas .idea-copy ul {
+  color: var(--soft);
+  padding-left: 20px;
+}
+.social .ideas .idea-copy li + li {
+  margin-top: 6px;
+}
+.social .ideas .line > select {
+  width: auto;
+}
+.social .ideas a {
+  text-decoration: underline;
+}
+.social .ideas textarea {
+  min-height: 150px;
+}

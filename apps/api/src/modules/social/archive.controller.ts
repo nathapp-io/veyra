@@ -69,6 +69,7 @@ export class ArchiveController {
       old.accounts.length ||
       old.posts.length ||
       old.inbox.length ||
+      old.ideas?.length ||
       old.groups?.length ||
       old.charges?.length
     )

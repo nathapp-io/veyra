@@ -485,3 +485,179 @@ test("weekly brief isolates its review, filters accounts and previews aggregate-
   await page.getByText("No eligible openings yet").waitFor();
   assert.equal(await page.getByText("Preview AI brief").count(), 0);
 });
+
+test("ideas preview model input and review five suggestions without scheduling", async (t) => {
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const api = app.getHttpAdapter().getInstance();
+  const { page } = await studio(t, { width: 390, height: 844 });
+  const send = async (version, change) =>
+    (
+      await api.inject({
+        url: "/social",
+        method: "POST",
+        payload: { version, change },
+      })
+    ).json().data;
+  const b = await send(0, { op: "brand", name: "Private Brand" });
+  await send(b.version, {
+    op: "account",
+    name: "Private Handle",
+    brand: "Private Brand",
+    language: "English",
+    network: "instagram",
+  });
+  const calls = [];
+  await page.route("**/api/social", async (route) => {
+    const req = route.request();
+    const res = await api.inject({
+      url: "/social",
+      method: req.method(),
+      ...(req.postData() ? { payload: req.postDataJSON() } : {}),
+    });
+    const json = res.json();
+    if (json.data) json.data.model = { provider: "fixture", modelId: "local" };
+    await route.fulfill({ json, status: res.statusCode });
+  });
+  await page.route("**/api/social/suggest", (route) => {
+    calls.push(route.request().postDataJSON());
+    const ideas = Array.from({ length: 5 }, (_, i) => ({
+      title: "Indoor herbs " + i,
+      format: "Post",
+      audience: "Beginners",
+      rationale: "Check seasonal costs",
+      minutes: 60,
+      sources: ["Primary source " + i],
+    }));
+    return route.fulfill({
+      json: { ret: 0, data: { text: JSON.stringify(ideas) } },
+    });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Ideas");
+  await page.getByLabel("Subject").fill("Basil");
+  await page.getByLabel("Target audience").fill("Beginners");
+  await click("Preview AI request");
+  const prompt = await page.getByLabel("Idea prompt").inputValue();
+  assert.doesNotMatch(prompt, /Private/);
+  assert.match(prompt, /Basil/);
+  assert.equal(calls.length, 0);
+  await click("Send to model");
+  await click("Save five for review");
+  await page
+    .getByRole("heading", { name: "Indoor herbs 4", exact: true })
+    .waitFor();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].prompt, prompt);
+  assert.equal(calls[0].confirmed, true);
+  const items = page.locator(".ideas article");
+  assert.equal(await items.count(), 5);
+  await items.first().getByText("Edit idea").click();
+  await page.getByLabel("Idea title").fill("Basil without a balcony");
+  await click("Save edits");
+  await page.getByText("Original suggestion").waitFor();
+  page.once("dialog", (d) => d.accept());
+  await items.first().getByText("Accept as draft").click();
+  const link = page.getByText("Open topic to verify sources");
+  await link.waitFor();
+  const topics = (await api.inject("/topics")).json().data;
+  assert.equal(topics.length, 1);
+  assert.equal(topics[0].title, "Basil without a balcony");
+  assert.equal(
+    await link.getAttribute("href"),
+    "/?topic=" + topics[0].id + "&section=research",
+  );
+  page.once("dialog", (d) => d.accept());
+  await items.nth(1).getByRole("button", { name: "Reject" }).click();
+  await page.getByText("rejected", { exact: true }).waitFor();
+  await page.reload();
+  await click("Ideas");
+  await page.getByLabel("Idea status").selectOption("edited");
+  await page.getByText("Basil without a balcony", { exact: true }).waitFor();
+  assert.equal(await items.count(), 1);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.getByLabel("Subject").fill("Basil");
+  await page.getByLabel("Target audience").fill("Beginners");
+  await click("Generate five locally");
+  await page.getByText("Getting started with Basil").waitFor();
+  assert.equal(await items.count(), 10);
+  assert.equal(calls.length, 1);
+  assert.equal((await api.inject("/social")).json().data.posts.length, 0);
+});
+
+test("weekly evidence is optional and resets when changing the idea destination", async (t) => {
+  const { page } = await studio(t);
+  await page.clock.setFixedTime(new Date("2026-12-29T00:00:00Z"));
+  const accounts = ["one", "two"].map((id) => ({
+    id,
+    name: "Private " + id,
+    language: "Malay",
+    network: "instagram",
+    brand: "Studio",
+  }));
+  const posts = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i),
+    account: "one",
+    title: "Secret source",
+    history: [],
+    plan: "test",
+    text: "Local caption",
+    state: "recorded",
+    at: "2026-12-10T00:00:00.000Z",
+    metrics: [
+      {
+        hours: 24,
+        views: 100,
+        interactions: i < 3 ? 9 : 2,
+        capturedAt: "2026-12-11T12:00:00.000Z",
+        details: {
+          format: "Post",
+          hook: i < 3 ? "Question" : "Statement",
+          definition: "Likes and comments",
+          promotion: "Organic",
+        },
+      },
+    ],
+  }));
+  const data = {
+    version: 1,
+    durable: false,
+    brands: ["Studio"],
+    accounts,
+    posts,
+    inbox: [],
+    stale: [],
+    model: { provider: "fixture", modelId: "local" },
+  };
+  await page.route("**/api/social", (route) =>
+    route.fulfill({ json: { ret: 0, data } }),
+  );
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Ideas");
+  await page.getByLabel("Subject").fill("Gardening");
+  await page.getByLabel("Target audience").fill("Students");
+  const select = page.getByLabel("Weekly brief for AI");
+  assert.equal(await select.inputValue(), "");
+  await select.selectOption({ index: 1 });
+  await click("Preview AI request");
+  const prompt = await page.getByLabel("Idea prompt").inputValue();
+  assert.match(prompt, /Try a question opening/);
+  assert.doesNotMatch(prompt, /Private|Secret source/);
+  await click("Cancel");
+  await page.getByRole("combobox", { name: "Destination" }).selectOption("two");
+  assert.equal(await select.count(), 0);
+  await click("Preview AI request");
+  assert.doesNotMatch(
+    await page.getByLabel("Idea prompt").inputValue(),
+    /Try a question opening/,
+  );
+});

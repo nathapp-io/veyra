@@ -110,4 +110,14 @@ Implemented and verified locally. [Operating guide](social-operations.md#weekly-
 
 - [Editorial tests](../apps/web/test/social-editorial.test.mjs) separate training and review weeks, reject late entries, suppress sparse or fragile comparisons and exercise both directions of a held-out result. Synthetic medians of 8 versus 2 interactions per 100 views favored questions. The following week's 2 versus 8 reversed the result without changing the original prompt.
 - [Measurement tests](../apps/api/test/social-measure.test.mjs) validate optional video completion and archive recovery. [Mobile walkthrough](../apps/web/test/social-browser.test.mjs) checks linked examples, local filters, a completion trade-off and consent with a simulated model.
-- Build, lint, types, 249 focused API tests, six analytics tests and five browser checks passed. No real model, provider or publication was used. Real-world usefulness remains unverified. The next planned milestone is L3 topic suggestions.
+- Build, lint, types, 249 focused API tests, six analytics tests and five browser checks passed. No real model, provider or publication was used. Real-world usefulness remains unverified. L3 can optionally use a comparison from the current weekly brief.
+
+## L3 · Topic suggestions · 30 Dec 2026 MYT
+
+Implemented and verified locally in [Social studio → Ideas](social-operations.md#topic-ideas). A batch contains five angles with audience, rationale, source leads, format and estimated production minutes. English templates work offline. An optional model request can include one opening experiment from the destination’s weekly brief. Approval of the exact request is separate from saving its response.
+
+- [Review tests](../apps/api/test/social-ideas.test.mjs) check model output, active and archived title matches, edits, rejection and acceptance as an unverified library topic. Only the title, format and any video style transfer. No evidence, delivery or approval is created.
+- [Browser checks](../apps/web/test/social-browser.test.mjs) cover mobile review, model consent, draft creation and isolation when switching destinations. [Migration 0022](../apps/api/prisma/migrations/0022_social_ideas/migration.sql) stores the original and current suggestions with their decisions. [PostgreSQL recovery](../apps/api/test/social-recovery.mjs) checks competing acceptances, duplicate rollback and restored history.
+- Build, Prisma validation, lint, type checks, 255 focused API tests, six analytics tests, seven browser checks and a seeded upgrade from 0020 passed. Only synthetic model responses were used. Title similarity is lexical and real editorial quality remains unevaluated.
+
+Next planned milestone is L4, single-variable experiments with an outcome, sample target and baseline selected before the test.

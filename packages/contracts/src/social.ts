@@ -80,7 +80,37 @@ export interface Conversation {
   reply: string;
   closed: boolean;
 }
+export interface IdeaProposal {
+  title: string;
+  rationale: string;
+  audience: string;
+  sources: string[];
+  minutes: number;
+  format: "Post" | "Video";
+}
+export interface SocialIdea {
+  id: string;
+  account: string;
+  batch: string;
+  createdAt: string;
+  origin: "local" | "model";
+  original: IdeaProposal;
+  proposal: IdeaProposal;
+  editedAt?: string;
+  status: "pending" | "accepted" | "rejected";
+  decidedAt?: string;
+  topic?: string;
+  style?: "Color" | "Simple" | "Documentary";
+}
+export interface IdeaMatch {
+  idea: string;
+  topic: string;
+  title: string;
+  archived: boolean;
+  exact: boolean;
+}
 export interface SocialBoard {
+  ideas?: SocialIdea[];
   groups?: { brand: string; name: string; ids: string[] }[];
   charges?: { month: string; amount: number }[];
   version: number;
@@ -90,12 +120,23 @@ export interface SocialBoard {
   inbox: Conversation[];
 }
 export interface SocialView extends SocialBoard {
+  matches?: IdeaMatch[];
   live?: boolean;
   durable: boolean;
   model?: AiPair;
   stale: string[];
 }
 export type SocialChange =
+  | {
+      op: "propose";
+      account: string;
+      seed: string;
+      audience: string;
+      response?: string;
+    }
+  | { op: "editIdea"; id: string; proposal: IdeaProposal }
+  | { op: "rejectIdea"; id: string }
+  | { op: "acceptIdea"; id: string; style?: "Color" | "Simple" | "Documentary" }
   | { op: "brand"; name: string }
   | {
       op: "account";

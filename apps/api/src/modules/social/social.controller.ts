@@ -12,6 +12,8 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { draftFor, findMatches } from "./ideas";
 import { timingSafeEqual } from "node:crypto";
 import { revokeApproval } from "./vault";
 import { PlannerStorage } from "./storage";
@@ -51,6 +53,7 @@ export class SocialController {
   constructor(
     @Inject(TOPIC_STORE) private topics: TopicStore,
     private ai: AiService,
+    private events: EventEmitter2,
   ) {}
   async onModuleDestroy() {
     await this.storage.close();
@@ -74,7 +77,18 @@ export class SocialController {
       !head.needsReview
     );
   }
-  private async view(b: SocialBoard): Promise<SocialView> {
+  private async matches(b: SocialBoard) {
+    if (!b.ideas?.some((i) => i.status === "pending")) return [];
+    const [active, archived] = await Promise.all([
+      this.topics.list(),
+      this.topics.list(true),
+    ]);
+    return findMatches(b, active, archived);
+  }
+  private async view(
+    b: SocialBoard,
+    includeMatches = true,
+  ): Promise<SocialView> {
     const stale: string[] = [];
     const checked = new Map<string, boolean>();
     for (const p of b.posts) {
@@ -87,6 +101,9 @@ export class SocialController {
     return {
       ...b,
       stale,
+      ...(includeMatches && b.ideas?.length
+        ? { matches: await this.matches(b) }
+        : {}),
       live:
         !!process.env.VEYRA_SOCIAL_OWNER_KEY &&
         this.storage.durable &&
@@ -126,8 +143,15 @@ export class SocialController {
       for (const id of c.ids) targets.push("Post:" + id);
     this.storage.assertFresh(b, body?.version, targets);
     try {
-      const next = changeBoard(b, body.change, (await this.view(b)).stale);
-      const view = await this.view(next);
+      const next = changeBoard(
+        b,
+        body.change,
+        (await this.view(b, false)).stale,
+      );
+      const draft = c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;
+      if (draft && this.topics.titleValidationError?.(draft.title))
+        throw new InvalidPlan("Check the topic title.");
+      const view = await this.view(next, false);
       if (
         body.change.op === "plan" &&
         view.stale.some((id) => !b.posts.some((p) => p.id === id))
@@ -147,9 +171,30 @@ export class SocialController {
           }
         }
       }
-      await this.storage.save(next, b);
+      await this.storage.save(
+        next,
+        b,
+        draft
+          ? {
+              topic: draft,
+              insertMemory: async () => {
+                if (
+                  c.op === "acceptIdea" &&
+                  (await this.matches(b)).some(
+                    (m) => m.idea === c.id && m.exact,
+                  )
+                )
+                  throw new InvalidPlan(
+                    "This title already exists in the library. Edit the idea first.",
+                  );
+                return this.topics.insert(draft);
+              },
+            }
+          : undefined,
+      );
+      if (draft) this.events.emit("topic.created", { id: draft.id });
       return JsonResponse.Ok(
-        this.storage.durable
+        this.storage.durable || next.ideas?.length
           ? await this.view(await this.storage.read())
           : view,
       );

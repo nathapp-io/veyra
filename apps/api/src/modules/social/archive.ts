@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { validateProposal } from "./ideas";
 import type { Account, SocialBoard } from "@veyra/contracts";
 export const limit = 16 * 1024 * 1024;
 function check(ok: unknown): asserts ok {
@@ -31,7 +32,7 @@ function unique(values: string[]) {
   check(Array.isArray(values) && new Set(values).size === values.length);
 }
 function validate(b: SocialBoard, uncertain: string[]) {
-  shape(b, "version brands accounts groups posts inbox charges");
+  shape(b, "version brands accounts groups posts inbox charges ideas");
   count(b.version);
   for (const rows of [
     b.brands,
@@ -39,6 +40,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
     b.posts,
     b.inbox,
     b.groups ?? [],
+    b.ideas ?? [],
     b.charges ?? [],
     uncertain,
   ])
@@ -66,6 +68,30 @@ function validate(b: SocialBoard, uncertain: string[]) {
     check(["facebook", "instagram", "tiktok", "x"].includes(a.network));
     if (a.pauseGeneration !== undefined) count(a.pauseGeneration);
     if (a.restoredIdentity !== undefined) id(a.restoredIdentity);
+  }
+  unique((b.ideas ?? []).map((i) => id(i.id)));
+  for (const i of b.ideas ?? []) {
+    shape(
+      i,
+      "id account batch createdAt origin original proposal editedAt status decidedAt topic style",
+    );
+    check(
+      accounts.has(i.account) &&
+        ["local", "model"].includes(i.origin) &&
+        ["pending", "accepted", "rejected"].includes(i.status),
+    );
+    id(i.batch);
+    date(i.createdAt);
+    validateProposal(i.original);
+    validateProposal(i.proposal);
+    if (i.editedAt !== undefined) date(i.editedAt);
+    if (i.status === "pending") check(i.decidedAt === undefined);
+    else date(i.decidedAt!);
+    if (i.status === "accepted") id(i.topic!);
+    else check(i.topic === undefined);
+    if (i.status === "accepted" && i.proposal.format === "Video")
+      check(["Simple", "Color", "Documentary"].includes(i.style!));
+    else check(i.style === undefined);
   }
   for (const g of b.groups ?? []) {
     shape(g, "brand name ids");
@@ -254,6 +280,7 @@ export function recover(input: unknown): SocialBoard {
     a.pauseGeneration = 0;
   }
   for (const g of b.groups ?? []) g.ids = g.ids.map(remap);
+  for (const i of b.ideas ?? []) i.account = remap(i.account);
   for (const t of b.inbox) t.account = remap(t.account);
   for (const p of b.posts) {
     p.account = remap(p.account);
