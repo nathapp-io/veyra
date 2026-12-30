@@ -21,7 +21,16 @@ export interface Variant {
   text: string;
   at: string;
 }
+export interface Attribution {
+  format: "Post" | "Video" | "Unknown";
+  hook: "Question" | "Statement" | "Other" | "Unknown";
+  promotion: "Organic" | "Paid" | "Unknown";
+  definition: "Likes and comments" | "All interactions" | "Unknown";
+  costSen?: number;
+}
 export interface Measurement {
+  capturedAt?: string;
+  details?: Attribution;
   hours: 24 | 168;
   views: number;
   interactions: number;
@@ -116,7 +125,7 @@ export type SocialChange =
       text: string;
       at: string;
     }
-  | { op: "measure"; id: string; measurement: Measurement }
+  | { op: "measure"; id: string; measurement: Omit<Measurement, "capturedAt"> }
   | {
       op: "receive";
       account: string;

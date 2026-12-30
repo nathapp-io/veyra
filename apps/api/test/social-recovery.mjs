@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, stat, unlink, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { StudioRunner } from "../dist/modules/topics/studio-runner.js";
 import { createApp } from "../dist/app-wiring.js";
 import { run } from "../dist/modules/backup/cli.js";
 import { PlannerStorage } from "../dist/modules/social/storage.js";
@@ -20,9 +19,6 @@ const dir = await mkdtemp(tmpdir() + "/veyra-social-"),
   path = dir + "/social.json";
 async function exercise(action) {
   const app = await createApp();
-  // This drill exercises only the social API. Avoid unrelated topic polling
-  // while switching database schemas and closing the application logger.
-  app.get(StudioRunner).onModuleInit = () => {};
   try {
     await app.listen(0, "127.0.0.1");
     const origin = await app.getUrl();
@@ -57,7 +53,18 @@ try {
   try {
     const old = await source.read();
     assert.equal(old.version, 0);
-    await source.save(sample(), old);
+    const board = sample();
+    Object.assign(board.posts[3].metrics[0], {
+      capturedAt: "2026-12-30T00:00:00.000Z",
+      details: {
+        format: "Post",
+        promotion: "Organic",
+        definition: "Likes and comments",
+        hook: "Question",
+        costSen: 250,
+      },
+    });
+    await source.save(board, old);
   } finally {
     await source.close();
   }
@@ -82,6 +89,7 @@ try {
     assert.equal(b.inbox[0].delivery.state, "unknown");
     assert.equal(b.groups[0].ids[0], b.accounts[0].id);
     assert.equal(b.posts[3].metrics[0].views, 100);
+    assert.equal(b.posts[3].metrics[0].details.costSen, 250);
   } finally {
     await target.close();
   }

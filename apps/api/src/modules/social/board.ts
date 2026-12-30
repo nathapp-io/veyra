@@ -348,11 +348,46 @@ export function changeBoard(
             (v) => Number.isSafeInteger(v) && v >= 0,
           ),
       );
-      p.metrics = p.metrics.filter((x) => x.hours !== m.hours);
+      check(
+        now.getTime() >= Date.parse(p.at) + m.hours * 3600000,
+        "Wait for the measurement window to finish.",
+      );
+      check(
+        !p.metrics.some((x) => x.hours === m.hours),
+        "This measurement is already saved.",
+      );
+      const d = m.details;
+      if (d !== undefined) {
+        check(
+          d &&
+            ["Unknown", "Post", "Video"].includes(d.format) &&
+            (!p.source || d.format === p.source.kind) &&
+            ["Question", "Statement", "Other", "Unknown"].includes(d.hook) &&
+            ["Organic", "Paid", "Unknown"].includes(d.promotion) &&
+            ["Likes and comments", "All interactions", "Unknown"].includes(
+              d.definition,
+            ) &&
+            (d.costSen === undefined ||
+              (Number.isSafeInteger(d.costSen) && d.costSen >= 0)),
+          "Check the measurement details.",
+        );
+      }
       p.metrics.push({
         hours: m.hours,
         views: m.views,
         interactions: m.interactions,
+        capturedAt: now.toISOString(),
+        ...(d
+          ? {
+              details: {
+                format: d.format,
+                hook: d.hook,
+                promotion: d.promotion,
+                definition: d.definition,
+                ...(d.costSen !== undefined ? { costSen: d.costSen } : {}),
+              },
+            }
+          : {}),
       });
       event(p, "Recorded " + m.hours + "h metrics");
       break;

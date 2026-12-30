@@ -68,7 +68,7 @@ test("receipt normalization, metrics zero, independent inbox", () => {
     title: "B",
     url: "https://www.instagram.com/p/123/?igsh=a",
     account,
-    at: new Date().toISOString(),
+    at: new Date(Date.now() - 86400000).toISOString(),
   };
   assert.throws(() =>
     changeBoard(b, { ...imp, url: "https://instagram.com.invalid/p/1" }),

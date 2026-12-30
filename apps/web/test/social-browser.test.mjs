@@ -110,10 +110,51 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await first.getByRole("button", { name: "Record manual post" }).click();
   await page.getByText("Reported link", { exact: false }).waitFor();
   await click("Analytics");
-  await page.getByLabel("Views").fill("90");
-  await page.getByLabel("Interactions").fill("9");
+  await page
+    .getByText(/Window ends/)
+    .first()
+    .waitFor();
+  await page.getByText("Import historical post by URL").click();
+  const history = page
+    .locator("details")
+    .filter({ hasText: "Import historical post by URL" });
+  await history.getByPlaceholder("Title").fill("Archive");
+  await history
+    .getByPlaceholder("Public post URL")
+    .fill("https://www.instagram.com/p/archive/");
+  await history.getByLabel("Published at").fill("2025-04-02T09:00");
+  await history.getByPlaceholder("Post text").fill("What changed?");
+  await click("Import post");
+  await page.getByLabel("Views", { exact: true }).fill("90");
+  await page.getByLabel("Opening hook").selectOption("Question");
+  await page.getByLabel("Post format").selectOption("Video");
+  await page.getByLabel("Promotion").selectOption("Organic");
+  await page
+    .getByLabel("Interaction definition")
+    .selectOption("Likes and comments");
+  await page.getByLabel("Interactions", { exact: true }).fill("9");
   await click("Save");
-  await page.getByText(/90 views/).waitFor();
+  await page
+    .getByText(/90 views/)
+    .first()
+    .waitFor();
+  await page.getByText(/Saved permanently/).waitFor();
+  await page.getByLabel("Publication week").selectOption("2025-03-31");
+  await page
+    .getByText(/Window ends/)
+    .first()
+    .waitFor({ state: "detached" });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    click("Download private report"),
+  ]);
+  const { readFile } = await import("node:fs/promises");
+  const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
+  assert.equal(snapshot.week, "2025-03-31");
+  assert.equal(snapshot.rows.flatMap((r) => r.records).length, 1);
+  assert.equal(snapshot.rows.flatMap((r) => r.groups)[0].median, 10);
+  await click("7 days");
+  await page.getByLabel("Views", { exact: true }).waitFor();
   await click("Inbox · 0");
   await page
     .getByPlaceholder("Paste a redacted comment or message")

@@ -209,3 +209,137 @@ test("a rejected X grant needs reconnection and stops refreshing", async (t) => 
   assert.equal(grantHealth(c.a).state, "expired");
   assert.equal(grantHealth(c.a).renewable, false);
 });
+
+for (const network of ["facebook", "instagram", "x"])
+  test(
+    network + " synthetic OAuth through scheduled delivery and disconnect",
+    async (t) => {
+      const { dispatchDue } =
+        await import("../dist/modules/social/dispatch.js");
+      const { PlannerStorage } =
+        await import("../dist/modules/social/storage.js");
+      const { reserveStep } = await import("../dist/modules/social/vault.js");
+      const c = await setup(t, network),
+        store = new PlannerStorage();
+      const before = await readGrant(c.a);
+      if (network === "instagram") c.advance(54 * day);
+      if (network === "x") c.advance(110 * 60000);
+      const at = new Date(Date.now()).toISOString();
+      const post = {
+        id: "p",
+        plan: "plan",
+        account: c.a.id,
+        title: "Trial",
+        state: "scheduled",
+        text: "Synthetic",
+        metrics: [],
+        history: [],
+        at,
+        dispatch: {
+          identity: "123",
+          generation: before.generation,
+          approval: "trial",
+          state: "queued",
+          next: at,
+          tries: 0,
+          attempt: "",
+          ...(network === "instagram"
+            ? { media: "https://assets.invalid/demo.mp4" }
+            : {}),
+        },
+      };
+      await store.save({
+        version: 1,
+        accounts: [{ ...c.a, brand: "Demo", paused: false }],
+        brands: ["Demo"],
+        inbox: [],
+        posts: [post],
+      });
+      const results =
+        network === "instagram"
+          ? [
+              { id: "456" },
+              { status_code: "FINISHED" },
+              { id: "789" },
+              { permalink: "https://www.instagram.com/reel/test/" },
+            ]
+          : network === "facebook"
+            ? [{ id: "123_789" }]
+            : [{ data: { id: "789" } }];
+      const send = async (req) => {
+        assert.equal(
+          req.headers.Authorization,
+          "Bearer " + (network === "facebook" ? "page-token" : "renewed"),
+        );
+        assert.ok(results.length);
+        return { status: 200, body: results.shift() };
+      };
+      const poll = () =>
+        dispatchDue(
+          store,
+          readGrant,
+          async () => true,
+          send,
+          1000,
+          reserveStep,
+        );
+      await poll();
+      c.advance(31000);
+      await poll();
+      await poll();
+      const board = await store.read();
+      assert.equal(board.posts[0].state, "recorded");
+      assert.equal(results.length, 0);
+      assert.doesNotMatch(
+        JSON.stringify(board),
+        /page-token|renewed|private-refresh/,
+      );
+      await c.service.run(c.a, { op: "disconnect" });
+      assert.equal(await readGrant(c.a), undefined);
+    },
+  );
+
+for (const network of ["facebook", "instagram", "x"])
+  test(
+    network +
+      " read-only check requires the approved local and remote identity",
+    async (t) => {
+      const { checkIdentity } = await import("./social-identity.mjs");
+      const c = await setup(t, network);
+      let calls = 0;
+      const send = async (url, options) => {
+        calls++;
+        assert.equal(options.method, "GET");
+        assert.equal(options.redirect, "error");
+        assert.ok(!url.includes("token"));
+        assert.equal(
+          new URL(url).hostname,
+          {
+            x: "api.x.com",
+            instagram: "graph.instagram.com",
+            facebook: "graph.facebook.com",
+          }[network],
+        );
+        const id = calls === 1 ? "123" : "999";
+        return Response.json(
+          network === "x"
+            ? { data: { id } }
+            : network === "instagram"
+              ? { user_id: id }
+              : { id },
+        );
+      };
+      assert.equal(await checkIdentity(c.a, "999", send), false);
+      assert.equal(
+        await checkIdentity({ ...c.a, paused: true }, "123", send),
+        false,
+      );
+      assert.equal(calls, 0);
+      assert.equal(await checkIdentity(c.a, "123", send), true);
+      assert.equal(await checkIdentity(c.a, "123", send), false);
+      c.advance(70 * day);
+      assert.equal(await checkIdentity(c.a, "123", send), false);
+      assert.equal(calls, 2);
+      assert.equal(c.attempts, 0);
+    },
+  );

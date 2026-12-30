@@ -136,7 +136,22 @@ function validate(b: SocialBoard, uncertain: string[]) {
     check(Array.isArray(p.metrics) && Array.isArray(p.history));
     unique(p.metrics.map((m) => String(m.hours)));
     for (const m of p.metrics) {
-      shape(m, "hours views interactions");
+      shape(m, "hours views interactions capturedAt details");
+      if (m.capturedAt !== undefined) date(m.capturedAt);
+      if (m.details !== undefined) {
+        const d = m.details;
+        shape(d, "format hook promotion definition costSen");
+        check(
+          m.capturedAt &&
+            ["Unknown", "Post", "Video"].includes(d.format) &&
+            ["Question", "Statement", "Other", "Unknown"].includes(d.hook) &&
+            ["Organic", "Paid", "Unknown"].includes(d.promotion) &&
+            ["Likes and comments", "All interactions", "Unknown"].includes(
+              d.definition,
+            ),
+        );
+        if (d.costSen !== undefined) count(d.costSen);
+      }
       check([24, 168].includes(m.hours));
       count(m.views);
       count(m.interactions);

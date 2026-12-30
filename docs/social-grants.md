@@ -37,3 +37,13 @@ Unset the switch and restart to stop renewals. Existing access tokens keep their
 ## Acceptance still required
 
 Only synthetic offline exchanges have been tested. Verify app access, Graph v27.0 support, actual scopes, token response fields, callback handling, revocation and billing with approved test identities before enabling delivery. A locally valid grant can still be revoked remotely. TikTok remains manual.
+
+## Controlled identity check
+
+Use only with a designated test identity and approval for the provider read, including any applicable API costs. Keep publishing, sync and background renewal off in both the API and the test shell. Connect the approved test account first. Supply the same owner key and grant vault settings privately to the test shell. With the built API on loopback port 8080, run from the repository root.
+
+```sh
+node apps/api/test/social-identity.mjs --approved-read <network> <local-account-id> <expected-provider-id>
+```
+
+Choose facebook, instagram or x. The script checks local ownership and grant binding, then makes one identity GET with redirects disabled. It never refreshes a grant, syncs content or publishes. A match verifies that read only. Record the outcome privately. A mismatch or expiry requires review. TikTok remains a manual handoff. Offline tests inject synthetic responses and do not run this command.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Account, Delivery } from "@veyra/contracts";
+import type { Account, Delivery, Attribution } from "@veyra/contracts";
 import {
   Destinations,
   form,
@@ -11,6 +11,20 @@ import {
   type Save,
   type Ask,
 } from "./shared";
+
+import { monday, performanceReport } from "./performance";
+
+function exportReport(report: ReturnType<typeof performanceReport>) {
+  const file = new Blob([JSON.stringify(report, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "veyra-" + report.week + "-" + report.hours + "h.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export function Reports({
   accounts,
@@ -24,6 +38,11 @@ export function Reports({
   ask: Ask;
 }) {
   const [hours, windowSize] = useState<24 | 168>(24);
+  const [selected, select] = useState("");
+  const weeks = [...new Set(posts.map((p) => monday(p.at)))].sort().reverse();
+  const week = weeks.includes(selected) ? selected : "";
+  const report = performanceReport(accounts, posts, hours, week);
+  const lookup = new Map(posts.map((p) => [p.id, p]));
   return (
     <>
       <details className="box">
@@ -66,98 +85,253 @@ export function Reports({
           </button>
         ))}
       </div>
+      <div className="line">
+        <label>
+          Publication week
+          <select value={week} onChange={(e) => select(e.target.value)}>
+            <option value="">All weeks</option>
+            {weeks.map((w) => (
+              <option key={w} value={w}>
+                From {w} · MYT
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={!report.rows.some((r) => r.records.length)}
+          onClick={() => exportReport(report)}
+        >
+          Download private report
+        </button>
+      </div>
       <p>
-        Enter cumulative views and interactions for the selected window. Missing
-        measurements are excluded.
+        Weeks start Monday in Malaysia. Enter cumulative totals for the first{" "}
+        {hours} hours only. Saving locks that window. Reports include private
+        titles and links.
       </p>
-      {accounts.map((a) => {
-        const rows = posts.filter((p) => p.account === a.id),
-          samples = rows.flatMap((p) =>
-            p.metrics
-              .filter((m) => m.hours === hours)
-              .map((m) => ({
-                ...m,
-                time: local(p.at).slice(11, 16),
-                kind: p.source?.kind ?? "Other",
-              })),
-          );
-        const views = samples.reduce((sum, s) => sum + s.views, 0),
-          engaged = samples.reduce((sum, s) => sum + s.interactions, 0);
+      {report.rows.map(({ records, groups }, index) => {
+        const a = accounts[index];
+        const measured = records.filter((r) => r.measurement);
+        const included = records.filter((r) => !r.excluded);
         return (
-          <div className="box" key={a.id}>
-            <h3>{label(a)}</h3>
+          <section className="box" key={a.id}>
+            <div className="line">
+              <h3>{label(a)}</h3>
+              <span className="pill">{a.brand}</span>
+            </div>
             <p>
-              {samples.length} of {rows.length} measured ·{" "}
-              {samples.length
-                ? views + " views · " + engaged + " interactions"
-                : "No data"}{" "}
-              {views > 0
-                ? "· " +
-                  ((100 * engaged) / views).toFixed(2) +
-                  " interactions per 100 views"
-                : ""}
+              {measured.length} of {records.length} measured · {included.length}{" "}
+              comparable organic posts
             </p>
-            <button
-              disabled={samples.length < 3}
-              onClick={() =>
-                ask(
-                  "Suggest one timing experiment and one content format to try on " +
-                    networks[a.network] +
-                    ". Compare only like formats. Explain uncertainty, missing data and sample size. Do not claim causation. Each row covers " +
-                    hours +
-                    " hours. Times are MYT.\n" +
-                    JSON.stringify(samples.slice(0, 50)),
-                )
-              }
-            >
-              Suggest improvements · 3+ samples
-            </button>
-            {rows.map((p) => {
-              const m = p.metrics.find((m) => m.hours === hours);
-              return (
-                <form
-                  key={p.id + hours}
-                  className="line"
-                  onSubmit={form((f) =>
-                    save({
-                      op: "measure",
-                      id: p.id,
-                      measurement: {
-                        hours,
-                        views: Number(value(f, "views")),
-                        interactions: Number(value(f, "interactions")),
-                      },
-                    }),
-                  )}
+            {groups.map((g) => (
+              <div key={g.name} className="comparison">
+                <b>{g.name}</b>
+                <p>
+                  {g.rates.length} posts · {g.views} views · {g.interactions}{" "}
+                  interactions
+                </p>
+                <p>{g.median.toFixed(2)} median interactions per 100 views</p>
+                <p>
+                  {g.hooks
+                    .map(
+                      (h) =>
+                        h.hook +
+                        " (" +
+                        h.n +
+                        ") " +
+                        (h.median?.toFixed(2) ?? "—"),
+                    )
+                    .join(" · ")}
+                </p>
+                <p>
+                  {g.suggestion ??
+                    (g.hooks.some((h) => h.n < 3)
+                      ? "Collect at least three question openings and three statement openings to compare them."
+                      : "The medians are tied.")}
+                </p>
+                <button
+                  disabled={g.rates.length < 3}
+                  onClick={() =>
+                    ask(
+                      "Suggest one timing experiment for " +
+                        networks[a.network] +
+                        " using only this organic " +
+                        g.name +
+                        " group. Rates are interactions per 100 views in the first " +
+                        hours +
+                        " hours. Explain uncertainty and sample size. Avoid causal claims. Times in MYT.\n" +
+                        JSON.stringify(
+                          g.rates.slice(0, 50).map((r) => ({
+                            rate: r.rate,
+                            hook: r.hook,
+                            time: local(lookup.get(r.variant)!.at).slice(
+                              11,
+                              16,
+                            ),
+                          })),
+                        ),
+                    )
+                  }
                 >
-                  <b>{p.title}</b>
-                  <label>
-                    Views
-                    <input
-                      type="number"
-                      min="0"
-                      required
-                      name="views"
-                      defaultValue={m?.views}
-                    />
-                  </label>
-                  <label>
-                    Interactions
-                    <input
-                      type="number"
-                      min="0"
-                      required
-                      name="interactions"
-                      defaultValue={m?.interactions}
-                    />
-                  </label>
-                  <button>{m ? "Update" : "Save"}</button>
-                </form>
-              );
-            })}
-          </div>
+                  Suggest improvements · 3+ samples
+                </button>
+              </div>
+            ))}
+            {records.map((r) => (
+              <MeasurementRow
+                key={r.variant + hours}
+                p={lookup.get(r.variant)!}
+                hours={hours}
+                save={save}
+                excluded={r.excluded}
+              />
+            ))}
+          </section>
         );
       })}
     </>
+  );
+}
+function MeasurementRow({
+  p,
+  hours,
+  save,
+  excluded,
+}: {
+  p: Delivery;
+  hours: 24 | 168;
+  save: Save;
+  excluded: string | null;
+}) {
+  const m = p.metrics.find((m) => m.hours === hours);
+  const end = Date.parse(p.at) + hours * 3600000;
+  const d = m?.details;
+  const prior = p.metrics.find((snapshot) => snapshot.details)?.details;
+  return (
+    <div className="outcome">
+      <div className="line">
+        <b>{p.title}</b>
+        <span>{local(p.at).replace("T", " ")} MYT</span>
+        {p.url && (
+          <a href={p.url} target="_blank" rel="noreferrer">
+            Reported link ↗
+          </a>
+        )}
+      </div>
+      {m ? (
+        <>
+          <p>
+            {m.views} views · {m.interactions} interactions ·{" "}
+            {m.capturedAt
+              ? "Saved permanently " +
+                local(m.capturedAt).replace("T", " ") +
+                " MYT"
+              : "Legacy measurement"}
+          </p>
+          {d && (
+            <p>
+              {[
+                d.format,
+                d.hook,
+                d.promotion,
+                d.definition,
+                d.costSen === undefined
+                  ? "Cost unknown"
+                  : "RM " + (d.costSen / 100).toFixed(2),
+              ].join(" · ")}
+            </p>
+          )}
+          {excluded && <p>Excluded from comparison · {excluded}</p>}
+        </>
+      ) : end > Date.now() ? (
+        <p>
+          Window ends {local(new Date(end).toISOString()).replace("T", " ")} MYT
+        </p>
+      ) : (
+        <form
+          className="line"
+          onSubmit={form((f) => {
+            const cost = value(f, "cost");
+            const details: Attribution = {
+              format:
+                p.source?.kind ?? (value(f, "format") as Attribution["format"]),
+              hook: value(f, "hook") as Attribution["hook"],
+              promotion: value(f, "promotion") as Attribution["promotion"],
+              definition: value(f, "definition") as Attribution["definition"],
+              ...(cost ? { costSen: Math.round(Number(cost) * 100) } : {}),
+            };
+            save({
+              op: "measure",
+              id: p.id,
+              measurement: {
+                hours,
+                views: Number(value(f, "views")),
+                interactions: Number(value(f, "interactions")),
+                details,
+              },
+            });
+          })}
+        >
+          <label>
+            Views
+            <input type="number" min="0" required name="views" />
+          </label>
+          <label>
+            Interactions
+            <input type="number" min="0" required name="interactions" />
+          </label>
+          <label>
+            Post format
+            <select
+              name="format"
+              disabled={!!p.source}
+              defaultValue={p.source?.kind ?? prior?.format ?? "Unknown"}
+            >
+              <option>Unknown</option>
+              <option>Post</option>
+              <option>Video</option>
+            </select>
+          </label>
+          <label>
+            Opening hook
+            <select name="hook" defaultValue={prior?.hook}>
+              <option>Unknown</option>
+              <option>Question</option>
+              <option>Statement</option>
+              <option>Other</option>
+            </select>
+          </label>
+          <label>
+            Promotion
+            <select name="promotion" defaultValue={prior?.promotion}>
+              <option>Unknown</option>
+              <option>Organic</option>
+              <option>Paid</option>
+            </select>
+          </label>
+          <label>
+            Interaction definition
+            <select name="definition" defaultValue={prior?.definition}>
+              <option>Unknown</option>
+              <option>Likes and comments</option>
+              <option>All interactions</option>
+            </select>
+          </label>
+          <label>
+            Production cost (RM)
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              name="cost"
+              defaultValue={
+                prior?.costSen === undefined ? "" : prior.costSen / 100
+              }
+            />
+          </label>
+          <button>Save</button>
+        </form>
+      )}
+    </div>
   );
 }
