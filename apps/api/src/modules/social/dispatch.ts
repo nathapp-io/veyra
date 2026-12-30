@@ -1,6 +1,8 @@
 import {
   Body,
   Controller,
+  Get,
+  Header,
   Headers,
   HttpCode,
   Inject,
@@ -13,7 +15,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { SocialBoard, Delivery, Account } from "@veyra/contracts";
 import { TOPIC_STORE, type TopicStore } from "../topics/topic-store";
 import { PlannerStorage, authorize } from "./social.controller";
-import { readGrant } from "./grants";
+import { WorkerWatch, inspectQueue, missedWindow } from "./monitor";
+import { readGrant, grantHealth, renewGrants } from "./grants";
 import { reserveStep } from "./vault";
 import {
   deliver,
@@ -153,7 +156,7 @@ export async function dispatchDue(
   ) {
     hold(p, "Check account, grant and source approval.");
   } else if (d.tries >= 20 || expired()) {
-    hold(p, "Time missed or processing limit reached. Review schedule.");
+    hold(p, missedWindow);
   } else if (
     cost &&
     (!Number.isSafeInteger(remaining) ||
@@ -264,9 +267,9 @@ export async function dispatchDue(
   }
   await store.save({ ...b, version: b.version + 1 });
 }
-function enabled() {
+function enabled(flag = process.env.VEYRA_SOCIAL_LIVE === "yes") {
   return (
-    process.env.VEYRA_SOCIAL_LIVE === "yes" &&
+    flag &&
     !!process.env.VEYRA_DATABASE_URL &&
     /^[!-~]{32,256}$/.test(process.env.VEYRA_SOCIAL_OWNER_KEY ?? "")
   );
@@ -274,26 +277,59 @@ function enabled() {
 @Controller("social")
 export class DispatchController {
   private store = new PlannerStorage(process.env.VEYRA_DATABASE_URL);
-  private timer?: NodeJS.Timeout;
+  private readonly dispatch = new WorkerWatch(10_000);
+  private readonly refresh = new WorkerWatch(60_000);
+  private readonly timers: NodeJS.Timeout[] = [];
   constructor(@Inject(TOPIC_STORE) private topics: TopicStore) {}
+  private recurring(watch: WorkerWatch, task: () => Promise<void>) {
+    const run = () => void watch.tick(task);
+    this.timers.push(setInterval(run, watch.interval).unref());
+    run();
+  }
   onModuleInit() {
-    if (!enabled()) return;
-    this.timer = setInterval(() => {
-      void dispatchDue(
-        this.store,
-        readGrant,
-        (p) => eligible(this.topics, p),
-        transport,
-        Number(process.env.VEYRA_X_MONTHLY_MILLIUSD ?? 0),
-        reserveStep,
-      ).catch(() =>
-        console.warn("Social worker could not complete its check."),
+    if (enabled())
+      this.recurring(this.dispatch, () =>
+        dispatchDue(
+          this.store,
+          readGrant,
+          (p) => eligible(this.topics, p),
+          transport,
+          Number(process.env.VEYRA_X_MONTHLY_MILLIUSD ?? 0),
+          reserveStep,
+        ),
       );
-    }, 10000);
-    this.timer.unref();
+    if (enabled(process.env.VEYRA_SOCIAL_RENEW === "1")) {
+      this.recurring(this.refresh, async () =>
+        renewGrants(
+          (await this.store.read()).accounts.filter(
+            (a) => !a.paused && a.network !== "tiktok",
+          ),
+        ),
+      );
+    }
+  }
+  @Get("health")
+  @Header("Cache-Control", "no-store")
+  async health(@Headers("authorization") auth?: string) {
+    authorize(auth);
+    if (!this.store.durable) throw new ServiceUnavailableException();
+    const board = await this.store.read();
+    const live = enabled(),
+      renewal = enabled(process.env.VEYRA_SOCIAL_RENEW === "1");
+    return {
+      ret: 0,
+      data: {
+        version: board.version,
+        live,
+        renewal,
+        dispatch: this.dispatch.snapshot(live),
+        refresh: this.refresh.snapshot(renewal),
+        ...inspectQueue(board, live, grantHealth),
+      },
+    };
   }
   async onModuleDestroy() {
-    clearInterval(this.timer);
+    for (const timer of this.timers) clearInterval(timer);
     await this.store.close();
   }
   @Post("dispatch")
@@ -328,7 +364,12 @@ export class DispatchController {
     )
       throw new BadRequestException();
     const g = await readGrant(a);
-    if (!g || g.nativeId !== body.identity || g.expiresAt <= Date.parse(p.at))
+    if (
+      !g ||
+      g.nativeId !== body.identity ||
+      (g.expiresAt <= Date.parse(p.at) &&
+        !(g.renewable && enabled(process.env.VEYRA_SOCIAL_RENEW === "1")))
+    )
       throw new BadRequestException();
     const media = body.media;
     if (a.network === "instagram") {

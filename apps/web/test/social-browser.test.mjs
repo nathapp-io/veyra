@@ -286,3 +286,60 @@ test("refresh with another writer's changes requires a decision before saving a 
   assert.equal(changes[0].version, 2);
   assert.equal(changes[0].change.text, "My draft");
 });
+
+test("two brands, five destinations, scheduler warnings and isolated variants", async (t) => {
+  const { sample } = await import("../../api/test/social-fixture.mjs");
+  const { page } = await studio(t);
+  let board = { ...sample(), durable: true, stale: [], posts: [], inbox: [] };
+  await page.route("**/api/social/health", (route) =>
+    route.fulfill({
+      json: {
+        ret: 0,
+        data: {
+          version: board.version,
+          live: false,
+          renewal: false,
+          dispatch: { state: "disabled", failures: 0 },
+          refresh: { state: "disabled", failures: 0 },
+          issues: [],
+          connections: [{ account: "a0", state: "expired", renewable: false }],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/social", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST")
+      board = changeBoard(board, req.postDataJSON().change);
+    await route.fulfill({ json: { ret: 0, data: board } });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await page.getByText("Scheduler · disabled · 1 to review").click();
+  await page.getByText(/expired · Reconnect in Accounts/).waitFor();
+  await click("＋ New post");
+  await page.getByLabel("Title", { exact: true }).fill("Launch");
+  await page.getByLabel("Starting copy").fill("Group copy");
+  await click("All five");
+  await page.getByLabel("Copy for Channel1").fill("Second Instagram");
+  await click("Schedule 5 reminders");
+  await page
+    .locator("p")
+    .filter({ hasText: "Second Instagram" })
+    .first()
+    .waitFor();
+  assert.equal(board.posts.length, 5);
+  assert.equal(
+    board.posts.find((p) => p.account === "a1").text,
+    "Second Instagram",
+  );
+  assert.equal(board.posts.find((p) => p.account === "a0").text, "Group copy");
+  assert.ok(
+    board.posts.every(
+      (p) => p.account !== "a5" && p.state === "scheduled" && !p.dispatch,
+    ),
+  );
+  await page.getByLabel("Brand filter").selectOption("Second");
+  assert.equal(await page.getByText("Manage post").count(), 0);
+});

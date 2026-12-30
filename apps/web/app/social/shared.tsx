@@ -18,9 +18,15 @@ export function form(fn: (data: FormData) => void) {
     fn(new FormData(e.currentTarget));
   };
 }
-export async function request<T>(url: string, key: string, body?: unknown) {
+export async function request<T>(
+  url: string,
+  key: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) {
   const r = await fetch("/api/" + url, {
     cache: "no-store",
+    signal,
     headers: {
       ...(key ? { Authorization: "Bearer " + key } : {}),
       ...(body ? { "Content-Type": "application/json" } : {}),

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { form, label, local, request, value, type Save } from "./shared";
+import { Health } from "./health";
 import { Accounts } from "./accounts";
 import { Composer } from "./composer";
 import { Inbox } from "./inbox";
@@ -157,6 +158,7 @@ export default function Social() {
           ＋ New post
         </button>
       </div>
+      <Health board={board} secret={key} />
       <div className="line tabs">
         {tabs.map((t) => (
           <button

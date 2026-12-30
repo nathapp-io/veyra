@@ -1,9 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Account } from "@veyra/contracts";
 
-export interface Candidate {
+export interface Candidate extends Credentials {
   nativeId: string;
   name: string;
+}
+export interface Credentials {
+  refreshToken?: string;
+  instagramIssuedAt?: number;
   token: string;
   expiresAt: number;
 }
@@ -44,6 +48,7 @@ function record(value: unknown): Record<string, unknown> {
   requireGrant(value && typeof value === "object" && !Array.isArray(value));
   return value as Record<string, unknown>;
 }
+export class RejectedGrant extends Error {}
 async function request(
   url: string,
   headers: Record<string, string> = {},
@@ -56,6 +61,17 @@ async function request(
     redirect: "error",
     signal: AbortSignal.timeout(12000),
   });
+  if (response.status === 400 || response.status === 401) {
+    const { error } = record(await response.json());
+    if (
+      error === "invalid_grant" ||
+      (typeof error === "object" &&
+        error &&
+        "code" in error &&
+        error.code === 190)
+    )
+      throw new RejectedGrant();
+  }
   requireGrant(response.ok);
   return record(await response.json());
 }
@@ -64,11 +80,78 @@ function checkScopes(granted: unknown, needed: string[]) {
   requireGrant(needed.every((s) => list.includes(s)));
 }
 
+const day = 86400000;
+export function renewalEnabled() {
+  return process.env.VEYRA_SOCIAL_RENEW === "1";
+}
+
+function lifetime(
+  response: Record<string, unknown>,
+  issued: number,
+  long: boolean,
+) {
+  const seconds = Number(response.expires_in);
+  requireGrant(Number.isSafeInteger(seconds) && seconds > 60);
+  return issued + Math.min((seconds - 60) * 1000, long ? 60 * day : 7140000);
+}
+
+export async function refresh(
+  network: Account["network"],
+  old: Credentials,
+): Promise<Credentials> {
+  const issued = Date.now();
+  requireGrant(renewalEnabled());
+  if (network === "instagram") {
+    requireGrant(
+      old.instagramIssuedAt &&
+        issued >= old.instagramIssuedAt + day &&
+        issued < old.expiresAt,
+    );
+    const response = await request(
+      "https://graph.instagram.com/refresh_access_token?" +
+        new URLSearchParams({
+          grant_type: "ig_refresh_token",
+          access_token: old.token,
+        }),
+    );
+    return {
+      token: field(response.access_token),
+      expiresAt: lifetime(response, issued, true),
+      instagramIssuedAt: Date.now(),
+    };
+  }
+  requireGrant(network === "x" && old.refreshToken);
+  const client_id = field(process.env.VEYRA_SOCIAL_X_CLIENT_ID);
+  const secret = field(process.env.VEYRA_SOCIAL_X_CLIENT_SECRET);
+  const auth = Buffer.from(client_id + ":" + secret).toString("base64");
+  const response = await request(
+    "https://api.x.com/2/oauth2/token",
+    { Authorization: "Basic " + auth },
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: old.refreshToken,
+      client_id,
+    }),
+  );
+  if (response.scope !== undefined)
+    checkScopes(response.scope, [...scopes.x, "offline.access"]);
+  return {
+    token: field(response.access_token),
+    refreshToken: field(response.refresh_token ?? old.refreshToken),
+    expiresAt: lifetime(response, issued, false),
+  };
+}
+
 export function begin(account: Account) {
   const network = account.network;
   requireGrant(
     network === "facebook" || network === "instagram" || network === "x",
   );
+  const renew = renewalEnabled();
+  const needed =
+    network === "x" && renew
+      ? [...scopes.x, "offline.access"]
+      : scopes[network];
   const prefix = "VEYRA_SOCIAL_" + network.toUpperCase() + "_";
   const client_id = field(process.env[prefix + "CLIENT_ID"]);
   const secret = field(process.env[prefix + "CLIENT_SECRET"]);
@@ -94,7 +177,7 @@ export function begin(account: Account) {
     redirect_uri,
     response_type: "code",
     state,
-    scope: scopes[network].join(network === "x" ? " " : ","),
+    scope: needed.join(network === "x" ? " " : ","),
   }).toString();
   if (network === "x") {
     url.searchParams.set("code_challenge_method", "S256");
@@ -150,21 +233,44 @@ export function begin(account: Account) {
         new URLSearchParams({ ...body, client_secret: secret }),
       );
     }
-    const token = field(response.access_token);
-    const seconds = Number(
-      response.expires_in ?? (network === "instagram" ? 3600 : 0),
-    );
-    requireGrant(Number.isSafeInteger(seconds) && seconds > 60);
-    const expiresAt = issued + (Math.min(seconds, 7200) - 60) * 1000;
+    let token = field(response.access_token);
+    if (network === "instagram")
+      checkScopes(response.permissions, scopes.instagram);
+    if (renew && network !== "x") {
+      requireGrant(renewalEnabled());
+      response =
+        network === "instagram"
+          ? await request(
+              "https://graph.instagram.com/access_token?" +
+                new URLSearchParams({
+                  grant_type: "ig_exchange_token",
+                  client_secret: secret,
+                  access_token: token,
+                }),
+            )
+          : await request(
+              graph +
+                "/oauth/access_token?" +
+                new URLSearchParams({
+                  grant_type: "fb_exchange_token",
+                  client_id,
+                  client_secret: secret,
+                  fb_exchange_token: token,
+                }),
+            );
+      token = field(response.access_token);
+    } else if (network === "instagram") response.expires_in ??= 3600;
+    const expiresAt = lifetime(response, issued, renew && network !== "x");
     const headers = { Authorization: "Bearer " + token };
     if (network === "x") {
-      checkScopes(response.scope, scopes.x);
+      checkScopes(response.scope, needed);
       const me = record(
         (await request("https://api.x.com/2/users/me", headers)).data,
       );
       return [
         {
           nativeId: identity(me.id),
+          refreshToken: renew ? field(response.refresh_token) : undefined,
           name: field(me.username),
           token,
           expiresAt,
@@ -172,7 +278,6 @@ export function begin(account: Account) {
       ];
     }
     if (network === "instagram") {
-      checkScopes(response.permissions, scopes.instagram);
       const me = await request(
         "https://graph.instagram.com/v27.0/me?fields=user_id,username,account_type",
         headers,
@@ -185,6 +290,7 @@ export function begin(account: Account) {
       return [
         {
           nativeId: identity(me.user_id),
+          instagramIssuedAt: renew ? Date.now() : undefined,
           name: field(me.username),
           token,
           expiresAt,

@@ -8,6 +8,7 @@ export interface Account {
   language: string;
   paused: boolean;
   pauseGeneration?: number;
+  restoredIdentity?: string;
 }
 export interface Source {
   topic: string;
@@ -123,3 +124,29 @@ export type SocialChange =
       text: string;
     }
   | { op: "reply"; id: string; reply: string; closed: boolean };
+
+export interface SocialHealth {
+  version: number;
+  live: boolean;
+  renewal: boolean;
+  dispatch: WorkerPulse;
+  refresh: WorkerPulse;
+  issues: {
+    post: string;
+    account: string;
+    title: string;
+    at: string;
+    reason: "overdue" | "missed" | "held" | "uncertain" | "stuck" | "disabled";
+  }[];
+  connections: {
+    account: string;
+    state: "connected" | "expiring" | "expired" | "missing" | "unavailable";
+    expiresAt?: number;
+    renewable: boolean;
+  }[];
+}
+export interface WorkerPulse {
+  state: "disabled" | "starting" | "healthy" | "stalled" | "failed";
+  lastSuccess?: number;
+  failures: number;
+}

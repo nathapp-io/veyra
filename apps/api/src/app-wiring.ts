@@ -16,7 +16,8 @@ const MOTION_FINISH_WIRE_LIMIT = 16777216;
 
 /** The one route of each kind that may carry a wire body over the default limit. */
 const WIRE_LIMITS: Readonly<Record<string, number>> = {
-  // Only the media import POST may carry a 16 MiB JSON wire body.
+  "/social/archive": 16 * 1024 * 1024,
+  // The media import POST may carry a 16 MiB JSON wire body.
   "/topics/:id/media": MEDIA_WIRE_LIMIT,
   // Only the narration finish POST may carry a 6 MiB JSON wire body: it is
   // where a worker reports a complete recording, and a recording is up to

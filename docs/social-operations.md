@@ -17,7 +17,7 @@ Brands, accounts, groups, posts, measurements, history, conversations and charge
 
 ## External features
 
-- [Connect eligible accounts](social-grants.md) only after separate approval. Tokens require manual renewal. The login callback uses a separately controlled HTTPS landing page. Short grant lifetimes limit unattended scheduling.
+- [Connect eligible accounts](social-grants.md) only after separate approval. The login callback uses a separately controlled HTTPS landing page. Renewal is off by default. After approval, set `VEYRA_SOCIAL_RENEW=1` and reconnect eligible X and Instagram accounts. Facebook Pages still require reconnection. This switch permits outbound token exchanges even when live publishing is off.
 - [Sync recent Meta activity](social-sync.md) only with the additional scopes. Define retention and deletion procedures before collecting customer data. Direct messages are manual. Check native apps for edits, removals and uncertain outcomes.
 - For AI assistance configure the existing model connection. Review the exact prompt before sending. Suggested copy, performance experiments and replies remain text to review. Performance prompts use up to 50 measured rows for a single account and window with a three-row minimum. The prompt excludes account names. Redact all private information from message drafts.
 - For [X](https://docs.x.com/x-api/getting-started/pricing), VEYRA_X_MONTHLY_MILLIUSD sets an estimated UTC-month posting budget in thousandths of a US dollar. Zero by default. Each attempted ordinary post reserves 15, or 200 with a detected URL. Reservations include retries. Connecting X may incur separate identity lookup costs. Set provider-side billing controls too. The local text similarity check is heuristic. Review [automation rules](https://help.x.com/en/rules-and-policies/x-automation) before using multiple accounts.
@@ -25,14 +25,41 @@ Brands, accounts, groups, posts, measurements, history, conversations and charge
 
 ## Live release checklist
 
-Leave VEYRA_SOCIAL_LIVE unset during all pilots. Enabling it with the value yes starts a ten-second polling loop in the API process and permits separately confirmed public replies. Run a single always-on instance. Inspect pending approvals before startup. A reminder alone never queues a send. Set a future reminder, then review and explicitly approve each live row individually. Confirm the actual native ID, copy and MYT time. The grant must remain valid through the scheduled time.
+Leave VEYRA_SOCIAL_LIVE unset during all pilots. Enabling it with the value yes starts a ten-second polling loop in the API process and permits separately confirmed public replies. Run a single always-on instance. Inspect pending approvals before startup. A reminder alone never queues a send. Set a future reminder, then review and explicitly approve each live row individually. Confirm the actual native ID, copy and MYT time. Only renewable connections can schedule beyond the current token lifetime. Every send still requires a valid grant at delivery.
 
 Facebook Pages and X support text from approved Post sources. Instagram supports an approved Video with an exportable cut. Set VEYRA_REEL_ORIGIN to an operator-controlled HTTPS media origin without trailing slash. Supply the immutable public URL in the form `https://media.example/<lowercase SHA-256 of approved MP4>.mp4`. The scheduler checks the path against the current export. The media host must enforce immutable content at that path. Veyra neither hosts nor downloads the remote file. Never make private pilot assets accessible. Verify the actual hosted content and rights before approval.
 
 Review History for outcomes. Refresh to see worker progress. The deadline stays 15 minutes after the originally approved time even during throttling or Reel processing. A retry beyond that deadline, expired grant, stale source, spending limit or permission error puts the job on hold. Definitive throttling and temporary processing reads get bounded retries. Uncertain writes stay blocked. Check provider history before recording an existing link. If sync already imported that post, choose Manage post, select the matching receipt on the same account and confirm the merge. The original plan keeps its ID, history and linked revision. Metrics and conversations from the imported row transfer to it. Do not duplicate an uncertain row as a retry. To stop further automatic work disable the live flag and restart the process. A provider may still finish a submitted request.
 
+## Scheduler checks
+
+Expand **Scheduler** in a PostgreSQL studio. The page checks the owner-protected `GET /social/health` every 30 seconds. Times are MYT. Refresh the planner when its version changes. The panel shows worker status, consecutive failures, last successful checks and connection expiry. Publishing checks run every ten seconds when enabled. Renewal checks run every minute when enabled. A cycle still running after three intervals can indicate a stalled worker. Status resets on API restart. If the API goes down, the open page reports an unavailable check. There are no external alerts.
+
+Review overdue reminders and missed delivery windows against the provider before rescheduling. Check paused rows in History for the reason. Investigate failed workers and unavailable credentials before retrying. Reconnect expired accounts as needed. Never resend an uncertain delivery based only on the dashboard.
+
+## Portable social recovery
+
+Run from `apps/api` after building. Supply `VEYRA_SOCIAL_OWNER_KEY` privately to both the API and CLI for create and restore. The CLI uses the loopback API. Verification works offline without credentials. Keep the original vault configured at export so account bindings can be captured. A synced conversation needs a known provider identity. Stop edits and disable publishing, renewal and sync while taking matching topic and social backups. These are separate snapshots.
+
+```sh
+bun run backup social create /private/path/social.json
+bun run backup social verify /private/path/social.json
+```
+
+The social file contains private posts, inbox content, measurements, account identifiers and charge history. It excludes provider credentials, dispatch authorizations and upload handles. The JSON file is plaintext, created with owner-only permissions, and limited to 16 MiB. Protect it on encrypted storage. The checksum detects accidental damage. Restore only trusted files. Use a PostgreSQL backup for larger installations.
+
+Restore topic data first if applicable. Use a migrated, empty social planner with a fresh vault and a single API process. Leave `VEYRA_SOCIAL_LIVE`, `VEYRA_SOCIAL_SYNC` and `VEYRA_SOCIAL_RENEW` unset. Run the following once.
+
+```sh
+bun run backup social restore /private/path/social.json
+```
+
+Recovery assigns fresh local account IDs, remaps groups, posts and conversations, pauses accounts and schedules, and keeps interrupted submissions uncertain. Check receipts and replies against provider history, including activity since the archive. Verify source revisions, reconnect only to the original identities, and review each schedule before reapproval. Restoring never grants permission to publish.
+
 ## Verification
 
 Run the repository lint, type checks, build and ordinary tests. Additional checks after building use a disposable migrated database with a name ending in _test. Run `node apps/api/test/social-database.mjs` once on an empty planner and `node apps/api/test/social-owner.mjs` for access and model consent. Both use VEYRA_DATABASE_URL. The latter supplies an in-process model double. For a separate migration test, run `node apps/api/test/social-upgrade.mjs seed` on an empty disposable installation at 0020, apply 0021, then run `node apps/api/test/social-upgrade.mjs` to verify the converted records and simultaneous writers.
+
+Run `node --test apps/web/test/social-browser.test.mjs` for the local walkthrough. For the archive drill, use a fresh loopback PostgreSQL database ending in `_test`. Migrate both the default schema and a second schema with `?schema=recovery`. Set VEYRA_DATABASE_URL to the default URL without query parameters and run `node apps/api/test/social-recovery.mjs`. This writes synthetic records to both schemas.
 
 Provider acceptance requires operator-selected test identities, grants, permitted source material and explicit approval for each write. Record grant renewal, revocation, actual provider IDs, delivery, spend and reconciliation outcomes in the private deployment log. Never copy callback URLs, tokens or personal content into tracked files.

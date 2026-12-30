@@ -11,7 +11,7 @@ Work in dependency order. A local test proves only the local behavior. Record li
 | ID | Deliverable | Depends on | Acceptance | Status |
 |---|---|---|---|---|
 | S1 | Accounts, plans and calendar | Studio revisions | Two brands, repeated networks, independent copy, time, pause, cancel and manual receipt | Local workflow tested |
-| S2 | Owner, OAuth and scheduler | S1 | Durable replay protection, stale-source hold, reauthorization, crash recovery, secrets excluded from archives | Local persistence, owner and simulated dispatch tested. Live renewal and recovery drill open |
+| S2 | Owner, OAuth and scheduler | S1 | Durable replay protection, stale-source hold, reauthorization, crash recovery, secrets excluded from archives | Local persistence, owner and simulated dispatch tested. Local recovery and simulated renewal tested. Live renewal open |
 | S3 | Meta | S2 | Select Pages and professional accounts, text and video delivery, reconcile remote IDs and partial failures | Adapters and OAuth tested with doubles. Live Meta acceptance open |
 | S4 | X and TikTok | S2 | Spend ceiling and duplicate checks, TikTok manual handoff, eligible upload only after review | X controls tested with doubles. TikTok manual only |
 | S5 | History and analytics | S1, S3–4 for remote sync | Imports deduplicate, compare comparable windows, distinguish zero from missing | Manual entry and simulated Meta snapshots tested. Live data validation open |
@@ -49,14 +49,14 @@ Implementation branch `feat/social-studio`. Run the [operating guide](social-ope
 | Phase | Evidence | Remaining action and owner |
 |---|---|---|
 | S1 | [Mobile walkthrough](../apps/web/test/social-browser.test.mjs), [account groups and state transitions](../apps/api/test/social.test.mjs) | Creator to review the planner with synthetic examples. Calendar is a chronological agenda in MYT. |
-| S2 | [Persistence](../apps/api/test/social-database.mjs), [owner access](../apps/api/test/social-owner.mjs), [grants](../apps/api/test/social-grants.test.mjs) | Operator to test grant expiry, revocation and a stopped-worker restore on a separate deployment. Consider background renewal before long-range scheduling. |
+| S2 | [Persistence](../apps/api/test/social-database.mjs), [owner access](../apps/api/test/social-owner.mjs), [grants](../apps/api/test/social-grants.test.mjs) | Verify expiry, revocation and renewal with approved test identities before unattended use. |
 | S3 | [Delivery tests](../apps/api/test/social-providers.test.mjs), [connection guide](social-grants.md) | Operator to verify eligible Pages, professional accounts and immutable media hosting. Require separate consent for each test. |
 | S4 | [Budget and ambiguous response tests](../apps/api/test/social.test.mjs) | Operator to confirm X billing limits. Keep TikTok manual unless eligible for another method. |
 | S5 | [Import and counts](../apps/api/test/social-sync.test.mjs) | Compare native counts and links with a manually requested sync. Historical 24h and 7d figures remain manual. |
 | S6 | [Mock completion](../apps/api/test/social-owner.mjs) | Evaluate usefulness on approved, redacted measurements. Keep replies, caption suggestions and timing advice editable. |
 | S7 | [Reply tests](../apps/api/test/social-sync.test.mjs), [data handling](social-sync.md) | Define retention and deletion policy before sync. Verify identity, visibility and reply receipt with an authorized test thread. No DM automation. |
 
-30 Dec · Ruling: the scheduler runs inside the API independently of rendering. This reduces service setup but requires the API host to stay awake. The social owner key protects social routes only. Live actions require an eligible source revision and an explicit account confirmation. Short-lived grants constrain live scheduling. Private backups omit the planner.
+30 Dec · Ruling: the scheduler runs inside the API independently of rendering. This reduces service setup but requires the API host to stay awake. The social owner key protects social routes only. Live actions require an eligible source revision and an explicit account confirmation. The topic backup excludes social records. See S7.2 for separate owner-authorized recovery and optional renewal.
 
 30 Dec · Local evidence includes migration 0020 on disposable PostgreSQL, reconnect across database clients, stale-writer rejection, owner access enforcement and consent-gated fake model completion. Provider credentials and personal media were not used.
 
@@ -82,3 +82,16 @@ Local implementation on feat/social-studio following review of 6ae2b95. Provider
 | CR-08 | Extract accounts, composer, queue, delivery editor, analytics, inbox and shared helpers. | [Social UI](../apps/web/app/social/) |
 
 Local verification passed on Node 24 for API and web builds, lint, type checks, 28 focused API tests and three browser tests. Clean migration and seeded upgrade through 0021 passed on disposable PostgreSQL. Full unrelated regression suite was not repeated during S7.1. The earlier storyboard timing follow-up remains open. No change to the online release gates.
+
+## S7.2 · Local operations and recovery
+
+| Work | Evidence | Remaining gate |
+|---|---|---|
+| Two brands, five destinations, distinct Instagram copy, calendar, receipt, metrics and reply draft | [Browser walkthrough](../apps/web/test/social-browser.test.mjs) | Operator usability review on intended device |
+| Opt-in X and Instagram renewal with generation checks and bounded retry frequency | [Simulated exchanges](../apps/api/test/social-grants-renew.test.mjs) | Approved provider validation. Facebook Pages still require reconnection. TikTok remains manual. |
+| Separate owner-protected social backup with paused restoration and interrupted delivery review | [Archive tests](../apps/api/test/social-archive.test.mjs) and [PostgreSQL drill](../apps/api/test/social-recovery.mjs) | Validate deployment backup retention, encryption and larger database recovery |
+| In-app worker status, missed schedules, expiry and pending review | [Monitor tests](../apps/api/test/social-monitor.test.mjs) | External uptime and alert delivery remain future work |
+
+Keep pilots offline. The next release decision is whether to authorize a controlled provider test with designated identities and an explicit action list. See the [operating guide](social-operations.md) for setup and recovery.
+
+Local checks passed for both builds, lint, type checks, 167 social and backup tests, four browser checks and a two-schema restore on disposable PostgreSQL. The final recovery drill disables unrelated topic polling during API teardown. A separate shutdown race was observed when the topic runner logged after the logger stopped. Track that independently. The full unrelated suite was not repeated.

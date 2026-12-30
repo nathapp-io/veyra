@@ -22,6 +22,18 @@ The owner-authenticated POST /social/grants takes an account ID in account and a
 
 Disconnect removes the local token and retains the permanent identity binding. Revoke provider access separately in the provider's app settings. An already submitted request may still complete. Reconnect the same identity or create a different local account for another identity. Never copy this vault into a restored installation. Stop dispatch before recovery and review pending authorizations before resuming.
 
+## Optional renewal
+
+Leave VEYRA_SOCIAL_RENEW unset for offline pilots. By default new short-lived grants expire locally one minute early, after at most 119 minutes. Set VEYRA_SOCIAL_RENEW=1 and restart the API only with operator approval for background provider requests. This switch works independently of live publication and sync. Reconnect existing accounts to obtain renewal permissions and long-lived grants. Keep outbound request URLs out of logs and tracing because Meta exchanges include sensitive query parameters.
+
+- [X OAuth](https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token) requests offline.access. Veyra uses the encrypted refresh token from 15 minutes before local expiry and can recover after the access token expires.
+- [Instagram Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login/) exchanges the initial grant for a long-lived token. Renewal starts in its final seven days, once the token is at least 24 hours old. Expired tokens require reconnection.
+- [Facebook Pages](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived/) uses a long-lived User token to discover Page tokens. Veyra stores only the selected Page token. Although these Page tokens can have no fixed expiry, Veyra requires reconnection by the User token deadline or 60 days, whichever comes first.
+
+Renewal skips paused accounts. The scheduler and on-demand reads share one pending exchange for a grant. Local status checks never call providers. A transient failure retains the existing expiry and delays another attempt for five minutes. If a provider rejects the grant as invalid, reconnect. Check each account’s expiry even when the worker is running. Rotation keeps the same authorization generation. Manual reconnection invalidates prior approvals. A late response cannot undo disconnection or replace a new grant.
+
+Unset the switch and restart to stop renewals. Existing access tokens keep their local lifetime. Disconnect and revoke the provider grant to remove offline access. Before downgrading to a build without renewal support, stop delivery and disconnect newly created or rotated grants. Older builds cannot decode the new encrypted payload.
+
 ## Acceptance still required
 
-Only synthetic offline exchanges have been tested. Verify app access, Graph v27.0 support, actual scopes, token response fields, callback handling, revocation and billing with approved test identities before enabling delivery. No background refresh is requested. Short-lived grants expire locally one minute early, after at most 119 minutes. Reconnect before dispatch. A locally valid grant can still be revoked remotely. TikTok remains manual.
+Only synthetic offline exchanges have been tested. Verify app access, Graph v27.0 support, actual scopes, token response fields, callback handling, revocation and billing with approved test identities before enabling delivery. A locally valid grant can still be revoked remotely. TikTok remains manual.

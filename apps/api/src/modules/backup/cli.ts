@@ -1,3 +1,4 @@
+import { limit, recover } from "../social/archive";
 import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { link, lstat, open, unlink, type FileHandle } from "node:fs/promises";
@@ -72,6 +73,17 @@ export async function run(
   const stderr = options.stderr ?? process.stderr;
   const origin = options.origin ?? DEFAULT_API_ORIGIN;
 
+  if (
+    args.length === 3 && args[0] === "social" && args[2] &&
+    ["create", "verify", "restore"].includes(args[1])
+  ) {
+    try {
+      return await socialBackup(args[1], args[2], origin, stdout);
+    } catch (error) {
+      stderr.write(failureLine(error) + "\n");
+      return 1;
+    }
+  }
   const command = parseCommand(args);
   if (command === null) {
     stderr.write(`${USAGE_MESSAGE}\n`);
@@ -498,4 +510,91 @@ if (isMainModule()) {
       process.exitCode = 1;
     },
   );
+}
+
+async function socialBackup(
+  action: string,
+  path: string,
+  origin: string,
+  stdout: CliStream,
+) {
+  async function request(body?: string) {
+    const url = new URL("/social/archive", origin);
+    const key = process.env.VEYRA_SOCIAL_OWNER_KEY;
+    if (
+      !key ||
+      !/^[!-~]{32,256}$/.test(key) ||
+      url.protocol !== "http:" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username ||
+      url.password
+    )
+      throw new FixedMessage(
+        "Social backup requires a local API and owner key",
+      );
+    const response = await fetch(url, {
+      redirect: "error",
+      method: body ? "POST" : "GET",
+      headers: {
+        authorization: "Bearer " + key,
+        "content-type": "application/json",
+      },
+      body,
+      signal: AbortSignal.timeout(60000),
+    });
+    if (response.status === 409)
+      throw new FixedMessage(
+        "Restore requires an empty planner with publishing, sync and renewal disabled",
+      );
+    if (!response.ok) throw new FixedMessage(MESSAGE_REQUEST_FAILED);
+    const result = await response.json();
+    if (result.ret !== 0 || !result.data)
+      throw new FixedMessage(MESSAGE_REQUEST_FAILED);
+    return result.data;
+  }
+  let content: string;
+  if (action === "create") {
+    if (await pathExists(path)) throw new FixedMessage(MESSAGE_EXISTS);
+    content = JSON.stringify(await request());
+  } else {
+    const handle = await openReadable(path);
+    try {
+      if ((await handle.stat()).size > limit)
+        throw new FixedMessage("Social archive too large");
+      content = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+  }
+  let board;
+  try {
+    board = recover(JSON.parse(content));
+  } catch {
+    throw new FixedMessage("Invalid social archive");
+  }
+  if (action === "create") {
+    const { partial, handle } = await openPartial(path);
+    try {
+      await handle.writeFile(content);
+      await closeFile(handle);
+      await finalize(partial, path, null);
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      await unlink(partial).catch(() => undefined);
+      throw error;
+    }
+  }
+  if (action === "restore") await request(content);
+  stdout.write(
+    "Social " +
+      action +
+      " complete (" +
+      board.accounts.length +
+      " accounts, " +
+      board.posts.length +
+      " posts, " +
+      board.inbox.length +
+      " conversation(s))\n",
+  );
+  return 0;
 }

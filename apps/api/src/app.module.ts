@@ -1,4 +1,5 @@
 import { SyncController } from "./modules/social/sync.controller";
+import { ArchiveController } from "./modules/social/archive.controller";
 import { DispatchController } from "./modules/social/dispatch";
 import { GrantsController } from "./modules/social/grants";
 import { SocialController } from "./modules/social/social.controller";
@@ -39,7 +40,7 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
+  controllers: [ArchiveController, SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
     provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
   }, {

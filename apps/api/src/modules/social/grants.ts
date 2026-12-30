@@ -9,69 +9,144 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { Account } from "@veyra/contracts";
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { boundIdentity, connect, lookup, type Stored } from "./grants-store";
+export { boundIdentity };
 import { vault } from "./vault";
 import { authorize, PlannerStorage } from "./social.controller";
-import { begin, requireGrant, type Candidate } from "./grants-oauth";
+import {
+  begin,
+  refresh,
+  renewalEnabled,
+  RejectedGrant,
+  requireGrant,
+  type Candidate,
+} from "./grants-oauth";
 
-function context(a: Account, nativeId: string, expiresAt: number) {
-  return Buffer.from(JSON.stringify([a.id, a.network, nativeId, expiresAt]));
+type Health = {
+  state: "connected" | "expiring" | "expired" | "missing" | "unavailable";
+  expiresAt?: number;
+  renewable: boolean;
+};
+
+function available() {
+  return process.env.VEYRA_DATABASE_URL && process.env.VEYRA_SOCIAL_OWNER_KEY;
 }
-function connect(a: Account, { nativeId, expiresAt, token }: Candidate) {
-  requireGrant(expiresAt > Date.now());
-  vault((db, key) => {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, iv);
-    cipher.setAAD(context(a, nativeId, expiresAt));
-    const ciphertext = Buffer.concat([
-      cipher.update(token, "utf8"),
-      cipher.final(),
-    ]);
-    const sealed = Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
-    const saved = db
-      .prepare(
-        `INSERT INTO grants VALUES (?,?,?,?,?)
- ON CONFLICT(account) DO UPDATE SET expiresAt=excluded.expiresAt,sealed=excluded.sealed
- WHERE grants.network=excluded.network AND grants.nativeId=excluded.nativeId`,
-      )
-      .run(a.id, a.network, nativeId, expiresAt, sealed);
-    requireGrant(saved.changes === 1);
-  });
+function renewable(a: Account, g: Stored) {
+  return (
+    renewalEnabled() &&
+    (a.network === "x"
+      ? !!(
+          g.refreshToken &&
+          process.env.VEYRA_SOCIAL_X_CLIENT_ID &&
+          process.env.VEYRA_SOCIAL_X_CLIENT_SECRET
+        )
+      : a.network === "instagram" &&
+        !!g.instagramIssuedAt &&
+        g.expiresAt > Date.now())
+  );
 }
-function lookup(a: Account) {
-  return vault((db, key) => {
-    const row = db
-      .prepare("SELECT * FROM grants WHERE account=? AND network=?")
-      .get(a.id, a.network);
-    if (!row) return;
-    const { nativeId, expiresAt, sealed } = row;
-    requireGrant(typeof nativeId === "string" && typeof expiresAt === "number");
-    if (!sealed || expiresAt <= Date.now()) return { nativeId, expiresAt };
-    requireGrant(sealed instanceof Uint8Array);
-    const cipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12));
-    cipher.setAAD(context(a, nativeId, expiresAt));
-    cipher.setAuthTag(sealed.subarray(12, 28));
-    const token = Buffer.concat([
-      cipher.update(sealed.subarray(28)),
-      cipher.final(),
-    ]).toString();
-    return {
-      nativeId,
-      expiresAt,
-      token,
-      generation: Buffer.from(sealed.subarray(0, 12)).toString("hex"),
-    };
-  });
+function due(a: Account, g: Stored) {
+  return (
+    g.expiresAt - Date.now() <= (a.network === "x" ? 15 * 60000 : 7 * 86400000)
+  );
 }
-export async function readGrant(a: Account) {
-  if (!process.env.VEYRA_DATABASE_URL || !process.env.VEYRA_SOCIAL_OWNER_KEY)
-    return;
+export function grantHealth(a: Account): Health {
   try {
-    const grant = lookup(a);
-    if (grant?.token) return { ...grant, token: grant.token };
+    requireGrant(available());
+    if (
+      !process.env.VEYRA_SOCIAL_GRANTS_FILE &&
+      !process.env.VEYRA_SOCIAL_GRANTS_KEY &&
+      !renewalEnabled() &&
+      process.env.VEYRA_SOCIAL_LIVE !== "yes"
+    )
+      return { state: "missing", renewable: false };
+    const g = lookup(a);
+    if (!g) return { state: "missing", renewable: false };
+    return {
+      state:
+        g.expiresAt <= Date.now()
+          ? "expired"
+          : due(a, g)
+            ? "expiring"
+            : "connected",
+      expiresAt: g.expiresAt,
+      renewable: !a.paused && renewable(a, g),
+    };
+  } catch {
+    return { state: "unavailable", renewable: false };
+  }
+}
+
+// One provider exchange per generation at a time in this single-instance API.
+// Keep refresh material private, including in the object returned to dispatch.
+const refreshing = new Map<string, Promise<void>>();
+const retryAfter = new Map<string, number>();
+async function rotate(a: Account, g: Stored) {
+  try {
+    const next = await refresh(a.network, g);
+    connect(a, { ...next, nativeId: g.nativeId }, g);
+  } catch (error) {
+    if (error instanceof RejectedGrant) {
+      // Retain only an expired marker to prompt reconnection without another exchange.
+      connect(a, { nativeId: g.nativeId, token: "", expiresAt: Date.now() }, g);
+      return;
+    }
+    // A failed exchange must never shorten a still valid grant.
+    retryAfter.set(g.generation, Date.now() + 300000);
+  }
+}
+
+export async function readGrant(a: Account) {
+  if (!available()) return;
+  try {
+    let g = lookup(a);
+    if (!g) return;
+    if (
+      !a.paused &&
+      due(a, g) &&
+      renewable(a, g) &&
+      (retryAfter.get(g.generation) ?? 0) <= Date.now()
+    ) {
+      const { generation } = g;
+      let pending = refreshing.get(generation);
+      if (!pending) {
+        retryAfter.delete(generation);
+        pending = rotate(a, g).finally(() => refreshing.delete(generation));
+        refreshing.set(generation, pending);
+      }
+      await pending;
+      g = lookup(a);
+      if (!g || g.generation !== generation) return;
+    }
+    if (g.token && g.expiresAt > Date.now()) {
+      const { nativeId, expiresAt, token, generation } = g;
+      return {
+        nativeId,
+        expiresAt,
+        token,
+        generation,
+        renewable: renewable(a, g),
+      };
+    }
   } catch {
     /* Fail closed on unavailable, corrupt or inaccessible credentials. */
   }
+}
+
+export async function renewGrants(accounts: Account[]) {
+  if (!renewalEnabled() || !available()) return;
+  let failed = false;
+  for (const a of accounts) {
+    if (a.paused || (a.network !== "x" && a.network !== "instagram")) continue;
+    await readGrant(a);
+    try {
+      const current = lookup(a);
+      if (current && retryAfter.has(current.generation)) failed = true;
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new Error("Grant renewal unavailable");
 }
 
 type Action = {
@@ -124,11 +199,11 @@ export class Connections {
           .run(a.id, a.network),
       );
     } else requireGrant(input.op === "status");
-    const grant = lookup(a);
+    const health = grantHealth(a);
     return {
-      connected: !!grant?.token,
-      nativeId: grant?.nativeId,
-      expiresAt: grant?.expiresAt,
+      ...health,
+      connected: health.state === "connected" || health.state === "expiring",
+      nativeId: boundIdentity(a),
     };
   }
 }
