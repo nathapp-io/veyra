@@ -705,6 +705,23 @@ test('US-006 AC-7 Documentary pins five distinct scene clips that library additi
 });
 
 for (const style of ['Simple', 'Color']) {
+  test(`approved MP4 inserts reach only their named ${style} scene`, async t => {
+    const h = await runnerFixture(t, 'Video', {}, style);
+    await h.drive(); online(h);
+    const insert = await importClip(h, 'Hook-tour.mp4', 'Synthetic rights');
+    await importClip(h, 'unused.mp4', 'Synthetic rights');
+    await importClip(h, 'Setup illustration.mp4', 'Original programmatic illustration');
+    await importClip(h, 'Change.mp4 · Hook', 'Approved library footage: Synthetic');
+    await narrate(h);
+    const hook = await h.runner.claimJob();
+    assert.equal(hook.payload.style, style);
+    assert.equal(hook.payload.asset.inputId, insert.id);
+    assert.equal(hook.inputs[0].mime, 'video/mp4');
+    assert.equal(hook.inputs[0].source, 'media');
+    assert.deepEqual((await h.read()).visualSelection.beats, [insert.id, null, null, null, null]);
+    assert.equal(await settle(h, hook, { clip: clipBase64() }), true);
+    assert.equal((await h.runner.claimJob()).payload.asset, null);
+  });
   for (const completed of [true, false]) {
     test(`late image import preserves ${completed ? 'completed' : 'running'} ${style} illustration and production continues`, async t => {
       const h = await runnerFixture(t, 'Video', {}, style);

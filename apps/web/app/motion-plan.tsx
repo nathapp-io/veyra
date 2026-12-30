@@ -123,7 +123,17 @@ export function MotionPlanner({
         </button>
       ) : failed ? (
         <p role="alert">
-          Image unavailable. Refresh the saved media before checking the crop.
+          Image unavailable.{" "}
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setFraction(undefined);
+              setFailed(false);
+            }}
+          >
+            Retry crop
+          </button>
         </p>
       ) : (
         <div>

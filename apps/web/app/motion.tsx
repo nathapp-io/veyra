@@ -300,6 +300,7 @@ export function Motion({
   guard,
   mediaPending,
   onAdoptView,
+  onLeaveWarning,
   onReloadView,
 }: {
   topicId: string;
@@ -319,6 +320,7 @@ export function Motion({
   guard: MediaGuard;
   /** True while an ordinary media mutation or refresh is in flight. */
   mediaPending: boolean;
+  onLeaveWarning?: (message: string) => void;
   /**
    * Adopt a MediaView a confirmed choice returned, only while the displayed
    * view is still the generation the choice was based on.
@@ -613,6 +615,16 @@ export function Motion({
       }
     }
   }
+
+  const leaveWarning = waiting.length || unresolved || pending === "queue" || pending === "choice"
+    ? "A motion request is unconfirmed. Leaving can lose the recovery controls and will not cancel the job. Leave anyway?"
+    : direction || seedText !== DEFAULT_SEED || workflow !== WORKFLOW
+      ? "Discard the unsaved motion settings?"
+      : "";
+  useEffect(() => {
+    onLeaveWarning?.(leaveWarning);
+    return () => onLeaveWarning?.("");
+  }, [onLeaveWarning, leaveWarning]);
 
   const trimmedDirection = directionValue(direction);
   const seed = seedValue(seedText);

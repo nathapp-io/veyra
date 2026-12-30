@@ -214,6 +214,7 @@ export function MediaLibrary({
   needsReview = false,
   archived = false,
   onInputsChanged,
+  onMotionWarning,
 }: {
   autoOpen?: boolean;
   stageAudio?: Ref<(file: File) => boolean>;
@@ -226,6 +227,7 @@ export function MediaLibrary({
   needsReview?: boolean;
   /** Whether the topic is archived; an archived topic admits no motion. */
   archived?: boolean;
+  onMotionWarning?: (message: string) => void;
   /** Notify a sibling preview after a confirmed assignment change. */
   onInputsChanged?: () => void;
 }) {
@@ -722,6 +724,7 @@ export function MediaLibrary({
             view={view}
             style={style}
             scenes={scenes}
+            onLeaveWarning={onMotionWarning}
             needsReview={needsReview}
             active={!archived}
             refreshKey={motionRefresh}

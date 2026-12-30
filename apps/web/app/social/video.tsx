@@ -35,13 +35,17 @@ function ProductionRoom({
   invalidate: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const opening = useRef<AbortController | null>(null);
+  useEffect(() => () => opening.current?.abort(), []);
   const [topic, set] = useState<Topic>();
   const [error, warn] = useState("");
   const [dirty, mark] = useState(false);
   const [step, select] = useState<Step>("studio");
+  const [motionWarning, setMotionWarning] = useState("");
   function switchStep(next: Step) {
     if (
       next === step ||
+      (motionWarning && !confirm(motionWarning)) ||
       (dirty && !confirm("Discard unsaved edits before changing steps?"))
     )
       return;
@@ -49,7 +53,9 @@ function ProductionRoom({
     select(next);
   }
   function close() {
+    if (motionWarning && !confirm(motionWarning)) return;
     if (dirty && !confirm("Discard unsaved corrections?")) return;
+    opening.current?.abort();
     dialog.current?.close();
     select("studio");
     set(undefined);
@@ -61,15 +67,18 @@ function ProductionRoom({
         onClick={async () => {
           warn("");
           invalidate();
+          opening.current?.abort();
+          const controller = new AbortController();
+          opening.current = controller;
           dialog.current?.showModal();
           try {
-            const t = (await request<Topic[]>("topics", "")).find(
-              (t) => t.id === topicId && t.format !== "Post",
-            );
+            const t = (
+              await request<Topic[]>("topics", "", undefined, controller.signal)
+            ).find((t) => t.id === topicId && t.format !== "Post");
             if (!t) throw Error("This topic is no longer active.");
-            if (dialog.current?.open) set(t);
+            if (!controller.signal.aborted && dialog.current?.open) set(t);
           } catch (e) {
-            warn((e as Error).message);
+            if (!controller.signal.aborted) warn((e as Error).message);
           }
         }}
       >
@@ -113,6 +122,7 @@ function ProductionRoom({
                 format={topic.format}
                 style={topic.style}
                 start={step}
+                onMotionWarning={setMotionWarning}
                 go={(target) =>
                   switchStep(
                     Object.hasOwn(productionSteps, target)
@@ -120,7 +130,11 @@ function ProductionRoom({
                       : "studio",
                   )
                 }
-                onBack={() => switchStep("studio")}
+                // OutputsPanel already confirmed the discard before calling back.
+                onBack={() => {
+                  mark(false);
+                  select("studio");
+                }}
                 onDirtyChange={mark}
               />
             )}

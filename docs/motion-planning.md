@@ -42,6 +42,8 @@ Score each candidate across five dimensions. Every rating must reach 4 for a str
 
 The preview worker reads video stream duration. In Color and Simple scenes with captions, a known gap of at least one second fades the picture to the style background beneath the existing timed captions. Short end holds, stills, unknown durations and Documentary previews retain their prior behavior. Narration and cue timing stay unchanged.
 
+To assign an imported insert in guided Color or Simple scenes, start the approved MP4 filename with its beat name, such as Hook-tour.mp4 or Setup.mp4. The first word must be Hook, Setup, Change, Result or Takeaway. Other MP4s stay out of the automatic selection. Existing pinned media and creator-edited illustrations retain priority.
+
 In guided Color and Simple scenes, a clip of at least 0.3 seconds with at least 0.5 seconds left in the scene transitions to a labelled illustration from the saved caption. The 0.2-second dissolve uses FFmpeg xfade. Guided Documentary still requires sufficient real moving footage. Review the transition in the final cut, particularly when a file reports an inaccurate duration.
 
 ## C6 · Model and workflow selection

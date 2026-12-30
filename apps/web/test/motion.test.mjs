@@ -522,11 +522,17 @@ test("crop and text-only advice require explicit actions and never queue a job",
     sent.push(route.request().postDataJSON());
     return route.fulfill({json:{ret:0,data:{treatment:"motion",reason:"A quiet opening",direction:"Slide right."}}});
   });
-  await page.route("**/motion/still/*", route => route.fulfill({contentType:"image/png",body:PNG_BYTES}));
+  let available = false;
+  await page.route("**/motion/still/*", route => available
+    ? route.fulfill({contentType:"image/png",body:PNG_BYTES})
+    : route.fulfill({status:503,body:"temporary"}));
   await openMotion(h);
   const click = name => page.getByRole("button",{name,exact:true}).click();
   await page.getByText(/Plan another 1.96 s/).waitFor();
   await click("Preview input crop");
+  await page.getByText(/Image unavailable/).waitFor();
+  available = true;
+  await click("Retry crop");
   await page.getByText(/keeps about 58%/).waitFor();
   await click("Slow push");
   await consentBox(h).check();

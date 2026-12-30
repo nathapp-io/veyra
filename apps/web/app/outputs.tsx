@@ -459,6 +459,7 @@ function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
  */
 export function OutputsPanel({
   start = "outputs",
+  onMotionWarning,
   go,
   topicId,
   format,
@@ -470,6 +471,7 @@ export function OutputsPanel({
   topicId: string;
   format: Format;
   start?: Destination;
+  onMotionWarning?: (message: string) => void;
   go: Go;
   style?: Style;
   /** Whether the topic sits in the archive collection. */
@@ -759,6 +761,11 @@ export function OutputsPanel({
 
   const editable = state.drafts[kind];
   const storyboard = state.storyboards[kind];
+  const [motionWarning, setMotionWarning] = useState("");
+  useEffect(() => {
+    onMotionWarning?.(motionWarning);
+    return () => onMotionWarning?.("");
+  }, [motionWarning, onMotionWarning]);
   const dirty = editable.dirty || storyboard.dirty;
 
   const dirtyCallback = useRef(onDirtyChange);
@@ -770,9 +777,10 @@ export function OutputsPanel({
   }, [dirty]);
   useEffect(() => () => dirtyCallback.current(false), []);
 
-  /** Unsaved text is only dropped after the creator confirms it. */
+  /** Check outstanding motion work before discarding text edits. */
   function canDiscard(target: OutputKind): boolean {
     const held = state.storyboards[target];
+    if (motionWarning && !window.confirm(motionWarning)) return false;
     const dirtyDraft = state.drafts[target].dirty || held.dirty;
     if (!dirtyDraft) return true;
     return window.confirm(DISCARD_QUESTION);
@@ -1626,6 +1634,7 @@ export function OutputsPanel({
                               revisionId={entry.revision.id}
                               style={savedBoard.style}
                               scenes={savedBoard.scenes}
+                              onMotionWarning={onMotionWarning ? setMotionWarning : undefined}
                               needsReview={entry.needsReview}
                               archived={archived}
                               onInputsChanged={previewInputsChanged}
