@@ -124,6 +124,8 @@ export interface TopicProgress {
   Video: OutputProgress | null;
 }
 export interface OutputProgress {
+  storyboard?: boolean;
+  previewReady?: boolean;
   version: number;
   status: EditorialState["status"] | "Draft";
   needsReview: boolean;

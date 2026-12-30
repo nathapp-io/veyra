@@ -75,7 +75,8 @@ for (const width of [360, 1280]) {
       text: "Third",
       status: "verified",
     });
-    await button("Close").click();
+    page.once("dialog", d=>d.accept());
+    await button("Back to Topics").click();
     await open();
     for (const name of ["Open", "Verified", "Disputed"])
       await group(name).waitFor();

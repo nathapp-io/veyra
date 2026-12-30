@@ -198,6 +198,7 @@ export interface SocialBoard {
   inbox: Conversation[];
 }
 export interface SocialView extends SocialBoard {
+  productionTitles?: Record<string, string>;
   results?: ExperimentResult[];
   matches?: IdeaMatch[];
   live?: boolean;

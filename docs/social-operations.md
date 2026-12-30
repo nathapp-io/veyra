@@ -9,7 +9,10 @@ for planning, insights, media and accounts. The Social URL remembers the
 current section and applicable account, status and production filters.
 
 The composer retains one unfinished draft in this page. **Resume unfinished
-post** or **Resume unfinished video** returns to it after a detour. Deselecting
+post** or **Resume unfinished video** names the draft’s brand. Starting a
+post for another brand asks before replacing the draft. Cancel to keep it.
+Pending video settings stay with each delivery during Calendar and filter
+changes. Reopen the preview and watch it through before approval. Deselecting
 an account excludes it from the save and keeps its edits available until you
 reset, replace the source, change brands, discard or save. Save drafts before
 reloading or closing the page. The browser can warn on exit but cannot recover

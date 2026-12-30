@@ -35,11 +35,19 @@ async function request<T>(
   return result.data;
 }
 
+export interface ResearchDraft {
+  kind: SourceInput["kind"];
+  value:string;
+  selected:string;
+  text:string;
+}
 export function ResearchPanel({
+  draft,onDraft,
   topicId,
   onBack, onPrepare,
   backLabel = "Back to topic",
 }: {
+  draft?:ResearchDraft; onDraft:(draft:ResearchDraft)=>void;
   topicId: string;
   onBack: () => void;
   onPrepare?: () => void;
@@ -47,10 +55,13 @@ export function ResearchPanel({
 }) {
   const base = "/api/topics/" + encodeURIComponent(topicId);
   const [research, setResearch] = useState<Research | null>(null);
-  const [kind, setKind] = useState<SourceInput["kind"]>("url");
-  const [value, setValue] = useState("");
-  const [selected, setSelected] = useState("");
-  const [text, setText] = useState("");
+  const [kind, setKind] = useState<SourceInput["kind"]>(draft?.kind ?? "url");
+  const [value, setValue] = useState(draft?.value ?? "");
+  const [selected, setSelected] = useState(draft?.selected ?? "");
+  const [text, setText] = useState(draft?.text ?? "");
+  useEffect(()=>{
+    onDraft({kind,value,selected,text});
+  },[kind,value,selected,text,onDraft]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);

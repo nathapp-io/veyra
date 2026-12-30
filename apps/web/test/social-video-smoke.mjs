@@ -75,6 +75,11 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await h.save();
   await h.approve();
   await h.approveCut();
+  assert.equal(
+    (await store.progress()).find((row) => row.id === h.topic.id).Video
+      .previewReady,
+    true,
+  );
   const original = store.exportCut.bind(store);
   store.exportCut = async (...args) => {
     const data = await original(...args);
@@ -134,6 +139,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await page.goto(studioBase() + "/social");
   await click("Create AI video");
   await page.getByLabel("Production topic").selectOption(h.topic.id);
+  await page.getByLabel("Title", { exact: true }).fill("Campaign title");
   await page.getByLabel("Campaign (optional)").fill("Mint week");
   await page.getByLabel("Starting copy").fill("The garden tour");
   for (const network of ["instagram", "facebook", "tiktok", "x"])
@@ -149,7 +155,16 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
     1,
   );
   await page.getByText(/Shared video · 4 destinations/).waitFor();
+  await page
+    .getByRole("button", {
+      name: "Generate & review · " + h.topic.title,
+      exact: true,
+    })
+    .waitFor();
   await page.goto(studioBase() + "/social?production=" + h.topic.id);
+  await page.locator(".production-summary").waitFor();
+  await click("Calendar");
+  await click("Posts");
   const first = page.locator(".video-project").first();
   const enter = page
     .locator(".production-summary")
@@ -234,6 +249,11 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await room.locator("nav").getByRole("button", { name: "Narration" }).click();
   assert.match(messages[0], /unsaved motion/);
   assert.equal(await direction.inputValue(), "A quiet pan");
+  const beforeBack = page.url();
+  page.once("dialog", (d) => d.dismiss());
+  await page.goBack();
+  await page.waitForURL(beforeBack);
+  assert.equal(await direction.inputValue(), "A quiet pan");
   await room.locator('[data-role="motion-consent"]').check();
   await room.locator('[data-role="motion-queue"]').click();
   await room.locator('[data-role="motion-waiting"]').waitFor();
@@ -254,6 +274,11 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await first.getByText("Preview and approve rendition").click();
   await first.getByLabel("Aspect ratio").selectOption("9:16");
   await first.getByLabel(/End ·/).fill("1");
+  await click("Calendar");
+  await click("Posts");
+  await first.getByText("Preview and approve rendition").click();
+  assert.equal(await first.getByLabel("Aspect ratio").inputValue(), "9:16");
+  assert.equal(await first.getByLabel(/End ·/).inputValue(), "1");
   await click("Load approved video");
   const video = first.locator("video");
   await video.waitFor();
@@ -312,7 +337,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   }
   for (const network of ["instagram", "facebook", "tiktok", "x"])
     await page
-      .getByLabel("Select " + h.topic.title + " Test " + network)
+      .getByLabel("Select Campaign title Test " + network)
       .check();
   await click("Schedule reminders");
   await page

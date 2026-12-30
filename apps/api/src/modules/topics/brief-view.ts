@@ -105,7 +105,7 @@ export function evidenceNeedsReview(
   liveLosses: ReadonlyMap<string, number>,
 ): boolean {
   return evidence.some(
-    (entry) => liveLosses.get(entry.claimId) !== entry.verificationLosses,
+    (entry) => liveLosses.get(entry.claimId.toLowerCase()) !== entry.verificationLosses,
   );
 }
 

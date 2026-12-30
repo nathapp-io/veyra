@@ -639,7 +639,7 @@ async function openStudio(t, options = {}) {
 
   async function openOutputs(topicId) {
     if (await detail.isVisible()) {
-      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await detail.getByRole("button", { name: "Back to Topics", exact: true }).click();
       await detail.waitFor({ state: "hidden" });
     }
     await page

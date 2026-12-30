@@ -20,6 +20,8 @@ function valid(row: TopicProgress) {
         (h &&
           Number.isSafeInteger(h.version) &&
           typeof h.needsReview === "boolean" &&
+          (h.storyboard === undefined || typeof h.storyboard === "boolean") &&
+          (h.previewReady === undefined || typeof h.previewReady === "boolean") &&
           ["Draft", "Approved", "Changes requested", "In review"].includes(
             h.status,
           )),
@@ -59,7 +61,7 @@ export function useProgress(rows: Topic[] | null, section: string) {
     }
     set(undefined);
     void read();
-    window.addEventListener("focus", read);
+    if (section !== "outputs") window.addEventListener("focus", read);
     return () => {
       controller.abort();
       window.removeEventListener("focus", read);
@@ -91,8 +93,8 @@ function nextStep(topic: Topic, row: TopicProgress): [Destination, string] {
   if (!row.brief) return prerequisite(row);
   if (topic.format !== "Video" && !row.Post) return ["post", "Write Post"];
   if (topic.format !== "Post")
-    return row.Video
-      ? ["preview", "Review video"]
+    return row.Video?.storyboard
+      ? ["preview", row.Video.previewReady ? "Review video" : "Prepare preview"]
       : ["video", "Start storyboard"];
   return ["post", "Post downloads"];
 }

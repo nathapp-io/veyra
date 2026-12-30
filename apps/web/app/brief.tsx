@@ -51,7 +51,7 @@ function directionProblem(raw: string): string {
 }
 
 /** The newest frozen snapshot, whatever order the history arrives in. */
-function headSnapshot(view: BriefView): BriefSnapshot | null {
+export function headSnapshot(view: BriefView): BriefSnapshot | null {
   let head: BriefSnapshot | null = null;
   for (const entry of view.history) {
     if (head === null || entry.snapshot.version > head.version) {

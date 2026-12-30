@@ -15,10 +15,12 @@ export function Queue({
   calendar,
   live,
   drafts,
+  renditions,
   secret,
 }: {
   secret: string;
   drafts: DeliveryDrafts;
+  renditions: Map<string, import("./video").RenditionDraft>;
   live: (p: Delivery, a: Account, media?: string) => void;
   filtered: Delivery[];
   save: Save;
@@ -135,7 +137,15 @@ export function Queue({
       )}
       {!!ids.length && (
         <div className="line">
-          <b>{ids.length} selected</b>
+          <b>
+            {ids.length} selected ·{" "}
+            {selected
+              .map((p) => {
+                const a = accountOf(p);
+                return a.brand + " / " + a.name;
+              })
+              .join(", ")}
+          </b>
           {(["schedule", "pause", "cancel"] as const).map((op) => (
             <button
               key={op}
@@ -164,11 +174,13 @@ export function Queue({
       )}
       {rows.map((p, i) => {
         const production = p.production?.topic;
+        const title = (production && b.productionTitles?.[production]) || p.title;
         const linked = production ? groups.get(production)! : [];
         const lead = !!production && linked[0] === p;
         const actions = production && (
           <ProductionActions
             topicId={production}
+            title={title}
             invalidate={() =>
               reset((prev) => ({
                 ...prev,
@@ -190,7 +202,7 @@ export function Queue({
             {lead && !calendar && (
               <div className="production-summary">
                 <strong>
-                  Shared video · {linked.length}{" "}
+                  {title} · Shared video · {linked.length}{" "}
                   {linked.length === 1 ? "destination" : "destinations"} in view
                 </strong>
                 <span>
@@ -250,6 +262,7 @@ export function Queue({
               {p.production && (
                 <VideoProject
                   key={JSON.stringify([p.production, p.state])}
+                  renditions={renditions}
                   generation={refresh[p.production.topic] ?? 0}
                   p={p}
                   account={a}

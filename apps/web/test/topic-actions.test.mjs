@@ -355,7 +355,7 @@ test("AC-1: opening the second same-title topic in Grid and List shows its Video
         `${view} meta`,
       );
       await detail(page)
-        .getByRole("button", { name: "Close", exact: true })
+        .getByRole("button", { name: "Back to Topics", exact: true })
         .click();
       await detail(page).waitFor({ state: "hidden" });
     }
@@ -862,7 +862,7 @@ test("AC-12: a delayed recovery Reload blocks retry and dismissal until it appli
     );
     assert.equal(
       await detail(page)
-        .getByRole("button", { name: "Close", exact: true })
+        .getByRole("button", { name: "Back to Topics", exact: true })
         .isDisabled(),
       true,
       "the detail stays open while the recovery read is pending",

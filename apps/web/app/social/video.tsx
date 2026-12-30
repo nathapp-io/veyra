@@ -29,9 +29,11 @@ const productionSteps = {
 type Step = keyof typeof productionSteps;
 function ProductionRoom({
   topicId,
+  title,
   invalidate,
 }: {
   topicId: string;
+  title: string;
   invalidate: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -42,6 +44,15 @@ function ProductionRoom({
   const [dirty, mark] = useState(false);
   const [step, select] = useState<Step>("studio");
   const [motionWarning, setMotionWarning] = useState("");
+  useEffect(() => {
+    if (!dirty && !motionWarning) return;
+    function protect(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [dirty, motionWarning]);
   function switchStep(next: Step) {
     if (
       next === step ||
@@ -49,6 +60,7 @@ function ProductionRoom({
       (dirty && !confirm("Discard unsaved edits before changing steps?"))
     )
       return;
+    setMotionWarning("");
     mark(false);
     select(next);
   }
@@ -59,11 +71,13 @@ function ProductionRoom({
     dialog.current?.close();
     select("studio");
     set(undefined);
+    setMotionWarning("");
     mark(false);
   }
   return (
     <>
       <button
+        aria-label={"Generate & review · " + title}
         onClick={async () => {
           warn("");
           invalidate();
@@ -133,6 +147,7 @@ function ProductionRoom({
                 }
                 // OutputsPanel already confirmed the discard before calling back.
                 onBack={() => {
+                  setMotionWarning("");
                   mark(false);
                   select("studio");
                 }}
@@ -166,15 +181,17 @@ function files(data: VideoPreview) {
 }
 export function ProductionActions({
   topicId,
+  title,
   invalidate,
 }: {
   topicId: string;
+  title: string;
   invalidate: () => void;
 }) {
   const base = "/?topic=" + encodeURIComponent(topicId) + "&section=";
   return (
     <div className="line">
-      <ProductionRoom topicId={topicId} invalidate={invalidate} />
+      <ProductionRoom title={title} topicId={topicId} invalidate={invalidate} />
       {[
         ["studio", "Full workspace"],
         ["video", "Storyboard"],
@@ -182,7 +199,13 @@ export function ProductionActions({
         ["narration", "Narration"],
         ["preview", "Review cut"],
       ].map(([path, text]) => (
-        <a key={path} target="_blank" rel="noopener" href={base + path}>
+        <a
+          key={path}
+          aria-label={text + " · " + title}
+          target="_blank"
+          rel="noopener"
+          href={base + path}
+        >
           {text} ↗
         </a>
       ))}
@@ -190,7 +213,9 @@ export function ProductionActions({
   );
 }
 
+export type RenditionDraft = { source: string; edit: VideoEdit; cost: string };
 export function VideoProject({
+  renditions,
   generation,
   p,
   account,
@@ -198,6 +223,7 @@ export function VideoProject({
   save,
   stale,
 }: {
+  renditions: Map<string, RenditionDraft>;
   generation: number;
   p: Delivery;
   account: Account;
@@ -207,9 +233,16 @@ export function VideoProject({
 }) {
   const project = p.production!;
   const pinned = project.cut;
-  const [edit, change] = useState<VideoEdit>(pinned ?? initial);
+  const source = JSON.stringify(project);
+  const editable = p.state === "draft" && !p.dispatch;
+  const saved = renditions.get(p.id);
+  const pending = editable && saved?.source === source ? saved : undefined;
+  const [edit, change] = useState<VideoEdit>(
+    pending?.edit ?? pinned ?? initial,
+  );
   const [cost, setCost] = useState(
-    pinned?.costSen === undefined ? "" : String(pinned.costSen / 100),
+    pending?.cost ??
+      (pinned?.costSen === undefined ? "" : String(pinned.costSen / 100)),
   );
   const [media, show] = useState<ReturnType<typeof files>>();
   const [error, warn] = useState("");
@@ -220,7 +253,11 @@ export function VideoProject({
   const player = useRef<HTMLVideoElement>(null);
   const stop = useRef<AbortController | null>(null);
 
-  const editable = p.state === "draft" && !p.dispatch;
+  function remember(next: VideoEdit, amount = cost) {
+    renditions.set(p.id, { source, edit: next, cost: amount });
+    change(next);
+    setCost(amount);
+  }
   useEffect(() => () => stop.current?.abort(), []);
   useEffect(
     () => () => {
@@ -232,7 +269,7 @@ export function VideoProject({
     [media],
   );
   function update(patch: Partial<VideoEdit>) {
-    change({ ...edit, ...patch });
+    remember({ ...edit, ...patch });
     show(undefined);
     review(false);
     warn("");
@@ -319,6 +356,35 @@ export function VideoProject({
         </p>
         {editable && (
           <fieldset disabled={busy}>
+            {pending && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    !confirm(
+                      "Discard pending rendition settings for " +
+                        account.name +
+                        "?",
+                    )
+                  )
+                    return;
+                  renditions.delete(p.id);
+                  change(pinned ?? initial);
+                  setCost(
+                    pinned?.costSen === undefined
+                      ? ""
+                      : String(pinned.costSen / 100),
+                  );
+                  show(undefined);
+                  review(false);
+                  warn("");
+                  setCover("");
+                  length(0);
+                }}
+              >
+                Discard rendition changes
+              </button>
+            )}
             <div className="line">
               <label>
                 Aspect ratio
@@ -400,7 +466,9 @@ export function VideoProject({
               playsInline
               preload="metadata"
               src={media.mp4}
-              aria-label={networks[account.network] + " video preview"}
+              aria-label={
+                networks[account.network] + " video preview · " + account.name
+              }
               onLoadedMetadata={(e) => {
                 length(e.currentTarget.duration);
                 if (edit.cover) e.currentTarget.currentTime = edit.cover;
@@ -443,7 +511,7 @@ export function VideoProject({
                   onClick={() => {
                     const el = player.current;
                     if (el) {
-                      change({ ...edit, cover: el.currentTime });
+                      remember({ ...edit, cover: el.currentTime });
                       still();
                     }
                   }}
@@ -457,7 +525,7 @@ export function VideoProject({
                     min="0"
                     step=".01"
                     value={cost}
-                    onChange={(e) => setCost(e.target.value)}
+                    onChange={(e) => remember(edit, e.target.value)}
                   />
                 </label>
                 <p>
@@ -474,18 +542,21 @@ export function VideoProject({
                   }
                   onClick={() => {
                     if (confirm("Approve this video for " + account.name + "?"))
-                      save({
-                        op: "approveVideo",
-                        id: p.id,
-                        confirmed: true,
-                        cut: {
-                          ...media.cut,
-                          cover: edit.cover,
-                          ...(cost
-                            ? { costSen: Math.round(Number(cost) * 100) }
-                            : {}),
+                      save(
+                        {
+                          op: "approveVideo",
+                          id: p.id,
+                          confirmed: true,
+                          cut: {
+                            ...media.cut,
+                            cover: edit.cover,
+                            ...(cost
+                              ? { costSen: Math.round(Number(cost) * 100) }
+                              : {}),
+                          },
                         },
-                      });
+                        () => renditions.delete(p.id),
+                      );
                   }}
                 >
                   Approve rendition

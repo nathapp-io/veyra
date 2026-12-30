@@ -355,8 +355,8 @@
 .studio-work .production-room nav.line {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
 .studio-work .production-room nav button[aria-pressed=true] {background:#6844ce}
 @media(max-width:640px){
- .studio-work .tabs {display:flex;flex-wrap:nowrap;overflow:auto;gap:4px}
- .studio-work .tabs button {flex:auto;font-size:13px;white-space:nowrap;padding:7px}
+ .studio-work .tabs {display:flex;flex-wrap:wrap;overflow:visible;gap:4px}
+ .studio-work .tabs button {flex:1 0 auto;font-size:13px;white-space:nowrap;padding:7px;min-height:44px}
  .studio-work .studio-top {gap:6px;margin-bottom:10px}
  .studio-work.composing .studio-top .pill {order:3;margin:0}
  .studio-work.composing .studio-top a[target] {display:none}

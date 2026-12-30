@@ -425,7 +425,7 @@ export async function studio(
   }
 
   async function closeDetail() {
-    await detail().getByRole("button", { name: "Close", exact: true }).click();
+    await detail().getByRole("button", { name: /^Back to (Topics|Archive)$/ }).click();
     await detail().waitFor({ state: "hidden" });
   }
 

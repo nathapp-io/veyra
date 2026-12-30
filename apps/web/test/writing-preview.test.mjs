@@ -287,7 +287,7 @@ test("OutputsPanel mounts WritingPanel with active selection and current head pr
     }, { topicId, selectedId: selected });
     const seen = await page.evaluate(() => window.__writingSpy.at(-1));
     assert.deepEqual(seen, { topicId, snapshotId: selected, headId: expectedHead });
-    await page.getByRole("button", { name: "Back to topic" }).click();
-    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Back to topic", exact: true }).click();
+    await page.getByRole("button", { name: "Back to Topics", exact: true }).click();
   }
 });

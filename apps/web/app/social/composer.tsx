@@ -25,6 +25,7 @@ import { Platform } from "./demo/visuals";
 export function Composer({
   b,
   initial,
+  onBrand,
   videoMode = false,
   videoCampaign = "",
   topic,
@@ -36,6 +37,7 @@ export function Composer({
 }: {
   b: SocialView;
   initial: string;
+  onBrand: (brand: string) => void;
   videoMode?: boolean;
   videoCampaign?: string;
   topic: string;
@@ -56,6 +58,7 @@ export function Composer({
     [chosen, check] = useState<string[]>([]),
     [title, name] = useState(copy?.title ?? ""),
     [text, write] = useState(copy?.text ?? "");
+  useEffect(() => onBrand(brand), [brand, onBrand]);
   // Only chosen accounts render form controls and enter the save request.
   const [variants, setVariants] = useState<
     Record<string, { caption: string; at: string }>
@@ -474,6 +477,14 @@ export function Composer({
           );
         })}
       </div>
+      {!!chosen.length && (
+        <p>
+          Destinations · {brand} /{" "}
+          {chosen
+            .map((id) => b.accounts.find((a) => a.id === id)?.name)
+            .join(", ")}
+        </p>
+      )}
       <div className="line">
         <button
           className={videoMode ? "primary" : ""}

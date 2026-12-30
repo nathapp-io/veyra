@@ -94,7 +94,27 @@ export default function Social() {
     [answer, show] = useState(""),
     [now, tick] = useState(0);
   const [more, expand] = useState(false);
-  const [draftId, keepDraft] = useState(0);
+  const [draftId, keepDraft] = useState("");
+  const [draftBrand, setDraftBrand] = useState("");
+  const sectionTitle = useRef<HTMLHeadingElement>(null);
+  const [renditions] = useState(
+    () => new Map<string, import("./video").RenditionDraft>(),
+  );
+  useEffect(() => {
+    if (!board || !renditions.size) return;
+    const posts = new Map(board.posts.map((post) => [post.id, post]));
+    for (const [id, draft] of renditions) {
+      const post = posts.get(id);
+      if (
+        post?.state !== "draft" ||
+        post.dispatch ||
+        draft.source !== JSON.stringify(post.production)
+      )
+        renditions.delete(id);
+    }
+  }, [board, renditions]);
+  const [backgroundResult, notify] = useState("");
+  const previousEntry = useRef<{ url: string; state: unknown } | null>(null);
   const [dirty, mark] = useState(false);
   const [receipt, announce] = useState("");
   const message = useRef<HTMLParagraphElement>(null);
@@ -114,6 +134,7 @@ export default function Social() {
   function go(next: Tab) {
     if (busy && next === "Compose") return;
     warn("");
+    notify("");
     window.scrollTo(0, 0);
     expand(false);
     announce("");
@@ -124,14 +145,14 @@ export default function Social() {
     if (url.href !== location.href) history.pushState(null, "", url);
   }
   useEffect(() => {
-    if (!dirty) return;
     function protect(e: BeforeUnloadEvent) {
+      if (!dirty && !renditions.size) return;
       e.preventDefault();
       e.returnValue = true;
     }
     window.addEventListener("beforeunload", protect);
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty]);
+  }, [dirty, renditions]);
   useEffect(() => {
     if (receipt || error) {
       message.current?.focus();
@@ -141,17 +162,44 @@ export default function Social() {
   useEffect(() => {
     if (!board) return;
     const url = new URL(location.href);
-    if (url.searchParams.has("topic") || url.searchParams.has("setup")) return;
-    url.searchParams.set("section", tab);
-    for (const [k, v] of Object.entries({ account, status, production })) {
-      if (v) url.searchParams.set(k, v);
-      else url.searchParams.delete(k);
+    if (!url.searchParams.has("topic") && !url.searchParams.has("setup")) {
+      url.searchParams.set("section", tab);
+      for (const [k, v] of Object.entries({ account, status, production })) {
+        if (v) url.searchParams.set(k, v);
+        else url.searchParams.delete(k);
+      }
     }
-    history.replaceState({ ...history.state, brand, campaign }, "", url);
-  }, [board, tab, brand, account, status, production, campaign]);
+    history.replaceState(
+      {
+        ...history.state,
+        brand,
+        campaign,
+        draftId: tab === "Compose" ? draftId : undefined,
+      },
+      "",
+      url,
+    );
+    previousEntry.current = { url: location.href, state: history.state };
+  }, [board, tab, brand, account, status, production, campaign, draftId]);
   useEffect(() => {
     if (!board) return;
     const back = () => {
+      const room = document.querySelector<HTMLDialogElement>(
+        "dialog.production-room[open]",
+      );
+      if (room) {
+        // Use the Escape handler so motion and script edits share one guard.
+        room.dispatchEvent(new Event("cancel", { cancelable: true }));
+        if (room.open && previousEntry.current) {
+          history.pushState(
+            previousEntry.current.state,
+            "",
+            previousEntry.current.url,
+          );
+          return;
+        }
+      }
+      notify("");
       const params = new URLSearchParams(location.search);
       const next =
         params.get("section") ??
@@ -168,7 +216,15 @@ export default function Social() {
       announce("");
       warn("");
       expand(false);
-      if (next === "Compose" && !draftId) {
+      if (
+        next === "Compose" &&
+        (!draftId || history.state?.draftId !== draftId)
+      ) {
+        history.replaceState(null, "", "?section=Posts");
+        warn(
+          "That draft is no longer available." +
+            (dirty ? " Use Resume to open your current draft." : ""),
+        );
         setTab("Posts");
         return;
       }
@@ -180,7 +236,7 @@ export default function Social() {
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [board, draftId]);
+  }, [board, draftId, dirty]);
   async function run(fn: () => Promise<void>) {
     wait(true);
     warn("");
@@ -196,6 +252,8 @@ export default function Social() {
     void run(async () => {
       const b = await request<SocialView>("social", secret);
       set(b);
+      announce("");
+      notify("");
       unlock(secret);
       const params = new URLSearchParams(location.search);
       const section = params.get("section");
@@ -227,7 +285,7 @@ export default function Social() {
     const t = new URLSearchParams(location.search).get("topic");
     if (t) {
       pick(t);
-      keepDraft(1);
+      keepDraft(crypto.randomUUID());
       setTab("Compose");
     }
     if (!t && new URLSearchParams(location.search).get("setup") === "1")
@@ -274,6 +332,14 @@ export default function Social() {
         version: b.version,
         change,
       });
+      announce("");
+      notify("");
+      if (change.op === "schedule")
+        notify(
+          change.ids.length +
+            (change.ids.length === 1 ? " reminder" : " reminders") +
+            " scheduled · Nothing published",
+        );
       set(next);
       after?.();
     });
@@ -328,14 +394,34 @@ export default function Social() {
     asset?: SocialAsset,
     ai = false,
     newCampaign = false,
+    requestedBrand = brand,
   ) {
-    if (dirty && !p && !asset && ai === videoMode && !newCampaign) {
+    if (busy) return false;
+    const targetBrand = p ? accountOf(p).brand : requestedBrand || b.brands[0];
+    if (
+      dirty &&
+      draftBrand === targetBrand &&
+      !p &&
+      !asset &&
+      ai === videoMode &&
+      !newCampaign
+    ) {
       go("Compose");
       return true;
     }
-    if (dirty && !confirm("Discard the unfinished draft and start another?"))
+    if (
+      dirty &&
+      !confirm(
+        "Discard the unfinished draft for " +
+          draftBrand +
+          " and start another for " +
+          targetBrand +
+          "? Cancel to keep the draft.",
+      )
+    )
       return false;
-    keepDraft((id) => id + 1);
+    keepDraft(crypto.randomUUID());
+    setDraftBrand(targetBrand);
     mark(!!asset || !!p);
     video(ai || !!p?.production);
     seedCampaign(campaign);
@@ -354,6 +440,8 @@ export default function Social() {
         aria-pressed={t === tab}
         onClick={() => {
           go(t);
+          if (!primary.includes(t))
+            requestAnimationFrame(() => sectionTitle.current?.focus());
           focusTopic("");
           scope("");
           warn("");
@@ -402,7 +490,7 @@ export default function Social() {
       </div>
       {dirty && tab !== "Compose" && (
         <button disabled={busy} onClick={() => go("Compose")}>
-          Resume unfinished {videoMode ? "video" : "post"}
+          Resume unfinished {videoMode ? "video" : "post"} · {draftBrand}
         </button>
       )}
       <Health board={board} secret={key} />
@@ -422,7 +510,9 @@ export default function Social() {
         </button>
       </div>
       {!primary.includes(tab) && tab !== "Compose" && (
-        <h2 className="section-title">{tab}</h2>
+        <h2 className="section-title" tabIndex={-1} ref={sectionTitle}>
+          {tab}
+        </h2>
       )}
       <div id="more-tools" hidden={!more}>
         <div className="extra-tools">
@@ -438,6 +528,11 @@ export default function Social() {
           ))}
         </div>
       </div>
+      {backgroundResult && (
+        <p role="status" className="save-result">
+          {backgroundResult}
+        </p>
+      )}
       {receipt && !error && tab === "Posts" && (
         <p role="status" ref={message} tabIndex={-1} className="save-result">
           {receipt}
@@ -531,7 +626,7 @@ export default function Social() {
         {tab === "Campaigns" && (
           <Campaigns
             createVideo={(s, n) => {
-              if (!compose(undefined, undefined, true, true)) return;
+              if (!compose(undefined, undefined, true, true, s)) return;
               changeBrand(s);
               seedCampaign(n);
             }}
@@ -566,7 +661,7 @@ export default function Social() {
             secret={key}
           />
         )}
-        {(tab === "Compose" || (dirty && draftId > 0)) && (
+        {(tab === "Compose" || (dirty && !!draftId)) && (
           <div
             key={draftId}
             hidden={tab !== "Compose"}
@@ -580,7 +675,7 @@ export default function Social() {
               <button
                 onClick={() => {
                   if (confirm("Discard the unfinished draft?")) {
-                    keepDraft(0);
+                    keepDraft("");
                     mark(false);
                     go("Posts");
                   }
@@ -594,29 +689,35 @@ export default function Social() {
               videoCampaign={videoCampaign}
               b={b}
               initial={brand}
+              onBrand={setDraftBrand}
               media={media}
               secret={key}
               topic={topic}
               copy={copy}
               ask={preview}
-              save={(cmd) =>
+              save={(cmd) => {
                 save(cmd, () => {
                   if (cmd.op !== "plan") return;
-                  keepDraft(0);
+                  keepDraft("");
                   mark(false);
+                  const count = cmd.variants.length;
+                  const result = cmd.schedule
+                    ? count +
+                      (count === 1 ? " reminder" : " reminders") +
+                      " scheduled · Nothing published"
+                    : count +
+                      (count === 1 ? " draft" : " drafts") +
+                      " saved · No reminders scheduled";
+                  if (history.state?.draftId !== draftId) {
+                    notify(result);
+                    return;
+                  }
                   go("Posts");
                   focusTopic("");
                   changeBrand("");
-                  const count = cmd.variants.length;
-                  announce(
-                    cmd.schedule
-                      ? count + " reminders scheduled · Nothing published"
-                      : count +
-                          (count === 1 ? " draft" : " drafts") +
-                          " saved · No reminders scheduled",
-                  );
-                })
-              }
+                  announce(result);
+                });
+              }}
             />
           </div>
         )}
@@ -693,6 +794,7 @@ export default function Social() {
               key={JSON.stringify([brand, account, tab, status, campaign])}
               secret={key}
               drafts={drafts}
+              renditions={renditions}
               {...{ filtered, save, compose, accountOf, due, b }}
               calendar={tab === "Calendar"}
             />

@@ -12,6 +12,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { BACKUP_RECORD_TYPES } from "../dist/modules/backup/backup-records.js";
 import { encodeBackup, summarizeBackup } from "../dist/modules/backup/backup-archive.js";
+import { createBackupValidator } from "../dist/modules/backup/backup-validation.js";
+import { previewSeed } from "./preview-store-cases.mjs";
+import { cleanBrief } from "./save-revision-cases.mjs";
 import { freezeBrief } from "./revision-cases.mjs";
 
 /** The fixed export time every archive written by a case carries. */
@@ -162,6 +165,50 @@ async function roundTrip(open) {
 }
 
 export const sharedBackupCases = [
+  [
+    "Library",
+    "only decoded storyboards report preview readiness without disclosing text",
+    async (open) => {
+      const store = await open();
+      await previewSeed(store);
+      const [row] = await store.progress();
+      assert.deepEqual(row.Video, {
+        version: 1, status: "Draft", needsReview: false, storyboard: true, previewReady: false,
+      });
+      assert.equal("videoText" in row, false);
+    },
+  ],
+  [
+    "Library",
+    "restored evidence matches UUID case and isolates legacy counters beyond int32",
+    async (open) => {
+      const source = await open();
+      const { subject, brief } = await cleanBrief(source, "Post");
+      const other = await cleanBrief(source, "Post", "Other");
+      await source.saveRevision(subject.id, "Post", {
+        snapshotId: brief.id, expectedHeadId: null, text: "Private draft",
+      });
+      const records = await exportRecords(source);
+      const entry = records.find(r => r.type === "brief" && r.row.id === brief.id).row.evidence[0];
+      entry.claimId = entry.claimId.toUpperCase();
+      const validate = () => records.map(createBackupValidator());
+      const target = await open();
+      await target.restoreBackup(iterate(validate()));
+      const history = await target.readRevisions(subject.id, "Post");
+      assert.equal(history.history[0].needsReview, false);
+      assert.equal((await target.progress()).find(row => row.id === subject.id).Post.needsReview, false);
+      entry.verificationLosses = 2147483647;
+      assert.doesNotThrow(validate);
+      entry.verificationLosses = 2147483648;
+      assert.throws(validate);
+      // Simulate a database restored before validation enforced the range.
+      const legacy = await open();
+      await legacy.restoreBackup(iterate(records));
+      const rows = await legacy.progress();
+      assert.equal(rows.find(row => row.id === subject.id).Post.needsReview, true);
+      assert.equal(rows.find(row => row.id === other.subject.id).brief, 1);
+    },
+  ],
   [
     "Library",
     "restored progress selects the highest versions even when archive rows are reordered",

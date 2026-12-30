@@ -542,19 +542,21 @@ export class PrismaTopicRepository
    * Only fixed table names go through the configured schema helper. */
   async progress() {
     const db = this.tx.getClient<PrismaClient>();
-    return db.$queryRawUnsafe<import("@veyra/contracts").TopicProgress[]>(`
+    type Row = import("@veyra/contracts").TopicProgress & { videoText: string | null; ready: boolean };
+    const rows = await db.$queryRawUnsafe<Row[]>(`
       WITH briefs AS (
         SELECT s.id, s."topicId", s.version, EXISTS (
           SELECT 1 FROM jsonb_array_elements(s.evidence) e
           LEFT JOIN ${this.table("claims")} c
             ON c."topicId" = s."topicId" AND c.id = (e->>'claimId')::uuid
-          WHERE c.id IS NULL OR c."verificationLosses" IS DISTINCT FROM (e->>'verificationLosses')::integer
+          WHERE c.id IS NULL OR to_jsonb(c."verificationLosses") IS DISTINCT FROM (e->'verificationLosses')
         ) AS flagged
         FROM ${this.table("brief_snapshots")} s
         JOIN ${this.table("topics")} t ON t.id = s."topicId" AND NOT t.archived
       ), heads AS (
         SELECT DISTINCT ON (r."topicId", r.kind) r."topicId", r.kind, r.version, r.id, r."snapshotId"
         FROM ${this.table("output_revisions")} r
+        JOIN ${this.table("topics")} active ON active.id = r."topicId" AND NOT active.archived
         ORDER BY r."topicId", r.kind, r.version DESC
       ), outputs AS (
         SELECT h."topicId", jsonb_object_agg(h.kind, jsonb_build_object(
@@ -567,13 +569,27 @@ export class PrismaTopicRepository
       SELECT t.id,
         EXISTS (SELECT 1 FROM ${this.table("research_sources")} s WHERE s."topicId" = t.id) AS "hasSource",
         EXISTS (SELECT 1 FROM ${this.table("claims")} c WHERE c."topicId" = t.id AND c.status = 'verified') AS verified,
+        v.text AS "videoText", COALESCE((
+          SELECT j.state = 'ready' FROM ${this.table("preview_jobs")} j
+          WHERE j."revisionId" = v.id ORDER BY j.seq DESC LIMIT 1
+        ), false) AS ready,
         b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video"
       FROM ${this.table("topics")} t
       LEFT JOIN (SELECT "topicId", max(version) AS version FROM briefs WHERE NOT flagged GROUP BY "topicId") b
         ON b."topicId" = t.id
       LEFT JOIN outputs o ON o."topicId" = t.id
+      LEFT JOIN heads hv ON hv."topicId" = t.id AND hv.kind = 'Video'
+      LEFT JOIN ${this.table("output_revisions")} v ON v.id = hv.id
       WHERE NOT t.archived ORDER BY t.seq DESC
     `);
+    // Decode only the current video. Never return private script text to the library.
+    return rows.map(({ videoText, ready, ...row }) => {
+      if (row.Video && videoText && decodeNarrationBoard(videoText)) {
+        row.Video.storyboard = true;
+        row.Video.previewReady = ready;
+      }
+      return row;
+    });
   }
 
   async research(topicId: string) {

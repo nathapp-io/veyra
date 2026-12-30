@@ -1387,3 +1387,90 @@ test("linked composer protects inputs until topic and approval reads finish", as
   await page.getByRole("button", { name: "Resume unfinished post" }).click();
   assert.equal(await copy.inputValue(), "Edited copy");
 });
+
+test("Brand changes, replacement history and delayed saves keep the current workspace", async (t) => {
+  const { page } = await studio(t, { width: 320, height: 844 });
+  const brands = ["Field Notes", "Other Studio"];
+  const accounts = brands.map((brand, i) => ({
+    id: "a" + i,
+    brand,
+    network: "instagram",
+    name: i ? "West" : "North",
+    language: "English",
+    paused: false,
+  }));
+  let board = {
+    version: 0,
+    brands,
+    accounts,
+    posts: [],
+    inbox: [],
+    stale: [],
+    durable: false,
+  };
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  await page.route("**/api/social", async (route) => {
+    const cmd = route.request().postDataJSON()?.change;
+    if (cmd) {
+      if (cmd.op === "plan") {
+        started.resolve();
+        await gate.promise;
+      }
+      board = changeBoard(board, cmd);
+    }
+    await route.fulfill({ json: { ret: 0, data: board } });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.goto(studioBase() + "/social");
+  const more = button("More tools");
+  await more.waitFor();
+  assert.ok(
+    await more.evaluate(
+      (el) =>
+        el.getBoundingClientRect().right <= innerWidth &&
+        el.parentElement.scrollWidth <= el.parentElement.clientWidth,
+    ),
+  );
+  await more.press("Enter");
+  await button("Analytics").press("Enter");
+  await page.locator(".section-title:focus").waitFor();
+  await button("＋ New post").click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("North campaign");
+  await page.getByLabel(/Instagram · North/).check();
+  await button("Calendar").click();
+  await page.getByLabel("Brand filter").selectOption(brands[1]);
+  const messages = [];
+  page.once("dialog", (d) => {
+    messages.push(d.message());
+    return d.dismiss();
+  });
+  await button("＋ New post").click();
+  assert.match(messages[0], /Field Notes.*Other Studio/);
+  await button("Resume unfinished post · Field Notes").waitFor();
+  page.once("dialog", (d) => d.accept());
+  await button("＋ New post").click();
+  assert.equal(await title.inputValue(), "");
+  assert.equal(await page.getByLabel(/Instagram · North/).count(), 0);
+  await title.fill("West campaign");
+  await page.getByLabel("Starting copy").fill("West copy");
+  await page.getByLabel(/Instagram · West/).check();
+  await page.goBack();
+  await page.goBack();
+  await page.getByText(/That draft is no longer available/).waitFor();
+  await button("Resume unfinished post · Other Studio").click();
+  assert.equal(await title.inputValue(), "West campaign");
+  await button("Save drafts").click();
+  await started.promise;
+  await button("Calendar").click();
+  gate.resolve();
+  await page.getByText(/1 draft saved/).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("section"), "Calendar");
+  assert.equal(board.posts[0].account, "a1");
+  await button("Posts").click();
+  await page.getByLabel("Select West campaign West").check();
+  await button("Schedule reminders").click();
+  await page.getByText(/reminders? scheduled · Nothing published/).waitFor();
+  assert.equal(await page.getByText(/No reminders scheduled/).count(), 0);
+});

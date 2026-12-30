@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Progress, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
-import { BriefPanel } from "./brief";
+import { BriefPanel, headSnapshot } from "./brief";
 import { StudioRun } from "./studio-run";
 import type { TopicInput } from "@veyra/contracts";
 import { OutputsPanel } from "./outputs";
-import { ResearchPanel } from "./research";
+import { ResearchPanel, type ResearchDraft } from "./research";
 import { SuggestionPanel } from "./suggestion-panel";
 import type { AiOptions, AiPair, AiTestInput, AiTestResult, BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
 
@@ -313,6 +313,7 @@ export default function Studio() {
   // The unsaved direction draft lives above the Brief/Research switch so it
   // survives checking sources and is scoped to the currently open topic. It is
   // seeded once per topic session from the initial confirmed head.
+  const [researchDraft, setResearchDraft] = useState<ResearchDraft>();
   const [direction, setDirection] = useState("");
   const directionRef = useRef({ initialized: false, touched: false });
   // The last confirmed brief view lives here too: opening Research unmounts
@@ -398,6 +399,7 @@ export default function Studio() {
   const resetDirection = useCallback(() => {
     directionRef.current = { initialized: false, touched: false };
     setDirection("");
+    setResearchDraft(undefined);
   }, []);
 
   /** A new topic session starts without the previous session's confirmed view. */
@@ -423,13 +425,24 @@ export default function Studio() {
     return "?topic=" + encodeURIComponent(topic.id) + (which === "archived" ? "&archive=1" : "");
   }
 
+  const savedDirection = briefView ? headSnapshot(briefView)?.direction ?? "" : "";
+  const pendingNotes = !!detail && !!(
+    researchDraft?.value || researchDraft?.text ||
+    (directionRef.current.touched && direction !== savedDirection)
+  );
+  const confirmTopicExit = () => confirmOutputsDiscard() &&
+    (!pendingNotes || window.confirm("Discard unfinished research or brief direction?"));
+  const preventNoteLoss = useEffectEvent((e:BeforeUnloadEvent)=>{
+    if (pendingNotes) e.preventDefault();
+  });
+
   const restorePage = useEffectEvent(() => {
     const params = new URLSearchParams(location.search);
     const id = params.get("topic");
     const which = params.has("archive") ? "archived" : "active";
     if (detail) {
       if (id === detail.id) return;
-      if (pendingRef.current || !confirmOutputsDiscard()) {
+      if (pendingRef.current || !confirmTopicExit()) {
         history.pushState(null, "", address(detail, collection));
         return;
       }
@@ -471,6 +484,7 @@ export default function Studio() {
     const escape = (e: KeyboardEvent) => onEscape(e);
     const preventLoss = (e: BeforeUnloadEvent) => {
       if (outputsDirty.current) e.preventDefault();
+      preventNoteLoss(e);
     };
     window.addEventListener("popstate", back);
     window.addEventListener("keydown", escape);
@@ -511,7 +525,7 @@ export default function Studio() {
   }
 
   function openTopic(topic: Topic, generate = false, push = true) {
-    if (!confirmOutputsDiscard()) return;
+    if (!confirmTopicExit()) return;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
@@ -530,7 +544,7 @@ export default function Studio() {
 
   function closeDetail() {
     if (pendingRef.current) return;
-    if (!confirmOutputsDiscard()) return;
+    if (!confirmTopicExit()) return;
     recoveryToken.current += 1;
     applyDetail(null);
     setDetailMode("view");
@@ -577,6 +591,7 @@ export default function Studio() {
     change: { title: string } | { archived: boolean },
   ) {
     if (detail === null || pendingRef.current) return;
+    if (kind !== "title" && !confirmTopicExit()) return;
     pendingRef.current = true;
     setPending(kind);
     setWriteError("");
@@ -650,7 +665,7 @@ export default function Studio() {
     // Selecting the collection already shown navigates nowhere, so it must not
     // ask to discard the draft that stays on screen.
     if (which === collection) return;
-    if (!confirmOutputsDiscard()) return;
+    if (!confirmTopicExit()) return;
     recoveryToken.current += 1;
     setCollection(which);
     const state = collections[which];
@@ -1041,7 +1056,7 @@ export default function Studio() {
           data-role="topic-detail" aria-labelledby="topic-detail-heading">
           <div className="detail">
             <div className="topic-bar">
-              <button type="button" aria-label="Close" title="Back to library" onClick={closeDetail} disabled={pending !== null}>
+              <button type="button" aria-label={collection === "archived" ? "Back to Archive" : "Back to Topics"} title="Back to library" onClick={closeDetail} disabled={pending !== null}>
                 ← {collection === "archived" ? "Archive" : "Topics"}
               </button>
               <span className="topic-brand"><img src="/icon.svg" width={24} height={24} alt="" />Veyra</span>
@@ -1086,7 +1101,7 @@ export default function Studio() {
               </div>
             )}
             {detailMode === "research" && (
-              <ResearchPanel
+              <ResearchPanel draft={researchDraft} onDraft={setResearchDraft}
                 key={`research-${detailSession}`}
                 onPrepare={collection==="active" && researchReturn==="view" ? ()=>navigate("brief"):undefined}
                 topicId={detail.id}
