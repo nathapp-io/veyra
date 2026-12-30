@@ -159,3 +159,7 @@ The [review and verification record](social-readiness.md) covers the reply race,
 | P7 | Network checklist and guided destination setup | Manual TikTok path and disabled staging connection controls checked. Live acceptance remains open |
 
 Build, lint, type checks, 17 web logic tests and 11 browser tests passed. The simulation intentionally stays separate from PostgreSQL. Real OAuth, provider behavior, customer data handling and measurable editorial improvements remain subject to the [readiness gates](social-readiness.md).
+
+## Demo usability review · 30 Dec 2026 MYT
+
+[Demo Mode](social-demo.md) now has a sample shortcut, account selection controls, a destination preview, reversible AI edits, immediate or scheduled delivery and filtered results. The activity shortcut opens analytics without seeded history. Verified the browser flow at widths from 320 to 1280 pixels. All 12 social browser checks and 17 logic tests passed, along with build, lint and type checks.

@@ -943,3 +943,50 @@ test("P7 guided setup reviews an existing account without automatic OAuth or pub
   await page.getByRole("button", { name: "Finish setup review" }).click();
   assert.deepEqual(methods, ["GET /api/social"]);
 });
+
+test("demo shortcuts, preview, undo and delivery filters work on small screens", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  await page.goto(studioBase() + "/social/demo");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  await click("Use a sample post");
+  const copy = await page.getByLabel("Post text").inputValue();
+  assert.match(copy, /mint/);
+  await page.getByText("Optimize with local AI").click();
+  await click("Apply opening and time");
+  await click("Undo AI changes");
+  assert.equal(await page.getByLabel("Post text").inputValue(), copy);
+  assert.equal(await button("Now").getAttribute("aria-pressed"), "true");
+  await click("Select all");
+  await page.getByLabel("Preview destination").selectOption("7");
+  await page
+    .locator(".preview-body")
+    .getByText(/X · Now/)
+    .waitFor();
+  await click("Clear selection");
+  assert.ok(await button("Simulate publishing · 0").isDisabled());
+  await page.getByLabel("Facebook · Terrace").check();
+  await click("Later");
+  await click("Schedule simulation · 1");
+  await click("Pending 1");
+  await page.getByText("scheduled", { exact: true }).waitFor();
+  await click("Advance one day");
+  await click("Published 1");
+  await page.getByText("published", { exact: true }).waitFor();
+  await click("Advance one day");
+  await click("View analytics →");
+  await page.getByText(/1 completed post/).waitFor();
+  assert.equal(
+    await page.getByLabel("Include sample history").isChecked(),
+    false,
+  );
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await click("Publish");
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  }
+});

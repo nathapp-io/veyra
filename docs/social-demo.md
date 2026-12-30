@@ -4,10 +4,10 @@ Open [Demo Mode on the local stage](http://127.0.0.1:51847/social/demo) or choos
 
 ## First walkthrough
 
-1. Under **Publish**, choose Instagram · Terrace and click **Use a sample post**. Open **Optimize with local AI** to inspect the proposed opening and MYT time. Applying it updates the draft only.
-2. Select a second account. Choose **Rate limit** and **Schedule simulation**. Advance the demo clock one day. A rate-limited delivery retries once after one simulated hour. Use **Fail once** on another post to try manual retry. Cancel pending posts from Delivery activity.
+1. Under **Publish**, click **Use a sample post** beside New post. Instagram · Terrace is selected by default. Check **Post preview** as you type. Use **Optimize with local AI** with one selected destination to inspect the suggested opening and MYT time. **Undo AI changes** restores the previous draft and timing.
+2. Select a second account or use **Select all**. Switch the destination in Post preview to check each account. Choose **Later** to set a time, then **Rate limited** and **Schedule simulation**. Advance the demo clock one day. A rate-limited delivery retries once after one simulated hour. Use **Fail once** on another post to try manual retry. Cancel pending posts from Delivery activity.
 3. Advance another day to see engagement. Open **Comments** to reply to one of the latest 24 sample threads. Simulated replies stay within the demo and do not inflate measured engagement.
-4. In **Analytics**, turn off sample history to isolate your own posts. Compare platforms or select one account. Switch between the first 24 hours and first seven days. Only complete windows contribute. Engagement is total likes and comments divided by total views. Follow counts are simulated gains. **Accounts** shows the starting balance plus gains over all simulated history.
+4. Filter **Delivery activity** by Pending, Published or Failed. Its **View analytics** shortcut shows only your simulated posts. Opening the main **Analytics** tab includes sample history by default. Compare platforms or select one account. Switch between the first 24 hours and first seven days. Only complete windows contribute. Engagement is total likes and comments divided by total views. Follow counts are simulated gains. **Accounts** shows the starting balance plus gains over all simulated history.
 5. Under **Accounts**, add another account or pause one. Missed slots on a paused account require manual retry after resuming. A retry blocked by another delivery needs a different clock time.
 6. **Reset demo** restores the original eight accounts and 96 sample posts. No real account data is read, changed or transferred.
 
@@ -21,6 +21,6 @@ The optimizer compares average absolute error against a simple account mean whil
 
 ## Preparing a real account later
 
-The **Go live checklist** links to **Accounts → Guided setup** in the ordinary studio. That wizard selects a saved destination, reviews network requirements and offers connection options where available. Creating a manual destination does not connect an account. On the synthetic stage provider controls are disabled. TikTok remains manual.
+The **Go live checklist** (labeled **Setup** on phones) links to **Accounts → Guided setup** in the ordinary studio. That wizard selects a saved destination, reviews network requirements and offers connection options where available. Creating a manual destination does not connect an account. On the synthetic stage provider controls are disabled. TikTok remains manual.
 
 Use a separate owner-protected installation for [provider setup](social-grants.md). Verify permissions, identity, callback handling, billing controls and backup recovery before live use. Each external action needs its own approval. See the [readiness review](social-readiness.md).

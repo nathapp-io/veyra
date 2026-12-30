@@ -21,6 +21,7 @@ import {
   type Simulation,
   type Scenario,
 } from "./simulation";
+import { Glyph, Platform, SampleChart } from "./visuals";
 import "../social.css";
 import "./demo.css";
 
@@ -35,10 +36,16 @@ const tabs = [
 const title = (a: Channel) => networks[a.network] + " · " + a.name;
 const time = (n: number) => localTime(n).replace("T", " ");
 const number = (n: number) => n.toLocaleString("en-US");
-function Dashboard({ b }: { b: Simulation }) {
+function Dashboard({
+  b,
+  includeSamples,
+}: {
+  b: Simulation;
+  includeSamples: boolean;
+}) {
   const [windowHours, setWindow] = useState(24);
   const [filter, setFilter] = useState(0);
-  const [include, samples] = useState(true);
+  const [include, samples] = useState(includeSamples);
   const posts = b.posts.filter(
     (p) => (include || !p.sample) && (!filter || p.account === filter),
   );
@@ -118,7 +125,10 @@ function Dashboard({ b }: { b: Simulation }) {
         {rows.map((r) => (
           <div key={r.network} className="demo-bar">
             <div className="line">
-              <b>{networks[r.network]}</b>
+              <b className="network-name">
+                <Platform network={r.network} />
+                {networks[r.network]}
+              </b>
               <span>
                 {r.count} {r.count === 1 ? "post" : "posts"} · {number(r.views)}{" "}
                 views
@@ -178,6 +188,15 @@ export default function Demo() {
   const [copy, write] = useState("");
   const [at, schedule] = useState("");
   const [scenario, choose] = useState<Scenario>("normal");
+  const [later, setLater] = useState(false);
+  const [previous, remember] = useState<{
+    copy: string;
+    at: string;
+    later: boolean;
+  }>();
+  const [withSamples, setSamples] = useState(true);
+  const [filter, limit] = useState("all");
+  const [previewId, preview] = useState(0);
   const [error, warn] = useState("");
   const [local, persist] = useState(true);
   const [all, history] = useState(false);
@@ -226,39 +245,79 @@ export default function Demo() {
       return;
     save(initial(), []);
     go("Publish");
+    setSamples(true);
     select([1]);
     write("");
     schedule("");
     choose("normal");
     history(false);
+    setLater(false);
+    remember(undefined);
+    limit("all");
     warn("");
   }
   const list = b.posts
     .filter((p) => !p.sample || all)
     .slice()
     .reverse();
-
+  const visible = list.filter(
+    (p) =>
+      filter === "all" ||
+      (filter === "pending"
+        ? p.state === "scheduled" || p.state === "retrying"
+        : p.state === filter),
+  );
+  const active = b.accounts.filter((a) => !a.paused);
+  const destination =
+    b.accounts[(ids.includes(previewId) ? previewId : ids[0]) - 1];
+  const sample =
+    "Grow mint on a sunny windowsill. Keep the soil moist and pinch off the tips to encourage new leaves.";
+  const move = (id: string) =>
+    requestAnimationFrame(() =>
+      document.getElementById(id)?.focus({ preventScroll: false }),
+    );
+  const hasPosts = b.posts.some((p) => !p.sample);
+  const date = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kuala_Lumpur",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(b.now);
   const optimized =
     suggestion && copy.trim() ? rewrite(copy, suggestion.q) : "";
   return (
     <main className="social demo">
-      <div className="line">
-        <a href="/social">← Social Studio</a>
-        <span className="pill">Demo Mode · Simulated activity only</span>
-        <button onClick={reset}>Reset demo</button>
+      <div className="demo-top pair">
+        <a href="/social">
+          <span className="brand-icon" aria-hidden="true" /> <b>Veyra</b>{" "}
+          <span className="crumb">/ &nbsp;Social Studio</span>
+        </a>
+        <span className="mode">Demo Mode</span>
+        <button className="plain" onClick={reset}>
+          <Glyph name="reset" /> Reset demo
+        </button>
       </div>
       <header className="line">
         <div>
           <h1>Social simulator</h1>
           <p>
-            No provider calls or real posts.{" "}
+            Nothing goes live.{" "}
             {local
-              ? "Saved in this tab until you close it."
+              ? "Activity stays in this tab."
               : "Memory only. Reloading may lose changes."}
           </p>
         </div>
         <div className="demo-clock">
-          <b>{time(b.now)} MYT</b>
+          <div className="date" aria-live="polite">
+            <Glyph name="clock" />
+            <div>
+              <small>Demo clock · MYT</small>
+              <b>
+                {date} · {localTime(b.now).slice(-5)}
+              </b>
+            </div>
+          </div>
           <div className="line">
             {[
               [hour, "+1 hour"],
@@ -275,17 +334,27 @@ export default function Demo() {
           </div>
         </div>
       </header>
-      <nav className="tabs line">
+      <nav className="tabs line" aria-label="Demo workspace">
         {tabs.map((t) => (
           <button
             key={t}
+            aria-label={t}
             aria-pressed={tab === t}
             onClick={() => {
+              setSamples(true);
               go(t);
               warn("");
             }}
           >
-            {t}
+            <Glyph name={t} />
+            {t === "Go live checklist" ? (
+              <>
+                <span className="long-name">{t}</span>
+                <span className="short-name">Setup</span>
+              </>
+            ) : (
+              t
+            )}
           </button>
         ))}
       </nav>
@@ -296,40 +365,43 @@ export default function Demo() {
       )}
       {tab === "Publish" && (
         <div className="grid demo-columns">
-          <section className="box">
-            <h2>Compose a demo post</h2>
-            <div className="demo-options">
-              {b.accounts.map((a) => (
-                <label key={a.id}>
-                  <input
-                    type="checkbox"
-                    disabled={a.paused}
-                    checked={ids.includes(a.id)}
-                    onChange={(e) =>
-                      select(
-                        e.target.checked
-                          ? [...ids, a.id]
-                          : ids.filter((id) => id !== a.id),
-                      )
-                    }
-                  />
-                  {title(a)}
-                  {a.paused ? " · Paused" : ""}
-                </label>
-              ))}
+          <section className="box composer">
+            <div className="pair">
+              <h2>New post</h2>
+              <button
+                className="plain sample-button"
+                disabled={!!copy.trim()}
+                onClick={() => {
+                  write(sample);
+                  move("demo-text");
+                }}
+              >
+                <Glyph name="sample" />
+                Use a sample post
+              </button>
             </div>
-            <label>
-              Post text
+            <div className="writing">
               <textarea
-                rows={4}
+                id="demo-text"
+                aria-label="Post text"
+                rows={3}
                 maxLength={2000}
                 value={copy}
-                placeholder="Try a simple tip for growing mint…"
+                placeholder="What would you like to share?"
                 onChange={(e) => write(e.target.value)}
               />
-            </label>
+              <div className="pair">
+                <span>
+                  {copy.trim() ? copy.trim().split(/\s+/).length : 0} words
+                </span>
+                <span>{copy.length} / 2,000</span>
+              </div>
+            </div>
             <details className="comparison">
-              <summary>Optimize with local AI</summary>
+              <summary>
+                <Glyph name="star" />
+                Optimize with local AI
+              </summary>
               {ids.length !== 1 ? (
                 <p>Choose one account to personalize the draft.</p>
               ) : !suggestion ? (
@@ -349,13 +421,19 @@ export default function Demo() {
                     {suggestion.pm ? "Evening" : "Morning"}
                   </h3>
                   <p>
-                    Estimated {suggestion.rate.toFixed(2)}% first-day engagement
-                    on simulated data. Three nearest examples per opening and
-                    time band. Average prediction error{" "}
-                    {suggestion.error.toFixed(2)} vs{" "}
-                    {suggestion.baseline.toFixed(2)} percentage points for a
-                    simple average when leaving each post out.
+                    {time(suggestion.at)} MYT · Estimated{" "}
+                    {suggestion.rate.toFixed(2)}% first-day engagement.
                   </p>
+                  <details>
+                    <summary>How this estimate works</summary>
+                    <p>
+                      Three nearby examples predict engagement from opening
+                      style and time. Leaving out each post in turn, average
+                      error was {suggestion.error.toFixed(2)} percentage points
+                      versus {suggestion.baseline.toFixed(2)} for a simple
+                      average. All examples are simulated.
+                    </p>
+                  </details>
                   <p>
                     {optimized ||
                       "Enter post text to preview a template opening."}
@@ -363,6 +441,8 @@ export default function Demo() {
                   <button
                     disabled={!optimized || optimized.length > 2000}
                     onClick={() => {
+                      remember({ copy, at, later });
+                      setLater(true);
                       write(optimized);
                       schedule(localTime(suggestion.at));
                     }}
@@ -372,165 +452,323 @@ export default function Demo() {
                 </>
               )}
             </details>
-            <label>
-              Schedule in MYT · leave blank for now
-              <input
-                type="datetime-local"
-                min={localTime(b.now)}
-                value={at}
-                onChange={(e) => schedule(e.target.value)}
-              />
-            </label>
-            {at && <button onClick={() => schedule("")}>Clear schedule</button>}
-            <label>
-              Delivery scenario
-              <select
-                value={scenario}
-                onChange={(e) => choose(e.target.value as Scenario)}
+            {previous && (
+              <button
+                className="plain"
+                onClick={() => {
+                  write(previous.copy);
+                  schedule(previous.at);
+                  setLater(previous.later);
+                  remember(undefined);
+                }}
               >
-                <option value="normal">Success</option>
-                <option value="throttle">
-                  Rate limit · automatic retry in 1 hour
-                </option>
-                <option value="fail">Fail once · retry manually</option>
-              </select>
-            </label>
+                Undo AI changes
+              </button>
+            )}
+            <div className="pair">
+              <b>
+                Destinations <span className="count">{ids.length}</span>
+              </b>
+              <button
+                className="plain"
+                disabled={!active.length}
+                onClick={() =>
+                  select(
+                    active.length === ids.length ? [] : active.map((a) => a.id),
+                  )
+                }
+              >
+                {ids.length === active.length
+                  ? "Clear selection"
+                  : "Select all"}
+              </button>
+            </div>
+            <div className="demo-options">
+              {b.accounts.map((a) => (
+                <label
+                  key={a.id}
+                  title={title(a)}
+                  data-selected={ids.includes(a.id)}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={title(a)}
+                    disabled={a.paused}
+                    checked={ids.includes(a.id)}
+                    onChange={(e) =>
+                      select(
+                        e.target.checked
+                          ? [...ids, a.id]
+                          : ids.filter((id) => id !== a.id),
+                      )
+                    }
+                  />
+                  <Platform network={a.network} />
+                  <span>
+                    {a.name}
+                    <small className={a.paused ? "" : "channel-name"}>
+                      {a.paused ? "Paused" : networks[a.network]}
+                    </small>
+                  </span>
+                  {ids.includes(a.id) && <Glyph name="check" />}
+                </label>
+              ))}
+            </div>
+            <div className="settings">
+              <div>
+                <b>Publish time</b>
+                <div className="segments">
+                  <button aria-pressed={!later} onClick={() => setLater(false)}>
+                    Now
+                  </button>
+                  <button
+                    aria-pressed={later}
+                    onClick={() => {
+                      setLater(true);
+                      if (!at || toTime(at) <= b.now)
+                        schedule(localTime(b.now + hour));
+                    }}
+                  >
+                    Later
+                  </button>
+                </div>
+              </div>
+              <label>
+                <b>Delivery scenario</b>
+                <select
+                  value={scenario}
+                  onChange={(e) => choose(e.target.value as Scenario)}
+                >
+                  <option value="normal">Success</option>
+                  <option value="throttle">Rate limited</option>
+                  <option value="fail">Fail once</option>
+                </select>
+              </label>
+            </div>
+            {later && (
+              <label>
+                Schedule in MYT
+                <input
+                  type="datetime-local"
+                  min={localTime(b.now)}
+                  value={at}
+                  onChange={(e) => schedule(e.target.value)}
+                />
+              </label>
+            )}
+            {scenario !== "normal" && (
+              <p>
+                {scenario === "fail"
+                  ? "The first attempt will fail. Retry from Delivery activity."
+                  : "A rate limit triggers an automatic retry one demo hour later."}
+              </p>
+            )}
+            {!ids.length && <p>Choose at least one active destination.</p>}
             <button
               className="primary"
-              disabled={!copy.trim() || !ids.length}
+              disabled={!copy.trim() || !ids.length || (later && !at)}
               onClick={() => {
                 if (
                   run({
                     op: "post",
                     accounts: ids,
                     copy,
-                    at: at ? toTime(at) : b.now,
+                    at: later ? toTime(at) : b.now,
                     scenario,
                   })
                 ) {
                   write("");
                   schedule("");
                   choose("normal");
+                  setLater(false);
+                  remember(undefined);
+                  limit("all");
+                  history(false);
+                  if (window.matchMedia("(max-width: 850px)").matches)
+                    move("demo-activity");
                 }
               }}
             >
-              {at ? "Schedule simulation" : "Simulate publishing"} ·{" "}
+              <Glyph name={later ? "clock" : "send"} />
+              {later ? "Schedule simulation" : "Simulate publishing"} ·{" "}
               {ids.length}
             </button>
           </section>
-          <section className="box">
-            <h2>Delivery activity</h2>
-            <p role="status">
-              {list.filter((p) => p.state === "published").length} published ·{" "}
-              {
-                list.filter(
-                  (p) => p.state === "scheduled" || p.state === "retrying",
-                ).length
-              }{" "}
-              pending · {list.filter((p) => p.state === "failed").length} failed
-            </p>
-            <label>
-              <input
-                type="checkbox"
-                checked={all}
-                onChange={(e) => history(e.target.checked)}
-              />{" "}
-              Show sample history
-            </label>
-            {!list.length && (
-              <div className="demo-intro">
-                <h3>Try your first simulation</h3>
-                <p>
-                  Start with a sample or write your own. Choose a delivery
-                  scenario, simulate the post, then advance the clock.
-                </p>
-                <button
-                  disabled={!!copy}
-                  onClick={() =>
-                    write(
-                      "Grow mint on a sunny windowsill. Keep the soil moist and pinch off the tips to encourage new leaves.",
-                    )
-                  }
-                >
-                  Use a sample post
-                </button>
-                <div className="demo-item">
-                  <span>Sample history · First 24 hours</span>
-                  {platforms.map((n) => {
-                    const sample = totals(
-                      b.posts.filter(
-                        (p) =>
-                          p.sample && b.accounts[p.account - 1].network === n,
-                      ),
-                      b.now,
-                      24,
-                    );
-                    return (
-                      <div className="line" key={n}>
-                        <b>{networks[n]}</b>
-                        <span>
-                          {number(sample.views)} views ·{" "}
-                          {sample.rate?.toFixed(2)}%
-                        </span>
-                      </div>
-                    );
-                  })}
-                  <button onClick={() => go("Analytics")}>
-                    Compare engagement →
+          <div className="demo-side">
+            {copy.trim() && destination && (
+              <section className="box preview">
+                <div className="pair">
+                  <h2>Post preview</h2>
+                  {ids.length > 1 && (
+                    <select
+                      aria-label="Preview destination"
+                      value={destination.id}
+                      onChange={(e) => preview(Number(e.target.value))}
+                    >
+                      {ids.map((id) => (
+                        <option key={id} value={id}>
+                          {title(b.accounts[id - 1])}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <div className="preview-body">
+                  <div className="network-name">
+                    <Platform network={destination.network} />
+                    <div>
+                      <b>{destination.name}</b>
+                      <small>
+                        {networks[destination.network]} ·{" "}
+                        {later && at ? at.replace("T", " ") + " MYT" : "Now"}
+                      </small>
+                    </div>
+                  </div>
+                  <p>{copy}</p>
+                </div>
+              </section>
+            )}
+            <section className="box activity" id="demo-activity" tabIndex={-1}>
+              <div className="pair">
+                <h2>Delivery activity</h2>
+                <label className="history">
+                  <input
+                    type="checkbox"
+                    checked={all}
+                    onChange={(e) => {
+                      history(e.target.checked);
+                      limit("all");
+                    }}
+                  />{" "}
+                  Show sample history
+                </label>
+              </div>
+              {list.length > 0 && (
+                <div className="filters-demo">
+                  {["all", "pending", "published", "failed"].map((state) => (
+                    <button
+                      key={state}
+                      aria-pressed={filter === state}
+                      onClick={() => limit(state)}
+                    >
+                      {state === "all"
+                        ? "All"
+                        : state[0].toUpperCase() + state.slice(1)}{" "}
+                      <b>
+                        {
+                          list.filter(
+                            (p) =>
+                              state === "all" ||
+                              (state === "pending"
+                                ? ["scheduled", "retrying"].includes(p.state)
+                                : p.state === state),
+                          ).length
+                        }
+                      </b>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!list.length && (
+                <div className="empty-activity">
+                  <Glyph name="send" />
+                  <h3>Your posts will appear here</h3>
+                  <p>
+                    {copy.trim()
+                      ? "Choose where and when to publish, then start the simulation."
+                      : "Write a post or try the sample. Advance the demo clock to see engagement grow."}
+                  </p>
+                </div>
+              )}
+              {!!list.length && !visible.length && (
+                <p>No matching deliveries.</p>
+              )}
+              {hasPosts && (
+                <div className="pair shortcuts">
+                  <button
+                    className="plain"
+                    onClick={() => run({ op: "advance", ms: day })}
+                  >
+                    Advance one day
+                  </button>
+                  <button
+                    className="plain"
+                    onClick={() => {
+                      setSamples(false);
+                      go("Analytics");
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    View analytics →
                   </button>
                 </div>
-              </div>
-            )}
-            {list.map((p) => {
-              const a = b.accounts[p.account - 1],
-                m = metrics(p, b.now);
-              return (
-                <article key={p.id} className="demo-item">
-                  <div className="line">
-                    <b>{title(a)}</b>
-                    <span className="pill">{p.state}</span>
-                  </div>
-                  <p>{p.copy}</p>
-                  <span>
-                    {time(p.at)} · Attempts {p.attempts}
-                  </span>
-                  {p.state === "published" ? (
-                    <p>
-                      {number(m.views)} views · {m.likes} likes · {m.comments}{" "}
-                      comments · +{m.follows} followers
-                    </p>
-                  ) : (
-                    p.state !== "cancelled" && (
-                      <>
-                        {a.paused && <p>Account paused</p>}
-                        {p.state === "retrying" && (
-                          <p>Rate limited. Next attempt at the time above.</p>
-                        )}
-                        <div className="line">
-                          {p.state === "failed" && (
-                            <button
-                              disabled={a.paused}
-                              onClick={() => run({ op: "retry", id: p.id })}
-                            >
-                              Retry now
-                            </button>
+              )}
+              {visible.map((p) => {
+                const a = b.accounts[p.account - 1],
+                  m = metrics(p, b.now);
+                return (
+                  <article key={p.id} className="demo-item">
+                    <div className="line">
+                      <b className="network-name">
+                        <Platform network={a.network} />
+                        {title(a)}
+                      </b>
+                      <span data-state={p.state} className="pill">
+                        {p.state}
+                      </span>
+                    </div>
+                    <p>{p.copy}</p>
+                    <span>
+                      {time(p.at)} · Attempts {p.attempts}
+                    </span>
+                    {p.state === "published" ? (
+                      <p>
+                        {number(m.views)} views · {m.likes} likes · {m.comments}{" "}
+                        comments · +{m.follows} followers
+                      </p>
+                    ) : (
+                      p.state !== "cancelled" && (
+                        <>
+                          {a.paused && <p>Account paused</p>}
+                          {p.state === "retrying" && (
+                            <p>Rate limited. Next attempt at the time above.</p>
                           )}
-                          <button
-                            onClick={() => run({ op: "cancel", id: p.id })}
-                          >
-                            Cancel delivery
-                          </button>
-                        </div>
-                      </>
-                    )
-                  )}
-                </article>
-              );
-            })}
-          </section>
+                          <div className="line">
+                            {p.state === "failed" && (
+                              <button
+                                disabled={a.paused}
+                                onClick={() => run({ op: "retry", id: p.id })}
+                              >
+                                Retry now
+                              </button>
+                            )}
+                            <button
+                              onClick={() => run({ op: "cancel", id: p.id })}
+                            >
+                              Cancel delivery
+                            </button>
+                          </div>
+                        </>
+                      )
+                    )}
+                  </article>
+                );
+              })}
+            </section>
+            {!hasPosts && !all && (
+              <SampleChart
+                board={b}
+                open={() => {
+                  setSamples(true);
+                  go("Analytics");
+                  window.scrollTo(0, 0);
+                }}
+              />
+            )}
+          </div>
         </div>
       )}
-      {tab === "Analytics" && <Dashboard b={b} />}
+      {tab === "Analytics" && <Dashboard b={b} includeSamples={withSamples} />}
       {tab === "Accounts" && (
         <>
           <form
@@ -571,7 +809,10 @@ export default function Demo() {
                 .reduce((n, p) => n + metrics(p, b.now).follows, 0);
               return (
                 <div key={a.id} className="box">
-                  <h3>{title(a)}</h3>
+                  <h3 className="network-name">
+                    <Platform network={a.network} />
+                    {title(a)}
+                  </h3>
                   <p>
                     {number(a.base + growth)} followers · +{growth} since start
                     of history
@@ -604,7 +845,10 @@ export default function Demo() {
             .slice(0, 24)
             .map((p) => (
               <article className="demo-item" key={p.id}>
-                <b>{title(b.accounts[p.account - 1])}</b>
+                <b className="network-name">
+                  <Platform network={b.accounts[p.account - 1].network} />
+                  {title(b.accounts[p.account - 1])}
+                </b>
                 <span>{p.copy}</span>
                 <p>{comment(p)}</p>
                 {p.reply ? (
