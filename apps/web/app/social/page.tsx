@@ -160,7 +160,10 @@ export default function Social() {
   const filtered = posts.filter(
     (p) =>
       (!campaign || p.campaign === campaign) &&
-      (!status || p.state === status || (status === "due" && due(p))),
+      (!status ||
+        (status === "failed" && p.retryable) ||
+        p.state === status ||
+        (status === "due" && due(p))),
   );
   const accountOf = (p: Delivery) =>
     b.accounts.find((a) => a.id === p.account)!;
@@ -267,6 +270,7 @@ export default function Social() {
                 onChange={(e) => limit(e.target.value)}
               >
                 <option value="">All states</option>
+                <option value="failed">Failed · retry available</option>
                 {[
                   "draft",
                   "scheduled",
@@ -309,6 +313,7 @@ export default function Social() {
         )}
         {tab === "Campaigns" && (
           <Campaigns
+            now={now}
             b={b}
             key={JSON.stringify([brand, account])}
             accounts={visible}
@@ -464,6 +469,7 @@ export default function Social() {
         )}
         {tab === "Analytics" && (
           <Reports
+            now={now}
             experiments={b.experiments}
             accounts={visible}
             posts={posts.filter((p) => p.state === "recorded")}

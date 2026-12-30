@@ -123,7 +123,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
   for (const p of b.posts) {
     shape(
       p,
-      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment",
+      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable",
     );
     const a = accounts.get(p.account);
     check(
@@ -133,6 +133,8 @@ function validate(b: SocialBoard, uncertain: string[]) {
         ),
     );
     id(p.plan);
+    if (p.retryable !== undefined)
+      check(p.retryable === true && p.state === "paused");
     if (p.campaign !== undefined)
       check(
         str(p.campaign).trim() === p.campaign &&

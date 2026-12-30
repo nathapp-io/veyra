@@ -41,6 +41,7 @@ export interface SocialAsset {
   asset: string;
 }
 export interface Delivery extends Variant {
+  retryable?: true;
   campaign?: string;
   attachment?: SocialAsset;
   id: string;
@@ -218,6 +219,13 @@ export type SocialChange =
       variants: Variant[];
       schedule: boolean;
     }
+  | {
+      op: "batch";
+      campaign: string;
+      schedule: boolean;
+      rows: { title: string; variants: Variant[] }[];
+    }
+  | { op: "retryFailed"; ids: string[]; at: string; confirmed: true }
   | { op: "move"; id: string; at: string }
   | { op: "campaign"; ids: string[]; name: string | null }
   | { op: "edit"; id: string; text: string; at: string }

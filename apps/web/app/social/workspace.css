@@ -222,3 +222,29 @@
     margin-bottom: 12px;
   }
 }
+.studio-work .coverage progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.studio-work .campaign-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  align-content: start;
+}
+.studio-work .bulk-plan summary {
+  font-weight: 650;
+}
+.studio-work .bulk-plan label,
+.studio-work .box .line label select {
+  display: block;
+}
+.studio-work .bulk-plan .line label {
+  flex-basis: 225px;
+}
+.studio-work .bulk-plan details {
+  border-top: 1px solid var(--border);
+}
+.studio-work .bulk-plan textarea {
+  min-height: 80px;
+}

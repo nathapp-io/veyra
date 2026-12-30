@@ -337,6 +337,7 @@ test("retries cannot extend the original publication window", async () => {
       () => true,
     );
     assert.equal(calls, overdue ? 0 : 1);
+    assert.equal(!!(await store.read()).posts[0].retryable, !overdue);
     assert.equal((await store.read()).posts[0].state, "paused");
   }
 });
@@ -466,4 +467,89 @@ test("social media reads require configured owner and exclude foreign or generat
     (await controller.media(auth, { topic, asset: "c" })).data.base64,
     "Y2xpcA==",
   );
+});
+
+test("owner campaign batches are atomic and preserve distinct captions without live approvals", () => {
+  const b = fixture();
+  const one = plan(b);
+  const two = {
+    title: "Second",
+    variants: one.variants.map((v) => ({
+      ...v,
+      at: new Date(Date.parse(future) + 86400000).toISOString(),
+    })),
+  };
+  const batch = {
+    op: "batch",
+    rows: [one, two],
+    campaign: "Garden",
+    schedule: true,
+  };
+  const next = changeBoard(b, batch);
+  assert.equal(next.version, b.version + 1);
+  assert.equal(next.posts.length, 4);
+  assert.equal(new Set(next.posts.map((p) => p.plan)).size, 2);
+  assert.ok(
+    next.posts.every(
+      (p) =>
+        p.state === "scheduled" &&
+        p.campaign === "Garden" &&
+        !p.dispatch &&
+        !p.source,
+    ),
+  );
+  assert.ok(
+    changeBoard(b, { ...batch, schedule: false }).posts.every(
+      (p) => p.state === "draft",
+    ),
+  );
+  for (const rows of [
+    [one, one],
+    [one, plan(b, b.accounts.slice(2))],
+    [one, { ...two, variants: [null] }],
+    Array(32).fill(one),
+  ])
+    assert.throws(() => changeBoard(b, { ...batch, rows }));
+  assert.throws(() =>
+    changeBoard(changeBoard(b, { op: "toggle", id: b.accounts[0].id }), batch),
+  );
+  assert.deepEqual(b.posts, []);
+});
+test("confirmed failure retries create reminders and reject stale, uncertain or mixed requests atomically", () => {
+  let b = fixture();
+  b = changeBoard(b, plan(b));
+  for (const p of b.posts) {
+    p.retryable = true;
+    p.state = "paused";
+  }
+  const ids = b.posts.map((p) => p.id);
+  const retry = { op: "retryFailed", at: future, confirmed: true, ids };
+  assert.throws(() => changeBoard(b, { ...retry, confirmed: false }));
+  assert.throws(() => changeBoard(b, { op: "schedule", ids }));
+  assert.throws(() => changeBoard(b, retry, [ids[1]]));
+  assert.throws(() => changeBoard(b, { ...retry, ids: [ids[0], ids[0]] }));
+  const uncertain = structuredClone(b);
+  uncertain.posts[1].dispatch = { state: "uncertain" };
+  assert.throws(() => changeBoard(uncertain, retry));
+  const held = structuredClone(b);
+  delete held.posts[1].retryable;
+  assert.throws(() => changeBoard(held, retry));
+  const mixed = changeBoard(b, plan(b, b.accounts.slice(2)));
+  Object.assign(mixed.posts[0], { state: "paused", retryable: true });
+  assert.throws(() =>
+    changeBoard(mixed, { ...retry, ids: [ids[0], mixed.posts[0].id] }),
+  );
+  const restored = recover(
+    JSON.parse(JSON.stringify(archive(b, () => undefined))),
+  );
+  assert.ok(restored.posts.every((p) => p.retryable));
+  assert.throws(() => changeBoard(restored, retry));
+  const next = changeBoard(b, retry);
+  assert.ok(
+    next.posts.every(
+      (p) => p.state === "scheduled" && !p.dispatch && !p.retryable,
+    ),
+  );
+  assert.throws(() => changeBoard(next, retry));
+  assert.ok(b.posts.every((p) => p.state === "paused" && p.retryable));
 });

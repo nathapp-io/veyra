@@ -1,3 +1,4 @@
+import { downloadCsv } from "../csv";
 import { useState } from "react";
 import {
   hour,
@@ -279,28 +280,7 @@ export function CampaignReport({
         ]);
       }
     }
-    const csv = rows
-      .map((row) =>
-        row
-          .map((value) => {
-            const s = String(value);
-            return (
-              '"' +
-              (/^[\s]*[=+@-]/.test(s) ? "'" : "") +
-              s.replaceAll('"', '""') +
-              '"'
-            );
-          })
-          .join(","),
-      )
-      .join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-    );
-    a.download = "veyra-demo-" + hours + "h.csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    downloadCsv(rows, "veyra-demo-" + hours + "h.csv");
   }
   return (
     <section className="campaign-report">

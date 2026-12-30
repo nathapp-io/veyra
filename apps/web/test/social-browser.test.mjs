@@ -1055,16 +1055,14 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.getByText("Organic performance").waitFor();
   await click("Media");
   await page.getByLabel("Media topic").selectOption(topic);
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "mint.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
-        "base64",
-      ),
-    });
+  await page.locator("input[type=file]").setInputFiles({
+    name: "mint.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
   await page.getByLabel("Rights or license").fill("Sample");
   await page.getByLabel(/I have permission/).check();
   await click("Import into topic");
@@ -1119,5 +1117,132 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   assert.doesNotMatch(
     await page.getByLabel("AI request").inputValue(),
     /Mint|Launch|Spring/,
+  );
+});
+
+test("owner campaigns batch, compare, export, measure and retry without approving live delivery", async (t) => {
+  const { page } = await studio(t, { width: 360, height: 844 });
+  const accounts = ["instagram", "facebook"].map((network, i) => ({
+    network,
+    id: "a" + i,
+    brand: "Herbs",
+    name: "Mint" + i,
+    paused: false,
+    language: "English",
+  }));
+  const yesterday = new Date(Date.now() - 2 * 86400000).toISOString();
+  let board = {
+    version: 0,
+    brands: ["Herbs"],
+    accounts,
+    posts: [],
+    inbox: [],
+    stale: [],
+    durable: false,
+  };
+  for (const a of accounts) {
+    board = changeBoard(board, {
+      op: "import",
+      account: a.id,
+      title: "Herb",
+      text: "Sample",
+      url: "https://" + a.network + ".com/p/sample",
+      at: yesterday,
+    });
+    board.posts[0].campaign = "Spring";
+  }
+  board.posts[0].metrics = [
+    {
+      hours: 24,
+      views: 100,
+      interactions: 4,
+      capturedAt: new Date().toISOString(),
+      details: {
+        format: "Post",
+        definition: "Likes and comments",
+        promotion: "Organic",
+        hook: "Statement",
+      },
+    },
+  ];
+  board = changeBoard(board, {
+    op: "plan",
+    title: "Retry",
+    campaign: "Spring",
+    schedule: false,
+    variants: accounts.map((a) => ({
+      account: a.id,
+      text: "Sample",
+      at: yesterday,
+    })),
+  });
+  for (const p of board.posts.slice(0, 2))
+    Object.assign(p, { retryable: true, state: "paused" });
+  const ops = [];
+  await page.route("**/api/social", (route) => {
+    const cmd = route.request().postDataJSON()?.change;
+    if (cmd) {
+      ops.push(cmd.op);
+      board = changeBoard(board, cmd);
+    }
+    return route.fulfill({ json: { ret: 0, data: board } });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const fits = async () =>
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  await page.goto(studioBase() + "/social");
+  await click("Campaigns");
+  await page.getByText(/1 of 2 recorded posts measured · 1 ready/).waitFor();
+  await page.getByText("Schedule multiple posts", { exact: true }).click();
+  await page.getByLabel("Batch campaign").fill("Summer");
+  await page.getByLabel("Bulk captions").fill("Grow mint\nHarvest mint");
+  await click("Select all active");
+  await page.getByText(/Grow mint · Edit variants/).click();
+  await page.locator(".bulk-plan details textarea").first().fill("Fresh mint");
+  await fits();
+  page.once("dialog", (d) => d.accept());
+  await click("Schedule batch · 4");
+  await page.getByLabel("Report campaign").selectOption("Spring");
+  await page.getByLabel("Compare with").selectOption("Summer");
+  await page.getByText(/4 deliveries · 4 scheduled/).waitFor();
+  assert.ok(board.posts.some((p) => p.text === "Fresh mint"));
+  await fits();
+  const file = page.waitForEvent("download");
+  await click("Export campaign CSV");
+  const csv = (await import("node:fs")).readFileSync(
+    await (await file).path(),
+    "utf8",
+  );
+  assert.ok(
+    csv.includes('"Spring"') &&
+      csv.includes('"Summer"') &&
+      csv.includes('"4.00"') &&
+      !csv.includes("Fresh mint"),
+  );
+  await page.getByLabel("Measurement window").selectOption("168");
+  await page.getByText(/2 still collecting/).waitFor();
+  await click("Posts");
+  await page.getByLabel("Status filter").selectOption("failed");
+  await click("Select failures · Herbs");
+  await page
+    .getByLabel("Retry time · MYT")
+    .fill(
+      new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10) + "T15:00",
+    );
+  page.once("dialog", (d) => d.dismiss());
+  await click("Retry selected · 2");
+  assert.deepEqual(ops, ["batch"]);
+  page.once("dialog", (d) => d.accept());
+  await click("Retry selected · 2");
+  await page.getByText("Retry failed deliveries").waitFor({ state: "hidden" });
+  assert.deepEqual(ops, ["batch", "retryFailed"]);
+  assert.equal(
+    board.posts.filter((p) => p.state === "scheduled" && !p.dispatch).length,
+    6,
   );
 });

@@ -99,6 +99,7 @@ export function changeBoard(
       "Delivery is already in progress or requires reconciliation.",
     );
     delete p.dispatch;
+    delete p.retryable;
     check(
       p.state !== "recorded" && p.state !== "cancelled",
       "That post is already closed.",
@@ -131,6 +132,73 @@ export function changeBoard(
       );
     p.state = "scheduled";
     event(p, "Reminder scheduled");
+  }
+  function createPlan(c: Extract<SocialChange, { op: "plan" }>) {
+    check(
+      Array.isArray(c.variants) &&
+        c.variants.length > 0 &&
+        c.variants.length <= 50 &&
+        typeof c.schedule === "boolean",
+    );
+    const plan = randomUUID(),
+      seen = new Set<string>();
+    let source: Source | undefined;
+    if (c.source !== undefined) {
+      check(c.source && ["Post", "Video"].includes(c.source.kind));
+      source = {
+        topic: field(c.source.topic),
+        kind: c.source.kind,
+        revision: field(c.source.revision),
+      };
+      if (c.source.captionRevision !== undefined) {
+        check(source.kind === "Video");
+        source.captionRevision = field(c.source.captionRevision);
+      }
+    }
+    let brand: string | undefined;
+    for (const v of c.variants) {
+      check(v);
+      const a = account(v.account);
+      brand ??= a.brand;
+      check(
+        a.brand === brand && !seen.has(a.id),
+        "Choose distinct destinations within one brand.",
+      );
+      seen.add(a.id);
+      const p: Delivery = {
+        plan,
+        id: randomUUID(),
+        title: field(c.title, 250),
+        account: a.id,
+        text: field(v.text, 10000),
+        at: date(v.at),
+        state: "draft",
+        metrics: [],
+        history: [],
+        ...(source ? { source } : {}),
+        ...(c.campaign !== undefined
+          ? { campaign: field(c.campaign, 80) }
+          : {}),
+        ...(c.attachment !== undefined
+          ? {
+              attachment: {
+                topic: field(c.attachment?.topic),
+                asset: field(c.attachment?.asset),
+              },
+            }
+          : {}),
+      };
+      event(p, "Created");
+      b.posts.unshift(p);
+      if (c.schedule) schedule(p);
+    }
+  }
+  function assigned(p: Delivery) {
+    return b.experiments?.some((e) =>
+      e.cycles.some(
+        (pair) => pair.baseline.post === p.id || pair.test.post === p.id,
+      ),
+    );
   }
   switch (c.op) {
     case "startExperiment":
@@ -214,64 +282,69 @@ export function changeBoard(
           }
       break;
     }
-    case "plan": {
+    case "plan":
+      createPlan(c);
+      break;
+    case "batch": {
       check(
-        Array.isArray(c.variants) &&
-          c.variants.length > 0 &&
-          c.variants.length <= 50 &&
-          typeof c.schedule === "boolean",
+        Array.isArray(c.rows) && c.rows.length > 0 && c.rows.length <= 31,
+        "Choose 1–31 captions.",
       );
-      const plan = randomUUID(),
-        seen = new Set<string>();
-      let source: Source | undefined;
-      if (c.source !== undefined) {
-        check(c.source && ["Post", "Video"].includes(c.source.kind));
-        source = {
-          topic: field(c.source.topic),
-          kind: c.source.kind,
-          revision: field(c.source.revision),
-        };
-        if (c.source.captionRevision !== undefined) {
-          check(source.kind === "Video");
-          source.captionRevision = field(c.source.captionRevision);
-        }
-      }
-      let brand: string | undefined;
-      for (const v of c.variants) {
-        check(v);
-        const a = account(v.account);
-        brand ??= a.brand;
+      const campaign = field(c.campaign, 80);
+      const first = c.rows[0]?.variants;
+      check(
+        Array.isArray(first) && first.length * c.rows.length <= 500,
+        "Select up to 500 deliveries.",
+      );
+      const destinations = new Set(first.map((v) => v?.account));
+      for (const row of c.rows) {
         check(
-          a.brand === brand && !seen.has(a.id),
-          "Choose distinct destinations within one brand.",
+          Array.isArray(row?.variants) &&
+            row.variants.length === first.length &&
+            row.variants.every(
+              (v) =>
+                v && destinations.has(v.account) && !account(v.account).paused,
+            ),
+          "Use the same active accounts for every caption.",
         );
-        seen.add(a.id);
-        const p: Delivery = {
-          plan,
-          id: randomUUID(),
-          title: field(c.title, 250),
-          account: a.id,
-          text: field(v.text, 10000),
-          at: date(v.at),
-          state: "draft",
-          metrics: [],
-          history: [],
-          ...(source ? { source } : {}),
-          ...(c.campaign !== undefined
-            ? { campaign: field(c.campaign, 80) }
-            : {}),
-          ...(c.attachment !== undefined
-            ? {
-                attachment: {
-                  topic: field(c.attachment?.topic),
-                  asset: field(c.attachment?.asset),
-                },
-              }
-            : {}),
-        };
-        event(p, "Created");
-        b.posts.unshift(p);
-        if (c.schedule) schedule(p);
+        createPlan({
+          op: "plan",
+          campaign,
+          title: row.title,
+          variants: row.variants,
+          schedule: c.schedule,
+        });
+      }
+      break;
+    }
+    case "retryFailed": {
+      check(
+        c.confirmed === true &&
+          Array.isArray(c.ids) &&
+          c.ids.length > 0 &&
+          c.ids.length <= 50 &&
+          new Set(c.ids).size === c.ids.length,
+      );
+      const brand = account(post(c.ids[0]).account).brand;
+      for (const id of c.ids) {
+        const p = post(id);
+        check(
+          p.retryable === true &&
+            p.state === "paused" &&
+            !p.dispatch &&
+            !p.remoteId &&
+            !p.url &&
+            account(p.account).brand === brand &&
+            !assigned(p),
+          "Choose confirmed failures within one brand. Review experimental posts separately.",
+        );
+        p.at = date(c.at);
+        delete p.retryable;
+        schedule(p);
+        event(
+          p,
+          "Retry scheduled as a manual reminder. Live delivery requires fresh approval.",
+        );
       }
       break;
     }
@@ -303,14 +376,7 @@ export function changeBoard(
           !account(p.account).paused,
         "Only active drafts and manual reminders can move.",
       );
-      check(
-        !b.experiments?.some((e) =>
-          e.cycles.some(
-            (pair) => pair.baseline.post === p.id || pair.test.post === p.id,
-          ),
-        ),
-        "Experiment assignments cannot move.",
-      );
+      check(!assigned(p), "Experiment assignments cannot move.");
       p.at = date(c.at);
       check(Date.parse(p.at) > now.getTime(), "Choose a future time.");
       if (p.state === "scheduled") schedule(p);
@@ -336,6 +402,10 @@ export function changeBoard(
       );
       for (const id of c.ids) {
         const p = post(id);
+        check(
+          c.op !== "schedule" || !p.retryable,
+          "Review the failed delivery and confirm a new retry time.",
+        );
         editable(p);
         if (c.op === "schedule") schedule(p);
         else {

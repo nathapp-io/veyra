@@ -18,6 +18,7 @@ import {
   type Ask,
 } from "./shared";
 
+import { Coverage } from "./campaign-tools";
 import { monday, performanceReport } from "./performance";
 
 function exportReport(report: ReturnType<typeof performanceReport>) {
@@ -33,12 +34,14 @@ function exportReport(report: ReturnType<typeof performanceReport>) {
 }
 
 export function Reports({
+  now,
   experiments,
   accounts,
   posts,
   save,
   ask,
 }: {
+  now: number;
   experiments?: Experiment[];
   accounts: Account[];
   posts: Delivery[];
@@ -118,6 +121,11 @@ export function Reports({
         {hours} hours only. Saving locks that window. Reports include private
         titles and links.
       </p>
+      <Coverage
+        posts={posts.filter((p) => !week || monday(p.at) === week)}
+        hours={hours}
+        now={now}
+      />
       {report.rows.map(({ records, groups }, index) => {
         const a = accounts[index];
         const measured = records.filter((r) => r.measurement);

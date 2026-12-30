@@ -249,13 +249,18 @@ export async function dispatchDue(
           Math.max(30 * 2 ** job.tries, result.retryAfterSeconds ?? 0),
         );
         event(row, "Transient provider error. Waiting before retry.");
-      } else
+      } else {
         hold(row, result.status === "manual" ? "Post manually" : result.reason);
-      if (job.state === "queued" && expired(Date.parse(job.next)))
+        if (valid && (result.status === "failed" || result.status === "retry"))
+          row.retryable = true;
+      }
+      if (job.state === "queued" && expired(Date.parse(job.next))) {
         hold(
           row,
           "Retry exceeds approved publication window. Review schedule.",
         );
+        if (result.status === "retry") row.retryable = true;
+      }
       try {
         await store.save({ ...fresh, version: fresh.version + 1 });
         return;

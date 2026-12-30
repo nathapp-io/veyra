@@ -200,3 +200,9 @@ Completed in [Demo Mode](social-demo.md#campaign-tools). All actions stay in the
 | V5 | Campaign performance CSV | Platform and total rows, quoted names, account and window filters |
 
 [Browser trial](../apps/web/test/social-campaign.mjs) passed alongside 19 logic tests, 13 browser regressions, lint, type checks and production build. Provider behavior and real performance remain untested.
+
+## V1–V5 · Owner workspace rollout · 30 December 2026 MYT
+
+Implemented [owner campaign operations](social-operations.md#owner-campaign-workflow) on the versioned PostgreSQL board. V1 reschedules confirmed failures as manual reminders with fresh individual approval required for live delivery. V2 separates waiting, ready and measured windows. V3 and V5 compare named campaigns and export account summaries and comparable organic groups. V4 supports atomic draft or reminder batches with account-specific edits.
+
+Verified lint, types, production build, 1,021 API tests, 14 social browser tests, the [temporary PostgreSQL table check](social-stage.md#optional-campaign-storage-check), unchanged stage fixtures and the seven-day demo regression. No external publication or provider acceptance testing.

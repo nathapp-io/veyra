@@ -32,17 +32,105 @@ export function Queue({
     ids: [],
   });
   const ids = selection.version === b.version ? selection.ids : [];
+  const [retryAt, time] = useState("");
+  const canRetry = (p: Delivery) =>
+    p.retryable &&
+    p.state === "paused" &&
+    !accountOf(p).paused &&
+    !p.dispatch &&
+    !b.stale.includes(p.id) &&
+    !drafts.get(p.id).baseline &&
+    !b.experiments?.some((e) =>
+      e.cycles.some((c) => c.baseline.post === p.id || c.test.post === p.id),
+    );
+  const failed = filtered.filter(canRetry);
+  const selected = filtered.filter((p) => ids.includes(p.id));
+  const ready =
+    selected.length > 0 &&
+    selected.every(canRetry) &&
+    new Set(selected.map((p) => accountOf(p).brand)).size === 1 &&
+    new Set(selected.map((p) => p.account)).size === selected.length;
   const rows = calendar
     ? [...filtered].sort((a, b) => a.at.localeCompare(b.at))
     : filtered;
   return (
     <>
+      {failed.length > 0 && (
+        <div className="box">
+          <h3>Retry failed deliveries</h3>
+          <p>
+            Select one confirmed failure per active account within a brand. This
+            creates manual reminders. Each live delivery requires new approval.
+          </p>
+          <div className="line">
+            <button
+              onClick={() =>
+                select({
+                  version: b.version,
+                  ids: failed
+                    .filter(
+                      (p, i) =>
+                        accountOf(p).brand === accountOf(failed[0]).brand &&
+                        failed.findIndex((q) => q.account === p.account) === i,
+                    )
+                    .slice(0, 50)
+                    .map((p) => p.id),
+                })
+              }
+            >
+              Select failures · {accountOf(failed[0]).brand}
+            </button>
+            <label>
+              Retry time · MYT
+              <input
+                type="datetime-local"
+                value={retryAt}
+                onChange={(e) => time(e.target.value)}
+              />
+            </label>
+            <button
+              disabled={
+                !ready ||
+                !Number.isFinite(Date.parse(retryAt + "+08:00")) ||
+                ids.length > 50
+              }
+              onClick={() => {
+                if (
+                  confirm(
+                    "Schedule " +
+                      ids.length +
+                      " retry reminders for " +
+                      retryAt.replace("T", " ") +
+                      " MYT?\n" +
+                      selected
+                        .map((p) => label(accountOf(p)) + " · " + p.title)
+                        .join("\n") +
+                      "\nNo live approval will be reused.",
+                  )
+                )
+                  save(
+                    {
+                      op: "retryFailed",
+                      ids,
+                      at: new Date(retryAt + "+08:00").toISOString(),
+                      confirmed: true,
+                    },
+                    () => time(""),
+                  );
+              }}
+            >
+              Retry selected · {ids.length}
+            </button>
+          </div>
+        </div>
+      )}
       {!!ids.length && (
         <div className="line">
           <b>{ids.length} selected</b>
           {(["schedule", "pause", "cancel"] as const).map((op) => (
             <button
               key={op}
+              disabled={op === "schedule" && selected.some((p) => p.retryable)}
               onClick={() => {
                 if (op !== "cancel" || confirm("Cancel these reminders?"))
                   save({ op, ids });
@@ -95,9 +183,11 @@ export function Queue({
                     ? "Live · " + p.dispatch.state
                     : stale
                       ? "Source needs review"
-                      : due(p)
-                        ? "Due now"
-                        : p.state}
+                      : p.retryable
+                        ? "Delivery failed"
+                        : due(p)
+                          ? "Due now"
+                          : p.state}
                 </span>
               </div>
               <h3>{p.title}</h3>

@@ -34,3 +34,7 @@ node apps/api/test/social-stage.mjs stop ../../private/veyra/social-stage
 Stop shuts down the web app, API and database. The container and private credentials persist for the next start. If you interrupt the launcher, use stop to stop PostgreSQL too. The container is named `veyra-social-stage`. PostgreSQL, API and web use 127.0.0.1 ports 51845, 51846 and 51847 respectively. Leave these free before starting. The launcher refuses a container belonging to another installation.
 
 This profile omits inherited provider, vault and model settings. Do not enter real customer data, add credentials or expose the stage to a network. Use a separate approved installation for [identity checks](social-grants.md#controlled-identity-check) and [provider sync](social-sync.md). Explicit authorization is required before live reads, public posts or replies.
+
+## Optional campaign storage check
+
+With the stage running, execute `node apps/api/test/social-campaign-stage.mjs ../../private/veyra/social-stage` from the checkout root. This uses PostgreSQL session-local tables based on the migrated social schema. It checks four-network scheduling, rejection of a conflicting batch, failure flags and manual retry reminders. The stage board stays unchanged.

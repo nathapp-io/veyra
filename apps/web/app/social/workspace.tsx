@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { label, local, iso, form, value, type Save } from "./shared";
+import { BatchPlanner, Compare } from "./campaign-tools";
 import { monday } from "./performance";
 import { Platform } from "./demo/visuals";
 
@@ -163,12 +164,14 @@ export function Overview({
 
 export function Campaigns({
   b,
+  now,
   accounts,
   posts,
   save,
   open,
 }: Scope & {
   b: SocialView;
+  now: number;
   save: Save;
   open: (brand: string, name: string) => void;
 }) {
@@ -181,8 +184,8 @@ export function Campaigns({
     new Set(eligible.flatMap((p) => (p.campaign ? [p.campaign] : []))),
   );
   return (
-    <div className="grid">
-      <div className="box">
+    <>
+      <div className="line">
         <h2>Campaigns</h2>
         <label>
           Campaign brand
@@ -192,75 +195,95 @@ export function Campaigns({
             ))}
           </select>
         </label>
-        {!names.length && (
-          <p>Select posts and enter a name to create a campaign.</p>
-        )}
-        {names.map((name) => {
-          const group = eligible.filter((p) => p.campaign === name),
-            stats = summarize(group);
-          return (
-            <article key={name} className="campaign-card">
-              <h3>{name}</h3>
-              <p>
-                {new Set(group.map((p) => p.account)).size} accounts ·{" "}
-                {stats.recorded} of {group.length} recorded ·{" "}
-                {group.filter((p) => p.state === "scheduled").length} scheduled
-              </p>
-              <p>
-                {stats.measured ? stats.views.toLocaleString("en-US") : "—"}{" "}
-                organic views in the first 24 hours · {stats.measured} measured
-              </p>
-              <button onClick={() => open(brand, name)}>
-                View campaign posts
-              </button>
-            </article>
-          );
-        })}
       </div>
-      <form
-        className="box"
-        key={brand + b.version}
-        onSubmit={form((f) => {
-          const name = value(f, "campaign").trim();
-          const ids = f.getAll("posts").map(String);
-          if (!ids.length) return alert("Select at least one post.");
-          if (name || confirm("Remove selected posts from their campaigns?"))
-            save({ op: "campaign", name: name || null, ids });
-        })}
-      >
-        <h2>Organize posts</h2>
-        <label>
-          Campaign name
-          <input
-            name="campaign"
-            maxLength={80}
-            list="campaign-names"
-            placeholder="New or existing name"
-          />
-        </label>
-        <datalist id="campaign-names">
-          {names.map((n) => (
-            <option key={n}>{n}</option>
-          ))}
-        </datalist>
-        <p>
-          Each post belongs to one campaign. Leave the name blank to remove
-          selected posts. Delivery times stay unchanged.
-        </p>
-        <div className="scroll-list">
-          {eligible.map((p) => (
-            <label key={p.id}>
-              <input type="checkbox" name="posts" value={p.id} /> {p.title} ·{" "}
-              {label(accounts.find((a) => a.id === p.account)!)} ·{" "}
-              {p.campaign ?? "Unassigned"}
-            </label>
-          ))}
+      <BatchPlanner
+        key={"batch" + brand}
+        accounts={accounts.filter((a) => a.brand === brand)}
+        save={save}
+        now={now}
+      />
+      <Compare
+        key={brand}
+        names={names}
+        accounts={accounts.filter((a) => a.brand === brand)}
+        posts={eligible}
+        now={now}
+      />
+      <div className="grid">
+        <div className="box">
+          <h2>Campaign posts</h2>
+          {!names.length && (
+            <p>Select posts and enter a name to create a campaign.</p>
+          )}
+          {names.map((name) => {
+            const group = eligible.filter((p) => p.campaign === name),
+              stats = summarize(group);
+            return (
+              <article key={name} className="campaign-card">
+                <h3>{name}</h3>
+                <p>
+                  {new Set(group.map((p) => p.account)).size} accounts ·{" "}
+                  {stats.recorded} of {group.length} recorded ·{" "}
+                  {group.filter((p) => p.state === "scheduled").length}{" "}
+                  scheduled
+                </p>
+                <p>
+                  {stats.measured ? stats.views.toLocaleString("en-US") : "—"}{" "}
+                  organic views in the first 24 hours · {stats.measured}{" "}
+                  measured
+                </p>
+                <button onClick={() => open(brand, name)}>
+                  View campaign posts
+                </button>
+              </article>
+            );
+          })}
         </div>
-        <button disabled={!eligible.length} className="primary">
-          Update selected posts
-        </button>
-      </form>
-    </div>
+        <form
+          className="box"
+          key={brand + b.version}
+          onSubmit={form((f) => {
+            const name = value(f, "campaign").trim();
+            const ids = f.getAll("posts").map(String);
+            if (!ids.length) return alert("Select at least one post.");
+            if (name || confirm("Remove selected posts from their campaigns?"))
+              save({ op: "campaign", name: name || null, ids });
+          })}
+        >
+          <h2>Organize posts</h2>
+          <label>
+            Campaign name
+            <input
+              name="campaign"
+              maxLength={80}
+              list="campaign-names"
+              placeholder="New or existing name"
+            />
+          </label>
+          <datalist id="campaign-names">
+            {names.map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </datalist>
+          <p>
+            Each post belongs to one campaign. Leave the name blank to remove
+            selected posts. Delivery times stay unchanged.
+          </p>
+          <div className="scroll-list">
+            {eligible.map((p) => (
+              <label key={p.id}>
+                <input type="checkbox" name="posts" value={p.id} /> {p.title} ·{" "}
+                {label(accounts.find((a) => a.id === p.account)!)} ·{" "}
+                {p.campaign ?? "Unassigned"}
+              </label>
+            ))}
+          </div>
+          <button disabled={!eligible.length} className="primary">
+            Update selected posts
+          </button>
+        </form>
+      </div>
+    </>
   );
 }
 
