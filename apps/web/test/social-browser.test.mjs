@@ -739,3 +739,97 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
   await page.getByLabel("Brand filter").selectOption("Second");
   assert.equal(await page.getByText("Garden openings").count(), 0);
 });
+
+test("mobile weekly proposal stays local, respects locks and compares weeks", async (t) => {
+  const { page } = await studio(t, { width: 390, height: 844 });
+  await page.clock.setFixedTime(new Date("2026-12-30T00:00:00Z"));
+  const accounts = ["Garden", "Other"].map((id) => ({
+    id,
+    brand: id,
+    network: "instagram",
+    name: id,
+    language: "English",
+    paused: false,
+  }));
+  const posts = ["Mint", "Tea", "Rose", "Outside"].map((id, i) => ({
+    id,
+    title: id,
+    text: id,
+    state: "draft",
+    account: i === 3 ? "Other" : "Garden",
+    at: "2027-01-01T00:00:00Z",
+    history: [],
+    metrics: [],
+  }));
+  let writes = 0;
+  await page.route("**/api/social", (route) => {
+    if (route.request().method() !== "GET") writes++;
+    return route.fulfill({
+      json: {
+        ret: 0,
+        data: {
+          version: 1,
+          accounts,
+          brands: ["Garden", "Other"],
+          posts,
+          stale: [],
+          inbox: [],
+          durable: false,
+        },
+      },
+    });
+  });
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await page.goto(studioBase() + "/social");
+  await click("Weekly plan");
+  await page.getByText(/Select one brand or account/).waitFor();
+  await page.getByLabel("Account filter").selectOption("Garden");
+  assert.equal(await page.getByLabel(/Outside/).count(), 0);
+  for (const id of ["Mint", "Tea", "Rose"])
+    await page.getByLabel(new RegExp(id + " · Instagram")).fill("2.25");
+  await page.getByLabel("Remaining MYR").fill("4.50");
+  await click("Generate week");
+  await page.getByText(/2 proposed · MYR 4.50/).waitFor();
+  await page.getByRole("button", { name: "Lock", exact: true }).first().click();
+  await page
+    .getByRole("button", { name: "Dismiss", exact: true })
+    .last()
+    .click();
+  await page.getByRole("heading", { name: "Tea", exact: true }).waitFor();
+  await click("Undo");
+  await page.getByRole("heading", { name: "Rose", exact: true }).waitFor();
+  const downloaded = page.waitForEvent("download");
+  await click("Download proposal");
+  const file = await downloaded;
+  const { readFile } = await import("node:fs/promises");
+  const output = await readFile(await file.path(), "utf8");
+  assert.match(output, /Mint.*Locked/);
+  assert.match(output, /Estimated MYR 4.50 of 4.50/);
+  assert.doesNotMatch(output, /Tea|Outside/);
+  await page.getByLabel("Remaining MYR").fill("1");
+  await click("Generate week");
+  await page.getByText(/locked suggestion no longer fits/).waitFor();
+  await click("Unlock");
+  await click("Generate week");
+  await page.getByText(/0 proposed/).waitFor();
+  await click("Discard preview");
+  await page.getByText("Compare two completed weeks").click();
+  for (const [k, w] of [
+    ["Manual", "2026-12-07"],
+    ["Assisted", "2026-12-14"],
+  ]) {
+    await page.getByLabel(k + " Monday").fill(w);
+    await page.getByLabel(k + " minutes").fill(k === "Manual" ? "30" : "15");
+    await page.getByLabel(k + " corrections").fill(k === "Manual" ? "1" : "2");
+  }
+  await click("Compare weeks");
+  await page.getByText(/Minutes saved 15.*Change in corrections 1/).waitFor();
+  await page.getByText(/Return to manual planning/).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  assert.equal(writes, 0);
+});

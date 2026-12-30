@@ -9,6 +9,7 @@ import { Inbox } from "./inbox";
 import { Queue } from "./queue";
 import { Experiments } from "./experiments";
 import { Ideas } from "./ideas";
+import { Planner } from "./planner";
 import { Weekly } from "./weekly";
 import { Reports } from "./reports";
 import { useDeliveryDrafts } from "./delivery-editor";
@@ -20,6 +21,7 @@ const tabs = [
   "Accounts",
   "Analytics",
   "Weekly brief",
+  "Weekly plan",
   "Ideas",
   "Experiments",
   "Inbox",
@@ -336,6 +338,17 @@ export default function Social() {
               calendar={tab === "Calendar"}
             />
           </>
+        )}
+        {now > 0 && (
+          <div hidden={tab !== "Weekly plan"}>
+            <Planner
+              key={JSON.stringify([brand, account, b.version, b.stale])}
+              board={b}
+              brand={brand}
+              account={account}
+              now={now}
+            />
+          </div>
         )}
         {tab === "Experiments" && (
           <Experiments board={b} accounts={visible} now={now} save={save} />

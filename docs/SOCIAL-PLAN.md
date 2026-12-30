@@ -128,4 +128,10 @@ Implemented and verified locally in [Social studio → Experiments](social-opera
 - [Migration 0023](../apps/api/prisma/migrations/0023_social_experiments/migration.sql) persists plans and cycles. [PostgreSQL recovery](../apps/api/test/social-recovery.mjs) checks concurrent assignment and restored references. A seeded upgrade from 0020 passed.
 - Build, Prisma validation, lint, type checks, 259 focused API tests, six analytics tests and eight browser tests passed with synthetic data. No real posts were published. The agreement rule is descriptive and cannot establish causality.
 
-Next planned milestone is L5, a proposed weekly calendar within budget, frequency and brand constraints, with controls to lock, undo and dismiss suggestions.
+## L5 · Adaptive planning · 30 Dec 2026 MYT
+
+Implemented locally in [Social studio → Weekly plan](social-operations.md#weekly-plan). The browser proposes times for existing drafts across one brand or account using remaining MYR, frequency limits, occupied days, weekly brief evidence and comparable timing experiments. Operators can lock, dismiss, undo, download or discard proposals. No schedule or approval changes.
+
+- [Planning tests](../apps/web/test/social-planning.test.mjs) cover scope, budget, locks, MYT boundaries, conflicting evidence and incomplete outcomes. [Mobile checks](../apps/web/test/social-browser.test.mjs) exercise review, download and comparison without saving posts.
+- Build, lint, type checks, ten planning and analytics tests and nine browser tests passed locally. No new migration or external service is required.
+- **Field evaluation remains open.** Compare manual and assisted weeks for planning time, corrections, cost per meaningful engagement and video completion using the [evaluation guide](social-operations.md#evaluate-assisted-planning). Return to manual planning if quality falls. Synthetic checks do not establish savings or improved results.
