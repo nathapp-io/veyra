@@ -37,11 +37,12 @@ async function request<T>(
 
 export function ResearchPanel({
   topicId,
-  onBack,
+  onBack, onPrepare,
   backLabel = "Back to topic",
 }: {
   topicId: string;
   onBack: () => void;
+  onPrepare?: () => void;
   backLabel?: string;
 }) {
   const base = "/api/topics/" + encodeURIComponent(topicId);
@@ -117,6 +118,8 @@ export function ResearchPanel({
       <button className="secondary" type="button" onClick={onBack}>
         {backLabel}
       </button>
+      {onPrepare && research?.claims.some(c=>c.status==="verified") &&
+        <button type="button" className="primary" disabled={busy} onClick={onPrepare}>Prepare brief →</button>}
       {error && (
         <div role="alert">
           {error}{" "}

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Account,
   Delivery,
@@ -38,6 +38,41 @@ const tabs = [
   "Inbox",
 ] as const;
 type Tab = (typeof tabs)[number] | "Compose";
+const primary = ["Overview", "Posts", "Calendar", "Inbox"];
+function PreviewDialog({
+  busy,
+  close,
+  children,
+}: {
+  busy: boolean;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    el.querySelector("textarea")?.focus();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="box dialog"
+      aria-label="AI preview"
+      aria-describedby="request-info"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) {
+          dialog.current?.close();
+          close();
+        }
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
 export default function Social() {
   const [videoCampaign, seedCampaign] = useState("");
   const [videoMode, video] = useState(false),
@@ -46,7 +81,7 @@ export default function Social() {
   const [media, attach] = useState<SocialAsset>();
   const [campaign, scope] = useState("");
   const [board, set] = useState<SocialView>(),
-    [tab, go] = useState<Tab>("Posts"),
+    [tab, setTab] = useState<Tab>("Posts"),
     [brand, filter] = useState(""),
     [account, choose] = useState(""),
     [status, limit] = useState("");
@@ -58,6 +93,94 @@ export default function Social() {
   const [prompt, ask] = useState(""),
     [answer, show] = useState(""),
     [now, tick] = useState(0);
+  const [more, expand] = useState(false);
+  const [draftId, keepDraft] = useState(0);
+  const [dirty, mark] = useState(false);
+  const [receipt, announce] = useState("");
+  const message = useRef<HTMLParagraphElement>(null);
+  const [promptOpen, openPrompt] = useState(false);
+  function preview(text: string) {
+    warn("");
+    ask(text);
+    show("");
+    openPrompt(true);
+  }
+  function closePreview() {
+    openPrompt(false);
+    ask("");
+    show("");
+    warn("");
+  }
+  function go(next: Tab) {
+    if (busy && next === "Compose") return;
+    warn("");
+    window.scrollTo(0, 0);
+    expand(false);
+    announce("");
+    setTab(next);
+    const url = new URL(location.href);
+    url.search = "";
+    url.searchParams.set("section", next);
+    if (url.href !== location.href) history.pushState(null, "", url);
+  }
+  useEffect(() => {
+    if (!dirty) return;
+    function protect(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [dirty]);
+  useEffect(() => {
+    if (receipt || error) {
+      message.current?.focus();
+      message.current?.scrollIntoView({ block: "start" });
+    }
+  }, [receipt, error]);
+  useEffect(() => {
+    if (!board) return;
+    const url = new URL(location.href);
+    if (url.searchParams.has("topic") || url.searchParams.has("setup")) return;
+    url.searchParams.set("section", tab);
+    for (const [k, v] of Object.entries({ account, status, production })) {
+      if (v) url.searchParams.set(k, v);
+      else url.searchParams.delete(k);
+    }
+    history.replaceState({ ...history.state, brand, campaign }, "", url);
+  }, [board, tab, brand, account, status, production, campaign]);
+  useEffect(() => {
+    if (!board) return;
+    const back = () => {
+      const params = new URLSearchParams(location.search);
+      const next =
+        params.get("section") ??
+        (params.has("topic")
+          ? "Compose"
+          : params.has("setup")
+            ? "Accounts"
+            : "Posts");
+      filter(history.state?.brand ?? "");
+      scope(history.state?.campaign ?? "");
+      choose(params.get("account") ?? "");
+      limit(params.get("status") ?? "");
+      focusTopic(params.get("production") ?? "");
+      announce("");
+      warn("");
+      expand(false);
+      if (next === "Compose" && !draftId) {
+        setTab("Posts");
+        return;
+      }
+      setTab(
+        next === "Compose" || tabs.some((t) => t === next)
+          ? (next as Tab)
+          : "Posts",
+      );
+    };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [board, draftId]);
   async function run(fn: () => Promise<void>) {
     wait(true);
     warn("");
@@ -74,25 +197,41 @@ export default function Social() {
       const b = await request<SocialView>("social", secret);
       set(b);
       unlock(secret);
-      if (!b.brands.length) go("Accounts");
+      const params = new URLSearchParams(location.search);
+      const section = params.get("section");
+      if (!board) {
+        const selected = b.accounts.find((a) => a.id === params.get("account"));
+        choose(selected?.id ?? "");
+        const previous = history.state?.brand;
+        filter(
+          selected?.brand ?? (b.brands.includes(previous) ? previous : ""),
+        );
+        scope(history.state?.campaign ?? "");
+        limit(params.get("status") ?? "");
+        focusTopic(params.get("production") ?? "");
+      }
+      if (!b.brands.length) setTab("Accounts");
+      else if (!board && tabs.some((t) => t === section))
+        setTab(section as Tab);
       else if (
         !board &&
         new URLSearchParams(location.search).get("production")
       ) {
         focusTopic(new URLSearchParams(location.search).get("production")!);
-        go("Posts");
+        setTab("Posts");
       } else if (!board && b.durable)
-        go((t) => (t === "Posts" ? "Overview" : t));
+        setTab((t) => (t === "Posts" ? "Overview" : t));
     });
   }
   useEffect(() => {
     const t = new URLSearchParams(location.search).get("topic");
     if (t) {
       pick(t);
-      go("Compose");
+      keepDraft(1);
+      setTab("Compose");
     }
     if (!t && new URLSearchParams(location.search).get("setup") === "1")
-      go("Accounts");
+      setTab("Accounts");
     refresh("");
     tick(Date.now());
     const i = setInterval(() => tick(Date.now()), 30000);
@@ -184,7 +323,20 @@ export default function Social() {
     choose("");
     limit("");
   }
-  function compose(p?: Delivery, asset?: SocialAsset, ai = false) {
+  function compose(
+    p?: Delivery,
+    asset?: SocialAsset,
+    ai = false,
+    newCampaign = false,
+  ) {
+    if (dirty && !p && !asset && ai === videoMode && !newCampaign) {
+      go("Compose");
+      return true;
+    }
+    if (dirty && !confirm("Discard the unfinished draft and start another?"))
+      return false;
+    keepDraft((id) => id + 1);
+    mark(!!asset || !!p);
     video(ai || !!p?.production);
     seedCampaign(campaign);
     focusTopic("");
@@ -193,9 +345,30 @@ export default function Social() {
     pick("");
     changeBrand(p ? accountOf(p).brand : brand);
     go("Compose");
+    return true;
+  }
+  function navButton(t: (typeof tabs)[number]) {
+    return (
+      <button
+        key={t}
+        aria-pressed={t === tab}
+        onClick={() => {
+          go(t);
+          focusTopic("");
+          scope("");
+          warn("");
+          limit("");
+        }}
+      >
+        {t}
+        {t === "Inbox" ? " · " + b.inbox.filter((m) => !m.closed).length : ""}
+      </button>
+    );
   }
   return (
-    <div className="social studio-work">
+    <div
+      className={"social studio-work" + (tab === "Compose" ? " composing" : "")}
+    >
       <div className="line studio-top">
         <a href="/" className="wordmark">
           Veyra
@@ -211,10 +384,10 @@ export default function Social() {
           Refresh
         </button>
       </div>
-      <div className="line title">
+      <div className="line title" hidden={tab === "Compose"}>
         <h1>Social studio</h1>
         <button
-          disabled={!b.accounts.length || tab === "Compose"}
+          disabled={!b.accounts.length || tab === "Compose" || busy}
           onClick={() => compose(undefined, undefined, true)}
         >
           Create AI video
@@ -222,38 +395,56 @@ export default function Social() {
         <button
           className="primary"
           onClick={() => compose()}
-          disabled={!b.accounts.length || tab === "Compose"}
+          disabled={!b.accounts.length || tab === "Compose" || busy}
         >
           ＋ New post
         </button>
       </div>
+      {dirty && tab !== "Compose" && (
+        <button disabled={busy} onClick={() => go("Compose")}>
+          Resume unfinished {videoMode ? "video" : "post"}
+        </button>
+      )}
       <Health board={board} secret={key} />
       <div
         className="line tabs"
         role="navigation"
         aria-label="Social workspace"
       >
-        {tabs.map((t) => (
-          <button
-            key={t}
-            aria-pressed={t === tab}
-            onClick={() => {
-              go(t);
-              focusTopic("");
-              scope("");
-              warn("");
-              limit("");
-            }}
-          >
-            {t}
-            {t === "Inbox"
-              ? " · " + b.inbox.filter((m) => !m.closed).length
-              : ""}
-          </button>
-        ))}
+        {tabs.filter((t) => primary.includes(t)).map(navButton)}
+        <button
+          aria-label="More tools"
+          aria-expanded={more}
+          aria-controls="more-tools"
+          onClick={() => expand(!more)}
+        >
+          More {more ? "▴" : "▾"}
+        </button>
       </div>
-      {error && (
-        <p className="notice" role="alert">
+      {!primary.includes(tab) && tab !== "Compose" && (
+        <h2 className="section-title">{tab}</h2>
+      )}
+      <div id="more-tools" hidden={!more}>
+        <div className="extra-tools">
+          {[
+            ["Plan", "Campaigns", "Weekly plan", "Ideas"],
+            ["Insights", "Analytics", "Weekly brief", "Experiments"],
+            ["Workspace", "Media", "Accounts"],
+          ].map(([label, ...items]) => (
+            <section key={label}>
+              <h2>{label}</h2>
+              {tabs.filter((t) => items.includes(t)).map(navButton)}
+            </section>
+          ))}
+        </div>
+      </div>
+      {receipt && !error && tab === "Posts" && (
+        <p role="status" ref={message} tabIndex={-1} className="save-result">
+          {receipt}
+        </p>
+      )}
+      {error && !promptOpen && (
+        <p className="notice" role="alert" ref={message} tabIndex={-1}>
           {error}
         </p>
       )}
@@ -340,7 +531,7 @@ export default function Social() {
         {tab === "Campaigns" && (
           <Campaigns
             createVideo={(s, n) => {
-              compose(undefined, undefined, true);
+              if (!compose(undefined, undefined, true, true)) return;
               changeBrand(s);
               seedCampaign(n);
             }}
@@ -375,25 +566,59 @@ export default function Social() {
             secret={key}
           />
         )}
-        {tab === "Compose" && (
-          <Composer
-            videoMode={videoMode}
-            videoCampaign={videoCampaign}
-            b={b}
-            initial={brand}
-            media={media}
-            secret={key}
-            topic={topic}
-            copy={copy}
-            ask={ask}
-            save={(cmd) =>
-              save(cmd, () => {
-                if (cmd.op === "group") return;
-                go("Posts");
-                changeBrand("");
-              })
-            }
-          />
+        {(tab === "Compose" || (dirty && draftId > 0)) && (
+          <div
+            key={draftId}
+            hidden={tab !== "Compose"}
+            onChangeCapture={() => mark(true)}
+            onClickCapture={(e) => {
+              if ((e.target as Element).closest("button[type=button]"))
+                mark(true);
+            }}
+          >
+            {dirty && (
+              <button
+                onClick={() => {
+                  if (confirm("Discard the unfinished draft?")) {
+                    keepDraft(0);
+                    mark(false);
+                    go("Posts");
+                  }
+                }}
+              >
+                Discard draft
+              </button>
+            )}
+            <Composer
+              videoMode={videoMode}
+              videoCampaign={videoCampaign}
+              b={b}
+              initial={brand}
+              media={media}
+              secret={key}
+              topic={topic}
+              copy={copy}
+              ask={preview}
+              save={(cmd) =>
+                save(cmd, () => {
+                  if (cmd.op !== "plan") return;
+                  keepDraft(0);
+                  mark(false);
+                  go("Posts");
+                  focusTopic("");
+                  changeBrand("");
+                  const count = cmd.variants.length;
+                  announce(
+                    cmd.schedule
+                      ? count + " reminders scheduled · Nothing published"
+                      : count +
+                          (count === 1 ? " draft" : " drafts") +
+                          " saved · No reminders scheduled",
+                  );
+                })
+              }
+            />
+          </div>
         )}
         {(tab === "Posts" || tab === "Calendar") && (
           <>
@@ -477,7 +702,7 @@ export default function Social() {
           <div hidden={tab !== "Weekly plan"}>
             <button
               onClick={() =>
-                ask(
+                preview(
                   "Suggest a seven-day content plan in MYT for " +
                     visible.length +
                     " accounts with " +
@@ -511,7 +736,7 @@ export default function Social() {
           />
         )}
         {tab === "Weekly brief" && (
-          <Weekly accounts={visible} posts={posts} ask={ask} now={now} />
+          <Weekly accounts={visible} posts={posts} ask={preview} now={now} />
         )}
         {tab === "Analytics" && (
           <Reports
@@ -520,76 +745,77 @@ export default function Social() {
             accounts={visible}
             posts={posts.filter((p) => p.state === "recorded")}
             save={save}
-            ask={ask}
+            ask={preview}
           />
         )}
         {tab === "Inbox" && (
-          <Inbox {...{ b, visible, save, sync, ask }} canSend={!!key} />
+          <Inbox
+            {...{ b, visible, save, sync, ask: preview }}
+            canSend={!!key}
+          />
         )}
       </fieldset>
-      {prompt && (
-        <div className="shade">
-          <div className="box dialog" role="dialog" aria-label="AI preview">
-            <h2>Review AI request</h2>
-            <p>
-              {b.model
-                ? b.model.provider + " · " + b.model.modelId
-                : "No model configured. You can still edit manually."}{" "}
-              Remove personal information before sending.
-            </p>
-            <textarea
-              aria-label="AI request"
-              value={prompt}
-              onChange={(e) => {
-                ask(e.target.value);
-                show("");
-              }}
+      {promptOpen && (
+        <PreviewDialog busy={busy} close={closePreview}>
+          <h2>Review AI request</h2>
+          <p id="request-info">
+            {b.model
+              ? b.model.provider + " · " + b.model.modelId
+              : "No model configured. You can still edit manually."}{" "}
+            Remove personal information before sending.
+          </p>
+          <textarea
+            aria-label="AI request"
+            value={prompt}
+            onChange={(e) => {
+              ask(e.target.value);
+              show("");
+            }}
+            disabled={busy}
+          />
+          <div className="line">
+            <button
+              disabled={busy || !b.model || !prompt.trim()}
+              onClick={() =>
+                void run(async () =>
+                  show(
+                    (
+                      await request<{ text: string }>("social/suggest", key, {
+                        prompt,
+                        model: b.model,
+                        confirmed: true,
+                      })
+                    ).text,
+                  ),
+                )
+              }
+            >
+              Send to model
+            </button>
+            <button
               disabled={busy}
-            />
-            <div className="line">
+              onClick={(e) => {
+                e.currentTarget.closest("dialog")?.close();
+                closePreview();
+              }}
+            >
+              Close
+            </button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {answer && (
+            <>
+              <p>{answer}</p>
               <button
-                disabled={busy || !b.model}
                 onClick={() =>
-                  void run(async () =>
-                    show(
-                      (
-                        await request<{ text: string }>("social/suggest", key, {
-                          prompt,
-                          model: b.model,
-                          confirmed: true,
-                        })
-                      ).text,
-                    ),
-                  )
+                  void run(() => navigator.clipboard.writeText(answer))
                 }
               >
-                Send to model
+                Copy suggestion
               </button>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  ask("");
-                  show("");
-                }}
-              >
-                Close
-              </button>
-            </div>
-            {error && <p role="alert">{error}</p>}
-            {answer && (
-              <>
-                <p>{answer}</p>
-                <button
-                  onClick={() =>
-                    void run(() => navigator.clipboard.writeText(answer))
-                  }
-                >
-                  Copy suggestion
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+            </>
+          )}
+        </PreviewDialog>
       )}
     </div>
   );

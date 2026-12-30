@@ -20,6 +20,10 @@ export function TopicSections({topic, go, current, disabled}: {
   topic: Topic; go: Go; current: Destination; disabled: boolean;
 }) {
   const overview = current === "view";
+  useEffect(()=>{
+    const active=document.querySelector<HTMLElement>('.topic-tabs [aria-current="page"]');
+    if(active && active.offsetParent) active.scrollIntoView({block:"nearest",inline:"nearest"});
+  },[current]);
   return <div className={overview ? "topic-grid" : "topic-tabs"} role="navigation" aria-label="Topic sections">
     {!overview && <button type="button" disabled={disabled} onClick={() => go("view")}>Overview</button>}
     {sections.map(([key, name, description, path]) => {
@@ -148,7 +152,7 @@ export function Generate({topic,go}: {topic: Topic;go: Go}) {
   const decoded = head && decodeStoryboard(head.revision.text);
   const ready = inputs.brief.history.some(entry=>!entry.needsReview);
   return <section className="generate-area" aria-label="Generate">
-    <h2>Generate</h2>
+    <h2>Production tools</h2>
     <p>Choose what to make from your saved work. Generating files here keeps your drafts unchanged.</p>
     {!ready && <div className="studio-files">
       {inputs.brief.verified.length === 0 ? <>

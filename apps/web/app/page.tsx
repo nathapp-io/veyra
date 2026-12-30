@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Progress, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
 import { BriefPanel } from "./brief";
 import { StudioRun } from "./studio-run";
@@ -304,6 +305,7 @@ export default function Studio() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [detail, setDetail] = useState<Topic | null>(null);
+  const [returnTool, setReturnTool] = useState<Destination>();
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
   // Each opening of a topic is a distinct session, so delayed responses from
   // an earlier opening cannot initialize the new session's view or draft.
@@ -493,6 +495,8 @@ export default function Studio() {
 
   function navigate(target: Destination) {
     if (pendingRef.current || !confirmOutputsDiscard()) return;
+    if (detailMode==="outputs" && (target==="research" || target==="brief")) setReturnTool(destination);
+    else if(target!=="brief" && target!=="research") setReturnTool(undefined);
     setResearchReturn("view");
     setDestination(target);
     setDetailMode(target === "brief" || target === "research" || target === "generate" || target === "studio" || target === "view" ? target : "outputs");
@@ -513,6 +517,7 @@ export default function Studio() {
     setPending(null);
     if (push) history.pushState(null, "", address(topic, collection));
     applyDetail(topic);
+    setReturnTool(undefined);
     setDestination("view");
     setDetailMode(generate ? "generate" : "view");
     setRenameTitle(topic.title);
@@ -701,6 +706,8 @@ export default function Studio() {
   }
 
   const current = collections[collection];
+  const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library");
+  const detailProgress = detail ? progress?.get(detail.id) : undefined;
   const rows = current.status === "ready" ? current.rows : [];
   const needle = query.trim().toLowerCase();
   const visible = ordered(
@@ -807,7 +814,7 @@ export default function Studio() {
                 <span className="count" data-role="count">
                   {visible.length}
                 </span>
-                <span className="muted">of {rows.length} topics</span>
+                <span className="muted">{rows.length===visible.length ? rows.length===1?"topic":"topics" : "of "+rows.length+" topics"}</span>
               </p>
             )}
             <button type="button" className="primary" onClick={openDialog}>
@@ -904,11 +911,13 @@ export default function Studio() {
 
           {state === "ready" && visible.length > 0 && (
             <div className={view === "list" ? "grid list" : "grid"}>
-              {visible.map((topic, index) => (
+              {visible.map((topic) => (
                 <TopicCard
                   key={topic.id}
                   topic={topic}
-                  seed={index}
+                  progress={progress?.get(topic.id)}
+                  loading={!progress}
+                  resume={target=>{openTopic(topic);navigate(target)}}
                   active={collection === "active"}
                   onOpen={openTopic}
                 />
@@ -1006,9 +1015,10 @@ export default function Studio() {
             >
               {saving ? "Creating…" : "Create topic"}
             </button>
-            <button type="button" className="primary" disabled={saving || !validDraftTitle(draftTitle)}
-              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Create draft</button>
+            <button type="button" className="secondary" disabled={saving || !validDraftTitle(draftTitle)}
+              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Preview AI draft request</button>
           </div>
+          <p className="info">Create topic saves your idea privately. AI drafting requires a separate confirmation.</p>
         </form>
         {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onStarted={run => {
           const created: Topic = {...newStudio, id: run.topicId};
@@ -1037,18 +1047,24 @@ export default function Studio() {
               <span className="topic-brand"><img src="/icon.svg" width={24} height={24} alt="" />Veyra</span>
             </div>
             <div className="topic-header">
-            {detail.format!=="Post"&&<a className="social-link" href={"/social?production="+encodeURIComponent(detail.id)} target="_blank" rel="noopener">Linked video drafts ↗</a>}
-            <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
               <div>
                 <p className="eyebrow" data-part="detail-meta">{topicSummary(detail)}</p>
                 <h1 id="topic-detail-heading" data-part="detail-title" tabIndex={-1}>{detail.title}</h1>
               </div>
-              {collection === "active" && <button className="primary" type="button" onClick={() => navigate("studio")} disabled={pending !== null}>Create draft</button>}
-              {collection === "active" && detailMode !== "generate" && <button className="primary generate-button" type="button"
+              <details className="topic-social">
+                <summary>Social</summary>
+                {detail.format !== "Post" && (
+                  <a className="social-link" href={"/social?production=" + encodeURIComponent(detail.id)} target="_blank" rel="noopener">Linked video drafts ↗</a>
+                )}
+                <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
+              </details>
+              {collection === "active" && <button className="secondary" type="button" onClick={() => navigate("studio")} disabled={pending !== null}>Create draft</button>}
+              {collection === "active" && detailMode !== "generate" && <button className="secondary generate-button" type="button"
                 onClick={() => navigate("generate")} disabled={pending !== null}>
-                <span aria-hidden="true">✦</span> Generate
+                Production tools
               </button>}
             </div>
+            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate}/>}
             {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
             {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
@@ -1072,6 +1088,7 @@ export default function Studio() {
             {detailMode === "research" && (
               <ResearchPanel
                 key={`research-${detailSession}`}
+                onPrepare={collection==="active" && researchReturn==="view" ? ()=>navigate("brief"):undefined}
                 topicId={detail.id}
                 backLabel={
                   researchReturn === "brief" ? "Back to brief" : "Back to topic"
@@ -1079,6 +1096,8 @@ export default function Studio() {
                 onBack={() => setDetailMode(researchReturn)}
               />
             )}
+            {detailMode==="brief" && returnTool && briefView?.history.some(e=>!e.needsReview) &&
+              <button className="primary" type="button" onClick={()=>navigate(returnTool)}>Return to {returnTool==="video"?"storyboard":returnTool}</button>}
             {detailMode === "brief" && (
               <BriefPanel
                 key={`brief-${detailSession}`}
@@ -1099,6 +1118,8 @@ export default function Studio() {
               <OutputsPanel
                 key={`outputs-${detailSession}-${destination}`}
                 start={destination}
+                topicTitle={detail.title}
+                prerequisite={prerequisite(detailProgress)}
                 go={navigate}
                 topicId={detail.id}
                 format={detail.format}
@@ -1243,26 +1264,27 @@ export default function Studio() {
 
 function TopicCard({
   topic,
-  seed,
+  progress, loading, resume,
   active,
   onOpen,
 }: {
   topic: Topic;
-  seed: number;
+  progress?: import("@veyra/contracts").TopicProgress;
+  loading:boolean;
+  resume:(target: Destination)=>void;
   active: boolean;
   onOpen: (topic: Topic, generate?: boolean) => void;
 }) {
   const summary = topicSummary(topic);
   return (
     <article className="card" data-topic-id={topic.id}>
-      <div className="art" aria-hidden="true">
-        <Cover seed={seed} />
-      </div>
+
       <div className="body">
         <h2 data-part="title">{topic.title}</h2>
         <p className="info" data-part="meta">
           {summary}
         </p>
+        {active && <Progress topic={topic} row={progress} loading={loading} go={resume}/>}
         <div className="topic-links">
         <button
           type="button"
@@ -1272,27 +1294,11 @@ function TopicCard({
         >
           Open
         </button>
-        {active && <button type="button" className="primary" onClick={() => onOpen(topic, true)}>
-          <span aria-hidden="true">✦</span> Generate
+        {active && <button type="button" className="secondary" onClick={() => onOpen(topic, true)}>
+          Production tools
         </button>}
         </div>
       </div>
     </article>
-  );
-}
-
-/** Neutral illustrated cover for a topic without media. */
-function Cover({ seed }: { seed: number }) {
-  const shift = (seed % 3) * 26;
-  return (
-    <svg viewBox="0 0 320 143" preserveAspectRatio="xMidYMid slice" role="presentation">
-      <rect width="320" height="143" fill="#22233f" />
-      <circle cx={78 + shift} cy="54" r="33" fill="#3a3767" />
-      <rect x={128 + shift} y="30" width="150" height="16" rx="8" fill="#31325a" />
-      <rect x={128 + shift} y="58" width="104" height="12" rx="6" fill="#2b2c52" />
-      <rect x={128 + shift} y="82" width="132" height="12" rx="6" fill="#2b2c52" />
-      <path d="M0 143 L92 96 L178 143 Z" fill="#303158" />
-      <path d="M130 143 L232 86 L320 143 Z" fill="#2a2b4f" />
-    </svg>
   );
 }

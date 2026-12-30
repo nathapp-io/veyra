@@ -342,3 +342,36 @@
 .production-room nav button[aria-pressed="true"] { background: var(--accent); color:white; }
 .production-room .outputs { min-width:0; max-width:100%; }
 .production-room .motion-panel select { width:100%; }
+
+.studio-work [hidden] { display:none; }
+.studio-work .tabs { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.studio-work .extra-tools {display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;margin-bottom:20px}
+.studio-work dialog.dialog {margin:auto; color:var(--ink); border:1px solid var(--border)}
+.studio-work dialog.dialog::backdrop {background:#08081cbb}
+.studio-work .save-result,.production-summary {padding:16px;border-radius:14px;background:#183037;color:#a6f6e4;scroll-margin:12px}
+.production-summary {display:grid;gap:4px;margin-top:22px}
+.production-summary span {color:var(--soft);font-size:14px}
+.production-row {border-left:3px solid #7561bc;padding-left:12px}
+.studio-work .production-room nav.line {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px}
+.studio-work .production-room nav button[aria-pressed=true] {background:#6844ce}
+@media(max-width:640px){
+ .studio-work .tabs {display:flex;flex-wrap:nowrap;overflow:auto;gap:4px}
+ .studio-work .tabs button {flex:auto;font-size:13px;white-space:nowrap;padding:7px}
+ .studio-work .studio-top {gap:6px;margin-bottom:10px}
+ .studio-work.composing .studio-top .pill {order:3;margin:0}
+ .studio-work.composing .studio-top a[target] {display:none}
+ .studio-work.composing .tabs {margin-top:4px}
+ .studio-work .production-room nav.line {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+.studio-work .production-summary strong {font-size:18px}
+.production-summary .line {margin-top:8px;gap:10px}
+.production-summary .line > a {font-size:14px}
+.studio-work .save-result {margin-bottom:14px}
+.studio-work .tabs button:focus-visible {outline-offset:-3px}
+
+.extra-tools section {display:grid;align-content:start;gap:6px}
+.extra-tools section h2 {font-size:15px;color:var(--mist);padding:6px 0}
+.extra-tools section button {text-align:left}
+
+.studio-work .section-title {margin:12px 0;font-size:20px}

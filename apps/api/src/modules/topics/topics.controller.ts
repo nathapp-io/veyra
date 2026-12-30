@@ -22,6 +22,11 @@ export class TopicsController {
     return JsonResponse.Ok(await this.topics.list(archived === "true"));
   }
 
+  @Get("progress")
+  async progress() {
+    return JsonResponse.Ok(await this.topics.progress());
+  }
+
   @Get(":id/research")
   async research(@Param("id") id: string) {
     return JsonResponse.Ok(await this.topics.research(uuid(id)));

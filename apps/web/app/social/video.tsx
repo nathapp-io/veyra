@@ -119,6 +119,7 @@ function ProductionRoom({
               <SceneTools
                 key={step}
                 topicId={topic.id}
+                topicTitle={topic.title}
                 format={topic.format}
                 style={topic.style}
                 start={step}
@@ -163,13 +164,41 @@ function files(data: VideoPreview) {
     cut: data.cut,
   };
 }
+export function ProductionActions({
+  topicId,
+  invalidate,
+}: {
+  topicId: string;
+  invalidate: () => void;
+}) {
+  const base = "/?topic=" + encodeURIComponent(topicId) + "&section=";
+  return (
+    <div className="line">
+      <ProductionRoom topicId={topicId} invalidate={invalidate} />
+      {[
+        ["studio", "Full workspace"],
+        ["video", "Storyboard"],
+        ["media", "Media & motion"],
+        ["narration", "Narration"],
+        ["preview", "Review cut"],
+      ].map(([path, text]) => (
+        <a key={path} target="_blank" rel="noopener" href={base + path}>
+          {text} ↗
+        </a>
+      ))}
+    </div>
+  );
+}
+
 export function VideoProject({
+  generation,
   p,
   account,
   secret,
   save,
   stale,
 }: {
+  generation: number;
   p: Delivery;
   account: Account;
   secret: string;
@@ -190,7 +219,7 @@ export function VideoProject({
   const [cover, setCover] = useState("");
   const player = useRef<HTMLVideoElement>(null);
   const stop = useRef<AbortController | null>(null);
-  const base = "/?topic=" + encodeURIComponent(project.topic) + "&section=";
+
   const editable = p.state === "draft" && !p.dispatch;
   useEffect(() => () => stop.current?.abort(), []);
   useEffect(
@@ -210,6 +239,17 @@ export function VideoProject({
     setCover("");
     length(0);
   }
+  // Opening shared production invalidates every destination preview, preserving edits.
+  useEffect(() => {
+    if (!generation) return;
+    stop.current?.abort();
+    wait(false);
+    show(undefined);
+    review(false);
+    warn("");
+    setCover("");
+    length(0);
+  }, [generation]);
   async function load() {
     const controller = new AbortController();
     stop.current = controller;
@@ -256,7 +296,7 @@ export function VideoProject({
   return (
     <section className="video-project">
       <h3>
-        {pinned ? "Reviewed video · " + pinned.ratio : "Video production"}
+        {pinned ? "Reviewed video · " + pinned.ratio : "Account rendition"}
       </h3>
       <p>
         {stale
@@ -266,29 +306,8 @@ export function VideoProject({
               pinned.job.slice(0, 8) +
               " · " +
               networks[account.network]
-            : "Finish the script and approve the cut before scheduling."}
+            : "Review this account’s crop and subtitles before scheduling."}
       </p>
-      <div className="line">
-        <ProductionRoom
-          topicId={project.topic}
-          invalidate={() => {
-            stop.current?.abort();
-            wait(false);
-            update({});
-          }}
-        />
-        {[
-          ["studio", "Full workspace"],
-          ["video", "Storyboard"],
-          ["media", "Media & motion"],
-          ["narration", "Narration"],
-          ["preview", "Review cut"],
-        ].map(([path, text]) => (
-          <a key={path} target="_blank" rel="noopener" href={base + path}>
-            {text} ↗
-          </a>
-        ))}
-      </div>
       <details>
         <summary>
           {editable ? "Preview and approve rendition" : "Preview saved video"}

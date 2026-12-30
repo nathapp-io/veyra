@@ -27,6 +27,10 @@ export class TopicsService {
   ) {}
 
   /** Newest topic first, read from the store selected at startup. */
+  progress() {
+    return this.callStore(() => this.store.progress());
+  }
+
   list(archived?: boolean): Promise<Topic[]> {
     return this.callStore(() => archived === undefined ? this.store.list() : this.store.list(archived));
   }

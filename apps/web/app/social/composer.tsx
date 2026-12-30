@@ -56,7 +56,32 @@ export function Composer({
     [chosen, check] = useState<string[]>([]),
     [title, name] = useState(copy?.title ?? ""),
     [text, write] = useState(copy?.text ?? "");
-  const [topics, list] = useState<Topic[]>([]),
+  // Only chosen accounts render form controls and enter the save request.
+  const [variants, setVariants] = useState<
+    Record<string, { caption: string; at: string }>
+  >({});
+  function chooseAccounts(ids: string[]) {
+    setVariants((previous) => {
+      const next = { ...previous };
+      for (const k of ids)
+        next[k] ??= { caption: videoMode && !text.trim() ? title : text, at };
+      return next;
+    });
+    check(ids);
+  }
+  function replaceSource() {
+    return (
+      (!title && !text && !Object.keys(variants).length) ||
+      confirm(
+        "Changing the source replaces the title, copy and destination edits. Continue?",
+      )
+    );
+  }
+  const unavailable = chosen.some(
+    (k) =>
+      !b.accounts.some((a) => a.id === k && !a.paused && a.brand === brand),
+  );
+  const [topics, list] = useState<Topic[]>(),
     [id, pick] = useState(topic),
     [kind, format] = useState<OutputKind>("Post"),
     [source, link] = useState<Source | undefined>(
@@ -73,7 +98,7 @@ export function Composer({
       .catch(() => note("Topics unavailable."));
   }, []);
   useEffect(() => {
-    if (!id || !topics.length) return;
+    if (!id || !topics) return;
     const t = topics.find((t) => t.id === id);
     if (!t) {
       note("Topic unavailable.");
@@ -84,6 +109,7 @@ export function Composer({
     write("");
     link(undefined);
     check([]);
+    setVariants({});
     note("Checking approval…");
     request<RevisionView>(
       "topics/" + encodeURIComponent(id) + "/outputs/" + kind + "/revisions",
@@ -179,12 +205,14 @@ export function Composer({
                   value={videoTopic}
                   onChange={(e) => {
                     chooseVideo(e.target.value);
-                    const t = topics.find((t) => t.id === e.target.value);
-                    if (t) name(t.title);
+                    const t = topics?.find((t) => t.id === e.target.value);
+                    const previous = topics?.find((t) => t.id === videoTopic);
+                    if (t && (!title.trim() || title === previous?.title))
+                      name(t.title);
                   }}
                 >
                   <option value="">Create a new topic · Video and Post</option>
-                  {topics
+                  {(topics ?? [])
                     .filter((t) => t.format !== "Post")
                     .map((t) => (
                       <option key={t.id} value={t.id}>
@@ -249,20 +277,27 @@ export function Composer({
               <select
                 value={id}
                 onChange={(e) => {
+                  if (!replaceSource()) return;
                   pick(e.target.value);
                   link(undefined);
                   note("");
                   write("");
                   name("");
                   check([]);
+                  setVariants({});
                 }}
               >
+                {id && !topics?.some((t) => t.id === id) && (
+                  <option value={id} disabled>
+                    {topics || info ? "Topic unavailable" : "Loading topic…"}
+                  </option>
+                )}
                 <option value="">
                   {source && !id
                     ? "Copied revision · " + source.kind
                     : "Standalone"}
                 </option>
-                {topics
+                {(topics ?? [])
                   .filter((t) => !attachment || t.id === attachment.topic)
                   .map((t) => (
                     <option value={t.id} key={t.id}>
@@ -278,6 +313,7 @@ export function Composer({
                 aria-label="Output"
                 value={kind}
                 onChange={(e) => {
+                  if (!replaceSource()) return;
                   link(undefined);
                   format(e.target.value as OutputKind);
                 }}
@@ -291,6 +327,7 @@ export function Composer({
                     type="checkbox"
                     checked={combined}
                     onChange={(e) => {
+                      if (!replaceSource()) return;
                       link(undefined);
                       both(e.target.checked);
                     }}
@@ -307,6 +344,7 @@ export function Composer({
               required
               value={title}
               maxLength={videoMode && !videoTopic ? 160 : 250}
+              disabled={!!id && !source}
               onChange={(e) => name(e.target.value)}
             />
           </label>
@@ -314,6 +352,7 @@ export function Composer({
             Starting copy
             <textarea
               value={text}
+              disabled={!!id && !source}
               onChange={(e) => write(e.target.value)}
               placeholder="Copy for newly selected accounts"
             />
@@ -334,9 +373,17 @@ export function Composer({
             aria-label="Brand"
             value={brand}
             onChange={(e) => {
+              if (
+                (campaign || Object.keys(variants).length) &&
+                !confirm(
+                  "Changing brand clears this campaign and its destination edits. Continue?",
+                )
+              )
+                return;
               select(e.target.value);
               setCampaign("");
               check([]);
+              setVariants({});
             }}
           >
             {b.brands.map((n) => (
@@ -352,7 +399,7 @@ export function Composer({
                   disabled={!!id && !source}
                   type="button"
                   onClick={() =>
-                    check(
+                    chooseAccounts(
                       g.ids.filter((id) =>
                         b.accounts.some((a) => a.id === id && !a.paused),
                       ),
@@ -364,8 +411,8 @@ export function Composer({
               ))}
           </div>
           <p>
-            Each selection takes a copy of the starting text and time. Edit each
-            version below.
+            New destinations copy the starting text and time. Reselecting a
+            destination restores its edits.
           </p>
           {b.accounts
             .filter((a) => a.brand === brand)
@@ -376,7 +423,7 @@ export function Composer({
                   disabled={a.paused || (!!id && !source)}
                   checked={chosen.includes(a.id)}
                   onChange={(e) =>
-                    check(
+                    chooseAccounts(
                       e.target.checked
                         ? [...chosen, a.id]
                         : chosen.filter((s) => s !== a.id),
@@ -402,13 +449,25 @@ export function Composer({
       </div>
       <div className="grid">
         {chosen.map((k) => {
-          const a = b.accounts.find((a) => a.id === k)!;
+          const a = b.accounts.find((a) => a.id === k);
+          if (!a) return null;
           return (
             <Variant
               key={k}
               a={a}
-              text={videoMode && !text.trim() ? title : text}
-              at={at}
+              draft={variants[k]!}
+              update={(draft) =>
+                setVariants((prev) => ({ ...prev, [k]: draft }))
+              }
+              reset={() =>
+                setVariants((prev) => ({
+                  ...prev,
+                  [k]: {
+                    caption: videoMode && !text.trim() ? title : text,
+                    at,
+                  },
+                }))
+              }
               ask={ask}
               attached={attachment ? preview : undefined}
             />
@@ -418,18 +477,37 @@ export function Composer({
       <div className="line">
         <button
           className={videoMode ? "primary" : ""}
-          disabled={!chosen.length}
+          disabled={!chosen.length || unavailable}
         >
           {videoMode ? "Save video drafts" : "Save drafts"}
         </button>
         {!videoMode && (
           <button
-            disabled={!chosen.length}
+            disabled={!chosen.length || unavailable}
             value="schedule"
             className="primary"
           >
             Schedule {chosen.length} reminders
           </button>
+        )}
+        {unavailable && (
+          <p role="alert">
+            Review unavailable destinations before saving.{" "}
+            <button
+              type="button"
+              onClick={() =>
+                check(
+                  chosen.filter((k) =>
+                    b.accounts.some(
+                      (a) => a.id === k && !a.paused && a.brand === brand,
+                    ),
+                  ),
+                )
+              }
+            >
+              Exclude unavailable accounts
+            </button>
+          </p>
         )}
         <span>Nothing posts automatically.</span>
       </div>
@@ -438,19 +516,22 @@ export function Composer({
 }
 function Variant({
   a,
-  text,
-  at,
+  draft,
+  update,
+  reset,
   ask,
   attached,
 }: {
   a: Account;
-  text: string;
-  at: string;
+  draft: { caption: string; at: string };
+  update: (draft: { caption: string; at: string }) => void;
+  reset: () => void;
   ask: Ask;
   attached?: ReturnType<typeof useAsset>;
 }) {
   const k = a.id,
-    [caption, edit] = useState(text);
+    caption = draft.caption,
+    edit = (caption: string) => update({ ...draft, caption });
   const tags = Array.from(
     new Set(caption.toLowerCase().match(/[\p{L}][\p{L}\p{N}]{3,}/gu) ?? []),
   )
@@ -462,6 +543,17 @@ function Variant({
       <h3>
         <Platform network={a.network} /> {label(a)}
       </h3>
+      <button
+        type="button"
+        onClick={() => {
+          if (
+            confirm("Replace this caption and time with the starting values?")
+          )
+            reset();
+        }}
+      >
+        Reset to starting values
+      </button>
       <textarea
         name={k}
         required
@@ -473,7 +565,8 @@ function Variant({
         name={"at" + k}
         type="datetime-local"
         required
-        defaultValue={at}
+        value={draft.at}
+        onChange={(e) => update({ ...draft, at: e.target.value })}
         aria-label={"Time for " + a.name}
       />
       <button

@@ -14,7 +14,13 @@ match the chosen format. Copy the address to reopen a particular topic and
 section in the same installation. **Outputs** keeps the combined editor and
 revision history available.
 
-**Generate** appears on each active topic card and near the page title. It
+Active cards show separate Post and Video script states. Choose a status to
+open its editor or follow the suggested action. **Needs recheck** takes
+precedence over a historical approval. The library gets compact metadata
+from `GET /topics/progress` through `/api/topic-progress`. A missing summary
+leaves the topic accessible. Downloads still check current eligibility.
+
+**Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption
 file or script, or open the narration and rendering controls. The direct
@@ -24,7 +30,7 @@ without footage or audio. The caption file is a draft from the saved script.
 Approved cut downloads stay in Preview.
 
 AI post suggestions require a configured provider and an eligible brief.
-Generate reports when the writing model is unavailable. Automatic research,
+Production tools reports when the writing model is unavailable. Automatic research,
 scripting and end-to-end production are not available yet.
 
 ## Run locally
@@ -147,4 +153,4 @@ A license has yet to be selected.
 
 Choose **Create AI video** to connect a campaign to guided production. [AI video in Social Studio](docs/social-video.md) covers scene generation, approval, per-account rendering and delivery limits.
 
-Open **Social studio** from the library, or **Plan social posts** from a topic. Try [Demo Mode](docs/social-demo.md) without credentials or a provider account. Use [isolated staging](docs/social-stage.md) to exercise a synthetic multi-account board. See the [Social Studio roadmap](docs/SOCIAL-PLAN.md) and [operating guide](docs/social-operations.md). Use [Overview, Calendar, Campaigns and Media](docs/social-operations.md#social-workspace) for the multi-account workflow. Demo Mode saves simulated activity in your browser. The temporary planner resets on server restart. The [Ideas tab](docs/social-operations.md#topic-ideas) creates five suggestions for review and lets you accept an unverified topic draft. The [Experiments tab](docs/social-operations.md#experiments) compares opening styles or posting hours across paired posts. [Weekly plan](docs/social-operations.md#weekly-plan) proposes a calendar from saved drafts under an estimated MYR budget. PostgreSQL use requires migration 0023 and an owner key for the social routes. Connections, token renewal, live publication and provider sync are separate opt-ins. Use the [owner-only social archive](docs/social-operations.md#portable-social-recovery) alongside the topic backup. The rest of Studio remains loopback-only and unauthenticated.
+Open **Social studio** from the library, or **Social → Plan social posts** from a topic. Try [Demo Mode](docs/social-demo.md) without credentials or a provider account. Use [isolated staging](docs/social-stage.md) to exercise a synthetic multi-account board. See the [Social Studio roadmap](docs/SOCIAL-PLAN.md) and [operating guide](docs/social-operations.md). Use [Overview, Calendar, Campaigns and Media](docs/social-operations.md#social-workspace) for the multi-account workflow. Demo Mode saves simulated activity in your browser. The temporary planner resets on server restart. The [Ideas tab](docs/social-operations.md#topic-ideas) creates five suggestions for review and lets you accept an unverified topic draft. The [Experiments tab](docs/social-operations.md#experiments) compares opening styles or posting hours across paired posts. [Weekly plan](docs/social-operations.md#weekly-plan) proposes a calendar from saved drafts under an estimated MYR budget. PostgreSQL use requires migration 0023 and an owner key for the social routes. Connections, token renewal, live publication and provider sync are separate opt-ins. Use the [owner-only social archive](docs/social-operations.md#portable-social-recovery) alongside the topic backup. The rest of Studio remains loopback-only and unauthenticated.

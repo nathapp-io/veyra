@@ -102,17 +102,21 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   page.setDefaultTimeout(20000);
   await page.route("**/api/**", async (route) => {
     const req = route.request(),
-      url = new URL(req.url()).pathname.slice(4);
+      url = new URL(req.url()).pathname
+        .slice(4)
+        .replace(/^\/topic-progress$/, "/topics/progress");
     assert.ok(
       [
         "/social",
         "/topics",
+        "/topics/progress",
         "/social/video",
         "/social/media",
         "/topics/" + h.topic.id + "/studio/current",
       ].includes(url) ||
         (req.method() === "GET" &&
           url.startsWith("/topics/" + h.topic.id + "/")),
+      "Unexpected " + req.method() + " " + url,
     );
     const res = await api.inject({
       url: url + new URL(req.url()).search,
@@ -140,9 +144,16 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await click("Save video drafts");
   await page.locator(".video-project").first().waitFor();
   assert.equal(await page.locator(".video-project").count(), 4);
+  assert.equal(
+    await page.getByRole("button", { name: "Generate & review" }).count(),
+    1,
+  );
+  await page.getByText(/Shared video · 4 destinations/).waitFor();
   await page.goto(studioBase() + "/social?production=" + h.topic.id);
   const first = page.locator(".video-project").first();
-  const enter = first.getByRole("button", { name: "Generate & review" });
+  const enter = page
+    .locator(".production-summary")
+    .getByRole("button", { name: "Generate & review" });
   // A late response from a closed dialog must not unmount a reopened editor.
   const held = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -313,6 +324,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   assert.equal(scheduled.length, 4);
   assert.ok(scheduled.every((p) => p.state === "scheduled" && !p.dispatch));
   assert.equal(new Set(scheduled.map((p) => p.production.cut.ratio)).size, 4);
+  await click("More tools");
   await click("Media");
   await page.getByLabel("Media topic").selectOption(h.topic.id);
   await click("Open linked videos");

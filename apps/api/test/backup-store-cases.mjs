@@ -163,6 +163,27 @@ async function roundTrip(open) {
 
 export const sharedBackupCases = [
   [
+    "Library",
+    "restored progress selects the highest versions even when archive rows are reordered",
+    async (open) => {
+      const source = await open();
+      const { first } = await editorialSeed(source);
+      await freezeBrief(source, first.id, "Third direction");
+      const records = await exportRecords(source);
+      for (const type of ["brief", "revision"]) {
+        const rows = records.filter(record => record.type === type)
+          .sort((a, b) => b.row.version - a.row.version);
+        records.splice(records.findIndex(record => record.type === type), rows.length, ...rows);
+      }
+      const target = await open();
+      await target.restoreBackup(iterate(records));
+      const row = (await target.progress()).find(item => item.id === first.id);
+      assert.equal(row.Post.version, 2);
+      assert.equal(row.brief, 3);
+      assert.deepEqual(await target.progress(), await source.progress());
+    },
+  ],
+  [
     "AC-1",
     "restored list returns the unarchived topics in the source order",
     async (open) => {

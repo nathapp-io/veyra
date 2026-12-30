@@ -90,6 +90,7 @@ async function studioAt(t, url, width, init) {
   }));
   const control = {};
   const requests = [];
+  await page.route("**/api/topic-progress", route=>route.fulfill({json:{ret:0,data:[]}}));
   await page.route("**/api/topics**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());

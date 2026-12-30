@@ -458,6 +458,7 @@ function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
  * valid saved Video head.
  */
 export function OutputsPanel({
+  topicTitle, prerequisite,
   start = "outputs",
   onMotionWarning,
   go,
@@ -468,6 +469,8 @@ export function OutputsPanel({
   onBack,
   onDirtyChange,
 }: {
+  topicTitle?: string;
+  prerequisite?: [Destination,string];
   topicId: string;
   format: Format;
   start?: Destination;
@@ -586,7 +589,7 @@ export function OutputsPanel({
         const root = dialogRef.current;
         if (root === null) return;
         const items = Array.from(
-          root.querySelectorAll<HTMLElement>("button, textarea"),
+          root.querySelectorAll<HTMLElement>("summary, button, textarea"),
         ).filter((el) => !(el as HTMLButtonElement).disabled);
         if (items.length === 0) {
           event.preventDefault();
@@ -1357,7 +1360,11 @@ export function OutputsPanel({
         </div>
       )}
       {tool && !savedScript && slot.view && (
-        <p className="studio-files" role="status">Save a storyboard in the Video editor below to use {tool}.</p>
+        <div className="studio-files" role="status">
+          {slot.view.choices.length===0 ? <p>Prepare a brief before starting the storyboard for {tool}.</p> :
+          <><p>Save a storyboard in the Video editor below to use {tool}.</p>
+          <button type="button" className="primary" onClick={()=>go("video")}>Open storyboard</button></>}
+        </div>
       )}
 
       {slot.error !== "" && (
@@ -1410,7 +1417,10 @@ export function OutputsPanel({
                 className="info outputs-empty"
                 data-role="outputs-choices-empty"
               >
-                Freeze a brief first.
+                <span>Freeze a brief first.</span>
+                {!archived && (prerequisite ?
+                  <button type="button" className="secondary" onClick={()=>go(prerequisite[0])}>{prerequisite[1]}</button> :
+                  <a href={"/?topic="+encodeURIComponent(topicId)+"&section=brief"} target="_blank" rel="noopener"> Open brief ↗</a>)}
               </p>
             ) : (
               <div className="field">
@@ -1831,8 +1841,11 @@ export function OutputsPanel({
           >
             <h3 id="decision-title">{decisionTitle(dialog.status)}</h3>
             <p data-part="decision-context">
-              Topic {dialog.topicId} · {dialog.kind} r{dialog.version}
+              <strong>{topicTitle}</strong> · {dialog.kind} r{dialog.version}
+              {headEntry && " · Brief "+headEntry.briefVersion}
             </p>
+            {headEntry && dialog.kind==="Post" && <p>{headEntry.revision.text.slice(0,160)}{headEntry.revision.text.length>160?"…":""}</p>}
+            <details><summary>Topic ID</summary>{dialog.topicId}</details>
             <p className="info">
               Private review only. Nothing is published, scheduled or sent.
               {dialog.kind === "Video" && dialog.status === "Approved" && " This approves the script. You review the rendered video separately."}
@@ -1891,7 +1904,7 @@ export function OutputsPanel({
           </div>
         </div>
       )}
-      <ReviewInstructions />
+      {headEntry && <details className="phone-help"><summary>Set up phone review</summary><ReviewInstructions /></details>}
     </section>
   );
 }

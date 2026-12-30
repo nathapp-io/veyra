@@ -332,6 +332,11 @@ export async function studio(
       // A request without a parseable URL is not a topic request.
     }
   });
+  await page.route("**/api/topic-progress",async route=>{
+    const request=route.request(), url=new URL(request.url());
+    if(await intercept?.({route,request,url,fixture})===true)return;
+    await route.fulfill(ok([]));
+  });
   await page.route((url) => isTopicsPath(url) || url.pathname.startsWith("/api/ai/"), async (route) => {
     const request = route.request();
     const url = new URL(request.url());

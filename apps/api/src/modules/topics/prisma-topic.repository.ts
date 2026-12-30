@@ -538,6 +538,44 @@ export class PrismaTopicRepository
     return rows.map((row) => this.toDomain(row));
   }
 
+  /** One consistent projection without revision text, citations, notes or media.
+   * Only fixed table names go through the configured schema helper. */
+  async progress() {
+    const db = this.tx.getClient<PrismaClient>();
+    return db.$queryRawUnsafe<import("@veyra/contracts").TopicProgress[]>(`
+      WITH briefs AS (
+        SELECT s.id, s."topicId", s.version, EXISTS (
+          SELECT 1 FROM jsonb_array_elements(s.evidence) e
+          LEFT JOIN ${this.table("claims")} c
+            ON c."topicId" = s."topicId" AND c.id = (e->>'claimId')::uuid
+          WHERE c.id IS NULL OR c."verificationLosses" IS DISTINCT FROM (e->>'verificationLosses')::integer
+        ) AS flagged
+        FROM ${this.table("brief_snapshots")} s
+        JOIN ${this.table("topics")} t ON t.id = s."topicId" AND NOT t.archived
+      ), heads AS (
+        SELECT DISTINCT ON (r."topicId", r.kind) r."topicId", r.kind, r.version, r.id, r."snapshotId"
+        FROM ${this.table("output_revisions")} r
+        ORDER BY r."topicId", r.kind, r.version DESC
+      ), outputs AS (
+        SELECT h."topicId", jsonb_object_agg(h.kind, jsonb_build_object(
+          'version', h.version, 'status', COALESCE(d.status, 'Draft'), 'needsReview', b.flagged
+        )) AS kinds
+        FROM heads h JOIN briefs b ON b.id = h."snapshotId" AND b."topicId" = h."topicId"
+        LEFT JOIN ${this.table("editorial_decisions")} d ON d."revisionId" = h.id
+        GROUP BY h."topicId"
+      )
+      SELECT t.id,
+        EXISTS (SELECT 1 FROM ${this.table("research_sources")} s WHERE s."topicId" = t.id) AS "hasSource",
+        EXISTS (SELECT 1 FROM ${this.table("claims")} c WHERE c."topicId" = t.id AND c.status = 'verified') AS verified,
+        b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video"
+      FROM ${this.table("topics")} t
+      LEFT JOIN (SELECT "topicId", max(version) AS version FROM briefs WHERE NOT flagged GROUP BY "topicId") b
+        ON b."topicId" = t.id
+      LEFT JOIN outputs o ON o."topicId" = t.id
+      WHERE NOT t.archived ORDER BY t.seq DESC
+    `);
+  }
+
   async research(topicId: string) {
     // Join in one schema-aware statement for a consistent snapshot.
     const topic = await this.tx.getClient<PrismaClient>().topic.findUnique({

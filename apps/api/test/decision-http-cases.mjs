@@ -410,7 +410,31 @@ async function ac13({ store, decide, calls, topicId, postHead }) {
   }
 }
 
+async function libraryProgress({store,inject,decide,topicId,postHead,snapshotId}) {
+  const read = async () => {
+    const r=await inject("GET","/topics/progress");
+    assert.equal(r.statusCode,200,r.body);
+    return r.json().data;
+  };
+  await decide(topicId,"Post",{revisionId:postHead,status:IN_REVIEW});
+  await decide(topicId,"Post",{revisionId:postHead,status:APPROVED});
+  await saveHead(store,topicId,"Video",snapshotId,"Private text");
+  const expected={id:topicId,hasSource:true,verified:true,brief:1,
+    Post:{version:1,status:APPROVED,needsReview:false},
+    Video:{version:2,status:"Draft",needsReview:false}};
+  assert.deepEqual(await read(),[expected]);
+  const {claims}=await store.research(topicId);
+  await store.setClaimStatus(topicId,claims[0].id,"open");
+  await store.setClaimStatus(topicId,claims[0].id,"verified");
+  expected.brief=null;
+  expected.Post.needsReview=expected.Video.needsReview=true;
+  assert.deepEqual(await read(),[expected]);
+  await store.patchTopic(topicId,{archived:true});
+  assert.deepEqual(await read(),[]);
+}
+
 export const sharedDecisionHttpCases = [
+  ["Library","progress keeps separate heads, hides content and preserves rechecks",libraryProgress],
   ["AC-1", "uppercase UUIDs are normalized and forwarded as In review", ac1],
   ["AC-2", "approving a submitted Video forwards Approved once", ac2],
   ["AC-3", "a padded change reason reaches the store trimmed", ac3],

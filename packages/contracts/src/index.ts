@@ -114,6 +114,21 @@ export type EditorialState =
   | { status: "Approved"; note?: never }
   | { status: "Changes requested"; note: string };
 
+/** Library hints only. Actions revalidate the saved revision independently. */
+export interface TopicProgress {
+  id: string;
+  hasSource: boolean;
+  verified: boolean;
+  brief: number | null;
+  Post: OutputProgress | null;
+  Video: OutputProgress | null;
+}
+export interface OutputProgress {
+  version: number;
+  status: EditorialState["status"] | "Draft";
+  needsReview: boolean;
+}
+
 export type DecisionInput = { revisionId: string } & EditorialState;
 
 export interface SaveRevisionInput {
