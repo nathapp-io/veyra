@@ -21,7 +21,8 @@ function valid(row: TopicProgress) {
           Number.isSafeInteger(h.version) &&
           typeof h.needsReview === "boolean" &&
           (h.storyboard === undefined || typeof h.storyboard === "boolean") &&
-          (h.previewReady === undefined || typeof h.previewReady === "boolean") &&
+          (h.previewReady === undefined ||
+            typeof h.previewReady === "boolean") &&
           ["Draft", "Approved", "Changes requested", "In review"].includes(
             h.status,
           )),
@@ -47,14 +48,9 @@ export function useProgress(rows: Topic[] | null, section: string) {
         });
         if (!res.ok) throw Error();
         const data: Result<TopicProgress[]> = await res.json();
-        if (
-          data.ret !== 0 ||
-          !Array.isArray(data.data) ||
-          !data.data.every(valid)
-        )
-          throw Error();
+        if (data.ret !== 0 || !Array.isArray(data.data)) throw Error();
         if (!signal.aborted && latest === attempt)
-          set(new Map(data.data.map((row) => [row.id, row])));
+          set(new Map(data.data.filter(valid).map((row) => [row.id, row])));
       } catch {
         if (!signal.aborted && latest === attempt) set(new Map());
       }

@@ -10,13 +10,19 @@ current section and applicable account, status and production filters.
 
 The composer retains one unfinished draft in this page. **Resume unfinished
 post** or **Resume unfinished video** names the draft’s brand. Starting a
-post for another brand asks before replacing the draft. Cancel to keep it.
+post for another brand or a different filtered account asks before replacing
+the draft. Cancel to keep it. The account filter sets the starting brand.
+Check the individual destinations before saving.
 Pending video settings stay with each delivery during Calendar and filter
 changes. Reopen the preview and watch it through before approval. Deselecting
 an account excludes it from the save and keeps its edits available until you
 reset, replace the source, change brands, discard or save. Save drafts before
 reloading or closing the page. The browser can warn on exit but cannot recover
 a closed page. In the AI preview, Escape closes the idle dialog without sending.
+
+In Posts, use **Manage post** to save or discard changes to copy and time.
+Approve or discard pending video changes before scheduling. If a reminder
+is already scheduled, you can still pause it while editing the post.
 
 1. Create Tech Lab, add two Instagram accounts with different languages and a Facebook Page. Add a second brand and verify that it stays separate.
 2. Choose New post. Enter starting copy and a future MYT time before selecting destinations. Save a reusable group. Each selected row takes a copy. Edit each version independently. A linked Post or Video requires an approved current revision. Video can also require an approved companion Post.

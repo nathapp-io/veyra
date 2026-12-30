@@ -120,7 +120,8 @@ test("Library shows independent output heads and refreshes evidence on return",a
     async intercept({route,url}){
       if(url.pathname!=="/api/topic-progress")return false;
       reads++;
-      await route.fulfill(ok([row]));
+      const legacy = {...row, id:both(27,"Other").id, Post:{...row.Post,status:"Drafting"}};
+      await route.fulfill(ok([row,legacy]));
       return true;
     }});
   const {page}=h;

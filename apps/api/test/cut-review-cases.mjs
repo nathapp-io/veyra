@@ -874,7 +874,12 @@ async function decisionLeavesRevisionViewsUnchanged(store) {
 /** Supporting policy: a pending or failed replacement leaves A available. */
 async function pendingOrFailedReplacementPreservesCut(store) {
   const pending = await eligibleCut(store, "Pending replacement");
+  const readyInLibrary = async (seed) => {
+    const row = (await store.progress()).find(item => item.id === seed.subject.id);
+    assert.equal(row.Video.previewReady, true);
+  };
   const queued = await queueCut(store, pending.seed, { kind: "silent" });
+  await readyInLibrary(pending.seed);
   assert.notEqual(queued.id, pending.job.id);
   assert.deepEqual(
     await store.readCutReview(
@@ -886,6 +891,7 @@ async function pendingOrFailedReplacementPreservesCut(store) {
   );
   const claim = await store.claimPreview();
   assert.equal(claim?.id, queued.id);
+  await readyInLibrary(pending.seed);
   assert.deepEqual(
     await store.readCutReview(
       pending.seed.subject.id,
@@ -911,6 +917,7 @@ async function pendingOrFailedReplacementPreservesCut(store) {
     error: "worker",
   });
   assert.equal(failedJob?.state, "failed");
+  await readyInLibrary(failed.seed);
   assert.deepEqual(
     await store.readCutReview(
       failed.seed.subject.id,

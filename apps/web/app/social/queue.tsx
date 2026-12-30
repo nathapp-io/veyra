@@ -15,12 +15,10 @@ export function Queue({
   calendar,
   live,
   drafts,
-  renditions,
   secret,
 }: {
   secret: string;
   drafts: DeliveryDrafts;
-  renditions: Map<string, import("./video").RenditionDraft>;
   live: (p: Delivery, a: Account, media?: string) => void;
   filtered: Delivery[];
   save: Save;
@@ -42,12 +40,13 @@ export function Queue({
     !accountOf(p).paused &&
     !p.dispatch &&
     !b.stale.includes(p.id) &&
-    !drafts.get(p.id).baseline &&
+    !drafts.pending(p.id) &&
     !b.experiments?.some((e) =>
       e.cycles.some((c) => c.baseline.post === p.id || c.test.post === p.id),
     );
   const failed = filtered.filter(canRetry);
   const selected = filtered.filter((p) => ids.includes(p.id));
+  const pendingSelection = selected.some((p) => drafts.pending(p.id));
   const ready =
     selected.length > 0 &&
     selected.every(canRetry) &&
@@ -146,17 +145,28 @@ export function Queue({
               })
               .join(", ")}
           </b>
+          {pendingSelection && (
+            <p role="status">
+              Resolve pending edits on selected posts before scheduling or
+              canceling reminders.
+            </p>
+          )}
           {(["schedule", "pause", "cancel"] as const).map((op) => (
             <button
               key={op}
               disabled={
-                op === "schedule" &&
-                selected.some(
-                  (p) =>
-                    p.retryable ||
-                    (p.production && !p.production.cut) ||
-                    b.stale.includes(p.id),
-                )
+                (pendingSelection &&
+                  !(
+                    op === "pause" &&
+                    selected.every((p) => p.state === "scheduled")
+                  )) ||
+                (op === "schedule" &&
+                  selected.some(
+                    (p) =>
+                      p.retryable ||
+                      (p.production && !p.production.cut) ||
+                      b.stale.includes(p.id),
+                  ))
               }
               onClick={() => {
                 if (op !== "cancel" || confirm("Cancel these reminders?"))
@@ -174,7 +184,8 @@ export function Queue({
       )}
       {rows.map((p, i) => {
         const production = p.production?.topic;
-        const title = (production && b.productionTitles?.[production]) || p.title;
+        const title =
+          (production && b.productionTitles?.[production]) || p.title;
         const linked = production ? groups.get(production)! : [];
         const lead = !!production && linked[0] === p;
         const actions = production && (
@@ -257,12 +268,22 @@ export function Queue({
                 </span>
               </div>
               <h3>{p.title}</h3>
+              {drafts.get(p.id).baseline && (
+                <p>
+                  Save or discard edits in Manage post before changing delivery.
+                </p>
+              )}
+              {drafts.get(p.id).rendition && (
+                <p>
+                  Approve or discard rendition changes before changing delivery.
+                </p>
+              )}
               {p.campaign && <span>Campaign · {p.campaign}</span>}
               {calendar && actions}
               {p.production && (
                 <VideoProject
                   key={JSON.stringify([p.production, p.state])}
-                  renditions={renditions}
+                  drafts={drafts}
                   generation={refresh[p.production.topic] ?? 0}
                   p={p}
                   account={a}
@@ -370,7 +391,9 @@ export function Queue({
                         placeholder="Approved Reel URL on configured media origin"
                       />
                     )}
-                    <button>Review live publishing</button>
+                    <button disabled={drafts.pending(p.id)}>
+                      Review live publishing
+                    </button>
                   </form>
                 )}
               {(editable || p.dispatch?.state === "uncertain") && (

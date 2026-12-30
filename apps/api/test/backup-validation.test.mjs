@@ -423,6 +423,14 @@ test("AC-3 a topic row with a key outside the table fails as record", async () =
   await assertReason(archiveOf([topicRecord({ note: "extra" })]), "record");
 });
 
+test("Library rejects unsupported editorial decisions during archive validation", async () => {
+  for (const status of ["Draft", "Drafting", ""]) {
+    const records = validRecords();
+    records.find((record) => record.type === "decision").row.status = status;
+    await assertReason(archiveOf(records), "record");
+  }
+});
+
 test("AC-4 a renderJob row whose state is running fails as record", async () => {
   await assertReason(archiveOf([renderJobRecord({ state: "running" })]), "record");
 });

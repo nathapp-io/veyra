@@ -77,7 +77,7 @@ export default function Social() {
   const [videoCampaign, seedCampaign] = useState("");
   const [videoMode, video] = useState(false),
     [production, focusTopic] = useState("");
-  const drafts = useDeliveryDrafts();
+
   const [media, attach] = useState<SocialAsset>();
   const [campaign, scope] = useState("");
   const [board, set] = useState<SocialView>(),
@@ -95,24 +95,10 @@ export default function Social() {
     [now, tick] = useState(0);
   const [more, expand] = useState(false);
   const [draftId, keepDraft] = useState("");
+  const drafts = useDeliveryDrafts(board?.posts);
+  const [draftAccounts, setDraftAccounts] = useState<string[]>([]);
   const [draftBrand, setDraftBrand] = useState("");
   const sectionTitle = useRef<HTMLHeadingElement>(null);
-  const [renditions] = useState(
-    () => new Map<string, import("./video").RenditionDraft>(),
-  );
-  useEffect(() => {
-    if (!board || !renditions.size) return;
-    const posts = new Map(board.posts.map((post) => [post.id, post]));
-    for (const [id, draft] of renditions) {
-      const post = posts.get(id);
-      if (
-        post?.state !== "draft" ||
-        post.dispatch ||
-        draft.source !== JSON.stringify(post.production)
-      )
-        renditions.delete(id);
-    }
-  }, [board, renditions]);
   const [backgroundResult, notify] = useState("");
   const previousEntry = useRef<{ url: string; state: unknown } | null>(null);
   const [dirty, mark] = useState(false);
@@ -146,13 +132,13 @@ export default function Social() {
   }
   useEffect(() => {
     function protect(e: BeforeUnloadEvent) {
-      if (!dirty && !renditions.size) return;
+      if (!dirty && !drafts.dirty) return;
       e.preventDefault();
       e.returnValue = true;
     }
     window.addEventListener("beforeunload", protect);
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, renditions]);
+  }, [dirty, drafts.dirty]);
   useEffect(() => {
     if (receipt || error) {
       message.current?.focus();
@@ -397,10 +383,18 @@ export default function Social() {
     requestedBrand = brand,
   ) {
     if (busy) return false;
-    const targetBrand = p ? accountOf(p).brand : requestedBrand || b.brands[0];
+    const destination =
+      !newCampaign && !p ? accounts.find((a) => a.id === account) : undefined;
+    const targetBrand = p
+      ? accountOf(p).brand
+      : destination?.brand || requestedBrand || b.brands[0];
+    const sameAccount =
+      !destination ||
+      (draftAccounts.length === 1 && draftAccounts[0] === destination.id);
     if (
       dirty &&
       draftBrand === targetBrand &&
+      sameAccount &&
       !p &&
       !asset &&
       ai === videoMode &&
@@ -416,6 +410,7 @@ export default function Social() {
           draftBrand +
           " and start another for " +
           targetBrand +
+          (destination ? " / " + destination.name : "") +
           "? Cancel to keep the draft.",
       )
     )
@@ -429,7 +424,9 @@ export default function Social() {
     attach(asset ?? p?.attachment);
     duplicate(p);
     pick("");
-    changeBrand(p ? accountOf(p).brand : brand);
+    changeBrand(
+      destination?.brand ?? (p ? accountOf(p).brand : requestedBrand),
+    );
     go("Compose");
     return true;
   }
@@ -620,7 +617,7 @@ export default function Social() {
             posts={filtered}
             now={now}
             save={save}
-            dirty={(id) => !!drafts.get(id).baseline}
+            dirty={drafts.pending}
           />
         )}
         {tab === "Campaigns" && (
@@ -690,6 +687,7 @@ export default function Social() {
               b={b}
               initial={brand}
               onBrand={setDraftBrand}
+              onAccounts={setDraftAccounts}
               media={media}
               secret={key}
               topic={topic}
@@ -794,7 +792,6 @@ export default function Social() {
               key={JSON.stringify([brand, account, tab, status, campaign])}
               secret={key}
               drafts={drafts}
-              renditions={renditions}
               {...{ filtered, save, compose, accountOf, due, b }}
               calendar={tab === "Calendar"}
             />

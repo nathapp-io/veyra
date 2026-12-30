@@ -336,9 +336,15 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
     await card.getByText(/Reviewed video/).waitFor();
   }
   for (const network of ["instagram", "facebook", "tiktok", "x"])
-    await page
-      .getByLabel("Select Campaign title Test " + network)
-      .check();
+    await page.getByLabel("Select Campaign title Test " + network).check();
+  const schedule = page.getByRole("button", { name: "Schedule reminders" });
+  assert.equal(await schedule.isDisabled(), true);
+  await page.getByText(/Resolve pending edits/).waitFor();
+  page.once("dialog", (d) => d.accept());
+  await first
+    .getByRole("button", { name: "Discard rendition changes" })
+    .click();
+  assert.equal(await schedule.isEnabled(), true);
   await click("Schedule reminders");
   await page
     .locator(".video-project")

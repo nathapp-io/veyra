@@ -26,6 +26,7 @@ export function Composer({
   b,
   initial,
   onBrand,
+  onAccounts,
   videoMode = false,
   videoCampaign = "",
   topic,
@@ -38,6 +39,7 @@ export function Composer({
   b: SocialView;
   initial: string;
   onBrand: (brand: string) => void;
+  onAccounts: (ids: string[]) => void;
   videoMode?: boolean;
   videoCampaign?: string;
   topic: string;
@@ -58,6 +60,7 @@ export function Composer({
     [chosen, check] = useState<string[]>([]),
     [title, name] = useState(copy?.title ?? ""),
     [text, write] = useState(copy?.text ?? "");
+  useEffect(() => onAccounts(chosen), [chosen, onAccounts]);
   useEffect(() => onBrand(brand), [brand, onBrand]);
   // Only chosen accounts render form controls and enter the save request.
   const [variants, setVariants] = useState<

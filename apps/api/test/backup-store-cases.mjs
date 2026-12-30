@@ -191,6 +191,9 @@ export const sharedBackupCases = [
       const records = await exportRecords(source);
       const entry = records.find(r => r.type === "brief" && r.row.id === brief.id).row.evidence[0];
       entry.claimId = entry.claimId.toUpperCase();
+      const revision = records.find(r => r.type === "revision").row;
+      revision.snapshotId = revision.snapshotId.toUpperCase();
+      revision.topicId = revision.topicId.toUpperCase();
       const validate = () => records.map(createBackupValidator());
       const target = await open();
       await target.restoreBackup(iterate(validate()));

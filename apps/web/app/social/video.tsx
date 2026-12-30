@@ -215,7 +215,7 @@ export function ProductionActions({
 
 export type RenditionDraft = { source: string; edit: VideoEdit; cost: string };
 export function VideoProject({
-  renditions,
+  drafts,
   generation,
   p,
   account,
@@ -223,7 +223,7 @@ export function VideoProject({
   save,
   stale,
 }: {
-  renditions: Map<string, RenditionDraft>;
+  drafts: import("./delivery-editor").DeliveryDrafts;
   generation: number;
   p: Delivery;
   account: Account;
@@ -235,7 +235,7 @@ export function VideoProject({
   const pinned = project.cut;
   const source = JSON.stringify(project);
   const editable = p.state === "draft" && !p.dispatch;
-  const saved = renditions.get(p.id);
+  const saved = drafts.get(p.id).rendition;
   const pending = editable && saved?.source === source ? saved : undefined;
   const [edit, change] = useState<VideoEdit>(
     pending?.edit ?? pinned ?? initial,
@@ -254,7 +254,7 @@ export function VideoProject({
   const stop = useRef<AbortController | null>(null);
 
   function remember(next: VideoEdit, amount = cost) {
-    renditions.set(p.id, { source, edit: next, cost: amount });
+    drafts.update(p.id, { rendition: { source, edit: next, cost: amount } });
     change(next);
     setCost(amount);
   }
@@ -368,7 +368,7 @@ export function VideoProject({
                     )
                   )
                     return;
-                  renditions.delete(p.id);
+                  drafts.update(p.id, { rendition: undefined });
                   change(pinned ?? initial);
                   setCost(
                     pinned?.costSen === undefined
@@ -555,7 +555,7 @@ export function VideoProject({
                               : {}),
                           },
                         },
-                        () => renditions.delete(p.id),
+                        () => drafts.update(p.id, { rendition: undefined }),
                       );
                   }}
                 >

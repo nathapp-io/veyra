@@ -507,7 +507,7 @@ export function createBackupValidator(): BackupRecordValidator {
       case "decision": {
         const fields = expectObject(row, DECISION_KEYS);
         const revisionId = identifier(fields.revisionId);
-        stringField(fields.status);
+        stateField(fields.status, ["In review", "Approved", "Changes requested"]);
         nullableString(fields.note);
         uniqueValue(seen.decisions, revisionId);
         if (!seen.revisions.has(revisionId)) referenceFailure();

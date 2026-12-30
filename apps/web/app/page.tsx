@@ -338,6 +338,10 @@ export default function Studio() {
   // The Outputs draft lives inside the panel, so the panel reports whether it
   // holds unsaved text and the navigation below asks before dropping it.
   const outputsDirty = useRef(false);
+  const motionWarning = useRef("");
+  const setMotionWarning = useCallback((message: string) => {
+    motionWarning.current = message;
+  }, []);
 
   const setOutputsDirty = useCallback((dirty: boolean) => {
     outputsDirty.current = dirty;
@@ -350,6 +354,7 @@ export default function Studio() {
    * actually drop the draft cannot silence a later one.
    */
   const confirmOutputsDiscard = useCallback(() => {
+    if (motionWarning.current && !window.confirm(motionWarning.current)) return false;
     if (!outputsDirty.current) return true;
     return window.confirm("Discard the unsaved text?");
   }, []);
@@ -425,6 +430,12 @@ export default function Studio() {
     return "?topic=" + encodeURIComponent(topic.id) + (which === "archived" ? "&archive=1" : "");
   }
 
+  function detailAddress(topic: Topic) {
+    const section = detailMode === "outputs" ? destination : detailMode;
+    const overview = ["view", "rename", "confirm-archive", "confirm-restore"].includes(section);
+    return address(topic, collection) + (overview ? "" : "&section=" + section);
+  }
+
   const savedDirection = briefView ? headSnapshot(briefView)?.direction ?? "" : "";
   const pendingNotes = !!detail && !!(
     researchDraft?.value || researchDraft?.text ||
@@ -443,7 +454,7 @@ export default function Studio() {
     if (detail) {
       if (id === detail.id) return;
       if (pendingRef.current || !confirmTopicExit()) {
-        history.pushState(null, "", address(detail, collection));
+        history.pushState(null, "", detailAddress(detail));
         return;
       }
       applyDetail(null);
@@ -483,7 +494,7 @@ export default function Studio() {
     const back = () => restorePage();
     const escape = (e: KeyboardEvent) => onEscape(e);
     const preventLoss = (e: BeforeUnloadEvent) => {
-      if (outputsDirty.current) e.preventDefault();
+      if (outputsDirty.current || motionWarning.current) e.preventDefault();
       preventNoteLoss(e);
     };
     window.addEventListener("popstate", back);
@@ -499,8 +510,7 @@ export default function Studio() {
   useEffect(() => {
     document.title = detail ? detail.title + " · Veyra" : "Veyra · Topic studio";
     if (detail) {
-      const section = detailMode === "outputs" ? destination : detailMode;
-      const url = address(detail, collection) + (["view","rename","confirm-archive","confirm-restore"].includes(section) ? "" : "&section="+section);
+      const url = detailAddress(detail);
       if (location.search !== url) history.replaceState(null, "", url);
       window.scrollTo(0,0);
       document.getElementById("topic-detail-heading")?.focus({preventScroll:true});
@@ -1141,6 +1151,7 @@ export default function Studio() {
                 style={detail.style}
                 archived={collection === "archived"}
                 onBack={() => setDetailMode("view")}
+                onMotionWarning={setMotionWarning}
                 onDirtyChange={setOutputsDirty}
               />
             )}
@@ -1154,6 +1165,7 @@ export default function Studio() {
                       type="button"
                       className="secondary"
                       onClick={() => {
+                        if (!confirmOutputsDiscard()) return;
                         setRenameTitle(detail.title);
                         setDetailMode("rename");
                       }}
@@ -1164,7 +1176,9 @@ export default function Studio() {
                     <button
                       type="button"
                       className="secondary"
-                      onClick={() => setDetailMode("confirm-archive")}
+                      onClick={() => {
+                        if (confirmOutputsDiscard()) setDetailMode("confirm-archive");
+                      }}
                       disabled={pending !== null}
                     >
                       Archive topic

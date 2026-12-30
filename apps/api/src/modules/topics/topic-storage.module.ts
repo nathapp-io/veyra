@@ -563,8 +563,10 @@ class MemoryTopicStore implements TopicStore, BackupStore {
           needsReview: !usable.has(revision.snapshotId),
           ...(kind === "Video" && decodeNarrationBoard(revision.text) ? {
             storyboard: true,
-            previewReady: record.previewJobs.filter(job => job.revisionId === revision.id)
-              .sort((a,b) => b.seq - a.seq)[0]?.state === "ready",
+            // Preview keeps the last ready cut while a replacement runs or fails.
+            previewReady: record.previewJobs.some(
+              job => job.revisionId === revision.id && job.state === "ready",
+            ),
           } : {}),
         };
       };

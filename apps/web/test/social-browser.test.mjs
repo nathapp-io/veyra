@@ -112,15 +112,14 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
     .waitFor();
   const first = page.locator(".box").filter({ hasText: "First variant" });
   const second = page.locator(".box").filter({ hasText: "Second variant" });
-  await first.getByText("Manage post").click();
+  await first.getByText("Manage post", { exact: true }).click();
   await second.getByText("Manage post").click();
   await first.getByLabel("Edited copy").fill("Private edit");
   await first.getByLabel("Change time").fill("2030-01-01T10:45");
   await first
     .getByPlaceholder("Public post URL")
     .fill("https://example.com/wrong");
-  await first.getByText("Record manual post").click();
-  await page.locator(".social").getByRole("alert").waitFor();
+  assert.equal(await first.getByText("Record manual post").isDisabled(), true);
   assert.equal(
     await first.getByLabel("Edited copy").inputValue(),
     "Private edit",
@@ -135,7 +134,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Status filter").selectOption("draft");
   assert.equal(await first.count(), 0);
   await click("Calendar");
-  await first.getByText("Manage post").click();
+  await first.getByText("Manage post", { exact: true }).click();
   assert.equal(
     await first.getByLabel("Edited copy").inputValue(),
     "Private edit",
@@ -154,6 +153,10 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
+  page.once("dialog", (d) => d.accept());
+  await first.getByText("Discard post edits").click();
+  await first.getByText("Record manual post").click();
+  await page.locator(".social").getByRole("alert").waitFor();
   await first
     .getByPlaceholder("Public post URL")
     .fill("https://www.instagram.com/p/demo/");
@@ -1449,6 +1452,14 @@ test("Brand changes, replacement history and delayed saves keep the current work
   await button("＋ New post").click();
   assert.match(messages[0], /Field Notes.*Other Studio/);
   await button("Resume unfinished post · Field Notes").waitFor();
+  await page.getByLabel("Brand filter").selectOption("");
+  await page.getByLabel("Account filter").selectOption("a1");
+  page.once("dialog", (d) => {
+    messages.push(d.message());
+    return d.dismiss();
+  });
+  await button("＋ New post").click();
+  assert.match(messages[1], /Field Notes.*Other Studio.*West/);
   page.once("dialog", (d) => d.accept());
   await button("＋ New post").click();
   assert.equal(await title.inputValue(), "");
@@ -1470,6 +1481,13 @@ test("Brand changes, replacement history and delayed saves keep the current work
   assert.equal(board.posts[0].account, "a1");
   await button("Posts").click();
   await page.getByLabel("Select West campaign West").check();
+  await page.getByText("Manage post").click();
+  await page.getByLabel("Edited copy").fill("Do not schedule");
+  assert.equal(await button("Schedule reminders").isDisabled(), true);
+  assert.equal(await button("Cancel reminders").isDisabled(), true);
+  page.once("dialog", (d) => d.accept());
+  await button("Discard post edits").click();
+  assert.equal(await page.getByLabel("Edited copy").inputValue(), "West copy");
   await button("Schedule reminders").click();
   await page.getByText(/reminders? scheduled · Nothing published/).waitFor();
   assert.equal(await page.getByText(/No reminders scheduled/).count(), 0);

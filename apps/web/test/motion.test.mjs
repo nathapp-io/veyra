@@ -450,6 +450,31 @@ const waitsForGet = (h, suffix) =>
       new URL(response.url()).pathname.endsWith(suffix),
   );
 
+test("standalone motion settings survive canceled section changes, Escape and browser Back", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({ assets: [still(1)], slots: { Hook: assetId(1) } }),
+  });
+  await openMotion(h);
+  await directionInput(h).fill(DIRECTION);
+  const original = h.page.url();
+  const prompts = [];
+  h.page.on("dialog", async (dialog) => {
+    prompts.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await h.page.getByRole("navigation", { name: "Topic sections" })
+    .getByRole("button", { name: "Narration" }).click();
+  await h.page.keyboard.press("Escape");
+  await h.page.goBack();
+  await h.page.waitForURL(original);
+  assert.deepEqual(prompts, Array(3).fill("Discard the unsaved motion settings?"));
+  assert.equal(await directionInput(h).inputValue(), DIRECTION);
+  assert.equal(await h.page.evaluate(() =>
+    window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+  ), false);
+  assert.equal(h.api.posts().length, 0);
+});
+
 // --- AC-1 -----------------------------------------------------------------
 
 test("AC-1: motion is offered only for confirmed visual beats holding an imported still", async (t) => {

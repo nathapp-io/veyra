@@ -569,10 +569,10 @@ export class PrismaTopicRepository
       SELECT t.id,
         EXISTS (SELECT 1 FROM ${this.table("research_sources")} s WHERE s."topicId" = t.id) AS "hasSource",
         EXISTS (SELECT 1 FROM ${this.table("claims")} c WHERE c."topicId" = t.id AND c.status = 'verified') AS verified,
-        v.text AS "videoText", COALESCE((
-          SELECT j.state = 'ready' FROM ${this.table("preview_jobs")} j
-          WHERE j."revisionId" = v.id ORDER BY j.seq DESC LIMIT 1
-        ), false) AS ready,
+        v.text AS "videoText", EXISTS (
+          SELECT 1 FROM ${this.table("preview_jobs")} j
+          WHERE j."revisionId" = v.id AND j.state = 'ready'
+        ) AS ready,
         b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video"
       FROM ${this.table("topics")} t
       LEFT JOIN (SELECT "topicId", max(version) AS version FROM briefs WHERE NOT flagged GROUP BY "topicId") b
