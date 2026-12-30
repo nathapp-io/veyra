@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   Body,
-  ConflictException,
   Controller,
   Get,
   Header,
@@ -15,7 +14,8 @@ import {
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { timingSafeEqual } from "node:crypto";
 import { revokeApproval } from "./vault";
-import { Pool } from "pg";
+import { PlannerStorage } from "./storage";
+export { PlannerStorage } from "./storage";
 import type {
   SocialBoard,
   SocialChange,
@@ -26,67 +26,9 @@ import type {
 import { TOPIC_STORE, type TopicStore } from "../topics/topic-store";
 import { AiService } from "../ai/ai.service";
 import { createStudioCompletion } from "../ai/studio-writing";
-import { requirePostgresUrl, topicSchemaFromUrl } from "../../config/topics";
-import { emptyBoard, changeBoard, InvalidPlan } from "./board";
 
-export class PlannerStorage {
-  private memory = emptyBoard();
-  private pool?: Pool;
-  private table = "";
-  constructor(url?: string) {
-    if (url !== undefined) {
-      const checked = requirePostgresUrl(url);
-      const schema = topicSchemaFromUrl(checked) ?? "public";
-      this.table = '"' + schema.replaceAll('"', '""') + '"."SocialBoard"';
-      this.pool = new Pool({ connectionString: checked, max: 2 });
-      this.pool.on("error", () => {
-        /* Next query surfaces a sanitized failure. */
-      });
-    }
-  }
-  get durable() {
-    return !!this.pool;
-  }
-  async close() {
-    await this.pool?.end();
-  }
-  async read(): Promise<SocialBoard> {
-    if (!this.pool) return structuredClone(this.memory);
-    try {
-      return (
-        (
-          await this.pool.query(
-            "SELECT document FROM " + this.table + " WHERE id=1",
-          )
-        ).rows[0]?.document ?? emptyBoard()
-      );
-    } catch {
-      throw new ServiceUnavailableException();
-    }
-  }
-  async save(next: SocialBoard) {
-    if (!this.pool) {
-      if (this.memory.version !== next.version - 1)
-        throw new ConflictException();
-      this.memory = structuredClone(next);
-      return;
-    }
-    const sql =
-      next.version === 1
-        ? "INSERT INTO " +
-          this.table +
-          " (id,version,document) VALUES(1,$1,$2) ON CONFLICT DO NOTHING"
-        : "UPDATE " +
-          this.table +
-          " SET version=$1, document=$2 WHERE id=1 AND version=$1::int-1";
-    const result = await this.pool
-      .query(sql, [next.version, next])
-      .catch(() => {
-        throw new ServiceUnavailableException();
-      });
-    if (result.rowCount !== 1) throw new ConflictException();
-  }
-}
+import { changeBoard, InvalidPlan } from "./board";
+
 export function authorize(
   header: string | undefined,
   key = process.env.VEYRA_SOCIAL_OWNER_KEY,
@@ -168,7 +110,21 @@ export class SocialController {
   ) {
     authorize(auth);
     const b = await this.storage.read();
-    if (body?.version !== b.version) throw new ConflictException();
+    const c = body?.change;
+    const targets: string[] = [];
+    if (c?.op === "edit" || c?.op === "measure" || c?.op === "record")
+      targets.push("Post:" + c.id);
+    if (c?.op === "reply" || c?.op === "resolveReply")
+      targets.push("Conversation:" + c.id);
+    if (c?.op === "reconcile")
+      targets.push("Post:" + c.id, "Post:" + c.receiptId);
+    if (c?.op === "toggle") targets.push("Account:" + c.id);
+    if (
+      (c?.op === "schedule" || c?.op === "pause" || c?.op === "cancel") &&
+      Array.isArray(c.ids)
+    )
+      for (const id of c.ids) targets.push("Post:" + id);
+    this.storage.assertFresh(b, body?.version, targets);
     try {
       const next = changeBoard(b, body.change, (await this.view(b)).stale);
       const view = await this.view(next);
@@ -191,8 +147,12 @@ export class SocialController {
           }
         }
       }
-      await this.storage.save(next);
-      return JsonResponse.Ok(view);
+      await this.storage.save(next, b);
+      return JsonResponse.Ok(
+        this.storage.durable
+          ? await this.view(await this.storage.read())
+          : view,
+      );
     } catch (e) {
       if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);
       throw e;

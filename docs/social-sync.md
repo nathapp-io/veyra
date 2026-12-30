@@ -14,7 +14,7 @@ The account and provider post ID or normalized link identify an existing receipt
 
 ## Sending a public reply
 
-Review the destination, comment and saved draft. Each send requires confirmation of the exact text and board version on an open imported thread. The server saves an unknown outcome before contacting the provider. Only a successful response with a reply ID and a persisted receipt closes the conversation automatically. If the connection drops, reload the board and check the native conversation. Verify the reply there before handling any follow-up manually. The app blocks automatic replay and further sends on that thread.
+Review the destination, comment and saved draft. Each send requires confirmation of the exact text and board version on an open imported thread. The server saves an unknown outcome before contacting the provider. Only a successful response with a reply ID and a persisted receipt closes the conversation automatically. If the connection drops, reload the board and check the native conversation. Verify the reply there before handling any follow-up manually. The app blocks automatic replay and further sends on that thread. After checking the native conversation, use Close after manual review to resolve the item locally. This retains the unknown outcome and never resends. If permission or the saved draft changed before submission, the reply remains editable. Unrelated board activity does not invalidate the reply.
 
 Both operations use `POST /social/sync` with owner authorization, `account`, `version`, `confirmed: true` and `op` set to `sync` or `send`. Send also requires the local conversation `id` and saved `reply`. Reload the board after success.
 

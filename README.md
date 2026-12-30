@@ -145,4 +145,4 @@ A license has yet to be selected.
 
 ## Social studio
 
-Open **Social studio** from the library, or **Plan social posts** from a topic. See the [seven-phase tracker](docs/SOCIAL-PLAN.md) and [operating guide](docs/social-operations.md). The in-memory demo supports local planning without accounts or provider traffic. PostgreSQL use requires migration 0020 and an owner key for the social routes. Connections, live publication and provider sync are separate opt-ins. The rest of Studio remains loopback-only and unauthenticated.
+Open **Social studio** from the library, or **Plan social posts** from a topic. See the [seven-phase tracker](docs/SOCIAL-PLAN.md) and [operating guide](docs/social-operations.md). The in-memory demo supports local planning without accounts or provider traffic. PostgreSQL use requires migration 0021 and an owner key for the social routes. Connections, live publication and provider sync are separate opt-ins. The rest of Studio remains loopback-only and unauthenticated.

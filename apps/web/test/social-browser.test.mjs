@@ -1,7 +1,8 @@
-// After bun run build, run node --test apps/web/test/social-browser.mjs.
+// After bun run build, run node --test apps/web/test/social-browser.test.mjs.
 // Next on loopback, API through Fastify injection, no external network.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { changeBoard } from "../../api/dist/modules/social/board.js";
 import { createApp } from "../../api/dist/app-wiring.js";
 import { studio, studioBase } from "./brief-browser.mjs";
 delete process.env.VEYRA_DATABASE_URL;
@@ -45,28 +46,68 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Instagram · English · English").check();
   await page.getByLabel("Instagram · Malay · English").check();
   await page.getByLabel("Copy for Malay").fill("Second variant");
+  await page.getByRole("button", { name: "Suggest variant" }).nth(1).click();
+  const prompt = await page
+    .getByRole("dialog")
+    .getByRole("textbox")
+    .inputValue();
+  assert.match(prompt, /Second variant$/);
+  assert.doesNotMatch(prompt, /First variant/);
+  await click("Close");
   await click("Schedule 2 reminders");
   await page
     .locator("p")
     .filter({ hasText: "Second variant" })
     .first()
     .waitFor();
+  const first = page.locator(".box").filter({ hasText: "First variant" });
+  const second = page.locator(".box").filter({ hasText: "Second variant" });
+  await first.getByText("Manage post").click();
+  await second.getByText("Manage post").click();
+  await first.getByLabel("Edited copy").fill("Private edit");
+  await first.getByLabel("Change time").fill("2030-01-01T10:45");
+  await first
+    .getByPlaceholder("Public post URL")
+    .fill("https://example.com/wrong");
+  await first.getByText("Record manual post").click();
+  await page.locator(".social").getByRole("alert").waitFor();
+  assert.equal(
+    await first.getByLabel("Edited copy").inputValue(),
+    "Private edit",
+  );
+  await second.getByLabel("Edited copy").fill("Saved destination");
+  await second.getByText("Save as draft").click();
+  await page.locator("p").filter({ hasText: "Saved destination" }).waitFor();
+  assert.equal(
+    await first.getByLabel("Edited copy").inputValue(),
+    "Private edit",
+  );
+  await page.getByLabel("Status filter").selectOption("draft");
+  assert.equal(await first.count(), 0);
   await click("Calendar");
+  await first.getByText("Manage post").click();
+  assert.equal(
+    await first.getByLabel("Edited copy").inputValue(),
+    "Private edit",
+  );
+  assert.equal(
+    await first.getByLabel("Change time").inputValue(),
+    "2030-01-01T10:45",
+  );
+  assert.equal(
+    await first.getByPlaceholder("Public post URL").inputValue(),
+    "https://example.com/wrong",
+  );
   await page.locator(".day").first().waitFor();
   assert.ok(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  await page.getByText("Manage post").first().click();
-  await page
+  await first
     .getByPlaceholder("Public post URL")
-    .first()
     .fill("https://www.instagram.com/p/demo/");
-  await page
-    .getByRole("button", { name: "Record manual post" })
-    .first()
-    .click();
+  await first.getByRole("button", { name: "Record manual post" }).click();
   await page.getByText("Reported link", { exact: false }).waitFor();
   await click("Analytics");
   await page.getByLabel("Views").fill("90");
@@ -88,4 +129,160 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.reload();
   await click("Inbox · 1");
   assert.equal(await page.getByLabel("Reply draft").inputValue(), "Response");
+});
+
+test("operator matches an uncertain delivery and closes an unknown reply without resending", async (t) => {
+  const { page } = await studio(t);
+  const at = "2025-02-12T10:00:00.000Z";
+  const post = {
+    plan: "plan",
+    account: "primary",
+    at,
+    text: "Caption",
+    metrics: [],
+    history: [],
+  };
+  const imported = {
+    ...post,
+    imported: true,
+    state: "recorded",
+    url: "https://instagram.com/p/verified/",
+  };
+  let board = {
+    version: 1,
+    brands: ["Example"],
+    stale: [],
+    durable: false,
+    live: true,
+    accounts: ["primary", "other"].map((id) => ({
+      id,
+      name: id,
+      language: "English",
+      brand: "Example",
+      network: "instagram",
+      paused: false,
+    })),
+    posts: [
+      {
+        ...post,
+        id: "uncertain",
+        title: "Plan",
+        state: "scheduled",
+        dispatch: { state: "uncertain" },
+      },
+      { ...imported, id: "match", title: "My post" },
+      { ...imported, id: "wrong", title: "Other post", account: "other" },
+    ],
+    inbox: [
+      {
+        id: "comment",
+        account: "primary",
+        kind: "comment",
+        text: "Question",
+        reply: "Answer",
+        closed: false,
+        remoteId: "comment1",
+        delivery: { state: "unknown", text: "Answer", at },
+      },
+    ],
+  };
+  const changes = [];
+  await page.route("**/api/social**", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const { change } = req.postDataJSON();
+      changes.push(change);
+      board = changeBoard(board, change);
+    }
+    await route.fulfill({ json: { ret: 0, data: board } });
+  });
+  await page.goto(studioBase() + "/social");
+  await page.getByText("Manage post").click();
+  const receipt = page.getByRole("combobox", { name: "Imported receipt" });
+  assert.deepEqual(
+    await receipt
+      .locator("option")
+      .evaluateAll((items) => items.map((i) => i.value)),
+    ["", "match"],
+  );
+  assert.ok(await page.getByPlaceholder("Public post URL").isVisible());
+  await receipt.selectOption("match");
+  const merge = page.getByRole("button", { name: "Merge imported receipt" });
+  page.once("dialog", (d) => d.dismiss());
+  await merge.click();
+  assert.deepEqual(changes, []);
+  page.once("dialog", (d) => d.accept());
+  await merge.click();
+  await page.getByText("Manage post").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Inbox · 1" }).click();
+  const close = page.getByRole("button", { name: "Close after manual review" });
+  await close.waitFor();
+  assert.equal(await page.getByText("Review sending saved reply").count(), 0);
+  page.once("dialog", (d) => d.accept());
+  await close.click();
+  await page.getByRole("button", { name: "Inbox · 0" }).waitFor();
+  assert.equal(await close.count(), 0);
+  assert.equal(await page.getByText("Review sending saved reply").count(), 0);
+  assert.deepEqual(changes, [
+    { op: "reconcile", id: "uncertain", receiptId: "match" },
+    { op: "resolveReply", id: "comment" },
+  ]);
+});
+
+test("refresh with another writer's changes requires a decision before saving a retained draft", async (t) => {
+  const { page } = await studio(t);
+  const board = {
+    version: 1,
+    durable: false,
+    brands: ["Demo"],
+    accounts: [
+      {
+        id: "a",
+        name: "A",
+        network: "facebook",
+        language: "English",
+        brand: "Demo",
+      },
+    ],
+    inbox: [],
+    stale: [],
+    posts: [
+      {
+        id: "p",
+        plan: "plan",
+        title: "Topic",
+        text: "Original",
+        account: "a",
+        state: "draft",
+        history: [],
+        metrics: [],
+        at: "2026-12-30T06:00:00.000Z",
+      },
+    ],
+  };
+  const changes = [];
+  await page.route("**/api/social", async (route) => {
+    if (route.request().method() === "POST")
+      changes.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ret: 0, data: board } });
+  });
+  await page.goto(studioBase() + "/social");
+  await page.getByText("Manage post").click();
+  const copy = page.getByLabel("Edited copy");
+  await copy.fill("My draft");
+  board.posts[0].text = "Changed elsewhere";
+  board.version++;
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Refresh").click();
+  await button("Keep my edits").waitFor();
+  assert.equal(await copy.inputValue(), "My draft");
+  assert.ok(await button("Save as draft").isDisabled());
+  assert.equal(changes.length, 0);
+  await button("Keep my edits").click();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/api/social")),
+    button("Save as draft").click(),
+  ]);
+  assert.equal(changes[0].version, 2);
+  assert.equal(changes[0].change.text, "My draft");
 });

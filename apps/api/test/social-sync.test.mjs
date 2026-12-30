@@ -175,3 +175,62 @@ test("failed sync rolls back the batch, ambiguous post blocks replay", async () 
   assert.equal(s.board.inbox[0].delivery.state, "unknown");
   await assert.rejects(runSync(s, { ...input, version: 2 }, auth, respond()));
 });
+
+test("unrelated updates do not block replies or discard provider confirmation", async () => {
+  const s = fixture();
+  await runSync(s, action, auth, respond(fb));
+  const thread = s.board.inbox[0];
+  thread.reply = "OK";
+  let checks = 0,
+    writes = 0;
+  await runSync(
+    s,
+    { ...action, op: "send", version: 1, id: thread.id, reply: "OK" },
+    async () => {
+      if (++checks === 2)
+        s.board = changeBoard(s.board, { op: "brand", name: "Other" });
+      return auth();
+    },
+    async () => {
+      writes++;
+      s.board = changeBoard(s.board, { op: "brand", name: "Another" });
+      return Response.json({ id: "57" });
+    },
+  );
+  assert.equal(writes, 1);
+  assert.equal(s.board.inbox[0].delivery.receipt, "57");
+  assert.equal(s.board.brands.length, 2);
+});
+test("preflight failures release unsent replies and ambiguous writes can be closed without replay", async () => {
+  const s = fixture();
+  await runSync(s, action, auth, respond(fb));
+  const thread = s.board.inbox[0];
+  thread.reply = "OK";
+  const send = {
+    ...action,
+    op: "send",
+    version: 1,
+    id: thread.id,
+    reply: "OK",
+  };
+  let calls = 0;
+  const stopped = await runSync(
+    s,
+    send,
+    async () => (++calls === 1 ? auth() : undefined),
+    async () => assert.fail(),
+  );
+  assert.match(stopped.message, /not sent/i);
+  assert.equal(s.board.inbox[0].delivery, undefined);
+  await runSync(s, { ...send, version: s.board.version }, auth, async () => {
+    throw Error();
+  });
+  s.board = changeBoard(s.board, { op: "resolveReply", id: thread.id });
+  assert.equal(s.board.inbox[0].closed, true);
+  assert.equal(s.board.inbox[0].delivery.state, "unknown");
+  await assert.rejects(
+    runSync(s, { ...send, version: s.board.version }, auth, async () =>
+      assert.fail(),
+    ),
+  );
+});

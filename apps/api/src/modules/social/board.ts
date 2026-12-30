@@ -180,6 +180,7 @@ export function changeBoard(
     case "toggle": {
       const a = account(c.id);
       a.paused = !a.paused;
+      if (a.paused) a.pauseGeneration = (a.pauseGeneration ?? 0) + 1;
       if (a.paused)
         for (const p of b.posts)
           if (
@@ -270,6 +271,41 @@ export function changeBoard(
           event(p, p.state);
         }
       }
+      break;
+    }
+    case "reconcile": {
+      const original = post(c.id),
+        imported = post(c.receiptId);
+      check(
+        original.dispatch?.state === "uncertain" &&
+          original.account === imported.account &&
+          imported.imported &&
+          imported.state === "recorded" &&
+          imported.url,
+        "Select an imported post from this account.",
+      );
+      original.state = "recorded";
+      original.url = imported.url;
+      original.at = imported.at;
+      original.remoteId = imported.remoteId;
+      original.latest = imported.latest;
+      original.metrics = imported.metrics;
+      original.history.push(...imported.history);
+      delete original.dispatch;
+      for (const t of b.inbox)
+        if (t.postId === imported.id && t.account === original.account)
+          t.postId = original.id;
+      b.posts = b.posts.filter((p) => p.id !== imported.id);
+      event(original, "Operator matched imported receipt " + imported.id);
+      break;
+    }
+    case "resolveReply": {
+      const thread = b.inbox.find((t) => t.id === c.id);
+      check(
+        thread?.delivery?.state === "unknown" && !thread.closed,
+        "Only unresolved replies can be closed.",
+      );
+      thread.closed = true;
       break;
     }
     case "record": {

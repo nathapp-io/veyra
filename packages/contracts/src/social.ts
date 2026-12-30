@@ -7,6 +7,7 @@ export interface Account {
   name: string;
   language: string;
   paused: boolean;
+  pauseGeneration?: number;
 }
 export interface Source {
   topic: string;
@@ -34,6 +35,8 @@ export interface Delivery extends Variant {
   latest?: { at: string; likes?: number; comments?: number };
   dispatch?: {
     approval: string;
+    pauseGeneration?: number;
+    deadline?: string;
     generation: string;
     state: "queued" | "sending" | "uncertain" | "published";
     identity: string;
@@ -54,6 +57,7 @@ export interface Conversation {
   postId?: string;
   delivery?: {
     state: "unknown" | "confirmed";
+    attempt?: string;
     text: string;
     at: string;
     receipt?: string;
@@ -100,6 +104,8 @@ export type SocialChange =
     }
   | { op: "edit"; id: string; text: string; at: string }
   | { op: "schedule" | "pause" | "cancel"; ids: string[] }
+  | { op: "reconcile"; id: string; receiptId: string }
+  | { op: "resolveReply"; id: string }
   | { op: "record"; id: string; url: string }
   | {
       op: "import";

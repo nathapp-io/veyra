@@ -65,3 +65,20 @@ Implementation branch `feat/social-studio`. Run the [operating guide](social-ope
 - Build, lint, type checks and all new social tests passed. The mobile browser walkthrough used the built web app and Fastify injection with synthetic records. The final owner and storage checks used a disposable database. No production database was migrated.
 - The parallel regression run timed out under load. The reduced-concurrency API suite on Node 24 passed 976 of 978. Both storage diagnostics passed separately, including a focused 55-test run. The web suite on Node 26 passed 1,019 of 1,021, including Social studio. Two existing storyboard tests exceeded Playwright's 10-second fill deadline with 4,001 and 4,200 characters. Their assertions passed in temporary copies using a 60-second fill deadline. Original tests remain unchanged.
 - Follow up on long-text entry timing in storyboard-save and storyboard-timing. Keep the full suite marked incomplete until both pass at their normal deadlines. Grant recovery and dispatch tests cover disconnect during Reel processing, replay after restore with the separate vault intact, pause, cancellation, budget exhaustion and lost responses.
+
+## S7.1 — Review fixes and regression checks
+
+Local implementation on feat/social-studio following review of 6ae2b95. Provider acceptance stays open.
+
+| Review | Change | Evidence |
+|---|---|---|
+| CR-01 | Pause invalidates pending delivery attempts even after immediate resume. Check again after media validation and before each write. | [Dispatch races](../apps/api/test/social.test.mjs) |
+| CR-02 | Enforce the original 15-minute deadline through retries and Reel processing. | [Late retry tests](../apps/api/test/social.test.mjs) |
+| CR-03 | Validate the saved thread before reserving submission. Preserve receipts across unrelated edits and allow manual closure without replay. | [Reply tests](../apps/api/test/social-sync.test.mjs) |
+| CR-04 | Allow manual matching of an uncertain row to an imported same-account receipt with history, metrics and comments preserved. | [Reconciliation tests](../apps/api/test/social.test.mjs) |
+| CR-05 | Retain unsaved delivery copy, date and link by delivery ID in the open page. Require a choice if the saved post changes during editing. | [Mobile tests](../apps/web/test/social-browser.test.mjs) |
+| CR-06 | Use the edited destination text in AI previews. | [Prompt assertion](../apps/web/test/social-browser.test.mjs) |
+| CR-07 | Migrate existing boards to versioned records. Reject overlapping writes while accepting independent edits. | [Upgrade and concurrency test](../apps/api/test/social-upgrade.mjs) |
+| CR-08 | Extract accounts, composer, queue, delivery editor, analytics, inbox and shared helpers. | [Social UI](../apps/web/app/social/) |
+
+Local verification passed on Node 24 for API and web builds, lint, type checks, 28 focused API tests and three browser tests. Clean migration and seeded upgrade through 0021 passed on disposable PostgreSQL. Full unrelated regression suite was not repeated during S7.1. The earlier storyboard timing follow-up remains open. No change to the online release gates.

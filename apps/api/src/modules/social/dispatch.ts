@@ -86,6 +86,7 @@ type Grant = (
   | { nativeId: string; token: string; expiresAt: number; generation: string }
   | undefined
 >;
+const WINDOW_MS = 15 * 60_000;
 const later = (sec: number) => new Date(Date.now() + sec * 1000).toISOString();
 
 // Save a non-replayable claim before making any request. A lost receipt stays
@@ -113,8 +114,19 @@ export async function dispatchDue(
     await store.save({ ...b, version: b.version + 1 });
     return;
   }
+  // Previously queued approvals derive the same deadline from their original slot.
+  const deadline = Math.min(
+    Date.parse(p.at) + WINDOW_MS,
+    d.deadline ? Date.parse(d.deadline) : Infinity,
+  );
+  const expired = (at = Date.now()) =>
+    !Number.isFinite(deadline) || at > deadline;
+  const activeAccount = (account?: Account) =>
+    account &&
+    !account.paused &&
+    (account.pauseGeneration ?? 0) === (d.pauseGeneration ?? 0);
   const a = b.accounts.find((a) => a.id === p.account);
-  const g = a && !a.paused ? await grant(a) : undefined;
+  const g = a && activeAccount(a) ? await grant(a) : undefined;
   const others = b.posts
     .filter(
       (q) =>
@@ -140,7 +152,7 @@ export async function dispatchDue(
     !(await check(p))
   ) {
     hold(p, "Check account, grant and source approval.");
-  } else if (d.tries >= 20 || Date.parse(d.next) < Date.now() - 15 * 60000) {
+  } else if (d.tries >= 20 || expired()) {
     hold(p, "Time missed or processing limit reached. Review schedule.");
   } else if (
     cost &&
@@ -166,17 +178,17 @@ export async function dispatchDue(
       approved;
     const guarded: ProviderTransport = async (request) => {
       if (request.method === "POST") {
+        // Complete slow export/approval checks before reading the final pause fence.
+        const fresh = (await check(p)) ? await grant(a) : undefined;
         const latest = await store.read();
         const row = latest.posts.find((q) => q.id === p.id);
         const active = latest.accounts.find((q) => q.id === a.id);
-        const ok =
-          active &&
-          !active.paused &&
-          row?.dispatch?.attempt === d.attempt &&
-          row.dispatch.state === "sending" &&
-          (await check(row));
-        const fresh = ok ? await grant(a) : undefined;
         if (
+          !activeAccount(active) ||
+          expired() ||
+          row?.dispatch?.attempt !== d.attempt ||
+          row.dispatch.state !== "sending" ||
+          row.state !== "scheduled" ||
           !fresh ||
           fresh.generation !== g.generation ||
           fresh.nativeId !== g.nativeId ||
@@ -216,6 +228,13 @@ export async function dispatchDue(
         row.remoteId = result.nativeId;
         row.at = later(0);
         event(row, "Publication confirmed");
+      } else if (result.status === "uncertain") {
+        job.state = "uncertain";
+        event(row, "Outcome unknown. Verify on the network.");
+      } else if (
+        !activeAccount(fresh.accounts.find((v) => v.id === p.account))
+      ) {
+        hold(row, "Account paused. Review schedule.");
       } else if (result.status === "processing") {
         job.upload = result.uploadId;
         job.next = later(30);
@@ -227,11 +246,13 @@ export async function dispatchDue(
           Math.max(30 * 2 ** job.tries, result.retryAfterSeconds ?? 0),
         );
         event(row, "Transient provider error. Waiting before retry.");
-      } else if (result.status === "uncertain") {
-        job.state = "uncertain";
-        event(row, "Outcome unknown. Verify on the network.");
       } else
         hold(row, result.status === "manual" ? "Post manually" : result.reason);
+      if (job.state === "queued" && expired(Date.parse(job.next)))
+        hold(
+          row,
+          "Retry exceeds approved publication window. Review schedule.",
+        );
       try {
         await store.save({ ...fresh, version: fresh.version + 1 });
         return;
@@ -291,7 +312,7 @@ export class DispatchController {
     authorize(auth);
     if (!enabled()) throw new ServiceUnavailableException();
     const b: SocialBoard = await this.store.read();
-    if (b.version !== body?.version) throw new ConflictException();
+    this.store.assertFresh(b, body?.version, ["Post:" + body?.id]);
     const p = b.posts.find((p) => p.id === body.id);
     const a = b.accounts.find((a) => a.id === p?.account);
     if (
@@ -329,6 +350,8 @@ export class DispatchController {
       throw new BadRequestException();
     p.dispatch = {
       approval: randomUUID(),
+      pauseGeneration: a.pauseGeneration ?? 0,
+      deadline: new Date(Date.parse(p.at) + WINDOW_MS).toISOString(),
       generation: g.generation,
       identity: g.nativeId,
       state: "queued",

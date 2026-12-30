@@ -287,3 +287,90 @@ test("a disconnect during Reel processing prevents the final publish request", a
   assert.deepEqual(methods, ["GET"]);
   assert.equal((await store.read()).posts[0].state, "paused");
 });
+
+test("a pause during final eligibility invalidates the send even after immediate resume", async () => {
+  for (const resume of [false, true]) {
+    const store = await queued();
+    let checks = 0,
+      calls = 0;
+    await dispatchDue(
+      store,
+      grant,
+      async (p) => {
+        if (++checks === 3) {
+          const toggle = { op: "toggle", id: p.account };
+          await store.save(changeBoard(await store.read(), toggle));
+          if (resume) await store.save(changeBoard(await store.read(), toggle));
+        }
+        return true;
+      },
+      async () => {
+        calls++;
+        return { status: 200, body: { id: "123_45" } };
+      },
+      0,
+      () => true,
+    );
+    assert.equal(checks, 3);
+    assert.equal(calls, 0);
+    assert.equal((await store.read()).posts[0].state, "paused");
+  }
+});
+test("retries cannot extend the original publication window", async () => {
+  for (const overdue of [false, true]) {
+    const store = await queued();
+    const b = await store.read();
+    b.posts[0].at = new Date(
+      Date.now() - (overdue ? 3600000 : 1000),
+    ).toISOString();
+    await store.save({ ...b, version: b.version + 1 });
+    let calls = 0;
+    await dispatchDue(
+      store,
+      grant,
+      yes,
+      async () => {
+        calls++;
+        return { status: 429, retryAfterSeconds: 3600 };
+      },
+      0,
+      () => true,
+    );
+    assert.equal(calls, overdue ? 0 : 1);
+    assert.equal((await store.read()).posts[0].state, "paused");
+  }
+});
+test("reconciliation preserves the plan, metrics and linked conversation, with account isolation", async () => {
+  let b = await (await queued()).read();
+  const p = b.posts[0];
+  p.dispatch.state = "uncertain";
+  const imp = {
+    op: "import",
+    title: "Synced",
+    text: p.text,
+    url: "https://facebook.com/123/posts/55",
+    at: new Date().toISOString(),
+  };
+  b = changeBoard(b, { ...imp, account: b.accounts[1].id });
+  assert.throws(() =>
+    changeBoard(b, { op: "reconcile", id: p.id, receiptId: b.posts[0].id }),
+  );
+  b = changeBoard(b, { ...imp, account: p.account });
+  const receipt = b.posts[0];
+  receipt.remoteId = "123_55";
+  receipt.metrics.push({ hours: 24, views: 3, interactions: 1 });
+  b.inbox.push({ postId: receipt.id, account: p.account });
+  const next = changeBoard(b, {
+    op: "reconcile",
+    id: p.id,
+    receiptId: receipt.id,
+  });
+  assert.equal(next.posts.length, 2);
+  const linked = next.posts.find((q) => q.id === p.id);
+  assert.equal(linked.state, "recorded");
+  assert.equal(linked.plan, p.plan);
+  assert.equal(linked.remoteId, receipt.remoteId);
+  assert.deepEqual(linked.metrics, receipt.metrics);
+  assert.equal(next.inbox[0].postId, p.id);
+  assert.ok(!linked.dispatch);
+});

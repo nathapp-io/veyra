@@ -444,5 +444,98 @@ model StudioRequest {
 model SocialBoard {
   id Int @id
   version Int
-  document Json
+}
+
+model SocialBrand {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  accounts SocialAccount[]
+  groups SocialGroup[]
+}
+
+model SocialAccount {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  posts SocialPost[]
+  conversations SocialConversation[]
+  parentId String
+  parent SocialBrand @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialGroup {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  parentId String
+  parent SocialBrand @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialPost {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  metrics SocialMetric[]
+  events SocialEvent[]
+  parentId String
+  parent SocialAccount @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialMetric {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  parentId String
+  parent SocialPost @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialEvent {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  parentId String
+  parent SocialPost @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialConversation {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
+  parentId String
+  parent SocialAccount @relation(fields: [parentId], references: [id])
+
+  @@index([parentId])
+}
+
+model SocialCharge {
+  id String @id
+  revision Int
+  created Int
+  ordinal Int
+  data Json
 }

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ConflictException,
   Headers,
   Header,
   HttpCode,
@@ -160,7 +161,8 @@ function merge(board: SocialBoard, a: Account, posts: Row[]) {
 }
 
 export async function runSync(
-  storage: Pick<PlannerStorage, "read" | "save" | "durable">,
+  storage: Pick<PlannerStorage, "read" | "save" | "durable"> &
+    Partial<Pick<PlannerStorage, "assertFresh">>,
   input: Action,
   grantFor = readGrant,
   request = fetch,
@@ -172,7 +174,13 @@ export async function runSync(
   );
   const board = await storage.read();
   const a = board.accounts.find((account) => account.id === input.account);
-  check(a && !a.paused && board.version === input.version);
+  check(a && !a.paused);
+  if (storage.assertFresh)
+    storage.assertFresh(board, input.version, [
+      "Account:" + a.id,
+      ...(input.op === "send" ? ["Conversation:" + input.id] : []),
+    ]);
+  else check(board.version === input.version);
   const fb = a.network === "facebook";
   check(fb || a.network === "instagram");
   const grant = await grantFor(a);
@@ -226,42 +234,81 @@ export async function runSync(
     ),
   );
   const path = identifier(thread.remoteId) + (fb ? "/comments" : "/replies");
-  // Commit before the POST. A crash, timeout or failed receipt write must block replay.
-  thread.delivery = {
-    state: "unknown",
-    text: thread.reply,
-    at: new Date().toISOString(),
+  // Check the exact saved thread and grant before reserving a write. A stale
+  // credential or changed thread has no external effect and must remain editable.
+  const attempt = randomUUID();
+  const stopped = {
+    message: "Reply not sent. Review the conversation and account.",
   };
-  board.version++;
-  await storage.save(board);
-  try {
+  let claimed = false;
+  for (let i = 0; i < 5; i++) {
     const current = await grantFor(a);
-    check(
-      current &&
-        current.nativeId === grant.nativeId &&
-        current.token === grant.token &&
-        current.expiresAt > Date.now(),
-    );
-    check((await storage.read()).version === board.version);
+    const fresh = await storage.read();
+    const owner = fresh.accounts.find((v) => v.id === a.id);
+    const target = fresh.inbox.find((t) => t.id === thread.id);
+    if (
+      !current ||
+      current.nativeId !== grant.nativeId ||
+      current.token !== grant.token ||
+      current.generation !== grant.generation ||
+      current.expiresAt <= Date.now() ||
+      !owner ||
+      owner.paused ||
+      owner.pauseGeneration !== a.pauseGeneration ||
+      !target ||
+      target.account !== a.id ||
+      target.delivery ||
+      target.closed ||
+      target.postId !== thread.postId ||
+      target.remoteId !== thread.remoteId ||
+      target.text !== thread.text ||
+      target.reply !== input.reply
+    )
+      return stopped;
+    target.delivery = {
+      state: "unknown",
+      attempt,
+      text: target.reply,
+      at: new Date().toISOString(),
+    };
+    fresh.version++;
+    try {
+      await storage.save(fresh);
+      claimed = true;
+      break;
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+    }
+  }
+  if (!claimed) return stopped;
+  // No retries of the provider POST. Only retry saving the same receipt.
+  try {
     const result = await graph(
       path,
       new URLSearchParams({ message: thread.reply }),
     );
-    thread.delivery = {
-      ...thread.delivery,
-      state: "confirmed",
-      receipt: identifier(result.id),
-    };
-    thread.closed = true;
-    board.version++;
-    await storage.save(board);
-    return { message: "Reply confirmed." };
+    const receipt = identifier(result.id);
+    for (let i = 0; i < 5; i++) {
+      const latest = await storage.read();
+      const target = latest.inbox.find((t) => t.id === thread.id);
+      check(target?.delivery?.attempt === attempt);
+      target.delivery = { ...target.delivery, state: "confirmed", receipt };
+      target.closed = true;
+      latest.version++;
+      try {
+        await storage.save(latest);
+        return { message: "Reply confirmed." };
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+      }
+    }
   } catch {
-    return {
-      message:
-        "Reply unconfirmed. Check the conversation on the platform before taking any further action.",
-    };
+    // After submission an exception cannot establish whether the reply landed.
   }
+  return {
+    message:
+      "Reply unconfirmed. Check the conversation on the platform before taking any further action.",
+  };
 }
 
 @Controller("social")
