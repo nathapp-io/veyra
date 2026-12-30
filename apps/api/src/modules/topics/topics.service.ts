@@ -75,6 +75,15 @@ export class TopicsService {
     return this.existing(() => this.store.importMedia(id, input));
   }
 
+  async motionStill(id: string, revisionId: string, assetId: string) {
+    const view = await this.readMedia(id, revisionId);
+    const asset = view.assets.find(a => a.id === assetId);
+    if (!asset || (asset.mime !== "image/png" && asset.mime !== "image/jpeg") ||
+        !Object.entries(view.slots).some(([beat, value]) => beat !== "Audio" && value === assetId))
+      throw new NotFoundException();
+    return this.existing(() => this.store.readMediaBytes(id, assetId));
+  }
+
   readMedia(id: string, revisionId: string): Promise<MediaView> {
     return this.existing(() => this.store.readMedia(id, revisionId));
   }

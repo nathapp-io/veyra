@@ -89,3 +89,7 @@ Public publishing, scheduling, analytics, billing, multi-tenant hosting and dire
 ## Social studio expansion
 
 Track phases S1–S7 and the subsequent learning workflow in the [social master plan](SOCIAL-PLAN.md). Live delivery remains separately gated.
+
+## ComfyUI motion quality
+
+[Motion planning and paired trial](motion-planning.md) extends V16. C1 adds scene advice and editable local moves. C2 previews framing and warns about short clips. C3 provides an offline trial generator with three controls and twelve planned comparisons. Real GPU quality evaluation remains pending.

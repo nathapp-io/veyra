@@ -1625,6 +1625,7 @@ export function OutputsPanel({
                               topicId={topicId}
                               revisionId={entry.revision.id}
                               style={savedBoard.style}
+                              scenes={savedBoard.scenes}
                               needsReview={entry.needsReview}
                               archived={archived}
                               onInputsChanged={previewInputsChanged}

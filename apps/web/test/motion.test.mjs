@@ -510,6 +510,40 @@ test("AC-1: a saved board with no eligible still offers no motion at all", async
 
 // --- AC-2 -----------------------------------------------------------------
 
+test("crop and text-only advice require explicit actions and never queue a job", async (t) => {
+  const h = await openStudio(t, {
+    media: mediaView({assets:[still(1), still(2)], slots:{ Hook:assetId(1), Setup:assetId(2) }}),
+  });
+  const page = h.page;
+  const pair = {provider:"test", modelId:"local"};
+  const sent = [];
+  await page.route("**/api/ai/options", route => route.fulfill({json:{ret:0,data:{pairs:[pair]}}}));
+  await page.route("**/api/ai/motion-plan", route => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({json:{ret:0,data:{treatment:"motion",reason:"A quiet opening",direction:"Slide right."}}});
+  });
+  await page.route("**/motion/still/*", route => route.fulfill({contentType:"image/png",body:PNG_BYTES}));
+  await openMotion(h);
+  const click = name => page.getByRole("button",{name,exact:true}).click();
+  await page.getByText(/Plan another 1.96 s/).waitFor();
+  await click("Preview input crop");
+  await page.getByText(/keeps about 58%/).waitFor();
+  await click("Slow push");
+  await consentBox(h).check();
+  await click("Plan with AI");
+  await page.getByText(/Send this saved scene/).waitFor();
+  assert.equal(sent.length,0);
+  await click("Send scene text for advice");
+  await click("Use suggested direction");
+  assert.deepEqual(sent,[{...pair,scene:SCENES[0],beat:"Hook",confirmed:true}]);
+  assert.equal(await directionInput(h).inputValue(),"Slide right.");
+  assert.equal(await consentBox(h).isChecked(),false);
+  assert.equal(h.api.posts().length,0);
+  await beatSelect(h).selectOption("Setup");
+  assert.equal(await page.getByText("A quiet opening").count(),0);
+  assert.equal(await directionInput(h).inputValue(), "");
+});
+
 test("AC-2: the request shows source, rights, beat, direction, seed, workflow, destination and retention", async (t) => {
   const h = await openStudio(t, {
     media: mediaView({
@@ -1946,10 +1980,12 @@ test(
     assert.deepEqual(
       motionRules.map((rule) => rule.source).sort(),
       [
+        "/api/ai/motion-plan",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/choice",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/clip",
         "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/:jobId/source",
+        "/api/topics/:id/outputs/Video/revisions/:revisionId/motion/still/:assetId",
       ],
     );
     for (const rule of motionRules) {

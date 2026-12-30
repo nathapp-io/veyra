@@ -1,6 +1,8 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Post, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
-import type { AiSuggestionInput, AiTestInput } from "@veyra/contracts";
+import { createStudioCompletion } from "./studio-writing";
+import { planMotion } from "./motion-plan";
+import type { MotionPlanRequest, AiSuggestionInput, AiTestInput } from "@veyra/contracts";
 import { AiService, PROMPT } from "./ai.service";
 import { AiTestFailedFilter } from "./ai-test-failed.filter";
 import { AiSuggestionFailedFilter } from "./ai-suggestions-failed.filter";
@@ -19,6 +21,12 @@ export class AiController {
   @Get("options")
   options() {
     return JsonResponse.Ok(this.ai.options());
+  }
+
+  @Post("motion-plan")
+  @HttpCode(200)
+  async motionPlan(@Body() body: MotionPlanRequest) {
+    return JsonResponse.Ok(await planMotion(body, this.ai.options().pairs[0], createStudioCompletion(this.ai)));
   }
 
   @Post("test")

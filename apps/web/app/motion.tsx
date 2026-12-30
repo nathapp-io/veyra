@@ -1,5 +1,7 @@
+import { MotionPlanner } from "./motion-plan";
 import { useEffect, useRef, useState } from "react";
 import type {
+  PreviewBoardScene,
   MediaAsset,
   MediaView,
   MotionBeat,
@@ -288,6 +290,7 @@ export function Motion({
   revisionId,
   view,
   style,
+  scenes,
   needsReview,
   active,
   refreshKey = 0,
@@ -302,6 +305,7 @@ export function Motion({
   view: MediaView;
   /** The saved board's treatment: only Color and Simple animate a still. */
   style: Style;
+  scenes: PreviewBoardScene[];
   /** Whether the brief behind this saved revision is flagged for review. */
   needsReview: boolean;
   /** Whether the topic is in the active collection. */
@@ -325,7 +329,8 @@ export function Motion({
   const [pending, setPending] = useState<Pending>("");
   const [problem, setProblem] = useState("");
   const [beat, setBeat] = useState<MotionBeat | null>(null);
-  const [direction, setDirection] = useState("");
+  const [draftDirection, setDirection] = useState("");
+  const [suggestedFor, setSuggestedFor] = useState("");
   const [seedText, setSeedText] = useState(DEFAULT_SEED);
   // A permission is granted for one concrete source of this panel; every
   // change of the beat or of its still, including a detour through an
@@ -382,6 +387,8 @@ export function Motion({
     consentEpochRef.current += 1;
   }
   const consentStampNow = `${consentEpochRef.current}:${sourceKey}`;
+  // Manual directions can be reused. Planner suggestions belong to one still.
+  const direction = !suggestedFor || suggestedFor === consentStampNow ? draftDirection : "";
   const consent = sourceKey !== "" && consentStamp === consentStampNow;
   function setConsent(given: boolean) {
     setConsentStamp(given ? consentStampNow : "");
@@ -933,6 +940,18 @@ export function Motion({
           </div>
           {source !== null && (
             <>
+              <MotionPlanner
+                key={consentStampNow}
+                beat={activeBeat}
+                scene={scenes[VISUAL_BEATS.indexOf(activeBeat)]}
+                url={`${motionUrl}/still/${encodeURIComponent(source.id)}`}
+                disabled={pending !== "" || mediaPending}
+                apply={(text) => {
+                  setSuggestedFor(consentStampNow);
+                  setDirection(text);
+                  setConsent(false);
+                }}
+              />
               <div className="motion-fields">
                 <label>
                   Direction
@@ -940,7 +959,10 @@ export function Motion({
                     data-role="motion-direction"
                     value={direction}
                     disabled={pending !== ""}
-                    onChange={(event) => setDirection(event.target.value)}
+                    onChange={(event) => {
+                      setSuggestedFor("");
+                      setDirection(event.target.value);
+                    }}
                   />
                 </label>
                 <label>

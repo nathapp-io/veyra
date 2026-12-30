@@ -1304,3 +1304,15 @@ export type StudioPackage =
       jobId: string;
     };
 export type * from "./social";
+
+/** Only the selected saved scene text is sent for planning. */
+export interface MotionPlanRequest extends AiPair {
+  confirmed: true;
+  beat: MotionBeat;
+  scene: PreviewBoardScene;
+}
+export interface MotionPlan {
+  treatment: "motion" | "still" | "graphic" | "evidence";
+  reason: string;
+  direction: string;
+}

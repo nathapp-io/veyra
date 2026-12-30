@@ -59,6 +59,20 @@ export class MotionController {
     return JsonResponse.Ok(view);
   }
 
+  @Get(`${MOTION}/still/:assetId`)
+  async previewStill(
+    @Param("id") id: string,
+    @Param("revisionId") revisionId: string,
+    @Param("assetId") assetId: string,
+    @Res({ passthrough: true }) reply: BinaryReply,
+  ) {
+    const bytes = await this.topics.motionStill(canonicalUuid(id), canonicalUuid(revisionId), canonicalUuid(assetId));
+    reply.header("Cache-Control", "private, no-store");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Type", stillMime(bytes));
+    return bytes;
+  }
+
   @Post(MOTION)
   @HttpCode(200)
   async queueMotion(

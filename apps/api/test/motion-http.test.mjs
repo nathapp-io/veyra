@@ -414,6 +414,12 @@ test("US-005 AC-8: a queued job reaches claim, finish, playback and choice with 
   try {
     const source = bytesOf(PNG);
     const body = motionBody(h.seed, "Hook");
+    const crop = await h.inject("GET", h.path + "/still/" + body.sourceAssetId);
+    assert.equal(crop.statusCode, 200);
+    assert.equal(crop.headers["cache-control"], "private, no-store");
+    assert.equal(crop.headers["content-type"], PNG);
+    assert.deepEqual(crop.rawPayload, source);
+    assert.equal((await h.inject("GET", h.path + "/still/" + randomUUID())).statusCode, 404);
     let r = await h.inject("GET", h.path);
     assert.equal(r.statusCode, 200, r.body);
     assert.deepEqual(r.json(), { ret: 0, data: { revisionId: h.seed.revisionId, jobs: [] } });
@@ -817,4 +823,36 @@ test("US-005 AC-15: POST P/J/choice rejects missing guards and unknown actions a
   } finally {
     await real.app.close();
   }
+});
+
+test("AI motion plan route requires text consent and returns the configured model's suggestion", async (t) => {
+  const { AiService } = await import("../dist/modules/ai/ai.service.js");
+  const app = await createApp();
+  t.after(() => app.close());
+  const ai = app.get(AiService);
+  const pair = {provider:"mock",modelId:"planner"};
+  const plan = {treatment:"graphic",reason:"Keep the measurements exact.",direction:""};
+  let count = 0;
+  t.mock.method(ai, "options", () => ({pairs:[pair]}));
+  t.mock.method(ai, "loadSdk", async () => ({
+    piProviders: async () => [],
+    piProtocols: () => [],
+    createClient: () => ({
+      model: () => ({}),
+      complete: async () => {
+        count++;
+        return {text:JSON.stringify(plan),stopReason:"stop"};
+      },
+    }),
+  }));
+  await app.init();
+  const send = confirmed => app.getHttpAdapter().getInstance().inject({
+    url:"/ai/motion-plan",method:"POST",payload:{
+      ...pair,confirmed,beat:"Result",scene:{seconds:4,line:"A measured value",note:"",caption:"Result"},
+    }
+  });
+  assert.equal((await send(false)).statusCode,400);
+  assert.equal(count,0);
+  assert.deepEqual((await send(true)).json().data,plan);
+  assert.equal(count,1);
 });
