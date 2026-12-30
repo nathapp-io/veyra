@@ -132,6 +132,7 @@ export class PlannerStorage {
   private accepting = false;
   private memory = emptyBoard();
   private pool?: Pool;
+  private closing?: Promise<void>;
   private schema = "";
   private versions = new WeakMap<SocialBoard, Map<string, number>>();
   private memoryVersions = new Map<string, number>();
@@ -152,7 +153,7 @@ export class PlannerStorage {
     return !!this.pool;
   }
   async close() {
-    await this.pool?.end();
+    if (this.pool) await (this.closing ??= this.pool.end());
   }
   private table(kind: Table | "Board") {
     return this.schema + '"Social' + kind + '"';

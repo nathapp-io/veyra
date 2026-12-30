@@ -10,6 +10,13 @@ import { dispatchDue } from "../dist/modules/social/dispatch.js";
 delete process.env.VEYRA_DATABASE_URL;
 delete process.env.VEYRA_SOCIAL_OWNER_KEY;
 delete process.env.VEYRA_SOCIAL_LIVE;
+test("concurrent and repeated planner shutdown drains the pool once", async () => {
+  const store = new PlannerStorage("postgresql://test:test@127.0.0.1:5432/test");
+  await Promise.all([store.close(), store.close()]);
+  await store.close();
+  assert.equal(store.durable, true);
+});
+
 const future = new Date(Date.now() + 3_600_000).toISOString();
 function fixture(network = "instagram") {
   let b = emptyBoard();
