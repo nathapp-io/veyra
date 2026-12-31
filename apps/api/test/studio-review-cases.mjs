@@ -247,8 +247,8 @@ export const reviewEdgeCases = [
     const bare = await reviewFixture(h.store, h.competitor, { bare: true });
     assert.deepEqual(await bare.store.research(bare.topic.id), { sources: [], claims: [] });
     const list = await bare.evidence();
-    assert.deepEqual(list.quotes, [{ claimId: null, citation: bare.link, title: 'Lab', quote: bare.claim.text, usedBy: ['Brief', 'Post', 'Video'], state: 'new', newSource: true }]);
-    assert.deepEqual([list.direction, list.briefReady, list.blocked, list.version], [bare.claim.text, false, null, (await bare.read()).version]);
+    assert.deepEqual(list.quotes, [{ claimId: null, citation: bare.link, title: 'Lab', quote: bare.claim.text, usedBy: ['Brief', 'Post', 'Video'], state: 'new', newSource: true, inBrief: false }]);
+    assert.deepEqual([list.direction, list.blocked, list.version], [bare.claim.text, null, (await bare.read()).version]);
     await conflict(bare.save()); await conflict(bare.save(['Post'], { quotes: [{ ...named(list.quotes[0]), quote: 'Never cited.' }] }));
     await conflict(bare.save(['Post'], { quotes: [named(list.quotes[0]), named(list.quotes[0])] }));
     assert.deepEqual(await bare.store.research(bare.topic.id), { sources: [], claims: [] });
@@ -262,7 +262,7 @@ export const reviewEdgeCases = [
     assert.deepEqual(history.map(e => [e.snapshot.version, e.snapshot.direction, e.needsReview]), [[1, bare.claim.text, false]]);
     for (const kind of ['Post', 'Video']) { const head = await bare.head(kind); assert.equal(head.revision.snapshotId, history[0].snapshot.id); assert.equal(head.editorial?.status ?? 'Draft', 'Draft'); }
     assert.deepEqual(saved.candidates, before.candidates, 'the drafts keep their wording'); assert.deepEqual(saved.steps.map(s => s.key), before.steps.map(s => s.key));
-    const after = await bare.evidence(); assert.deepEqual([after.quotes[0].state, after.briefReady, after.blocked], ['verified', true, null]);
+    const after = await bare.evidence(); assert.deepEqual([after.quotes[0].state, after.quotes[0].inBrief, after.blocked], ['verified', true, null]);
     await bare.approve(); assert.equal((await bare.head('Post')).editorial.status, 'Approved');
     const row = (await bare.store.progress()).find(r => r.id === bare.topic.id); assert.equal(row.run.held, undefined);
   }],
@@ -270,7 +270,7 @@ export const reviewEdgeCases = [
     const bare = await reviewFixture(h.store, h.competitor, { bare: true });
     const source = { id: randomUUID(), kind: 'url', value: bare.link }; await h.competitor.addSource(bare.topic.id, source);
     await h.competitor.addClaim(bare.topic.id, { id: randomUUID(), sourceId: source.id, text: 'Tests show: ' + bare.claim.text, status: 'verified' });
-    const list = await bare.evidence(); assert.deepEqual([list.quotes.length, list.quotes[0].state, list.briefReady], [1, 'verified', false]);
+    const list = await bare.evidence(); assert.deepEqual([list.quotes.length, list.quotes[0].state, list.quotes[0].inBrief], [1, 'verified', false]);
     await bare.save(['Post']);
     const { claims, sources } = await bare.store.research(bare.topic.id); assert.deepEqual([claims.length, sources.length], [1, 1], 'nothing is added twice');
     assert.equal((await bare.store.readBrief(bare.topic.id)).history.length, 1);
@@ -302,13 +302,28 @@ export const reviewEdgeCases = [
     const { snapshot } = (await freezeAfter(bare)); await h.competitor.saveRevision(bare.topic.id, 'Post', { snapshotId: snapshot, expectedHeadId: null, text: 'By hand' });
     assert.equal((await bare.evidence()).blocked, 'saved'); await conflict(bare.save(['Video']));
   }],
-  ['SPEC-030 a Post saved while the script is unwritten never renews the consent for it', async h => {
-    const early = await reviewFixture(h.store, h.competitor, { bare: true, writing: true }); const before = await early.read();
-    const { quotes, version } = await early.review.evidence(early.topic.id, early.run.runId);
-    const saved = await early.review.action(early.topic.id, early.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion: version, quotes: quotes.map(named),
+  ['SPEC-030 nothing is saved while the script is being written, and the Post once that stopped', async h => {
+    const early = await reviewFixture(h.store, h.competitor, { bare: true, writing: true });
+    const { quotes, version, blocked } = await early.review.evidence(early.topic.id, early.run.runId); assert.equal(blocked, 'writing');
+    const save = async expectedVersion => early.review.action(early.topic.id, early.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion, quotes: quotes.map(named),
       outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null });
-    assert.equal((await h.store.readRevisions(early.topic.id, 'Post')).history.length, 1);
-    assert.equal(saved.scopeDigest, before.scopeDigest, 'the runner still sees changed evidence and asks again');
+    await conflict(save(version)); assert.deepEqual(await h.store.research(early.topic.id), { sources: [], claims: [] });
+    const halted = await h.store.setStudioState(early.topic.id, early.run.runId, version, 'blocked', 'Synthetic stop');
+    assert.equal((await early.review.evidence(early.topic.id, early.run.runId)).blocked, null);
+    await save(halted.version); assert.equal((await h.store.readRevisions(early.topic.id, 'Post')).history.length, 1);
+  }],
+  ['SPEC-030 a run restyled on its own is not mistaken for a changed topic', async h => {
+    const { StudioChanges } = await import('../dist/modules/topics/studio-changes.js');
+    const { StudioPrepareService } = await import('../dist/modules/topics/studio-prepare.js');
+    const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, h.store, { now: () => Date.now() });
+    const change = { text: 'Change the style to Color', targets: ['visuals'] };
+    const preview = await prepare.prepareStudio({ topicId: h.topic.id, topic: h.topic, runId: h.run.runId, change });
+    const revised = await new StudioChanges(h.store, prepare).action(h.topic.id, h.run.runId, { kind: 'revise', requestId: randomUUID(), expectedVersion: (await h.read()).version, token: preview.token, change });
+    assert.equal(revised.topic.style, 'Color'); assert.equal((await h.store.list())[0] && h.topic.style, 'Simple');
+    await h.store.setStudioState(h.topic.id, h.run.runId, revised.version, 'blocked', 'Synthetic stop');
+    await h.competitor.addSource(h.topic.id, { id: randomUUID(), kind: 'citation', value: 'Unrelated' });
+    assert.equal((await h.evidence()).blocked, null);
+    await h.competitor.patchTopic(h.topic.id, { title: 'Another title' }); assert.equal((await h.evidence()).blocked, 'topic');
   }],
   ['SPEC-030 a failure after the evidence was recorded leaves nothing behind', async h => {
     const bare = await reviewFixture(h.store, h.competitor, { bare: true, brokenRender: true }); const before = await bare.read();

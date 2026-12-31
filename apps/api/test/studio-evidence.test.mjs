@@ -1,7 +1,7 @@
 // SPEC-030 R1: what the current drafts of a run cite, against the topic's evidence.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { citedQuotes } from "../dist/modules/topics/studio-evidence.js";
+import { citedQuotes, sourceKind } from "../dist/modules/topics/studio-evidence.js";
 
 const url = "https://example.com/a", other = "https://example.com/b";
 let n = 0;
@@ -19,8 +19,11 @@ test("each quote appears once with every draft that uses it", () => {
 });
 
 test("a quote inside a longer one of the same source needs no tick of its own", () => {
-  const list = citedQuotes(run(draft("Brief", [cite("is 36 hours")]), draft("Post", [cite("It is 36 hours long.")]), draft("Video", [cite("is 36 hours", { citation: other })])), research());
+  const list = citedQuotes(run(draft("Brief", [cite("It is 36 hours long.")]), draft("Post", [cite("is 36 hours")]), draft("Video", [cite("is 36 hours", { citation: other })])), research());
   assert.deepEqual(brief(list), [["It is 36 hours long.", "Brief,Post", "new", null, false], ["is 36 hours", "Video", "new", null, true]]);
+  // A longer quote only the script needs must not hold back the Post.
+  const apart = citedQuotes(run(draft("Brief", [cite("is 36 hours")]), draft("Post", []), draft("Video", [cite("It is 36 hours long.")])), research());
+  assert.deepEqual(apart.map((q) => [q.quote, q.usedBy.join()]), [["is 36 hours", "Brief"], ["It is 36 hours long.", "Video"]]);
 });
 
 test("only the newest valid version of a draft counts", () => {
@@ -34,8 +37,10 @@ test("claims the topic holds decide the state", () => {
   assert.deepEqual(state([claim("k1", "It takes 36 hours.", "verified")]), ["It takes 36 hours.", "Brief", "verified", "k1", false]);
   assert.deepEqual(state([claim("k1", "It takes 36 hours.")]), ["It takes 36 hours.", "Brief", "open", "k1", false]);
   assert.deepEqual(state([claim("k1", "It takes 36 hours.", "disputed")]), ["It takes 36 hours.", "Brief", "disputed", "k1", false]);
-  assert.deepEqual(state([claim("k1", "36 hours", "disputed"), claim("k2", "36 hours", "verified")])[2], "verified");
-  assert.deepEqual(state([claim("k1", "36 hours", "disputed"), claim("k2", "36 hours")])[2], "disputed", "a dispute is settled in Research first");
+  assert.deepEqual(state([claim("k1", "36 hours", "disputed"), claim("k2", "36 hours", "verified")])[2], "disputed", "a dispute is settled in Research first");
+  assert.deepEqual(state([claim("k1", "36 hours", "disputed"), claim("k2", "It is false that it takes 36 hours.", "verified")])[2], "disputed");
+  assert.deepEqual(state([claim("k1", "36 hours", "verified"), claim("k2", "Not 36 hours.", "disputed")])[2], "verified", "a dispute about other words changes nothing");
+  assert.deepEqual(state([claim("k1", "36 hours"), claim("k2", "Never 36 hours.", "verified")])[2], "open", "the claim with these exact words decides");
   assert.deepEqual(state([claim("k1", "36 hours", "verified", "s2")])[2], "new", "another source proves nothing");
   // A quote bound to a claim is never covered by its twin.
   const bound = cite("36 hours", { claimId: "k1" });
@@ -46,4 +51,12 @@ test("claims the topic holds decide the state", () => {
 test("two quotes of one claim are one entry, and a long quote cannot become a claim", () => {
   const list = citedQuotes(run(draft("Brief", [cite("One."), cite("Two.")]), draft("Post", [cite("x".repeat(1001))])), research([claim("k1", "One. Two.")]));
   assert.deepEqual(list.map((q) => [q.claimId, q.state, q.usedBy.join()]), [["k1", "open", "Brief"], [null, "long", "Post"]]);
+  const typed = (value) => citedQuotes(run(draft("Brief", [cite("A.", { citation: value })])), research())[0].state;
+  assert.deepEqual([typed("Book, page 3"), typed("b".repeat(1001)), typed("https://example.com/" + "c".repeat(1500)), typed("https://example.com/" + "c".repeat(2100))], ["new", "long", "new", "long"]);
+  assert.deepEqual(["https://example.com/a", "http://user:pw@example.com", "javascript:alert(1)", "https://exa mple.com", "Book"].map(sourceKind), ["url", "citation", "citation", "citation", "citation"]);
+});
+
+test("a quote says whether the current brief holds it", () => {
+  const list = citedQuotes(run(draft("Brief", [cite("One.")]), draft("Post", [cite("Two.")])), research([claim("K1", "One.", "verified"), claim("k2", "Two.", "verified")]), new Set(["k1"]));
+  assert.deepEqual(list.map((q) => q.inBrief), [true, false]);
 });

@@ -1,10 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioEvidence, StudioQuote, StudioSaveAction } from "@veyra/contracts";
+import type { BriefHistoryEntry, MediaAsset, NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioEvidence, StudioQuote, StudioSaveAction } from "@veyra/contracts";
 import type { TopicStore } from "./topic-store";
 import { studioActiveSteps, studioCanonical, studioDigest, studioLatestCandidate, studioUuid, type StudioPromotion, type StudioRun, type StudioScope } from "./studio-store";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
-import { citedQuotes } from "./studio-evidence";
+import { citedQuotes, sourceKind } from "./studio-evidence";
 import { decodePreviewArtifacts } from "./preview-artifacts";
 import { decodeNarrationAudio } from "./narration-audio";
 
@@ -88,13 +88,12 @@ export function reviewedRender(run: StudioRun) {
 }
 export const promotionDigest = (p: StudioPromotion) => studioDigest({ revisionId: p.revisionId, candidateDigest: p.candidateDigest, textDigest: p.textDigest, shortDigest: p.shortDigest, jobId: p.jobId, coverDigest: p.coverDigest });
 
+/** The claims of the current brief. One that needs a recheck holds nothing. */
+const heldBy = (entry: BriefHistoryEntry | undefined) => new Set(entry && !entry.needsReview ? entry.snapshot.evidence.map(e => e.claimId.toLowerCase()) : []);
 const quoteKey = ({ claimId, citation, quote }: Pick<StudioQuote, "claimId" | "citation" | "quote">) => studioCanonical([claimId?.toLowerCase() ?? null, citation, quote]);
-/** The link forms Research accepts. Anything else is recorded as a citation. */
-function sourceKind(value: string): "url" | "citation" {
-  if (!/^https?:\/\/[^/?#@\\]+(?:[/?#]|$)/i.test(value) || /\s|\\/u.test(value)) return "citation";
-  try { const url = new URL(value); return url.hostname && !url.username && !url.password ? "url" : "citation"; }
-  catch { return "citation"; }
-}
+/** The run still has an AI request to make, and its consent named the evidence it started from. */
+const writing = (run: StudioRun) => (run.status === "queued" || run.status === "running") &&
+  (["Post", "Video"] as const).some(kind => (run.topic.format === "Both" || run.topic.format === kind) && !studioLatestCandidate(run, kind));
 /**
  * Why no draft of this run can be saved. Evidence may change after a run
  * started, because every cited quote is checked again. The topic may not:
@@ -103,12 +102,12 @@ function sourceKind(value: string): "url" | "citation" {
 function saveBlock(run: StudioRun, scope: StudioScope): StudioEvidence["blocked"] {
   if (run.status === "stopped") return "stopped";
   const { title, format, style } = scope.topic;
-  if (scope.digest !== run.scopeDigest && (title !== run.topic.title || format !== run.topic.format || (style ?? null) !== (run.topic.style ?? null))) return "topic";
-  return studioCanonical(scope.heads) === studioCanonical(run.heads) ? null : "saved";
+  // A run can be restyled on its own, so compare with the topic it was prepared from.
+  const from = run.savedTopic ?? run.topic;
+  if (scope.digest !== run.scopeDigest && (title !== from.title || format !== from.format || (style ?? null) !== (from.style ?? null))) return "topic";
+  if (studioCanonical(scope.heads) !== studioCanonical(run.heads)) return "saved";
+  return writing(run) ? "writing" : null;
 }
-
-const writing = (run: StudioRun) => (run.status === "queued" || run.status === "running") &&
-  (["Post", "Video"] as const).some(kind => (run.topic.format === "Both" || run.topic.format === kind) && !studioLatestCandidate(run, kind));
 
 export class StudioReview {
   constructor(private readonly store: TopicStore) {}
@@ -119,12 +118,9 @@ export class StudioReview {
       const scope = await store.readStudioScope(topicId);
       if (!run || !scope) throw new NotFoundException();
       if (scope.archived) return reviewConflict();
-      const quotes = citedQuotes(run, required(await store.research(topicId)));
-      const snapshot = required(await store.readBrief(topicId)).history[0];
-      const held = new Set(snapshot && !snapshot.needsReview ? snapshot.snapshot.evidence.map(e => e.claimId.toLowerCase()) : []);
+      const quotes = citedQuotes(run, required(await store.research(topicId)), heldBy(required(await store.readBrief(topicId)).history[0]));
       const brief = studioLatestCandidate(run, "Brief");
-      return { topicId: run.topicId, runId: run.runId, version: run.version, quotes, direction: brief?.output === "Brief" ? brief.brief.answer.trim() : "",
-        briefReady: held.size > 0 && quotes.every(q => q.state !== "verified" || held.has(q.claimId!.toLowerCase())), blocked: saveBlock(run, scope) };
+      return { topicId: run.topicId, runId: run.runId, version: run.version, quotes, direction: brief?.output === "Brief" ? brief.brief.answer.trim() : "", blocked: saveBlock(run, scope) };
     });
   }
   async action(topicId: string, runId: string, body: unknown): Promise<StudioRun> {
@@ -146,10 +142,8 @@ export class StudioReview {
       }
       const current = required(await store.readStudioScope(topicId));
       // Every quote was just checked against the evidence as it is now, so a save
-      // continues from it. An approval checked nothing and keeps the frozen scope,
-      // and so does a run that still has an AI request to make: its consent named
-      // the evidence it started from.
-      if (action.kind === "save" && !writing(run)) run.scopeDigest = current.digest;
+      // continues from it. An approval checked nothing and keeps the frozen scope.
+      if (action.kind === "save") run.scopeDigest = current.digest;
       // Advance only the heads this promotion created; every other head stays as
       // it was, so stale generation fences hold.
       for (const kind of ["Post", "Video"] as const) {
@@ -212,12 +206,11 @@ export class StudioReview {
     }
     // The brief carries every draft, so its quotes count for each of them.
     const kinds = new Set<string>(["Brief", ...action.outputs.map(({ output }) => output)]);
-    const needed = citedQuotes(run, await research()).filter(q => q.usedBy.some(kind => kinds.has(kind)));
-    if (needed.length === 0 || needed.some(q => q.state !== "verified")) return reviewConflict();
     const view = required(await store.readBrief(run.topicId));
     const latest = view.history[0];
-    const held = new Set(latest && !latest.needsReview ? latest.snapshot.evidence.map(e => e.claimId.toLowerCase()) : []);
-    if (action.quotes.length === 0 && needed.every(q => held.has(q.claimId!.toLowerCase()))) return latest!.snapshot.id;
+    const needed = citedQuotes(run, await research(), heldBy(latest)).filter(q => q.usedBy.some(kind => kinds.has(kind)));
+    if (needed.length === 0 || needed.some(q => q.state !== "verified")) return reviewConflict();
+    if (action.quotes.length === 0 && needed.every(q => q.inBrief)) return latest!.snapshot.id;
     if (!direction || [...direction].length > 4000) return reviewConflict();
     return required(await store.freezeBrief(run.topicId, { direction, previewToken: view.previewToken })).history[0]!.snapshot.id;
   }

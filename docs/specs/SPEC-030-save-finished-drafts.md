@@ -19,15 +19,16 @@ A run may start from the installed source catalog, with nothing in the topic's R
 ### R1 The list of quotes
 
 - A run with a drafted Post or script shows `Check the evidence` in place of today's `Confirm evidence, then save drafts`.
-- It lists each different quote once, grouped by source, with the source's title and link and which drafts use it: Brief, Post or Script. A quote that lies inside a longer cited quote of the same source is covered by the longer one.
+- It lists each different quote once, grouped by source, with the source's title and link and which drafts use it: Brief, Post or Script. A quote that lies inside a longer cited quote of the same source is covered by the longer one, unless that would hold back a draft that does not use the longer one.
 - Each quote has its own checkbox, `I checked this at the source`, never ticked in advance. There is no button that ticks all.
-- A quote the topic already holds as a verified claim shows `Already verified` and needs no tick. One it holds as disputed says so, cannot be ticked, and links to Research.
+- A quote the topic already holds as a verified claim shows `Already verified` and needs no tick. One it holds as disputed says so, cannot be ticked, and links to Research. A claim with exactly the quoted words decides before a claim that only contains them, and a dispute before a verified twin.
 - Links open in a new tab. Veyra never visits them and never says that a source was checked by itself.
 - Ticks last until the page closes. Leaving with unsaved ticks asks first, like other unsaved work.
 
 ### R2 What can be saved
 
 - Every draft rests on the Brief, so a draft can be saved once the quotes of the Brief and its own quotes are all checked or already verified. Until then the page names how many are left for each chosen draft.
+- Nothing is saved while the run is still writing, because its consent named the evidence it started from.
 - A script still needs its finished video, as today. A Post can be saved without it, also from a run that stopped later.
 - A quote the creator cannot confirm stays unticked. The page then offers what exists today: request a change, which uses AI requests, or stop the run.
 
@@ -43,7 +44,7 @@ A run may start from the installed source catalog, with nothing in the topic's R
 ### R4 When evidence changed since the run
 
 - Sources, claims or briefs that changed since the run started no longer refuse a save by themselves. Every cited quote is checked against the topic's verified claims at that moment instead.
-- A save is still refused when the topic's title, format or style changed, when another Post or script was saved since, when the topic was archived, when the run was stopped, or when a cited claim is disputed.
+- A save is still refused when the topic's title, format or style changed since the run was prepared, when another Post or script was saved since, when the topic was archived, when the run was stopped, or when a cited claim is disputed.
 - After the save the run continues from the evidence as it is now, so approving and later corrections work without preparing it again.
 - Changed evidence still stops a run that is being written, and still needs a new consent before any AI request.
 

@@ -33,8 +33,8 @@
 **Files:** `packages/contracts/src/index.ts`; create `apps/api/src/modules/topics/studio-evidence.ts`; test `apps/api/test/studio-evidence.test.mjs`.
 
 **Produces:**
-- `StudioQuote { claimId: string | null; citation; title; quote; usedBy: StudioOutput[]; state: "new" | "open" | "verified" | "disputed" | "long"; newSource: boolean }`
-- `StudioEvidence { topicId; runId; version; quotes; direction; briefReady; blocked: "topic" | "saved" | "stopped" | null }`
+- `StudioQuote { claimId: string | null; citation; title; quote; usedBy: StudioOutput[]; state: "new" | "open" | "verified" | "disputed" | "long"; newSource: boolean; inBrief: boolean }`
+- `StudioEvidence { topicId; runId; version; quotes; direction; blocked: "topic" | "saved" | "stopped" | "writing" | null }`
 - `citedQuotes(run, research): StudioQuote[]`
 
 - [ ] Failing cases, implement, commit.
@@ -47,7 +47,7 @@
 
 - A brief is confirmed when anything was recorded or the current one lacks a needed claim. Its direction is the drafted main answer.
 - A save adopts the evidence as it is afterwards. An approval still never does.
-- When evidence changed, the topic's title, format and style must still equal the run's. A run restyled on its own is therefore refused in that case.
+- When evidence changed, the topic's title, format and style must still equal those the run was prepared from. A renewal records them, because a run can be restyled on its own.
 
 - [ ] Failing cases, implement, both stores, commit.
 

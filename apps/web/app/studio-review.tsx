@@ -136,7 +136,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
       if (!mounted.current || seq !== generation.current) return;
       setData(value);
       // A tick holds only while the same quote still waits for one.
-      const open = value.evidence.quotes.filter(canTick).map(quoteKey);
+      const open = value.evidence.blocked ? [] : value.evidence.quotes.filter(canTick).map(quoteKey);
       setChecked(keys => keys.filter(key => open.includes(key)));
     })
       .catch(failure => { if (mounted.current && seq === generation.current) { setLocked(true); setError(failure instanceof Error ? failure.message : "Could not read review inputs."); } });

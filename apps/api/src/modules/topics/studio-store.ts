@@ -102,6 +102,8 @@ export interface StudioRun {
   topic: TopicInput;
   heads: StudioHeads;
   scopeDigest: string;
+  /** The saved topic of the last renewal. The run itself may have another style since. */
+  savedTopic?: TopicInput;
   consent: StudioStartInput["consent"];
   steps: StudioStep[];
   /** Append-only versions, never the official output histories. */
@@ -577,6 +579,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           if (renewal) {
             run.consent = renewal.start.consent; run.preparation = renewal.preparation;
             run.heads = renewal.start.expectedHeads; run.scopeDigest = state.scope.digest;
+            run.savedTopic = topicInput(state.scope.topic);
             // The frozen preparation names what the run now produces, including
             // a run-local style change; the topic record keeps its own style.
             run.topic = topicInput(renewal.start.topic);

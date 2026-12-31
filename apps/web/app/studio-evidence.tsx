@@ -8,9 +8,9 @@ const text = (value: unknown): value is string => typeof value === "string";
 export function validEvidence(value: unknown, topicId: string, runId: string): value is StudioEvidence {
   const v = value as StudioEvidence;
   return !!v && typeof v === "object" && v.topicId === topicId && v.runId === runId && Number.isSafeInteger(v.version) && text(v.direction) &&
-    typeof v.briefReady === "boolean" && [null, "topic", "saved", "stopped"].includes(v.blocked) && Array.isArray(v.quotes) &&
+    [null, "topic", "saved", "stopped", "writing"].includes(v.blocked) && Array.isArray(v.quotes) &&
     v.quotes.every(q => !!q && typeof q === "object" && (q.claimId === null || text(q.claimId)) && [q.citation, q.title, q.quote].every(text) &&
-      states.includes(q.state) && typeof q.newSource === "boolean" && Array.isArray(q.usedBy) && q.usedBy.length > 0 && q.usedBy.every(o => outputs.includes(o)));
+      states.includes(q.state) && typeof q.newSource === "boolean" && typeof q.inBrief === "boolean" && Array.isArray(q.usedBy) && q.usedBy.length > 0 && q.usedBy.every(o => outputs.includes(o)));
 }
 
 export const quoteKey = ({ claimId, citation, quote }: StudioQuote) => JSON.stringify([claimId, citation, quote]);
@@ -25,6 +25,7 @@ const blockedText = {
   topic: "The topic's title, format or style changed since these drafts were written, so they cannot be saved. Prepare the run again to write new ones.",
   saved: "Another version was saved since these drafts were written, so they cannot be saved. Prepare the run again to continue from the saved version.",
   stopped: "This run was stopped, so its drafts cannot be saved.",
+  writing: "The script is still being written. The drafts can be saved once it is finished.",
 };
 const isLink = (value: string) => /^https?:\/\//i.test(value) && URL.canParse(value);
 
@@ -51,6 +52,7 @@ export function CheckEvidence({ evidence, checked, onCheck, picked, available, f
   });
   const ready = evidence !== null && evidence.blocked === null && quotes.length > 0 && picked.length > 0 &&
     left.every(l => !l.impossible && !l.open && !l.missing);
+  const currentBrief = ticked.length === 0 && picked.every(kind => needs(quotes, kind).every(q => q.inBrief));
   const newSources = new Set(ticked.filter(q => q.newSource).map(q => q.citation)).size;
 
   return <section aria-label="Check the evidence" className="check-evidence"><h3>Check the evidence</h3>
@@ -62,7 +64,7 @@ export function CheckEvidence({ evidence, checked, onCheck, picked, available, f
           {isLink(citation) ? <a href={citation} target="_blank" rel="noopener noreferrer">{citation}</a> : <p>{citation}</p>}
           <ul>{own.map(q => <li key={quoteKey(q)}><blockquote>{q.quote}</blockquote>
             <p className="info">Used by {join(q.usedBy.map(o => names[o]))}</p>
-            {canTick(q) ? <label><input type="checkbox" disabled={disabled} aria-label={"I checked this at the source: " + q.quote} checked={checked.includes(quoteKey(q))}
+            {canTick(q) ? <label><input type="checkbox" disabled={disabled} aria-label={`I checked this at the source, ${q.title}: ${q.quote}`} checked={checked.includes(quoteKey(q))}
                 onChange={e => onCheck(e.target.checked ? [...checked, quoteKey(q)] : checked.filter(key => key !== quoteKey(q)))} />I checked this at the source</label>
               : q.state === "verified" ? <p>Already verified</p>
               : q.state === "disputed" ? <p>The topic holds this as disputed. Settle it first. <a href={`/?topic=${encodeURIComponent(evidence.topicId)}&section=research`}>Open Research</a></p>
@@ -80,7 +82,7 @@ export function CheckEvidence({ evidence, checked, onCheck, picked, available, f
         <ul>
           {newSources > 0 && <li>{count(newSources, "new source")}</li>}
           {ticked.length > 0 && <li>{count(ticked.length, "verified claim")}</li>}
-          <li>{ticked.length === 0 && evidence.briefReady ? "The current brief is used as it is" : `A new brief with the topic's verified claims. Direction: ${evidence.direction}`}</li>
+          <li>{currentBrief ? "The current brief is used as it is" : `A new brief with the topic's verified claims. Direction: ${evidence.direction}`}</li>
           {picked.map(kind => <li key={kind}>{kind === "Post" ? "The Post" : "The script and its video"}, as a draft to review</li>)}
         </ul>
         <p>All of it is recorded together. If any part is refused, nothing is.</p>

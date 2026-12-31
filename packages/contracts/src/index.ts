@@ -1115,6 +1115,8 @@ export interface StudioQuote extends StudioQuoteRef {
   state: "new" | "open" | "verified" | "disputed" | "long";
   /** Recording it adds its source to the topic. */
   newSource: boolean;
+  /** The current brief already holds the claim that covers it. */
+  inBrief: boolean;
 }
 
 /** What a creator checks before a run's drafts are saved. */
@@ -1125,10 +1127,8 @@ export interface StudioEvidence {
   quotes: StudioQuote[];
   /** The drafted main answer. A newly confirmed brief takes it as its direction. */
   direction: string;
-  /** The current brief already holds every verified claim listed here. */
-  briefReady: boolean;
   /** Why no draft of this run can be saved, whatever is checked. */
-  blocked: "topic" | "saved" | "stopped" | null;
+  blocked: "topic" | "saved" | "stopped" | "writing" | null;
 }
 
 /** Save reviewed drafts. Only quotes the creator checked become verified claims. */
