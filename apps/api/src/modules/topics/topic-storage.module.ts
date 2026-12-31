@@ -47,6 +47,9 @@ import type {
 } from "@veyra/contracts";
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
+import type { BrandInput, BrandProfile, BrandUpdate } from "@veyra/contracts";
+import { UnknownBrandError } from "../brands/brand-profile";
+import { MemoryBrands } from "../brands/memory-brands";
 import type { BackupRecord } from "../backup/backup-records";
 import type { BackupStore, RestoreResult } from "../backup/backup-store";
 import { exportMemoryBackup, restoreMemoryBackup } from "../backup/memory-backup";
@@ -190,6 +193,7 @@ import {
   type ReadyTakeSeed,
   type ReportRenderResult,
   type SaveRevisionResult,
+  type TopicChange,
   type TopicClock,
   type TopicStore,
 } from "./topic-store";
@@ -329,6 +333,14 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     this.clock = clock ?? (() => new Date());
   }
 
+  private readonly brandRows: BrandProfile[] = [];
+  private readonly brands = new MemoryBrands(this.brandRows, this.topics);
+  readonly listBrands = () => this.brands.listBrands();
+  readonly readBrand = (id: string) => this.brands.readBrand(id);
+  readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);
+  readonly saveBrand = (id: string, update: BrandUpdate) => this.brands.saveBrand(id, update);
+  readonly deleteBrand = (id: string) => this.brands.deleteBrand(id);
+
   /** Scheduling metadata only; immutable step bodies live in studioBodies. */
   private readonly studioRuns = new Map<string, StudioRun[]>();
   private readonly studioBodies = new Map<string, StudioStepBody>();
@@ -391,7 +403,11 @@ class MemoryTopicStore implements TopicStore, BackupStore {
       },
     };
     const result = apply(state);
-    if (state.newTopic) this.insertRecord(state.newTopic);
+    if (state.newTopic) {
+      // The run keeps its consented copy even when the brand was deleted meanwhile.
+      const { brandId, ...rest } = state.newTopic;
+      this.insertRecord(brandId !== undefined && this.brands.has(brandId) ? state.newTopic : rest);
+    }
     const owner = state.newTopic?.id ?? topicId;
     if (owner !== null) for (const run of state.runs) if (dirty.has(run.runId)) this.studioStoreRun(owner, run);
     for (const [key, value] of bodies) this.studioBodies.set(key, value);
@@ -505,6 +521,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   }
 
   async insert(topic: Topic): Promise<Topic> {
+    if (topic.brandId !== undefined && !this.brands.has(topic.brandId)) throw new UnknownBrandError();
     return this.insertRecord(topic);
   }
 
@@ -618,10 +635,15 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     return publicClaim(claim);
   }
 
-  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
+  async patchTopic(id: string, change: TopicChange): Promise<Topic | null> {
     const record = this.find(id);
     if (!record) return null;
     if ("title" in change) record.topic = { ...record.topic, title: change.title };
+    else if ("brandId" in change) {
+      const { brandId: _, ...rest } = record.topic;
+      if (change.brandId !== null && !this.brands.has(change.brandId)) throw new UnknownBrandError();
+      record.topic = change.brandId === null ? rest : { ...rest, brandId: change.brandId.toLowerCase() };
+    }
     else {
       record.archived = change.archived;
       if (change.archived) for (const run of this.studioRuns.get(record.topic.id) ?? []) archiveStudioRun(run);
@@ -2003,6 +2025,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
    */
   private backupState(): MemoryBackupState {
     return {
+      brands: this.brandRows,
       topics: this.topics,
       byId: this.byId,
       previewArtifacts: this.previewArtifacts,

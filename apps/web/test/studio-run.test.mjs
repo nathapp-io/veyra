@@ -67,6 +67,7 @@ before(async () => {
       // A run-local recovery preview discloses the exact change text it would send.
       if (body.runId) data.change = { change: { text: "Recover against current inputs", targets: ["brief"] },
         affected: [{ output: "Video", stages: ["storyboard", "narration"], reason: "Current inputs changed; regenerate dependent outputs." }] };
+      if (state.brand) data.brand = state.brand;
       if (state.malformedPrepare) data.prompts = [null];
       if (state.malformedStyle) data.topic.style = { unsafe: true };
     }
@@ -677,4 +678,20 @@ test("AC-14 pressing Enter in the New topic title field sends no prepare request
   await page.getByRole("heading", { name: "Synthetic typed topic", exact: true }).waitFor();
   assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
   assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+
+test("SPEC-027 R4 the consent review shows the brand it sends", async t => {
+  const brand = { id: "44444444-4444-4444-8444-000000000001", name: "Synthetic Brand", revision: 4, voice: "Calm.\nPlain.", readers: "Shop owners",
+    examples: ["Synthetic example <b>post</b>."], avoidWords: ["leverage", "synergy"], avoidTopics: "Politics" };
+  const { page } = await setup(t, { brand });
+  await page.getByRole("button", { name: "Generate draft", exact: true }).first().click();
+  const sent = page.getByRole("region", { name: "Brand being sent" });
+  await sent.getByRole("heading", { name: "Brand: Synthetic Brand, version 4" }).waitFor();
+  for (const text of ["Calm.", "Shop owners", "Synthetic example <b>post</b>.", "leverage, synergy", "Politics"]) assert.ok((await sent.innerText()).includes(text), text);
+});
+
+test("SPEC-027 R5 the review lists words the brand avoids", async t => {
+  const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Leverage" }], short: "Leverage", shortBlocks: [{ kind: "plain", text: "Leverage" }] };
+  const { page } = await setup(t, { current: run({ words: { typos: [], unfamiliar: [], repeats: [], avoided: ["leverage"] }, candidates: { brief: null, post, video: null } }) });
+  await page.getByText("Uses words this brand avoids: leverage").waitFor();
 });

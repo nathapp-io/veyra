@@ -1,3 +1,5 @@
+import type { BrandGuide } from "@veyra/contracts";
+import { BRAND_LIMITS, brandInput, brandNameKey, guideOf } from "../brands/brand-profile";
 import { isNarrationSpeed } from "../topics/narration-view";
 import {
   BACKUP_RECORD_TYPES,
@@ -25,6 +27,7 @@ const UTC_TIMESTAMP =
 
 const RECORD_KEYS = ["type", "row"] as const;
 
+const BRAND_KEYS = ["id", "name", "revision", "voice", "readers", "examples", "avoidWords", "avoidTopics"] as const;
 const TOPIC_KEYS = ["id", "title", "format", "style", "archived"] as const;
 const SOURCE_KEYS = ["id", "topicId", "kind", "value"] as const;
 const CLAIM_KEYS = [
@@ -369,6 +372,8 @@ function compositeKey(...parts: (string | number)[]): string {
 
 /** The identities and references one archive has already accepted. */
 interface SeenRecords {
+  brands: Set<string>;
+  brandNames: Set<string>;
   topics: Set<string>;
   sources: Map<string, string>;
   claims: Set<string>;
@@ -392,6 +397,8 @@ interface SeenRecords {
 
 function createSeenRecords(): SeenRecords {
   return {
+    brands: new Set(),
+    brandNames: new Set(),
     topics: new Set(),
     sources: new Map(),
     claims: new Set(),
@@ -438,8 +445,22 @@ export function createBackupValidator(): BackupRecordValidator {
     const row = record.row;
 
     switch (type) {
+      case "brand": {
+        const { id: brandId, revision, ...input } = expectObject(row, BRAND_KEYS);
+        const id = identifier(brandId);
+        const revised = integerField(revision);
+        const brand = brandInput(input);
+        // Only the form a save would have stored, so limits and unique names hold.
+        if (brand === null || JSON.stringify(brand) !== JSON.stringify({ name: input.name, ...guideOf(input as unknown as BrandGuide) }) || revised < 1 || revised > 2147483647) recordFailure();
+        uniqueValue(seen.brands, id);
+        uniqueValue(seen.brandNames, brandNameKey(brand.name));
+        if (seen.brands.size > BRAND_LIMITS.brands) recordFailure();
+        break;
+      }
       case "topic": {
-        const fields = expectObject(row, TOPIC_KEYS);
+        const linked = row !== null && typeof row === "object" && Object.hasOwn(row, "brandId");
+        const fields = expectObject(row, linked ? [...TOPIC_KEYS, "brandId"] : TOPIC_KEYS);
+        if (linked && !seen.brands.has(identifier(fields.brandId))) referenceFailure();
         const id = identifier(fields.id);
         stringField(fields.title);
         stringField(fields.format);

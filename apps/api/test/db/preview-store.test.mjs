@@ -364,7 +364,8 @@ databaseCase("AC-14 a queued preview job and its request mapping survive reopeni
  * snapshot queues a preview once the new tables exist.
  */
 databaseCase("AC-15 an existing revision and its preparation receipt survive applying 0011", async (t) => {
-  const fixture = await createTopicFixture({ migrate: migrateThrough(MIGRATIONS_THROUGH_0010) });
+  // Today's store reads the topic columns, so the later brand column comes along.
+  const fixture = await createTopicFixture({ migrate: migrateThrough([...MIGRATIONS_THROUGH_0010, "0025_brand_profiles"]) });
   t.after(() => fixture.close());
   const { store } = await context(t, fixture);
 

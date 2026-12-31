@@ -1,4 +1,5 @@
 import type { Topic } from "@veyra/contracts";
+import { guideOf } from "../brands/brand-profile";
 import type { MemoryTopic } from "../topics/topic-storage.module";
 import { BackupInvalidError, type BackupRecord } from "./backup-records";
 import { emptyBackupCounts, type RestoreResult } from "./backup-store";
@@ -46,7 +47,8 @@ export function exportMemoryBackup(state: MemoryBackupState): AsyncIterable<Back
 function editorialRecords(state: MemoryBackupState): BackupRecord[] {
   // `topics` is newest first; insertion order is its reverse.
   const inserted = [...state.topics].reverse();
-  const records: BackupRecord[] = [];
+  const records: BackupRecord[] = state.brands.map(({ id, name, revision, ...guide }) =>
+    ({ type: "brand", row: { id, name, revision, ...guideOf(guide) } }));
   for (const record of inserted) {
     records.push({
       type: "topic",
@@ -56,6 +58,7 @@ function editorialRecords(state: MemoryBackupState): BackupRecord[] {
         format: record.topic.format,
         style: record.topic.style ?? null,
         archived: record.archived,
+        ...(record.topic.brandId === undefined ? {} : { brandId: record.topic.brandId }),
       },
     });
   }
@@ -151,18 +154,28 @@ export async function restoreMemoryBackup(
 ): Promise<RestoreResult> {
   // The check and the claim happen before the first await, so a second call
   // in the same tick sees the claimed store and conflicts at once.
-  if (state.topics.length > 0 || restoring.has(state.topics)) return { conflict: true };
+  if (state.topics.length > 0 || state.brands.length > 0 || restoring.has(state.topics)) return { conflict: true };
   restoring.add(state.topics);
   try {
     const staging = emptyRestoreStaging(emptyBackupCounts());
     for await (const record of records) {
       switch (record.type) {
+        case "brand": {
+          const { id, name, revision, ...guide } = record.row;
+          staging.brands.push({ id: id.toLowerCase(), name, revision, ...guideOf(guide) });
+          staging.counts.brand += 1;
+          break;
+        }
         case "topic": {
           const row = record.row;
           const topic: Topic =
             row.style === null
               ? { id: row.id, title: row.title, format: row.format }
               : { id: row.id, title: row.title, format: row.format, style: row.style };
+          if (row.brandId !== undefined) {
+            topic.brandId = row.brandId.toLowerCase();
+            if (!staging.brands.some(({ id }) => id === topic.brandId)) throw new BackupInvalidError("reference");
+          }
           const created = emptyMemoryTopic(topic, row.archived);
           staging.topics.set(row.id.toLowerCase(), created);
           staging.order.push(created);
@@ -262,6 +275,7 @@ export async function restoreMemoryBackup(
 function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging): void {
   const newestFirst = [...staging.order].reverse();
   const previousTopics = [...state.topics];
+  const previousBrands = [...state.brands];
   const previousById = new Map(state.byId);
   const previousArtifacts = new Map(state.previewArtifacts);
   const previousCandidates = new Map(state.motionCandidates);
@@ -271,6 +285,7 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
   const previousStudioBodies = new Map(state.studioBodies);
   const previousStudioJobs = new Map(state.studioJobs);
   try {
+    state.brands.splice(0, state.brands.length, ...staging.brands);
     state.topics.length = 0;
     for (const record of newestFirst) state.topics.push(record);
     state.byId.clear();
@@ -292,6 +307,7 @@ function publishRestore(state: MemoryBackupState, staging: MemoryRestoreStaging)
     state.studioJobs.clear();
     state.studioBodies.clear();
   } catch (error) {
+    state.brands.splice(0, state.brands.length, ...previousBrands);
     state.topics.length = 0;
     for (const record of previousTopics) state.topics.push(record);
     state.byId.clear();

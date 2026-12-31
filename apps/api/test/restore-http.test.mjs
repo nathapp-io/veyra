@@ -246,6 +246,7 @@ async function oversizedArchive() {
 
 /** One installation holding at least one record of every record type. */
 async function everyRecordType(store) {
+  await store.createBrand({ name: "Synthetic brand", voice: "", readers: "", examples: [], avoidWords: [], avoidTopics: "" });
   // topic, source, claim, brief, revision (Video and Post), media and slots.
   const seed = await previewSeed(store, { title: "Every record type" });
   // A ready narration take of one beat and its selection.

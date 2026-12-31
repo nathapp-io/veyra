@@ -49,6 +49,19 @@ function fixtureRecords() {
   }));
   return [
     {
+      type: "brand",
+      row: {
+        id: "99999999-9999-4999-8999-999999999999",
+        name: "Synthetic brand",
+        revision: 2,
+        voice: "Calm.",
+        readers: "",
+        examples: [],
+        avoidWords: ["leverage"],
+        avoidTopics: "",
+      },
+    },
+    {
       type: "topic",
       row: {
         id: ID.topic,

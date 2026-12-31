@@ -177,6 +177,9 @@ import {
   type StoredRenderJob,
   type StoredRenderState,
 } from "./render-view";
+import type { BrandInput, BrandUpdate } from "@veyra/contracts";
+import { UnknownBrandError } from "../brands/brand-profile";
+import { PrismaBrands } from "../brands/prisma-brands";
 import type { BackupRecord } from "../backup/backup-records";
 import { exportPrismaBackup, restorePrismaBackup } from "../backup/prisma-backup";
 import type { BackupStore, RestoreResult } from "../backup/backup-store";
@@ -208,6 +211,7 @@ import {
   type ReadyTakeSeed,
   type ReportRenderResult,
   type SaveRevisionResult,
+  type TopicChange,
   type TopicClock,
   type TopicStore,
 } from "./topic-store";
@@ -265,6 +269,13 @@ export class PrismaTopicRepository
   ) {
     super(tx);
   }
+
+  private readonly brands = new PrismaBrands(this.tx, name => this.table(name));
+  readonly listBrands = () => this.brands.listBrands();
+  readonly readBrand = (id: string) => this.brands.readBrand(id);
+  readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);
+  readonly saveBrand = (id: string, update: BrandUpdate) => this.brands.saveBrand(id, update);
+  readonly deleteBrand = (id: string) => this.brands.deleteBrand(id);
 
   /** The server clock, sampled at the serialized transition that reads it. */
   private now(): Date {
@@ -370,7 +381,12 @@ export class PrismaTopicRepository
       indexJob: (runId, stepKey, jobId) => { jobs.push({ jobId, runId: runId.toLowerCase(), stepKey }); },
     };
     const result = apply(state);
-    if (state.newTopic) await db.topic.create({ data: this.toPersistenceCreate(state.newTopic) });
+    if (state.newTopic) {
+      // The run keeps its consented copy even when the brand was deleted meanwhile.
+      const { brandId, ...rest } = state.newTopic;
+      await db.topic.create({ data: this.toPersistenceCreate(
+        brandId !== undefined && await this.brands.hold(brandId) ? state.newTopic : rest) });
+    }
     for (const runId of dirty) {
       const run = state.runs.find(row => row.runId === runId);
       if (!run) continue;
@@ -480,6 +496,7 @@ export class PrismaTopicRepository
       title: row.title,
       format: row.format as Format,
       ...(row.style === null ? {} : { style: row.style as Style }),
+      ...(row.brandId === null ? {} : { brandId: row.brandId }),
     };
   }
 
@@ -489,6 +506,7 @@ export class PrismaTopicRepository
       title: topic.title,
       format: topic.format,
       style: topic.style ?? null,
+      brandId: topic.brandId ?? null,
     };
   }
 
@@ -522,7 +540,11 @@ export class PrismaTopicRepository
       throw new TypeError(errorMessage);
     }
     try {
-      return await this.create(topic);
+      if (topic.brandId === undefined) return await this.create(topic);
+      return await this.tx.run(async () => {
+        if (!await this.brands.hold(topic.brandId!)) throw new UnknownBrandError();
+        return this.create(topic);
+      });
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new TopicConflictError(topic.id);
@@ -676,9 +698,14 @@ export class PrismaTopicRepository
     });
   }
 
-  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null> {
+  async patchTopic(id: string, change: TopicChange): Promise<Topic | null> {
     return this.tx.run(async () => {
       const db = this.tx.getClient<PrismaClient>();
+      // Brand before topic, the order a brand's deletion locks them in.
+      if ("brandId" in change && change.brandId !== null && !await this.brands.hold(change.brandId)) {
+        if (await db.topic.findUnique({ where: { id }, select: { id: true } }) === null) return null;
+        throw new UnknownBrandError();
+      }
       await this.lockTopic(db, id);
       const rows = await db.topic.updateManyAndReturn({ where: { id }, data: change });
       if (rows.length && "archived" in change && change.archived) {

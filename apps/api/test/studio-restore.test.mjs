@@ -193,7 +193,7 @@ test('US-010 AC-3 a restore that fails mid-archive preserves the transient runs'
   // a restore is accepted only by an installation whose topics are empty, so
   // this state starts from the editorial emptiness the rule requires.
   const state = {
-    topics: [], byId: new Map(), previewArtifacts: new Map(), motionCandidates: new Map(),
+    brands: [], topics: [], byId: new Map(), previewArtifacts: new Map(), motionCandidates: new Map(),
     sequences: { preview: 0, motion: 0 },
     studioRuns: new Map([[h.subject.id, [run]]]),
     studioRequests: new Map([[h.requestId, { requestId: h.requestId, payload: 'fixture', receipt: run }]]),
@@ -270,7 +270,7 @@ test('US-010 AC-4 a successful restore discards transient studio runs and receip
   // The transient half of the state a store hands its restore: the runs of the
   // process that wrote the archive, whose leases must not outlive the restore.
   const state = {
-    topics: [], byId: new Map(), previewArtifacts: new Map(), motionCandidates: new Map(),
+    brands: [], topics: [], byId: new Map(), previewArtifacts: new Map(), motionCandidates: new Map(),
     sequences: { preview: 0, motion: 0 },
     studioRuns: new Map([[h.subject.id, [run]]]),
     studioRequests: new Map([[h.requestId, receipt]]),

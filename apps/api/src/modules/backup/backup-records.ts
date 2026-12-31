@@ -1,4 +1,5 @@
 import type {
+  BrandProfile,
   Claim,
   CutDecision,
   Format,
@@ -54,6 +55,7 @@ export class BackupInvalidError extends Error {
  * as one contiguous group in the order of this table.
  */
 export const BACKUP_RECORD_TYPES = [
+  "brand",
   "topic",
   "source",
   "claim",
@@ -92,7 +94,12 @@ export interface BackupTopicRow {
   format: Format;
   style: Style | null;
   archived: boolean;
+  /** Present only for a topic with a brand, so other archives read as before. */
+  brandId?: string;
 }
+
+/** One brand profile as stored. */
+export type BackupBrandRow = BrandProfile;
 
 /** One research source row. */
 export interface BackupSourceRow {
@@ -230,6 +237,7 @@ export interface BackupMotionCandidateRow {
 
 /** One parsed record line: a type and the exact row of plain JSON values. */
 export type BackupRecord =
+  | { type: "brand"; row: BackupBrandRow }
   | { type: "topic"; row: BackupTopicRow }
   | { type: "source"; row: BackupSourceRow }
   | { type: "claim"; row: BackupClaimRow }

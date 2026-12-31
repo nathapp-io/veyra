@@ -41,6 +41,7 @@ import type {
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
+import type { BrandStore } from "../brands/brand-profile";
 import type { StudioStore } from "./studio-store";
 
 export const TOPIC_STORE = Symbol("TOPIC_STORE");
@@ -305,14 +306,18 @@ export type FinishMotionResult =
   | MotionClipTooLarge
   | null;
 
+/** One change of a topic's own fields. A null brandId clears the brand. */
+export type TopicChange = { title: string } | { archived: boolean } | { brandId: string | null };
+
 /** The storage contract the topic routes read and write through. */
-export interface TopicStore extends StudioStore {
+export interface TopicStore extends StudioStore, BrandStore {
   /** All selected output writes and the action receipt commit or roll back together. */
   studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T>;
   /** Trusted promotion only: installs the reviewed ready production under that transaction. */
   attachStudioProduction(topicId: string, revisionId: string, production: import("./studio-review").StudioProduction): Promise<void>;
   /** Additional limits of the storage representation, if any. */
   titleValidationError?(title: string): string | undefined;
+  /** Throws UnknownBrandError when the topic names a brand that is not stored. */
   insert(topic: Topic): Promise<Topic>;
   progress(): Promise<import("@veyra/contracts").TopicProgress[]>;
   list(archived?: boolean): Promise<Topic[]>;
@@ -320,7 +325,7 @@ export interface TopicStore extends StudioStore {
   addSource(topicId: string, source: ResearchSource): Promise<ResearchSource | null>;
   addClaim(topicId: string, claim: Claim): Promise<Claim | null>;
   setClaimStatus(topicId: string, claimId: string, status: Claim["status"]): Promise<Claim | null>;
-  patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic | null>;
+  patchTopic(id: string, change: TopicChange): Promise<Topic | null>;
   /** The complete brief view of a stored topic, or null for a missing topic. */
   readBrief(topicId: string): Promise<BriefView | null>;
   /** Append a frozen copy, or return a conflict for stale/ineligible input. */

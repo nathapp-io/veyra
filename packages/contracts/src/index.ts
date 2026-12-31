@@ -4,7 +4,36 @@ export interface TopicInput {
   title: string;
   format: Format;
   style?: Style;
+  /** The brand whose voice the next draft run follows. Absent without one. */
+  brandId?: string;
 }
+
+/** Writing guidance for one brand. It never holds an account, a key or a fact. */
+export interface BrandGuide {
+  voice: string;
+  readers: string;
+  /** Style only. Nothing in them counts as a source. */
+  examples: string[];
+  avoidWords: string[];
+  avoidTopics: string;
+}
+/** The name is fixed once created. */
+export interface BrandInput extends BrandGuide {
+  name: string;
+}
+export interface BrandProfile extends BrandInput {
+  id: string;
+  revision: number;
+}
+export interface Brand extends BrandProfile {
+  /** Topics that use it, archived ones included. */
+  topics: number;
+}
+/** Names the revision it was based on; an older one is refused. */
+export interface BrandUpdate extends BrandGuide {
+  revision: number;
+}
+
 export interface Topic extends TopicInput {
   id: string;
 }
@@ -586,6 +615,8 @@ export type StudioOutgoingInput =
   | "example-wish"
   /** A sentence the creator may type to say what the main answer should be. */
   | "answer-wish"
+  /** The brand's voice, readers, examples and what to avoid. */
+  | "brand-profile"
   | "change-instructions";
 
 /**
@@ -700,6 +731,8 @@ export interface StudioPrepare {
    */
   claimExcerptIds: string[];
   preferences: StudioPreferences;
+  /** The brand as it was when prepared. The run keeps this copy. */
+  brand?: BrandProfile;
   blockers: StudioBlocker[];
   limits: StudioLimits;
   disclosure: StudioDisclosure;
@@ -943,6 +976,8 @@ export interface StudioWordCheck {
   typos: { word: string; meant: string }[];
   /** Other words that no source the AI read contains. */
   unfamiliar: string[];
+  /** Words the run's brand avoids that the copy uses. Absent without a brand. */
+  avoided?: string[];
   /** Stretches of the post that a later paragraph says again almost word for word. */
   repeats?: string[];
   /** The answer the creator accepted, to hold the finished copy against. */

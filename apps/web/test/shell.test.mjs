@@ -100,7 +100,7 @@ test("a phone shows the rail as one bottom row clear of the page", async (t) => 
     0,
   );
   const boxes = await Promise.all(
-    ["Topics", "Archive", "Social studio", "Nax-AI"].map((name) =>
+    ["Topics", "Archive", "Brands", "Social studio", "Nax-AI"].map((name) =>
       item(page, name).boundingBox(),
     ),
   );

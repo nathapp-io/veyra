@@ -36,6 +36,8 @@ import type {
   PreviewSoundtrack,
   Style,
 } from "@veyra/contracts";
+import type { BrandGuide } from "@veyra/contracts";
+import { brandNameKey, guideOf } from "../brands/brand-profile";
 import { Prisma, PrismaClient } from "../../generated/prisma/client.js";
 import type { StoredEvidence } from "../topics/brief-view";
 import { storedPreviewBoard } from "../topics/preview-view";
@@ -179,8 +181,8 @@ export async function restorePrismaBackup(
       );
       if (lock[0]?.locked !== true) return { conflict: true };
       // A restore is accepted only by an installation holding no topic at all,
-      // archived ones included.
-      if ((await db.topic.count()) > 0) return { conflict: true };
+      // archived ones included, and no brand.
+      if ((await db.topic.count()) > 0 || (await db.brandProfile.count()) > 0) return { conflict: true };
       // Transient studio runs, their candidates and their consent receipts are
       // private to the installation that started them and appear in no
       // archive. Their removal commits in this same transaction as the
@@ -237,9 +239,16 @@ export async function restorePrismaBackup(
 async function archiveEntries(db: PrismaClient, table: TableName): Promise<ArchiveEntry[]> {
   const records: ArchiveEntry[] = [];
 
+  for (const row of await db.brandProfile.findMany({ orderBy: { seq: "asc" } })) {
+    records.push({
+      type: "brand",
+      row: { id: row.id, name: row.name, revision: row.revision, ...guideOf(row.guide as unknown as BrandGuide) },
+    });
+  }
+
   for (const row of await db.topic.findMany({
     orderBy: { seq: "asc" },
-    select: { id: true, title: true, format: true, style: true, archived: true },
+    select: { id: true, title: true, format: true, style: true, archived: true, brandId: true },
   })) {
     records.push({
       type: "topic",
@@ -249,6 +258,7 @@ async function archiveEntries(db: PrismaClient, table: TableName): Promise<Archi
         format: row.format as Format,
         style: row.style as Style | null,
         archived: row.archived,
+        ...(row.brandId === null ? {} : { brandId: row.brandId }),
       },
     });
   }
@@ -634,6 +644,7 @@ async function archiveEntries(db: PrismaClient, table: TableName): Promise<Archi
 
 /** The identities and references one restore has already applied. */
 interface SeenRecords {
+  brands: Set<string>;
   topics: Set<string>;
   sources: Map<string, string>;
   claims: Set<string>;
@@ -657,6 +668,7 @@ interface SeenRecords {
 
 function emptySeenRecords(): SeenRecords {
   return {
+    brands: new Set(),
     topics: new Set(),
     sources: new Map(),
     claims: new Set(),
@@ -712,8 +724,17 @@ async function applyRecord(
   counts: BackupCounts,
 ): Promise<void> {
   switch (record.type) {
+    case "brand": {
+      const { id, name, revision, ...guide } = record.row;
+      firstOccurrence(seen.brands, canonical(id));
+      await db.brandProfile.create({
+        data: { id, name, nameKey: brandNameKey(name), revision, guide: guideOf(guide) as unknown as Prisma.InputJsonObject },
+      });
+      break;
+    }
     case "topic": {
       const row = record.row;
+      if (row.brandId !== undefined && !seen.brands.has(canonical(row.brandId))) referenceFailure();
       const id = canonical(row.id);
       firstOccurrence(seen.topics, id);
       await db.topic.create({
@@ -723,6 +744,7 @@ async function applyRecord(
           format: row.format,
           style: row.style,
           archived: row.archived,
+          brandId: row.brandId ?? null,
         },
       });
       break;

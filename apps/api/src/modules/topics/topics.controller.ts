@@ -1,3 +1,4 @@
+import type { TopicChange } from "./topic-store";
 import { BadRequestException, PayloadTooLargeException, Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query, UseFilters } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { length } from "class-validator";
@@ -148,7 +149,8 @@ export class TopicsController {
     if (!isUuid(id) || !isPatchChange(body)) {
       throw new BadRequestException();
     }
-    const change = "title" in body ? { title: body.title.trim() } : { archived: body.archived };
+    const change = "title" in body ? { title: body.title.trim() }
+      : "brandId" in body ? { brandId: body.brandId?.toLowerCase() ?? null } : { archived: body.archived };
     // PostgreSQL stores UUIDs canonically, so lowercase before either store
     // performs the lookup; the memory store compares canonically as well.
     return JsonResponse.Ok(await this.topics.patchTopic(id.toLowerCase(), change));
@@ -235,15 +237,19 @@ function decisionNote(value: unknown): string {
   return value.trim();
 }
 
-function isUuid(value: string): boolean {
+export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-function isPatchChange(value: unknown): value is { title: string } | { archived: boolean } {
+function isPatchChange(value: unknown): value is TopicChange {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const keys = Object.keys(value);
   if (keys.length !== 1) return false;
   if (keys[0] === "archived") return typeof (value as { archived?: unknown }).archived === "boolean";
+  if (keys[0] === "brandId") {
+    const { brandId } = value as { brandId?: unknown };
+    return brandId === null || (typeof brandId === "string" && isUuid(brandId));
+  }
   if (keys[0] !== "title") return false;
   const title = (value as { title?: unknown }).title;
   return typeof title === "string" && validTitle(title);

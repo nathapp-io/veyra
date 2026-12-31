@@ -1,3 +1,4 @@
+import { BrandsController } from "../brands/brands.controller";
 import { Module } from "@nestjs/common";
 import { TopicsController } from "./topics.controller";
 import { RenderWorkerController } from "./render-worker.controller";
@@ -10,7 +11,7 @@ import topicsConfig from "../../config/topics";
 import { TopicStorageModule } from "./topic-storage.module";
 
 @Module({
-  controllers: [TopicsController, RenderWorkerController, NarrationController, NarrationJobsController, PreviewController, PreviewJobsController, MotionController, MotionJobsController, BackupController],
+  controllers: [TopicsController, BrandsController, RenderWorkerController, NarrationController, NarrationJobsController, PreviewController, PreviewJobsController, MotionController, MotionJobsController, BackupController],
   providers: [TopicsService],
   exports: [TopicsService, TopicStorageModule],
 })

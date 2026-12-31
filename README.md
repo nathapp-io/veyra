@@ -96,7 +96,7 @@ bun run backup verify ./veyra.veyra-backup
 bun run backup restore ./veyra.veyra-backup
 ```
 
-Create and restore require the API to be running. Restore requires a running API whose installation holds no topic; it never merges with or replaces existing data. For PostgreSQL, apply the versioned migrations before starting the API and restoring. The command sends the archive through the API; it does not access the database directly.
+Create and restore require the API to be running. Restore requires a running API whose installation holds no topic and no brand; it never merges with or replaces existing data. For PostgreSQL, apply the versioned migrations before starting the API and restoring. The command sends the archive through the API; it does not access the database directly.
 
 The archive is not encrypted. It holds every private media byte in the installation, so protect the file as sensitive data and store it somewhere access-controlled. A job that was running at backup time comes back as interrupted (with its last progress); queued and finished work retain their state.
 

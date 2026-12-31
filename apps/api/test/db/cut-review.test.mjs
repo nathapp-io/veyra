@@ -117,7 +117,8 @@ for (const [acceptance, name, scenario] of sharedCutReviewCases) {
 databaseCase("0012 preview decisions is additive and existing jobs start undecided", async (t) => {
   // Today's store also reads the attempt count 0014 adds to the job rows.
   const fixture = await createTopicFixture({
-    migrate: migrateThrough([...MIGRATIONS_THROUGH_0011, "0014_preview_attempts"]),
+    // Today's store reads the topic columns, so the later brand column comes along.
+    migrate: migrateThrough([...MIGRATIONS_THROUGH_0011, "0014_preview_attempts", "0025_brand_profiles"]),
   });
   t.after(() => fixture.close());
   const { store } = await context(t, fixture);

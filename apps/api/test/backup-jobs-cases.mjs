@@ -808,6 +808,7 @@ async function restoredStoreExportsTheSameRecords(open) {
  */
 async function exportedRecordsFormAValidArchive(open) {
   const source = await open();
+  await source.createBrand({ name: "Synthetic brand", voice: "Calm.", readers: "", examples: [], avoidWords: [], avoidTopics: "" });
   await richSeed(source);
   const records = await exportRecords(source);
   const summary = await summarizeBackup(encodeBackup(iterate(records), CREATED_AT));

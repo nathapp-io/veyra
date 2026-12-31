@@ -440,7 +440,8 @@ databaseCase("the motion schema refuses impossible rows and a second live job of
  * preserved still queues a motion job once the new tables exist.
  */
 databaseCase("0013 an imported still and its saved assignment survive applying 0013", async (t) => {
-  const fixture = await createTopicFixture({ migrate: migrateThrough(MIGRATIONS_THROUGH_0012) });
+  // Today's store reads the topic columns, so the later brand column comes along.
+  const fixture = await createTopicFixture({ migrate: migrateThrough([...MIGRATIONS_THROUGH_0012, "0025_brand_profiles"]) });
   t.after(() => fixture.close());
   const { store } = await context(t, fixture);
 
