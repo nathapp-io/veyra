@@ -2025,6 +2025,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
    */
   private backupState(): MemoryBackupState {
     return {
+      brands: this.brandRows,
       topics: this.topics,
       byId: this.byId,
       previewArtifacts: this.previewArtifacts,

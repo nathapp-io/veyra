@@ -16,7 +16,7 @@ Applies to: all stories.
 
 Backup and restore is one capability delivered in ten small stories. A backup is a storage-neutral list of records. Each store can write its whole state as records and can build its whole state from records. A codec turns records into one archive stream and back. The API exposes the two operations on loopback. A command moves an archive between a file and the API. An archive written by the memory store restores into PostgreSQL and the reverse.
 
-A backup holds the whole installation. A restore is accepted only by an installation that stores no topic at all, archived topics included, and it applies every record or none. Restore keeps every identifier, version number and insertion order.
+A backup holds the whole installation. A restore is accepted only by an installation that stores no topic at all, archived topics included, and no brand, and it applies every record or none. Restore keeps every identifier, version number and insertion order.
 
 Finished work is copied exactly. A queued job stays queued. A running job is written with the public state interrupted and its last progress. A worker lease and its deadline are never written to an archive. Provider credentials and review pairing secrets are not stored by the API and are not part of a backup.
 
@@ -41,7 +41,8 @@ A BackupRecord is exactly the parsed JSON of one record line: a type and a row o
 
 | type | row | identity | references that must already have appeared |
 | --- | --- | --- | --- |
-| topic | id, title, format, style or null, archived | id | none |
+| brand | id, name, revision, voice, readers, examples, avoidWords, avoidTopics | id, and name whatever its case | none |
+| topic | id, title, format, style or null, archived, and brandId only for a topic with a brand | id | the named brand |
 | source | id, topicId, kind, value | id | topic |
 | claim | id, topicId, sourceId, text, status, verificationLosses | id | source of the same topic |
 | brief | the StoredSnapshot fields of brief-view.ts | id, and topicId with version | topic |

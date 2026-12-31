@@ -1,3 +1,4 @@
+import type { BrandProfile } from "@veyra/contracts";
 /**
  * The media, slot and job records of the memory store's backup: the export
  * that writes them from one snapshot of the store, and the apply step that
@@ -46,6 +47,8 @@ export interface MemorySequences {
 
 /** The memory store state the backup reads and a restore replaces. */
 export interface MemoryBackupState {
+  /** Brands oldest first. */
+  brands: BrandProfile[];
   /** Topics newest first, exactly as `list` reads them. */
   topics: MemoryTopic[];
   /** Lookups by the exact stored id, as every topic operation reads them. */
@@ -95,6 +98,8 @@ export interface StagedPreviewJob {
  * records fill the rest, so every reference resolves to an earlier record.
  */
 export interface MemoryRestoreStaging {
+  /** Brands in archive order. */
+  brands: BrandProfile[];
   /** Staged topics by canonical id, in restore order. */
   topics: Map<string, MemoryTopic>;
   /** The staged topics in the order their records arrived. */
@@ -130,6 +135,7 @@ export type MediaAndJobRecord = Exclude<
 /** A restore staging holding nothing yet, ready for the first record. */
 export function emptyRestoreStaging(counts: BackupCounts): MemoryRestoreStaging {
   return {
+    brands: [],
     topics: new Map(),
     order: [],
     revisions: new Map(),
