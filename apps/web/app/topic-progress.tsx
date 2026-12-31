@@ -4,6 +4,7 @@ import type {
   TopicProgress,
   Topic,
   Result,
+  StudioRunStatus,
 } from "@veyra/contracts";
 import type { Destination, Go } from "./topic-workspace";
 
@@ -26,8 +27,47 @@ function valid(row: TopicProgress) {
           ["Draft", "Approved", "Changes requested", "In review"].includes(
             h.status,
           )),
-    )
+    ) &&
+    (row.run === undefined ||
+      (row.run !== null &&
+        typeof row.run === "object" &&
+        typeof row.run.post === "boolean" &&
+        typeof row.run.video === "boolean" &&
+        runStatuses.includes(row.run.status)))
   );
+}
+
+const runStatuses: StudioRunStatus[] = [
+  "queued",
+  "running",
+  "blocked",
+  "stopped",
+  "failed",
+  "review",
+  "approved",
+];
+
+/**
+ * What the draft run says about an output with nothing saved, in the words the
+ * Overview uses. Null when the run has not come to it.
+ */
+function drafted(topic: Topic, row: TopicProgress, kind: OutputKind) {
+  const { run } = row;
+  if (!run) return null;
+  const has = (k: OutputKind) => (k === "Post" ? run.post : run.video);
+  const next = (["Post", "Video"] as const).find(
+    (k) => (topic.format === "Both" || topic.format === k) && !row[k] && !has(k),
+  );
+  if (has(kind))
+    // Work saved beside a held run means this draft cannot be saved as it is.
+    // Without any, only later work such as media stopped.
+    return run.status === "blocked" && !next && (row.Post || row.Video)
+      ? "Needs attention"
+      : "Draft ready";
+  if (kind !== next) return null;
+  return run.status === "queued" || run.status === "running"
+    ? "In progress"
+    : "Needs attention";
 }
 
 // One metadata read per library or topic-section visit. Never authorize
@@ -100,7 +140,8 @@ export function prerequisite(row?: TopicProgress): [Destination, string] {
  * The one next action for a topic. A missing or invalid progress row is
  * treated as a topic with no output, because opening the guided studio
  * preview is read only. A topic without an output always offers Generate
- * draft, whatever its sources, claims or brief say.
+ * draft, or its draft run once there is one, whatever its sources, claims or
+ * brief say.
  */
 export function nextStep(
   topic: Topic,
@@ -124,6 +165,13 @@ export function nextStep(
     }
     if (row.Post || row.Video) {
       if (!row.brief) return prerequisite(row);
+      // A finished run that can still be saved comes before writing by hand.
+      if (
+        row.run?.status === "review" &&
+        ((topic.format !== "Video" && !row.Post && row.run.post) ||
+          (topic.format !== "Post" && !row.Video && row.run.video))
+      )
+        return ["studio", "Open draft run"];
       if (topic.format !== "Video" && !row.Post) return ["post", "Write Post"];
       if (topic.format !== "Post")
         return row.Video?.storyboard
@@ -135,7 +183,7 @@ export function nextStep(
       return ["post", "Post downloads"];
     }
   }
-  return ["studio", "Generate draft"];
+  return ["studio", row?.run ? "Open draft run" : "Generate draft"];
 }
 export function Progress({
   topic,
@@ -164,15 +212,16 @@ export function Progress({
     );
   function output(kind: OutputKind) {
     const head = row![kind];
+    const draft = head ? null : drafted(topic, row!, kind);
     const status = head?.needsReview
       ? "Needs recheck"
-      : (head?.status ?? "Not started");
+      : (head?.status ?? draft ?? "Not started");
     return (
       <button
         type="button"
         className="output-status"
         data-state={status}
-        onClick={() => go(kind === "Post" ? "post" : "video")}
+        onClick={() => go(draft ? "studio" : kind === "Post" ? "post" : "video")}
       >
         <span>
           {kind === "Video" ? "Video script" : kind}

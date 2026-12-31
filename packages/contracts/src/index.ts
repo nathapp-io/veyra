@@ -122,6 +122,16 @@ export interface TopicProgress {
   brief: number | null;
   Post: OutputProgress | null;
   Video: OutputProgress | null;
+  /** The topic's current draft run. Absent without one. */
+  run?: RunProgress;
+}
+
+/** Where a draft run stands, without its text. The run itself has the details. */
+export interface RunProgress {
+  status: StudioRunStatus;
+  /** The run holds a drafted Post or Video script. It may not be saved yet. */
+  post: boolean;
+  video: boolean;
 }
 export interface OutputProgress {
   storyboard?: boolean;

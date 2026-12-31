@@ -199,6 +199,7 @@ import {
   createStudioStore,
   studioActiveStepBodies,
   studioHydrateRun,
+  studioRunProgress,
   studioScope,
   studioStepMeta,
   type StudioJobOwner,
@@ -570,11 +571,15 @@ class MemoryTopicStore implements TopicStore, BackupStore {
           } : {}),
         };
       };
+      const run = this.studioRuns.get(record.topic.id.toLowerCase())?.toSorted((a, b) => a.generation - b.generation).at(-1);
       return {
         id: record.topic.id, hasSource: record.sources.length > 0,
         verified: record.claims.some(c => c.status === "verified"),
         brief,
         Post: head("Post"), Video: head("Video"),
+        ...(run ? { run: studioRunProgress(run, {
+          Post: this.head(record, "Post")?.id ?? null, Video: this.head(record, "Video")?.id ?? null,
+        }, this.clock().getTime()) } : {}),
       };
     });
   }
