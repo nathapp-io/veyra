@@ -30,9 +30,9 @@ A finished draft run looks much like an untouched topic until its card is read. 
 | Verify claims | The topic has open claims. One row with their number | Research |
 | Save a draft | The draft run finished and holds a Post or script the topic has not saved | Draft run |
 | Review a post or script | The latest saved revision is Draft or In review, and its evidence did not change | Post or Storyboard |
-| Review a cut | The latest script's newest finished render has no decision, and its evidence did not change | Preview |
+| Review a cut | The latest script is approved, its evidence did not change, and its newest finished render has no decision. Before that approval a cut cannot be decided | Preview |
 | Make requested changes | The latest saved revision, or that render, has Changes requested | Post, Storyboard or Preview |
-| Look at a stopped run | The draft run is blocked or failed and is not waiting for its example | Draft run |
+| Look at a stopped run | The draft run is blocked or failed and is not waiting for its example. Not once every output is saved and only that saved work holds the run back | Draft run |
 
 - Groups appear in this order and only when they have rows. Within a group the newest topic comes first, as in the library.
 - A topic can have several rows, one for each decision. A run gives at most one row.
@@ -61,7 +61,7 @@ A finished draft run looks much like an untouched topic until its card is read. 
 
 ### R5 The shared read
 
-- Topic progress gains optional fields: the number of open claims, the newest finished render of the latest script with its decision, whether the run waits for its example, and an opaque mark that changes when the run does.
+- Topic progress gains optional fields: the number of open claims, the newest finished render of the latest script with its decision, whether the run waits for its example or is held back by other saved work, and an opaque mark that changes when the run does.
 - It carries no script, claim, note or reason text. Every new field is optional, so a page or API from before this change keeps working.
 - The memory and PostgreSQL stores return the same rows, still in one read.
 - These are hints, as on the cards. A run whose evidence changed, or a render whose media changed, may show its problem only after it is opened.
@@ -76,13 +76,14 @@ A finished draft run looks much like an untouched topic until its card is read. 
 ## Known Limits
 
 - Skips do not follow the creator to another browser or device.
+- A finished run that redrafted work already saved is not listed, because the shared read cannot tell the two drafts apart. The run itself offers the save.
 - A stopped run says only that it stopped. The reason is on the run itself.
 - A draft row does not say that saving also needs verified claims and a confirmed brief. The run explains that when it is opened.
 
 ## Acceptance
 
 - Each group appears for a topic in that state, opens the right section, and disappears once handled there.
-- A topic with a post and a cut to review has two rows. Archived topics, running work and stopped-by-the-creator runs have none.
+- A topic with a post and a cut to review has two rows. A cut waits only once its script is approved. Archived topics, running work and stopped-by-the-creator runs have none.
 - A failed read shows Retry and never the empty message.
 - A skipped row stays skipped after a reload and returns after a new revision.
 - Both stores agree on the new fields, and the response contains no copy, claim text or note.
