@@ -156,11 +156,7 @@ const previewSummary = (page) => page.getByTestId("ai-preview");
 const connectedText = (page) => page.getByText("Connected", { exact: true });
 const failedText = (page) => page.getByText("Connection test failed", { exact: true });
 
-/** The rail is a drawer below 900 px, so open it before reaching Nax-AI. */
 async function openNaxAi(page) {
-  if (!(await page.getByRole("button", { name: "Nax-AI" }).isVisible())) {
-    await page.getByRole("button", { name: "Open navigation" }).click();
-  }
   await page.getByRole("button", { name: "Nax-AI" }).click();
   await dialog(page).waitFor();
 }

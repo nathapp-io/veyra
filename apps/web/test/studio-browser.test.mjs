@@ -471,7 +471,7 @@ test("AC-8: clicking Archive in the desktop rail requests the archived collectio
   await context.close();
 });
 
-test("AC-8: clicking Archive in the opened phone drawer requests the archived collection once", async () => {
+test("AC-8: clicking Archive in the phone bottom bar requests the archived collection once", async () => {
   const { context, page, requests } = await openStudio({
     width: 390,
     active: six,
@@ -482,10 +482,9 @@ test("AC-8: clicking Archive in the opened phone drawer requests the archived co
     six.map((topic) => topic.id),
   );
   assert.equal(
-    await page.getByRole("button", { name: "Archive" }).isVisible(),
-    false,
+    await page.getByRole("button", { name: "Open navigation" }).count(),
+    0,
   );
-  await page.getByRole("button", { name: "Open navigation" }).click();
   assert.equal(
     await page.getByRole("button", { name: "Archive" }).isVisible(),
     true,
@@ -496,28 +495,6 @@ test("AC-8: clicking Archive in the opened phone drawer requests the archived co
     archivedFixture.map((topic) => topic.id),
   );
   assert.deepEqual(archivedRequests(requests), ["/api/topics?archived=true"]);
-  await context.close();
-});
-
-test("drawer: Escape dismisses the phone navigation", async () => {
-  const { context, page } = await openStudio({ width: 390, active: six });
-  await waitForCollection(
-    page,
-    six.map((topic) => topic.id),
-  );
-  await page.getByRole("button", { name: "Open navigation" }).click();
-  assert.equal(
-    await page.getByRole("button", { name: "Archive" }).isVisible(),
-    true,
-  );
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(
-    () => !document.querySelector("#studio-rail")?.classList.contains("open"),
-  );
-  assert.equal(
-    await page.getByRole("button", { name: "Archive" }).isVisible(),
-    false,
-  );
   await context.close();
 });
 
