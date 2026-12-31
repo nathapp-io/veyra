@@ -24,6 +24,11 @@ const item = (page, name) => rail(page).getByText(name, { exact: true });
 const fits = (page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+// Wait for the address the page settles on. Back and in-page changes reach the
+// test a moment after the click, so one immediate read can see the old one.
+const address = (page, search) =>
+  page.waitForFunction((expected) => location.search === expected, search);
+
 async function editPost(t, options = {}) {
   const h = await studio(t, { ...collections, ...options });
   await h.waitForCollection([one.id]);
@@ -41,7 +46,7 @@ test("a topic page keeps the rail and Topics leads back to the library", async (
   await item(page, "Topics").click();
   await page.locator('[data-role="topic-detail"]').waitFor({ state: "hidden" });
   await page.getByRole("heading", { level: 1, name: "Topics" }).waitFor();
-  assert.equal(new URL(page.url()).search, "");
+  await address(page, "");
   assert.equal(await item(page, "Topics").getAttribute("aria-current"), "page");
 });
 
@@ -71,15 +76,15 @@ test("the address follows the collection and survives a reload", async (t) => {
   await page.goto(studioBase() + "/?archive=1");
   await waitForCollection([old.id]);
   await page.getByRole("heading", { level: 1, name: "Archive" }).waitFor();
-  assert.equal(new URL(page.url()).search, "?archive=1");
+  await address(page, "?archive=1");
   await page.reload();
   await waitForCollection([old.id]);
   await item(page, "Topics").click();
   await waitForCollection([one.id]);
-  assert.equal(new URL(page.url()).search, "");
+  await address(page, "");
   await item(page, "Archive").click();
   await waitForCollection([old.id]);
-  assert.equal(new URL(page.url()).search, "?archive=1");
+  await address(page, "?archive=1");
 });
 
 test("a phone shows the rail as one bottom row clear of the page", async (t) => {
@@ -241,7 +246,12 @@ for (const path of ["/social", "/social/demo"])
 const jobs = (page) =>
   page.getByRole("navigation", { name: "Social workspace" });
 const tab = (page, name) => page.getByRole("button", { name, exact: true });
-const section = (page) => new URL(page.url()).searchParams.get("section");
+const section = (page, name) =>
+  page.waitForFunction(
+    (expected) =>
+      new URLSearchParams(location.search).get("section") === expected,
+    name,
+  );
 
 test("Social sections are grouped by job and none is hidden", async (t) => {
   const page = await social(t);
@@ -264,7 +274,7 @@ test("Social sections are grouped by job and none is hidden", async (t) => {
     ["Settings", ["Accounts"]],
   ]) {
     await tab(page, group).click();
-    assert.equal(section(page), sections[0]);
+    await section(page, sections[0]);
     assert.equal(await tab(page, group).getAttribute("aria-pressed"), "true");
     const row = page.getByRole("navigation", { name: group + " sections" });
     if (sections.length === 1) assert.equal(await row.count(), 0);
@@ -278,19 +288,20 @@ test("Social sections are grouped by job and none is hidden", async (t) => {
 
 test("Back restores the section and its group", async (t) => {
   const page = await social(t);
+  const pressed = (name) =>
+    page.getByRole("button", { name, exact: true, pressed: true }).waitFor();
   await tab(page, "Learn").click();
   await tab(page, "Experiments").click();
   await tab(page, "Plan").click();
+  await pressed("Calendar");
   await page.goBack();
-  assert.equal(section(page), "Experiments");
-  assert.equal(
-    await tab(page, "Experiments").getAttribute("aria-pressed"),
-    "true",
-  );
-  assert.equal(await tab(page, "Learn").getAttribute("aria-pressed"), "true");
+  await section(page, "Experiments");
+  await pressed("Experiments");
+  await pressed("Learn");
   await page.goBack();
-  assert.equal(section(page), "Analytics");
-  assert.equal(await tab(page, "Learn").getAttribute("aria-pressed"), "true");
+  await section(page, "Analytics");
+  await pressed("Analytics");
+  await pressed("Learn");
 });
 
 test("Engage counts open conversations and composing belongs to Create", async (t) => {
@@ -312,7 +323,7 @@ test("Engage counts open conversations and composing belongs to Create", async (
   await page.getByLabel("Starting copy").waitFor();
   assert.equal(await tab(page, "Create").getAttribute("aria-pressed"), "true");
   await tab(page, "Create").click();
-  assert.equal(section(page), "Posts");
+  await section(page, "Posts");
 });
 
 test("the groups stay on one line on a small phone", async (t) => {
@@ -385,7 +396,7 @@ for (const [from, to, search] of [
       await waitForCollection([second.id]);
       await page.goBack();
       await waitForCollection([first.id]);
-      assert.equal(new URL(page.url()).search, search);
+      await address(page, search);
       await page
         .getByRole("heading", { level: 1, name: from, exact: true })
         .waitFor();
@@ -397,7 +408,7 @@ test("a dead link into the archive still names the archive", async (t) => {
   await page.goto(studioBase() + "/?topic=" + post(9).id + "&archive=1");
   await waitForCollection([old.id]);
   await page.waitForFunction(() => !location.search.includes("topic="));
-  assert.equal(new URL(page.url()).search, "?archive=1");
+  await address(page, "?archive=1");
 });
 
 async function leaveWarning(page) {
