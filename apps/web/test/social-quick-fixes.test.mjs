@@ -161,3 +161,42 @@ test("a board without posts shows no counts", async (t) => {
     0,
   );
 });
+
+test("empty Analytics says what to do next", async (t) => {
+  const page = await open(
+    t,
+    board({ posts: [delivery()] }),
+    "/social?section=Analytics",
+  );
+  await page.getByRole("heading", { name: "No posted links yet" }).waitFor();
+  assert.equal(await page.getByRole("progressbar").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "24 hours" }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Download private report" }).count(),
+    0,
+  );
+  await page.getByText("Import historical post by URL").waitFor();
+  await page.getByRole("button", { name: "Open Posts", exact: true }).click();
+  await page.getByRole("heading", { name: "Mint" }).waitFor();
+});
+test("a filtered empty Analytics does not claim nothing was posted", async (t) => {
+  const page = await open(
+    t,
+    board({ posts: [delivery({ state: "recorded" })] }),
+    "/social?section=Analytics&account=two",
+  );
+  await page
+    .getByRole("heading", { name: "No posted links in this selection" })
+    .waitFor();
+  await page.getByLabel("Account filter").selectOption("one");
+  await page.getByRole("progressbar").waitFor();
+});
+test("a campaign without a recorded post shows no progress bar", async (t) => {
+  const page = await open(
+    t,
+    board({ posts: [delivery({ campaign: "Spring" })] }),
+    "/social?section=Campaigns",
+  );
+  await page.getByText("No recorded posts to measure yet.").waitFor();
+  assert.equal(await page.getByRole("progressbar").count(), 0);
+});

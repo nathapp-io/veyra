@@ -862,6 +862,11 @@ export default function Social() {
           <Reports
             now={now}
             experiments={b.experiments}
+            filtered={!!(brand || account)}
+            openPosts={() => {
+              go("Posts");
+              limit("");
+            }}
             accounts={visible}
             posts={posts.filter((p) => p.state === "recorded")}
             save={save}

@@ -32,11 +32,17 @@ export function Coverage({
   now: number;
 }) {
   const c = coverage(posts, hours, now);
+  if (!c.total)
+    return (
+      <div className="coverage">
+        <p>No recorded posts to measure yet.</p>
+      </div>
+    );
   return (
     <div className="coverage" role="status">
       <progress
         aria-label="Measurement progress"
-        max={c.total || 1}
+        max={c.total}
         value={c.measured}
       />
       <p>
