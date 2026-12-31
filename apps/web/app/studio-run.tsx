@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { StudioReview, validReviewArtifacts } from "./studio-review";
 import { StudioExample, StudioWords, validExample, validWords } from "./studio-example";
-import type { Result, RunView, StudioExampleAction, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
+import type { Result, RunView, StudioBlocker, StudioExampleAction, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
 
 const preferenceKey = "veyra.studio.preferences.v1";
 const statuses = ["queued", "running", "blocked", "stopped", "failed", "review", "approved"];
@@ -60,7 +60,17 @@ function preparation(value: unknown): StudioPrepare {
   return value as unknown as StudioPrepare;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange }: {
+/**
+ * The label the server chose for a blocker's next action. Older responses may
+ * omit it, so only a non-empty string is used; the browser still performs the
+ * evidence step itself and never infers success from the label.
+ */
+function nextActionLabel(blocker: StudioBlocker): string | null {
+  const action: unknown = blocker.nextAction;
+  return record(action) && typeof action.label === "string" && action.label.trim() !== "" ? action.label : null;
+}
+
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
@@ -68,6 +78,13 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   onCancel?: () => void;
   editDetails?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Open the current page's Research section for the saved topic. */
+  onResearch?: () => void;
+  /**
+   * Save the previewed topic once and open its Research section. Rejects with
+   * the message the preview shows when the save fails.
+   */
+  onSaveNewTopic?: (input: TopicInput) => Promise<void>;
 }) {
   const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
   const [run, setRun] = useState<RunView | null>(null);
@@ -79,6 +96,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   const resumeButton = useRef<HTMLButtonElement>(null);
   const focusResume = useRef(false);
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [pending, setPending] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [preferences, setPreferences] = useState<Partial<StudioPreferences>>({});
@@ -117,7 +135,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   async function prepare(resume?: RunView, prefs = preferences) {
     if (busy.current) return;
     busy.current = true; epoch.current++;
-    setPending(true); setError(""); setSetup(false);
+    setPending(true); setError(""); setSaveError(""); setSetup(false);
     try {
       const value = preparation(await json(base + "/prepare", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -174,6 +192,38 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       // infer running or create a second topic from an uncertain response.
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not confirm the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
+  /**
+   * Lead the creator from an evidence blocker to the Research section. A
+   * saved topic navigates in place, or opens its own page from Social Studio.
+   * An unsaved preview saves its displayed topic once, then the page closes
+   * the dialog and opens Research for the returned topic.
+   */
+  async function leadToEvidence() {
+    const shown = preview;
+    if (!shown || busy.current) return;
+    if (!topic) {
+      if (!onSaveNewTopic) return;
+      busy.current = true;
+      setPending(true);
+      setSaveError("");
+      try {
+        await onSaveNewTopic({
+          title: shown.topic.title,
+          format: shown.topic.format,
+          ...(shown.topic.format === "Post" || shown.topic.style === undefined ? {} : { style: shown.topic.style }),
+        });
+      } catch (failure) {
+        if (mounted.current) setSaveError(failure instanceof Error && failure.message ? failure.message : "Could not save this topic. Check the API and try again.");
+      } finally {
+        busy.current = false;
+        if (mounted.current) setPending(false);
+      }
+      return;
+    }
+    if (onResearch) { onResearch(); return; }
+    window.open("/?topic=" + encodeURIComponent(topic.id) + "&section=research", "_blank", "noopener");
   }
 
   async function stop() {
@@ -280,14 +330,21 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       <h4>Source excerpts (untrusted data)</h4>
       {preview.excerpts.length === 0 && <p>No source excerpts selected.</p>}
       {preview.excerpts.map(excerpt => <div key={excerpt.id}><strong>{excerpt.title}</strong><p>{excerpt.citation}</p><pre>{excerpt.text}</pre></div>)}
-      {preview.blockers.map(blocker => <p key={blocker.code}>{blocker.message}</p>)}
+      {preview.blockers.map(blocker => <div key={blocker.code}>
+        <p>{blocker.message}</p>
+        {blocker.code === "evidence" && <button type="button" className="primary" disabled={pending}
+          onClick={() => void leadToEvidence()}>
+          {topic ? nextActionLabel(blocker) ?? "Add a source" : "Save topic and add a source"}
+        </button>}
+      </div>)}
+      {saveError && <p role="alert">{saveError}</p>}
       {preview.provider === null && <button type="button" className="primary" onClick={() => setSetup(true)}>Set up AI</button>}
       {setup && <div><p>On the API host, configure VEYRA_AI_PAIRS and the provider credentials in the server environment. Never enter secrets in this browser.</p>
         <button type="button" className="secondary" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Recheck AI</button></div>}
       {previewExpired && <p>Preview expired. Prepare again before confirming.</p>}
       <div className="outputs-actions">
         <button type="button" className="secondary" disabled={pending} onClick={() => { setPreview(null); submission.current = null; onCancel?.(); }}>Cancel preview</button>
-        {preview.provider && <button type="button" className="primary" disabled={pending || previewExpired || preferencesDirty || preview.blockers.some(b => b.code === "clarification" || b.code === "setup-required")} onClick={() => void confirm()}>{resumeVersion.current === null ? "Confirm create draft" : "Confirm resume"}</button>}
+        {preview.provider && <button type="button" className="primary" disabled={pending || previewExpired || preferencesDirty || preview.blockers.some(b => b.code === "clarification" || b.code === "setup-required" || b.code === "evidence")} onClick={() => void confirm()}>{resumeVersion.current === null ? "Confirm create draft" : "Confirm resume"}</button>}
         {previewExpired && <button type="button" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Prepare again</button>}
       </div>
     </section>}

@@ -34,6 +34,7 @@ type WriteKind = "title" | "archive" | "restore";
 type PendingKind = WriteKind | "reload";
 
 const TITLE_MAX_LENGTH = 160;
+const SAVE_TOPIC_ERROR = "Could not save this topic. Check the API and try again.";
 
 const FORMAT_FILTERS: FormatFilter[] = ["All topics", "Post", "Video", "Both"];
 const SORT_ORDERS: SortOrder[] = ["Newest first", "Oldest first", "Title A–Z"];
@@ -534,8 +535,8 @@ export default function Studio() {
     setDetail(topic);
   }
 
-  function openTopic(topic: Topic, generate = false, push = true) {
-    if (!confirmTopicExit()) return;
+  function openTopic(topic: Topic, generate = false, push = true): boolean {
+    if (!confirmTopicExit()) return false;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
@@ -550,6 +551,7 @@ export default function Studio() {
     resetBriefView();
     setResearchReturn("view");
     setDetailSession((session) => session + 1);
+    return true;
   }
 
   function closeDetail() {
@@ -692,42 +694,65 @@ export default function Studio() {
     setDialogOpen(true);
   }
 
+  /** Save one new topic and show it in the active collection. */
+  async function createTopic(input: TopicInput): Promise<Topic> {
+    const saved = await topics<Topic>(
+      { collection: "active" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    // The Studio presents the returned topic, not the unconfirmed fields.
+    setCollections((prev) =>
+      prev.active.status === "ready"
+        ? withCollection(prev, "active", {
+            status: "ready",
+            rows: [saved, ...prev.active.rows],
+          })
+        : prev,
+    );
+    if (collections.active.status !== "ready") void load("active");
+    setCollection("active");
+    return saved;
+  }
+
   async function create() {
     const title = draftTitle.trim();
     if (!validDraftTitle(draftTitle) || saving) return;
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await topics<Topic>(
-        { collection: "active" },
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title,
-            format: draftFormat,
-            ...(draftFormat === "Post" ? {} : { style: draftStyle }),
-          }),
-        },
-      );
-      // The Studio presents the returned topic, not the unconfirmed fields.
-      setCollections((prev) =>
-        prev.active.status === "ready"
-          ? withCollection(prev, "active", {
-              status: "ready",
-              rows: [saved, ...prev.active.rows],
-            })
-          : prev,
-      );
-      if (collections.active.status !== "ready") void load("active");
-      setCollection("active");
+      await createTopic({
+        title,
+        format: draftFormat,
+        ...(draftFormat === "Post" ? {} : { style: draftStyle }),
+      });
       setDialogOpen(false);
       setDraftTitle("");
     } catch {
-      setSaveError("Could not save this topic. Check the API and try again.");
+      setSaveError(SAVE_TOPIC_ERROR);
     } finally {
       setSaving(false);
     }
+  }
+
+  /**
+   * Save the previewed new topic once, close the dialog and open Research for
+   * the returned topic. A failure keeps the preview open with the save error.
+   */
+  async function savePreviewTopic(input: TopicInput): Promise<void> {
+    let saved: Topic;
+    try {
+      saved = await createTopic(input);
+    } catch {
+      throw Error(SAVE_TOPIC_ERROR);
+    }
+    setDialogOpen(false);
+    setNewStudio(null);
+    setDraftTitle("");
+    if (openTopic(saved)) navigate("research");
   }
 
   const current = collections[collection];
@@ -1045,7 +1070,7 @@ export default function Studio() {
           </div>
           <p className="info">Create topic saves your idea privately. AI drafting requires a separate confirmation.</p>
         </form>
-        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onStarted={run => {
+        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onSaveNewTopic={savePreviewTopic} onStarted={run => {
           const created: Topic = {...newStudio, id: run.topicId};
           setDialogOpen(false);
           setNewStudio(null);
@@ -1096,7 +1121,7 @@ export default function Studio() {
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
-              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} />}
+              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>
