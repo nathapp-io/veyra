@@ -84,10 +84,15 @@ test("R2 an empty page explains brands and a new one is saved", async (t) => {
   await page.getByLabel("Example post 2", { exact: true }).fill("Two");
   await page.getByLabel("Words to avoid").fill("leverage\n\nLeverage\ngame changer ");
   await page.getByText("2 of 30 words").waitFor();
+  await page.getByLabel("Hashtags").fill("tea #Tea\n two-part");
+  await button(page, "Save brand").click();
+  await page.getByText("“#two-part” cannot be a hashtag.").waitFor();
+  await page.getByLabel("Hashtags").fill("tea #Tea\n #minuman");
+  await page.getByText("2 of 10 hashtags").waitFor();
   await button(page, "Save brand").click();
   await page.getByText("Synthetic Brand saved.").waitFor();
   assert.deepEqual(state.writes, [{ method: "POST", path: "/api/brands", body: {
-    name: "Synthetic Brand", voice: "Calm.\nPlain.", readers: "", examples: ["One", "Two"], avoidWords: ["leverage", "game changer"], avoidTopics: "" } }]);
+    name: "Synthetic Brand", voice: "Calm.\nPlain.", readers: "", examples: ["One", "Two"], avoidWords: ["leverage", "game changer"], avoidTopics: "", hashtags: ["#tea", "#minuman"] } }]);
   await page.getByRole("heading", { level: 2, name: "Synthetic Brand" }).waitFor();
   await page.waitForFunction(() => document.activeElement?.tagName === "H1");
 });

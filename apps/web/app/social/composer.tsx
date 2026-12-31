@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Delivery,
   SocialAsset,
@@ -6,6 +6,7 @@ import type {
   Topic,
   RevisionView,
   OutputKind,
+  PostVersion,
   Source,
 } from "@veyra/contracts";
 import {
@@ -20,6 +21,7 @@ import {
 
 import { AssetContent, useAsset } from "./library";
 import { AccountCard } from "./account-card";
+import { VersionsDialog, versionWarnings } from "./versions";
 export function Composer({
   b,
   initial,
@@ -64,6 +66,43 @@ export function Composer({
   const [variants, setVariants] = useState<
     Record<string, { caption: string; at: string }>
   >({});
+  // Versions wait beside the captions and never replace one by themselves.
+  const [versions, setVersions] = useState<Record<string, PostVersion>>({});
+  const [used, setUsed] = useState<
+    Record<string, { before: string; version: PostVersion }>
+  >({});
+  const [asking, askVersions] = useState(false);
+  const writeButton = useRef<HTMLButtonElement>(null);
+  const ready = useRef<HTMLParagraphElement>(null);
+  const [arrived, arrive] = useState(0);
+  useEffect(() => {
+    if (arrived) ready.current?.focus();
+  }, [arrived]);
+  function clearDestinations() {
+    setVariants({});
+    setVersions({});
+    setUsed({});
+  }
+  const without = <T,>(all: Record<string, T>, id: string) =>
+    Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
+  const setCaption = (id: string, caption: string) =>
+    setVariants((prev) => ({ ...prev, [id]: { ...prev[id]!, caption } }));
+  function apply(id: string) {
+    const version = versions[id];
+    if (!version || version.text === null) return;
+    setUsed((prev) => ({
+      ...prev,
+      [id]: { before: variants[id]!.caption, version },
+    }));
+    setVersions((prev) => without(prev, id));
+    setCaption(id, version.text);
+  }
+  function undo(id: string) {
+    const { before, version } = used[id]!;
+    setUsed((prev) => without(prev, id));
+    setVersions((prev) => ({ ...prev, [id]: version }));
+    setCaption(id, before);
+  }
   function chooseAccounts(ids: string[]) {
     setVariants((previous) => {
       const next = { ...previous };
@@ -113,7 +152,7 @@ export function Composer({
     write("");
     link(undefined);
     check([]);
-    setVariants({});
+    clearDestinations();
     note("Checking approval…");
     request<RevisionView>(
       "topics/" + encodeURIComponent(id) + "/outputs/" + kind + "/revisions",
@@ -166,6 +205,22 @@ export function Composer({
       active = false;
     };
   }, [id, kind, topics, combined]);
+  const targets = chosen.flatMap(
+    (id) => b.accounts.find((a) => a.id === id) ?? [],
+  );
+  const waiting = targets.filter((a) => versions[a.id]?.text != null);
+  const clean = waiting
+    .filter((a) => !versionWarnings(a.network, versions[a.id]!).length)
+    .map((a) => a.id);
+  const blocked = !b.model
+    ? "Versions need a configured model."
+    : !text.trim()
+      ? "Write the starting copy first."
+      : targets.length > 6
+        ? "Choose at most 6 accounts to write versions."
+        : unavailable
+          ? "Exclude unavailable accounts first."
+          : "";
   return (
     <form
       onSubmit={(e) => {
@@ -288,7 +343,7 @@ export function Composer({
                   write("");
                   name("");
                   check([]);
-                  setVariants({});
+                  clearDestinations();
                 }}
               >
                 {id && !topics?.some((t) => t.id === id) && (
@@ -387,7 +442,7 @@ export function Composer({
               select(e.target.value);
               setCampaign("");
               check([]);
-              setVariants({});
+              clearDestinations();
             }}
           >
             {b.brands.map((n) => (
@@ -451,6 +506,73 @@ export function Composer({
           )}
         </div>
       </div>
+      {!!chosen.length && (
+        <div className="versions-bar">
+          <button
+            type="button"
+            ref={writeButton}
+            disabled={!!blocked}
+            onClick={() => askVersions(true)}
+          >
+            Write versions with AI
+          </button>
+          {blocked && <p>{blocked}</p>}
+          <p role="status" ref={ready} tabIndex={-1}>
+            {waiting.length > 0 &&
+              waiting.length +
+                (waiting.length === 1 ? " version" : " versions") +
+                " to review. Nothing is saved yet."}
+          </p>
+          {waiting.length > 0 && (
+            <p>
+              Ask someone who reads the language to check Malay and Chinese
+              wording.
+            </p>
+          )}
+          {clean.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const start = videoMode && !text.trim() ? title : text;
+                if (
+                  clean.some((id) => {
+                    const { caption } = variants[id]!;
+                    return caption.trim() && caption !== start;
+                  }) &&
+                  !confirm(
+                    "Replace captions you edited? Each one can be undone.",
+                  )
+                )
+                  return;
+                clean.forEach(apply);
+                ready.current?.focus();
+              }}
+            >
+              Use all
+            </button>
+          )}
+        </div>
+      )}
+      {asking && (
+        <VersionsDialog
+          title={title}
+          text={text}
+          accounts={targets}
+          secret={secret}
+          onClose={() => {
+            askVersions(false);
+            requestAnimationFrame(() => writeButton.current?.focus());
+          }}
+          onVersions={(next) => {
+            askVersions(false);
+            setVersions((prev) => ({
+              ...prev,
+              ...Object.fromEntries(next.map((v) => [v.account, v])),
+            }));
+            arrive((n) => n + 1);
+          }}
+        />
+      )}
       <div className="account-cards">
         {chosen.map((k) => {
           const a = b.accounts.find((a) => a.id === k);
@@ -479,6 +601,14 @@ export function Composer({
                 }))
               }
               ask={ask}
+              version={versions[k]}
+              onUse={() => apply(k)}
+              onDismiss={() => setVersions((prev) => without(prev, k))}
+              onUndo={
+                used[k] && used[k].version.text === variants[k]?.caption
+                  ? () => undo(k)
+                  : undefined
+              }
               attached={attachment ? preview : undefined}
             />
           );
