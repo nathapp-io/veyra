@@ -200,3 +200,46 @@ test("a campaign without a recorded post shows no progress bar", async (t) => {
   await page.getByText("No recorded posts to measure yet.").waitFor();
   assert.equal(await page.getByRole("progressbar").count(), 0);
 });
+
+const setup = (page) =>
+  page.getByRole("button", { name: "Guided setup", exact: true });
+
+test("a first visit opens guided setup and closes it after the first account", async (t) => {
+  const data = board({ brands: [], accounts: [] });
+  const page = await open(t, data);
+  await page
+    .getByRole("heading", { name: "Set up your first account" })
+    .waitFor();
+  assert.equal(await setup(page).getAttribute("aria-expanded"), "true");
+  assert.equal(await page.getByLabel("Setup destination").count(), 0);
+  assert.equal(
+    await page
+      .getByRole("link", { name: "Try the demo first" })
+      .getAttribute("href"),
+    "/social/demo",
+  );
+  data.brands = ["Example"];
+  await page.getByLabel("Brand name").fill("Example");
+  await page.getByRole("button", { name: "Add brand" }).click();
+  await page.getByLabel("Handle or Page name").fill("one");
+  assert.equal(await setup(page).getAttribute("aria-expanded"), "true");
+  data.accounts = [account("one")];
+  await page.getByRole("button", { name: "Add account" }).click();
+  await page.getByRole("button", { name: "Pause account" }).waitFor();
+  assert.equal(await setup(page).getAttribute("aria-expanded"), "false");
+});
+test("a brand without accounts is not a first visit when other accounts exist", async (t) => {
+  const page = await open(
+    t,
+    board({ brands: ["Example", "Garden"] }),
+    "/social?section=Accounts",
+  );
+  await page.getByLabel("Brand filter").selectOption("Garden");
+  assert.equal(await setup(page).getAttribute("aria-expanded"), "false");
+  assert.equal(
+    await page
+      .getByRole("heading", { name: "Set up your first account" })
+      .count(),
+    0,
+  );
+});

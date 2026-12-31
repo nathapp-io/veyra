@@ -205,7 +205,10 @@ function Setup({
   accounts: Account[];
   secret: string;
 }) {
-  const [open, show] = useState(false);
+  // Undefined until the creator, or a setup=1 link, decides.
+  const [choice, show] = useState<boolean>();
+  const first = !board.accounts.length;
+  const open = choice ?? first;
   const [id, pick] = useState("");
   const [step, next] = useState(1);
   useEffect(() => {
@@ -221,7 +224,24 @@ function Setup({
         </button>
         {offline && <b>Offline stage · Synthetic accounts only</b>}
       </div>
-      {open && (
+      {open && first && (
+        <>
+          <h2>Set up your first account</h2>
+          <p>
+            An account here is a planning profile. Adding one does not connect
+            to the network or post anything.
+          </p>
+          <ol>
+            <li>Create a brand below.</li>
+            <li>Add an account to that brand.</li>
+          </ol>
+          <p>Keep passwords and tokens out of profile fields.</p>
+          <a href="/social/demo" target="_blank" rel="noopener">
+            Try the demo first
+          </a>
+        </>
+      )}
+      {open && !first && (
         <>
           <h2>Set up a destination · Step {account ? step : 1} of 3</h2>
           {(!account || step === 1) && (
