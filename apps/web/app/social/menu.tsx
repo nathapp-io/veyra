@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 /** A button that opens a short list of actions. */
 export function Menu({
@@ -14,6 +14,28 @@ export function Menu({
   const [open, show] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // Safari does not focus a clicked button, so closing cannot rely on focus.
+  useEffect(() => {
+    if (!open) return;
+    list.current?.scrollIntoView({ block: "nearest" });
+    const outside = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) show(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      show(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
   function close() {
     show(false);
     button.current?.focus();
@@ -21,13 +43,11 @@ export function Menu({
   return (
     <div
       className="menu"
+      ref={root}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) show(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !open) return;
-        e.stopPropagation();
-        close();
+        // Focus leaving for nowhere is a pointer press, handled above.
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+          show(false);
       }}
     >
       <button
@@ -41,7 +61,7 @@ export function Menu({
         {label}
       </button>
       {open && (
-        <div id={id} className="menu-items">
+        <div ref={list} id={id} className="menu-items">
           {items.map(([text, action]) => (
             <button
               key={text}

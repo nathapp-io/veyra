@@ -42,7 +42,7 @@ export function AccountCard({
     <div
       className="box account-card"
       role="group"
-      aria-label={"Post for " + a.name}
+      aria-label={"Post for " + a.name + " on " + networks[a.network]}
     >
       <div className="card-heading">
         <h3>

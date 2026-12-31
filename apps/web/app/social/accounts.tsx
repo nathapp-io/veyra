@@ -107,7 +107,7 @@ export function Accounts({
           <b>{label(a)}</b>
           <span>{a.brand}</span>
           <select
-            aria-label={"Language for " + a.name}
+            aria-label={"Language for " + a.name + " on " + networks[a.network]}
             value={a.language}
             onChange={(e) =>
               save({ op: "language", id: a.id, language: e.target.value })

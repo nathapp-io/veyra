@@ -112,7 +112,7 @@ async function compose(t, options = {}) {
   await page.getByLabel("Instagram · Mint · Malay").check();
   await page.getByLabel("X · Basil · Tamil").check();
   const card = (name) =>
-    page.getByRole("group", { name: "Post for " + name, exact: true });
+    page.getByRole("group", { name: "Post for " + name + " on" });
   return {
     ...h,
     card,
@@ -313,4 +313,97 @@ test("other sections still offer only a copy", async (t) => {
   await send(page);
   await page.getByRole("button", { name: "Copy suggestion" }).waitFor();
   assert.equal(await useThis(page).count(), 0);
+});
+
+// Safari does not focus a button that is clicked or tapped, so a menu must not
+// depend on focus. A scripted click opens it the same way: without any focus.
+test("a menu opened without focus still closes by Escape and outside", async (t) => {
+  const { page, card } = await compose(t);
+  const items = page.locator(".menu-items");
+  const openIt = async () => {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page
+      .getByRole("button", { name: "Improve Mint" })
+      .evaluate((el) => el.click());
+    await items.waitFor();
+  };
+  await openIt();
+  await page.keyboard.press("Escape");
+  await items.waitFor({ state: "detached" });
+  await openIt();
+  await card("Basil").getByRole("heading").first().click();
+  await items.waitFor({ state: "detached" });
+  await openIt();
+  await page.getByRole("button", { name: "More for Basil" }).click();
+  await page
+    .getByRole("button", { name: "Reset to starting values" })
+    .waitFor();
+  assert.equal(await items.count(), 1);
+});
+
+for (const width of [320, 340, 360, 390, 430, 761, 905, 1000])
+  test("open menus stay on screen at " + width + " px", async (t) => {
+    const { page } = await compose(t, { width });
+    for (const name of ["Improve Mint", "More for Mint", "Improve Basil"]) {
+      await page.getByRole("button", { name }).click();
+      const inside = await page.locator(".menu-items").evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        // The middle of every item must be the item, not a bar or a rail.
+        const reachable = [...el.children].every((item) => {
+          const r = item.getBoundingClientRect();
+          return [r.left + 8, r.right - 8].every((x) =>
+            item.contains(document.elementFromPoint(x, r.top + r.height / 2)),
+          );
+        });
+        return (
+          scrollX === 0 && box.left >= 0 && box.right <= innerWidth && reachable
+        );
+      });
+      assert.ok(inside, name);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+test("an old answer cannot be used while a new one is on its way", async (t) => {
+  const { page, improve } = await compose(t, { answers: ["First", "Second"] });
+  await improve("Mint", "Adapt for this account");
+  await send(page);
+  await useThis(page).waitFor();
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  await page.route("**/api/social/suggest", async (route) => {
+    await gate.promise;
+    await route.fallback();
+  });
+  await send(page);
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("dialog button")]
+      .filter((el) => el.textContent === "Use this")
+      .every((el) => el.disabled),
+  );
+  gate.resolve();
+  await page.locator(".improved").getByText("Second").waitFor();
+});
+
+test("one handle on two networks stays distinguishable", async (t) => {
+  const { page } = await open(t, {
+    board: start({
+      accounts: [
+        account("a", "Mint", "instagram", "Malay"),
+        account("b", "Mint", "x", "English"),
+      ],
+    }),
+  });
+  await page.getByRole("button", { name: "＋ New post" }).click();
+  for (const name of ["Instagram · Mint · Malay", "X · Mint · English"])
+    await page.getByLabel(name).check();
+  for (const network of ["Instagram", "X"])
+    await page
+      .getByRole("group", { name: "Post for Mint on " + network, exact: true })
+      .waitFor();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  for (const network of ["Instagram", "X"])
+    await page
+      .getByLabel("Language for Mint on " + network, { exact: true })
+      .waitFor();
 });

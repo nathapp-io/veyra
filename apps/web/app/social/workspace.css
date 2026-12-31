@@ -362,12 +362,14 @@
 .studio-work .card-heading .menu {margin-left:auto}
 .studio-work .card-editor {display:grid;gap:10px;min-width:0}
 .studio-work .card-editor textarea {min-height:150px}
-.studio-work .card-actions {display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.studio-work .card-actions {position:relative;display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 .studio-work .card-actions label {flex:1 1 200px}
 .studio-work .preview-toggle {display:none}
 .studio-work .card-preview {min-width:0}
 .studio-work .card-preview > p {margin-bottom:8px;font-size:13px}
 .studio-work .menu {position:relative}
+/* The list lines up with the whole row, so it fits wherever the button wraps. */
+.studio-work .card-actions .menu {position:static}
 .studio-work .menu > button {min-width:44px}
 .studio-work .menu-items {position:absolute;z-index:4;right:0;top:calc(100% + 4px);display:grid;width:max-content;max-width:260px;padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--rail);box-shadow:0 10px 30px #08081c99}
 .studio-work .menu-items button {justify-content:start;border:0;background:none;text-align:left}

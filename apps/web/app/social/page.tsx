@@ -878,6 +878,7 @@ export default function Social() {
                   <p className="improved">{improved}</p>
                   <button
                     className="primary"
+                    disabled={busy}
                     onClick={(e) => {
                       e.currentTarget.closest("dialog")?.close();
                       closePreview();
