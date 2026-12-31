@@ -136,6 +136,12 @@ test("R4 months and times count as the same number in every language", () => {
     ["From 8.30am", "早上8点半开始", []], ["From 8:30am", "早上8点30分", []], ["From 8.30am", "从8:30 pagi", []], ["From 8.30am", "上午08:30", []],
     ["Before 5pm", "下午5点前", []], ["Before 5pm", "sebelum 5:00 petang", []], ["8点半", "8.30am", []], ["At 8.05am", "8点5分", []],
     ["From 8.30am", "早上8点开始", ["8点"]], ["From 8.30am", "早上9点半", ["9点半"]], ["From 8am", "8:15", ["8:15"]], ["36 hours", "36小时", []],
+    ["After 3pm, 50% off", "下午3点50%折扣", []], ["After 3pm, RM20 off", "下午3点20元优惠", []], ["From 3pm, 10 seats only", "下午3点10个座位", []],
+    ["After 3pm, RM20 off", "下午3点30元优惠", ["3点30"]], ["Half price after 9pm", "晚上9点半价", []], ["From 8.30am", "早上8点30开门", []],
+    ["3.30pm", "下午3点 30分", []], ["8am", "早上08点", []], ["Nasi lemak RM3.50", "下午3点50分开始", ["3点50分"]], ["RM 5 each", "下午5点", ["5点"]], ["RM8.30 from 8.30am", "RM8.30，早上8点半起", []],
+    ["January and February", "1、2月", []], ["January and February", "1和2月", []], ["January to March", "1—3月", []], ["January, February, March", "1、2、3月", []],
+    ["Open 12 january", "1月12日", []], ["Open 5 may", "5月5日", []], ["We may march on", "5月和3月", ["5", "3"]],
+    ["Januari Februari Mac April Mei Jun Julai Ogos September Oktober November Disember", "1月2月3月4月5月6月7月8月9月10月11月12月", []],
     ["RM18", "RM18.00", []], ["RM18", "RM18.50", ["18.50"]],
   ];
   for (const [copy, text, numbers] of cases) assert.deepEqual(versionFacts(copy, text).numbers, numbers, `${copy} -> ${text}`);
@@ -147,20 +153,23 @@ test("R2 an X version is asked to fit, and Chinese gets half the characters", as
   const { prompt } = await setup().service.preview(some, body({ accounts: ["acc-x", "acc-i", "acc-f"] }));
   const data = JSON.parse(prompt.slice(prompt.lastIndexOf("\n\n{") + 2));
   assert.deepEqual(data.versions.map((v) => v.length), ["at most 240 characters, about 35 words with the link", "at most 110 characters with the link", undefined]);
-  assert.match(prompt, /leave out details/);
+  assert.match(prompt, /Only an entry with length may leave facts out/);
 });
 
 test("odd input of any size is read quickly", async () => {
   const dots = "http://" + ".".repeat(9990) + "a";
-  const started = performance.now();
+  const started = process.cpuUsage();
   versionFacts(dots, dots);
   versionFacts("a.".repeat(5000), "1,".repeat(5000));
+  versionFacts("1月", "1、".repeat(5000));
   versionFacts("1 ".repeat(5000), "1" + " ".repeat(9998) + "点");
   versionFacts("https://a.com/" + "薄/".repeat(4900), "x");
   const h = setup({ answer: { text: "{" + " ".repeat(15990) + "}", stopReason: "stop" } });
   const { token } = await h.service.preview(board(), body());
   await refused(h.service.send(board(), { token, confirmed: true }));
-  assert.ok(performance.now() - started < 200, "took " + (performance.now() - started) + " ms");
+  // Processor time, so a busy machine cannot fail this.
+  const { user, system } = process.cpuUsage(started);
+  assert.ok(user + system < 200_000, "took " + (user + system) / 1000 + " ms");
 });
 
 test("the routes answer a preview, versions and a refusal, and log only the kind of a fault", async () => {
