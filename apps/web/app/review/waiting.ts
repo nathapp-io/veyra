@@ -5,7 +5,7 @@ export const groups = [
   "Check the example",
   "Recheck evidence",
   "Verify claims",
-  "Save a draft",
+  "Read a draft",
   "Review a post or script",
   "Review a cut",
   "Make requested changes",
@@ -53,7 +53,7 @@ function asks(topic: Topic, row: TopicProgress): Ask[] {
   const drafted = missing.filter((kind) => (kind === "Post" ? run?.post : run?.video));
   if (run?.status === "review" && drafted.length)
     found.push([
-      "Save a draft",
+      "Read a draft",
       run.mark ?? "",
       first(drafted.map((kind) => "a " + names[kind]).join(" and ")) + (drafted.length > 1 ? " are" : " is") + " drafted, not saved yet",
       "Open draft run",

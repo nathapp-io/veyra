@@ -105,6 +105,9 @@ export const sharedStudioCases = [
     assert.equal((await hint()).status, "review", "a finished run needs no consent");
     await store.saveRevision(subject.id, "Post", { snapshotId: brief.id, expectedHeadId: null, text: "Written by hand" });
     assert.deepEqual(await hint(), { status: "blocked", post: true, video: false, held: true });
+    // The runner stores the block of a run it finds held, which must not hide why.
+    await store.setStudioState(subject.id, run.runId, (await store.readRunMeta(subject.id)).version, "blocked", "Inputs changed");
+    assert.deepEqual(await hint(), { status: "blocked", post: true, video: false, held: true });
     await store.stopRun(subject.id, run.runId, (await store.readRunMeta(subject.id)).version);
     const again = await store.startRun(await existingInput(store, clock, subject.id));
     assert.ok(again?.runId);

@@ -20,9 +20,9 @@ test("R1 each state asks for one decision in the right place", () => {
     [{ Post: head({ needsReview: true }), Video: board({ needsReview: true }) }, [["Recheck evidence", "Evidence behind Post r2 and script r2 changed", "brief"]]],
     [{ openClaims: 1 }, [["Verify claims", "1 claim to check", "research"]]],
     [{ openClaims: 3 }, [["Verify claims", "3 claims to check", "research"]]],
-    [{ run: run() }, [["Save a draft", "A Post and a script are drafted, not saved yet", "studio"]]],
-    [{ run: run({ video: false }) }, [["Save a draft", "A Post is drafted, not saved yet", "studio"]]],
-    [{ Post: head({ status: "Approved" }), run: run() }, [["Save a draft", "A script is drafted, not saved yet", "studio"]]],
+    [{ run: run() }, [["Read a draft", "A Post and a script are drafted, not saved yet", "studio"]]],
+    [{ run: run({ video: false }) }, [["Read a draft", "A Post is drafted, not saved yet", "studio"]]],
+    [{ Post: head({ status: "Approved" }), run: run() }, [["Read a draft", "A script is drafted, not saved yet", "studio"]]],
     [{ Post: head() }, [["Review a post or script", "Post r2 is saved, not reviewed yet", "post"]]],
     [{ Video: head({ status: "In review" }) }, [["Review a post or script", "Script r2 waits for your decision", "video"]]],
     [{ Video: board() }, [["Review a cut", "The cut of script r2 is ready to watch", "preview"]]],
@@ -52,8 +52,8 @@ test("R1 work that needs nobody is not listed", () => {
 
 test("R1 only the outputs of the format count", () => {
   const p = post(71, "Post only"), v = video(72, "Video only");
-  assert.deepEqual(brief(list({ run: run() }, p)), [["Save a draft", "A Post is drafted, not saved yet", "studio"]]);
-  assert.deepEqual(brief(list({ run: run() }, v)), [["Save a draft", "A script is drafted, not saved yet", "studio"]]);
+  assert.deepEqual(brief(list({ run: run() }, p)), [["Read a draft", "A Post is drafted, not saved yet", "studio"]]);
+  assert.deepEqual(brief(list({ run: run() }, v)), [["Read a draft", "A script is drafted, not saved yet", "studio"]]);
   assert.deepEqual(list({ Post: head({ status: "Approved" }), run: run({ status: "blocked", held: true }) }, p), []);
 });
 
@@ -116,7 +116,7 @@ test("R2 the page lists each group and links to where the decision is made", asy
   assert.equal(await page.title(), "Review · Veyra");
   assert.equal(await page.locator('#studio-rail [aria-current="page"]').innerText(), "Review");
   assert.deepEqual(await page.locator("#studio-rail nav > *").allInnerTexts(), ["Review", "Topics", "Archive", "Brands", "Social studio", "Nax-AI"]);
-  assert.deepEqual(await page.locator("main h2").allInnerTexts(), ["Verify claims 1", "Save a draft 1", "Review a post or script 1"]);
+  assert.deepEqual(await page.locator("main h2").allInnerTexts(), ["Verify claims 1", "Read a draft 1", "Review a post or script 1"]);
   await page.getByText("Post r2 waits for your decision").waitFor();
   assert.deepEqual(state.writes, []);
   await page.getByRole("link", { name: "Check claims: Synthetic topic" }).click();
@@ -136,6 +136,7 @@ test("R2 nothing waiting, and a list that cannot be read, say so", async (t) => 
     state.fails = false;
     await page.getByRole("button", { name: "Retry" }).click();
     await page.getByText("Nothing is waiting for you.").waitFor();
+    await focused(page, "Review");
   }
   state.rows = [row(), { ...row({}, second.id), verified: "yes" }];
   await refocus(page);
@@ -175,6 +176,43 @@ test("R3 a skip moves a row aside, survives a reload and ends when the item chan
   await focused(page, "Review");
   await page.getByText("Nothing else is waiting for you.").waitFor();
   assert.deepEqual(state.writes, []);
+});
+
+test("R2 a refresh keeps focus on a row, or gives it to the page when the row is gone", async (t) => {
+  const state = api(mixed());
+  const { page } = await reviewPage(t, state);
+  const link = page.getByRole("link", { name: "Check claims: Synthetic topic" });
+  await link.focus();
+  const reads = state.reads;
+  await refocus(page);
+  while (state.reads === reads) await page.waitForTimeout(20);
+  await focused(page, "Check claims: Synthetic topic");
+  state.rows = [row(), state.rows[1]];
+  await refocus(page);
+  await link.waitFor({ state: "detached" });
+  await focused(page, "Review");
+});
+
+test("R2 a topic archived while the page reads is not reported", async (t) => {
+  const state = api(mixed());
+  const { page } = await reviewPage(t, state);
+  state.topics = [topic];
+  await refocus(page);
+  await waitingCount(page, 2);
+  assert.equal(await page.getByText(/could not be checked/).count(), 0);
+});
+
+test("R3 skips made in another tab count here", async (t) => {
+  const state = api(mixed());
+  const { page } = await reviewPage(t, state);
+  await page.getByRole("button", { name: /^Skip for now: Second topic/ }).click();
+  await waitingCount(page, 2);
+  // The other tab brought that row back and skipped a different one.
+  const other = list({ openClaims: 2 })[0].key;
+  await page.evaluate((key) => localStorage.setItem("veyra.review.skipped", JSON.stringify([key])), other);
+  await page.getByRole("button", { name: /^Skip for now: Synthetic topic, Post r2/ }).click();
+  await waitingCount(page, 1);
+  await page.getByRole("link", { name: "Open draft run: Second topic" }).waitFor();
 });
 
 test("R3 a partly unreadable list forgets no skip", async (t) => {

@@ -178,7 +178,7 @@ export type StudioRunOutline = Pick<StudioRun, "generation" | "version" | "statu
 export function studioRunProgress(outline: StudioRunOutline, heads: StudioHeads, now: number): RunProgress {
   const run = outline as StudioRun;
   const live = run.status === "queued" || run.status === "running";
-  const held = (live || run.status === "review") && studioCanonical(run.heads) !== studioCanonical(heads);
+  const held = run.status !== "stopped" && studioCanonical(run.heads) !== studioCanonical(heads);
   const example = live && studioPendingExample(run) !== null;
   const waiting = example || (live && run.consent.expiresAt <= now);
   return {

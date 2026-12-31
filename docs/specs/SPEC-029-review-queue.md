@@ -2,7 +2,7 @@
 
 ## Summary
 
-One page lists everything in the topics that waits for the creator: an example to check, claims to verify, drafts to save, posts, scripts and cuts to review, and work that stopped. Each row opens the place where that decision is already made today. This is the third of four parts, after [SPEC-027](SPEC-027-brand-profile.md) and [SPEC-028](SPEC-028-post-versions.md). The last one, autonomy levels, needs a place where prepared work is caught.
+One page lists everything in the topics that waits for the creator: an example to check, claims to verify, drafts to read, posts, scripts and cuts to review, and work that stopped. Each row opens the place where that decision is already made today. This is the third of four parts, after [SPEC-027](SPEC-027-brand-profile.md) and [SPEC-028](SPEC-028-post-versions.md). The last one, autonomy levels, needs a place where prepared work is caught.
 
 ## Motivation
 
@@ -28,7 +28,7 @@ A finished draft run looks much like an untouched topic until its card is read. 
 | Check the example | The draft run waits for its example to be accepted | Draft run |
 | Recheck evidence | A saved Post or script uses evidence that changed | Brief |
 | Verify claims | The topic has open claims. One row with their number | Research |
-| Save a draft | The draft run finished and holds a Post or script the topic has not saved | Draft run |
+| Read a draft | The draft run finished and holds a Post or script the topic has not saved | Draft run |
 | Review a post or script | The latest saved revision is Draft or In review, and its evidence did not change | Post or Storyboard |
 | Review a cut | The latest script is approved, its evidence did not change, and its newest finished render has no decision. Before that approval a cut cannot be decided | Preview |
 | Make requested changes | The latest saved revision, or that render, has Changes requested | Post, Storyboard or Preview |
@@ -45,7 +45,7 @@ A finished draft run looks much like an untouched topic until its card is read. 
 - Rows are links to addresses that exist today, such as `/?topic=…&section=post`. Nothing is decided on this page, and there is no batch approval.
 - The list is read when the page opens and when the window regains focus. Reading is never a write.
 - With nothing waiting the page says so and links to Topics. When the list cannot be read it says that instead, with Retry, and never claims that nothing waits. Topics whose entry is unreadable are counted in a line above the list.
-- The phone bar stays at five items: Review, Topics, Brands, Social studio and Nax-AI. Archive moves to a link on the Topics page at that width. The wide rail keeps all six.
+- The phone bar stays at five items: Review, Topics, Brands, Social studio and Nax-AI. Archive moves to a button on the Topics page at that width. The wide rail keeps all six.
 
 ### R3 Skip for now
 
@@ -78,7 +78,9 @@ A finished draft run looks much like an untouched topic until its card is read. 
 - Skips do not follow the creator to another browser or device.
 - A finished run that redrafted work already saved is not listed, because the shared read cannot tell the two drafts apart. The run itself offers the save.
 - A stopped run says only that it stopped. The reason is on the run itself.
-- A draft row does not say that saving also needs verified claims and a confirmed brief. The run explains that when it is opened.
+- A draft row does not say whether the draft can be saved. Saving needs a confirmed brief with verified claims, and evidence that has not changed since the run started. A run that started without them must be prepared again, which writes a new draft.
+- A run that waits for library footage shows as in progress in the shared read until its consent ends, so it gets no row before that.
+- Requested changes to a cut stay listed while the new render runs.
 
 ## Acceptance
 

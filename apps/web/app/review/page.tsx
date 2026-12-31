@@ -15,10 +15,9 @@ async function read<T>(path: string, signal: AbortSignal): Promise<T[]> {
   return body.data;
 }
 async function load(signal: AbortSignal): Promise<List> {
-  const [topics, progress] = await Promise.all([
-    read<Topic>("topics", signal),
-    read<TopicProgress>("topic-progress", signal),
-  ]);
+  // Topics second, so one archived in between is simply gone from both.
+  const progress = await read<TopicProgress>("topic-progress", signal);
+  const topics = await read<Topic>("topics", signal);
   const rows = new Map(progress.filter(validProgress).map((row) => [row.id, row]));
   // A topic without a readable row may be waiting, so it is never left out silently.
   return { items: waiting(topics, rows), unread: topics.filter(({ id }) => !rows.has(id)).length };
@@ -35,6 +34,8 @@ export default function ReviewPage() {
   const rows = useRef(new Map<string, HTMLAnchorElement>());
   /** The row to focus once a skip or a return was drawn. Null is the heading. */
   const focus = useRef<string | null>(undefined);
+  /** Focus was on this page just before a new list was drawn. */
+  const inside = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -44,6 +45,7 @@ export default function ReviewPage() {
       const turn = ++latest;
       const next = await load(signal).catch(() => "failed" as const);
       if (signal.aborted || turn !== latest) return;
+      inside.current = !!document.activeElement?.closest(".review-page");
       setList(next);
       if (next === "failed" || !keeping.current) return;
       const stored = readSkips();
@@ -59,6 +61,12 @@ export default function ReviewPage() {
       window.removeEventListener("focus", refresh);
     };
   }, [attempt]);
+
+  // A new list can remove the row or the button that had focus.
+  useEffect(() => {
+    if (inside.current && document.activeElement === document.body) heading.current?.focus();
+    inside.current = false;
+  }, [list]);
 
   useEffect(() => {
     if (focus.current === undefined) return;
