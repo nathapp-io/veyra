@@ -858,7 +858,9 @@ export function OutputsPanel({
         [kind]: {
           active: true,
           board: newStoryboard(style ?? "Color"),
-          dirty: true,
+          // Over a saved plain script this is a change. On a first script the
+          // scenes are as untouched as when the section opened.
+          dirty: state.slots[kind].view?.history.length !== 0,
         },
       },
     }));

@@ -15,8 +15,17 @@ export type Production = {
   preview: PreviewView;
   /** Finished takes to choose from, or null when they could not be read. */
   takes: number | null;
-  /** The last finished cut's decision. Null without a cut, Unknown if unread. */
-  decision: "Approved" | "Changes requested" | "Pending" | "Unknown" | null;
+  /**
+   * The last finished cut's decision. Outdated when its inputs changed since,
+   * Unknown when it could not be read, null without a cut.
+   */
+  decision:
+    | "Approved"
+    | "Changes requested"
+    | "Pending"
+    | "Outdated"
+    | "Unknown"
+    | null;
 };
 export type VideoFacts = {
   version: number | null;
@@ -30,7 +39,7 @@ export type Facts = {
   loading?: boolean;
   /** Shared, coarse and quick. Stands in until the topic's own reads arrive. */
   progress?: TopicProgress;
-  research?: { sources: number; verified: number };
+  research?: { sources: number; verified: number } | "failed";
   video?: VideoFacts | "failed";
 };
 
@@ -42,6 +51,7 @@ const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
 
 function research(facts: Facts): Row {
   const { research: own, progress } = facts;
+  if (own === "failed") return UNKNOWN;
   if (own) {
     if (!own.sources) return ["No sources yet", "Not started"];
     return [
@@ -154,28 +164,32 @@ function preview(video: VideoFacts, stale: boolean): Row {
   const latest = view.latest?.state;
   if (latest === "queued" || latest === "running")
     return ["Rendering", "In progress"];
+  if (view.lastReady && stale) return ["Evidence changed", "Needs recheck"];
+  if (latest === "failed" || latest === "interrupted")
+    return ["Last render did not finish", "Needs attention"];
   if (view.lastReady) {
-    if (stale) return ["Evidence changed", "Needs recheck"];
     if (decision === "Unknown") return UNKNOWN;
+    if (decision === "Outdated")
+      return ["Cut is out of date", "Needs attention"];
     if (decision === "Approved") return ["Cut approved", "Approved"];
     if (decision === "Changes requested")
       return ["Changes requested on the cut", "Changes requested"];
     return ["Cut ready to watch", "Needs review"];
   }
-  if (latest === "failed" || latest === "interrupted")
-    return ["Last render did not finish", "Needs attention"];
   const looks = video.style === "Simple" || visuals(video) === 5;
-  const sounds = !!view.audioId || voices(video) === 5;
-  return [
-    looks && sounds
+  const chosen = voices(video);
+  const sounds = !!view.audioId || chosen === 5;
+  // Silence is a choice in Preview, so a missing voice does not block a render.
+  const detail = !looks
+    ? sounds
+      ? "Waiting for media"
+      : "Waiting for media and narration"
+    : sounds
       ? "Ready to render"
-      : looks
+      : chosen
         ? "Waiting for narration"
-        : sounds
-          ? "Waiting for media"
-          : "Waiting for media and narration",
-    "Not started",
-  ];
+        : "Ready to render, no voice yet";
+  return [detail, "Not started"];
 }
 
 /** What each stage of a topic holds and where it stands. Hints, not permission. */

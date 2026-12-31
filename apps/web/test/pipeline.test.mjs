@@ -280,3 +280,47 @@ test("an unread voice list or cut review claims nothing", () => {
     ["Could not check", null],
   );
 });
+
+test("a cut that no longer matches or failed to re-render says so", () => {
+  const cut = (preview, changes = {}) =>
+    row("preview", {
+      video: video({ production: production({ preview, ...changes }) }),
+    });
+  const ready = { latest: job("ready"), lastReady: job("ready") };
+  assert.deepEqual(cut(ready, { decision: "Outdated" }), [
+    "Cut is out of date",
+    "Needs attention",
+  ]);
+  for (const state of ["failed", "interrupted"])
+    assert.deepEqual(
+      cut(
+        { latest: job(state, "new"), lastReady: job("ready") },
+        { decision: "Approved" },
+      ),
+      ["Last render did not finish", "Needs attention"],
+    );
+});
+
+test("a silent render is offered once the visuals are in place", () => {
+  const facts = {
+    video: video({
+      production: production({
+        preview: {
+          visuals: filled(5, "a"),
+          visualMimes: filled(5, "image/png"),
+        },
+      }),
+    }),
+  };
+  assert.deepEqual(row("preview", facts), [
+    "Ready to render, no voice yet",
+    "Not started",
+  ]);
+});
+
+test("a failed research read is not dressed up with a coarse fact", () => {
+  assert.deepEqual(
+    row("research", { progress: progress(), research: "failed" }),
+    ["Could not check", null],
+  );
+});

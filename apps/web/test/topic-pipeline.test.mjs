@@ -98,11 +98,12 @@ async function open(t, data, options = {}) {
       const end = url.pathname.split("/").at(-1);
       const body =
         end === "topic-progress"
-          ? [data.row]
+          ? data.row && [data.row]
           : {
               research: data.research,
               previews: data.previews,
               narration: data.narration,
+              current: data.current,
               review: data.review,
             }[end];
       if (body === undefined) return false;
@@ -203,6 +204,60 @@ test("one failed read leaves the other stages alone and can be retried", async (
   await button("Retry").click();
   await says(page, "Media", "4 of 5 scenes have media", "In progress");
   await button("Retry").waitFor({ state: "detached" });
+});
+
+test("a failed progress read can be retried from the list", async (t) => {
+  const data = world({ row: null });
+  const { page, button } = await open(t, data);
+  await says(page, "Brief", "Could not check", null);
+  await says(page, "Post", "Could not check", null);
+  await says(page, "Research", "3 sources, 2 verified claims", "Ready");
+  data.row = progress();
+  await button("Retry").click();
+  await says(page, "Brief", "Brief 2 confirmed", "Ready");
+  await says(page, "Post", "Revision 3", "Needs review");
+  await button("Retry").waitFor({ state: "detached" });
+});
+
+test("the list follows a draft run that changes on the same page", async (t) => {
+  const blocked = { eligible: false, blockedBy: "approval" };
+  const run = {
+    topicId: topic.id,
+    runId: "77777777-7777-4777-8777-000000000061",
+    version: 3,
+    format: "Both",
+    status: "running",
+    stages: [],
+    reason: null,
+    nextAction: null,
+    usage: { completions: 0, remaining: 8 },
+    candidates: { brief: null, post: null, video: null },
+    citations: [],
+    files: [],
+    eligibility: { post: blocked, video: blocked, both: blocked },
+    worker: null,
+  };
+  const data = world({
+    current: run,
+    row: progress({ Post: null }),
+    research: { sources: [], claims: [] },
+  });
+  const { page } = await open(t, data);
+  await says(page, "Post", "No post yet", "Not started");
+  await says(page, "Research", "No sources yet", "Not started");
+  data.row = progress({ Post: output(1, "Draft") });
+  data.research = world().research;
+  data.current = { ...run, version: 4 };
+  // No focus change here: the run panel's own polling reports the new version.
+  await says(page, "Post", "Revision 1", "Draft");
+  await says(page, "Research", "3 sources, 2 verified claims", "Ready");
+});
+
+test("changed inputs leave a finished cut out of date", async (t) => {
+  const data = world();
+  data.review = { ...data.review, canDecide: false, blockedBy: "inputs" };
+  const { page } = await open(t, data);
+  await says(page, "Preview", "Cut is out of date", "Needs attention");
 });
 
 test("a failed review never hides the finished cut or invents a decision", async (t) => {

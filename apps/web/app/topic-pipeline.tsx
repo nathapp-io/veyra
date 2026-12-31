@@ -50,6 +50,8 @@ async function readDecision(
     );
     if (review.jobId !== job.id || review.revisionId !== revisionId)
       return "Unknown";
+    if (review.blockedBy === "inputs" || review.blockedBy === "artifacts")
+      return "Outdated";
     if (review.decision?.status === "Approved")
       return review.canExport && !review.blockedBy ? "Approved" : "Pending";
     return review.decision?.status ?? "Pending";
@@ -126,21 +128,20 @@ async function readVideo(
 
 type Own = Pick<Facts, "research" | "video"> & { failed: boolean };
 
-/** The topic's own facts, read on opening, on Retry and when the window returns. */
-function useFacts(topic: Topic, archived: boolean) {
+/** The topic's own facts, read on opening, on refresh and when the window returns. */
+function useFacts(topic: Topic, archived: boolean, refresh: number) {
   const [facts, setFacts] = useState<Own>({ failed: false });
-  const [attempt, setAttempt] = useState(0);
   const { id, format } = topic;
   useEffect(() => {
     if (archived) return;
     const base = "/api/topics/" + encodeURIComponent(id);
     let controller = new AbortController();
-    async function refresh() {
+    async function load() {
       controller.abort();
       controller = new AbortController();
       const { signal } = controller;
       const [research, video] = await Promise.all([
-        readResearch(base, signal).catch(() => undefined),
+        readResearch(base, signal).catch(() => "failed" as const),
         format === "Post"
           ? undefined
           : readVideo(id, base, signal).catch(() => "failed" as const),
@@ -151,7 +152,7 @@ function useFacts(topic: Topic, archived: boolean) {
         research,
         video,
         failed:
-          !research ||
+          research === "failed" ||
           video === "failed" ||
           (typeof video === "object" &&
             video.scenes !== null &&
@@ -160,14 +161,14 @@ function useFacts(topic: Topic, archived: boolean) {
               production.decision === "Unknown")),
       });
     }
-    void refresh();
-    window.addEventListener("focus", refresh);
+    void load();
+    window.addEventListener("focus", load);
     return () => {
       controller.abort();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", load);
     };
-  }, [id, format, archived, attempt]);
-  return { ...facts, retry: () => setAttempt((n) => n + 1) };
+  }, [id, format, archived, refresh]);
+  return facts;
 }
 
 /** Every stage of a topic in working order, what it holds and where it stands. */
@@ -177,6 +178,8 @@ export function TopicPipeline({
   loading,
   archived,
   disabled,
+  refresh,
+  onRetry,
   go,
 }: {
   topic: Topic;
@@ -185,9 +188,14 @@ export function TopicPipeline({
   loading: boolean;
   archived: boolean;
   disabled: boolean;
+  /** Changes whenever the topic's saved work may have changed on this page. */
+  refresh: number;
+  /** Read the shared progress and the topic's own facts again. */
+  onRetry: () => void;
   go: Go;
 }) {
-  const { research, video, failed, retry } = useFacts(topic, archived);
+  const { research, video, failed } = useFacts(topic, archived, refresh);
+  const unread = !archived && (failed || (!loading && !progress));
   const rows = new Map(
     stages(topic.format, { progress, loading, research, video }).map((row) => [
       row.key,
@@ -228,10 +236,10 @@ export function TopicPipeline({
           );
         })}
       </ol>
-      {failed && (
+      {unread && (
         <p className="info" role="status">
           Some stages could not be read.{" "}
-          <button type="button" className="secondary" onClick={retry}>
+          <button type="button" className="secondary" onClick={onRetry}>
             Retry
           </button>
         </p>

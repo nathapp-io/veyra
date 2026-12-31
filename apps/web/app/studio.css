@@ -1544,11 +1544,6 @@ dialog.outputting { width: min(1040px, 94vw); }
  .topic-header:has(.topic-social[open]) {align-items:flex-start}
  .topic-header .topic-social[open] {flex-basis:100%}
 }
-@media(min-width:900px){
- .topic-page .progress-card {grid-template-columns:repeat(auto-fit,minmax(175px,1fr));align-items:center;gap:22px}
- .topic-page .progress-card p {margin:0}
- .topic-page .progress-card button {margin:0;border-top:0}
-}
 
 .storyboard-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
 .storyboard-hint p { flex: 1 1 220px; }

@@ -40,7 +40,12 @@ const progressSections = [
   "brief",
   "generate",
 ];
-export function useProgress(rows: Topic[] | null, section: string) {
+export function useProgress(
+  rows: Topic[] | null,
+  section: string,
+  /** A new value reads again without dropping what is already shown. */
+  refresh = 0,
+) {
   // A settled read only answers for the rows and section it was made for, so
   // a changed section reports loading until its own read settles.
   const [progress, setProgress] = useState<{
@@ -81,7 +86,7 @@ export function useProgress(rows: Topic[] | null, section: string) {
       controller.abort();
       window.removeEventListener("focus", read);
     };
-  }, [rows, section]);
+  }, [rows, section, refresh]);
   return progress && progress.rows === rows && progress.section === section
     ? progress.map
     : undefined;

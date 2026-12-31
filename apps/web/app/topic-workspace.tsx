@@ -7,13 +7,13 @@ export type Destination = "studio" | "view" | "research" | "brief" | "outputs" |
 export type Go = (target: Destination) => void;
 
 const sections = [
-  ["research", "Research", "Sources & verified claims", "M11 4a7 7 0 1 0 .01 14A7 7 0 0 0 11 4M16 16l5 5"],
-  ["brief", "Brief", "Direction & evidence", "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"],
-  ["post", "Post", "Write & review copy", "M4 16 17 3l4 4L8 20H4zM14 6l4 4"],
-  ["video", "Storyboard", "Scenes, timing & captions", "M3 5h18v14H3zM9 5v14M15 5v14"],
-  ["media", "Media", "Images, clips & audio", "M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1"],
-  ["narration", "Narration", "Voice, pace & takes", "M3 10v4M7 6v12M12 3v18M17 6v12M21 10v4"],
-  ["preview", "Preview", "Render, review & export", "M5 3v18l16-9z"],
+  ["research", "Research", "Sources & verified claims"],
+  ["brief", "Brief", "Direction & evidence"],
+  ["post", "Post", "Write & review copy"],
+  ["video", "Storyboard", "Scenes, timing & captions"],
+  ["media", "Media", "Images, clips & audio"],
+  ["narration", "Narration", "Voice, pace & takes"],
+  ["preview", "Preview", "Render, review & export"],
 ] as const;
 
 /** The sections a topic's format offers, in working order. */

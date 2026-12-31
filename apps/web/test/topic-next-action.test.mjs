@@ -66,6 +66,10 @@ function serve({ rows = [row()], current = null, brief = { verified: [], history
       await route.fulfill(ok(brief));
       return true;
     }
+    if (url.pathname.endsWith("/research")) {
+      await route.fulfill(ok({ sources: [], claims: [] }));
+      return true;
+    }
     return false;
   };
 }

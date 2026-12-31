@@ -117,6 +117,13 @@ test("plain text stays available and survives a reload of drafts", async (t) => 
   assert.equal(await editor.count(), 0);
   await button("Start storyboard").click();
   await editor.waitFor();
+  // Scenes opened again are as untouched as the first time.
+  await page.locator('[data-role="storyboard-hint"]').waitFor();
+  await button("Research").click();
+  await page.waitForFunction(() =>
+    location.search.includes("section=research"),
+  );
+  assert.deepEqual(messages, []);
 });
 
 test("switching to plain text asks before dropping written scenes", async (t) => {
