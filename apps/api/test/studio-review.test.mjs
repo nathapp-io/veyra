@@ -47,7 +47,7 @@ test('US-012 review projection identifies the exact completed render for promoti
 test('HTTP save and approve remain distinct, idempotent review actions', async t => {
   const h = await http(t);
   const body = { kind: 'save', requestId: crypto.randomUUID(), expectedVersion: (await h.read()).version,
-    snapshotId: h.snapshot.id, confirmedClaimIds: [h.claim.id], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
+    quotes: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
   const saved = await h.inject('POST', h.base + '/actions', body);
   assert.equal(saved.statusCode, 200, saved.body); assert.equal(saved.json().ret, 0);
   assert.deepEqual((await h.inject('POST', h.base + '/actions', body)).json(), saved.json());
@@ -118,7 +118,7 @@ test('US-009 AC-14 HTTP private files allow exact names and never traversal byte
 test('browser rewrites include review files and package but never worker routes', async () => {
   const config = (await import('../../web/next.config.mjs')).default;
   const rules = await config.rewrites();
-  for (const path of ['studio/prepare', 'studio/runs', 'studio/current', 'studio/runs/:runId/actions', 'studio/runs/:runId/files/:file', 'studio/runs/:runId/package']) assert.ok(rules.some(r => r.source === `/api/topics/:id/${path}`));
+  for (const path of ['studio/prepare', 'studio/runs', 'studio/current', 'studio/runs/:runId/actions', 'studio/runs/:runId/evidence', 'studio/runs/:runId/files/:file', 'studio/runs/:runId/package']) assert.ok(rules.some(r => r.source === `/api/topics/:id/${path}`));
   assert.equal(rules.some(r => r.source.includes('studio-jobs')), false);
 });
 

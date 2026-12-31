@@ -25,6 +25,11 @@ finished drafts to read, posts to review and stopped runs. Each row opens the
 place where that decision is made. **Skip for now** sets a row aside in this
 browser until something about it changes.
 
+A finished draft run is saved from its own page. **Check the evidence** lists
+every quote the drafts cite. Open each source, tick the quotes you found there,
+then choose **Save checked drafts**. Veyra records them as verified claims,
+confirms the brief and saves the drafts together, without another AI request.
+
 **Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption

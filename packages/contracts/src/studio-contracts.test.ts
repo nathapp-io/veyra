@@ -660,8 +660,7 @@ const saveOutput: StudioSaveAction["outputs"][number] = {
 const saveAction: StudioAction = {
   ...actionFields,
   kind: "save",
-  snapshotId: "S1",
-  confirmedClaimIds: ["K1"],
+  quotes: [{ claimId: "K1", citation: "https://example.com/a", quote: "Synthetic quote" }],
   outputs: [saveOutput],
   jobId: null,
 };

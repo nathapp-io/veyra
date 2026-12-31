@@ -79,6 +79,10 @@ function run(overrides = {}) {
 function preparation(change = null) {
   return { token, expiresAt: new Date(Date.now()+600000).toISOString(), topic, provider: {provider: "synthetic", modelId: "fixture"}, preferences: {voice: "Puck", speed: 95}, prompts: [{number: 1, stage: "brief", template: "Synthetic comparison only"}], excerpts: [{id: "local", title: citation.title, citation: citation.citation, text: quote}], blockers: [], limits: {completions: 8, responseChars: 16000, consentSeconds: 3600}, disclosure: {inputs: ["topic", "source-excerpts", "intermediate-text", ...(change ? ["change-instructions"] : [])], changeScope: "named-outputs"}, change: change ? {change, affected: [{output: "Video", stages: ["narration", "alignment", "render"], reason: "Scene 3 (Change) only: take at 90%, dependent timing, render and package. Other takes and the Post stay unchanged."}]} : null };
 }
+const item = (overrides = {}) => ({claimId, citation: citation.citation, title: citation.title, quote, usedBy: ["Brief", "Post", "Video"], state: "open", newSource: false, inBrief: false, ...overrides});
+function evidence(current, quotes = [item()], overrides = {}) {
+  return {topicId: topic.id, runId, version: current.version, quotes, direction: "The main answer.", blocked: null, ...overrides};
+}
 async function setup(t, options = {}) {
   const selectedTopic = options.postOnly ? {...topic, format: "Post", style: undefined} : topic;
   const state = {current: options.start ? null : run(options.postOnly ? {format: "Post", candidates: {brief: null, post, video: null}, files: [], renderJobId: null}
@@ -87,7 +91,11 @@ async function setup(t, options = {}) {
   for (const kind of options.postOnly ? ["Post"] : ["Post", "Video"]) views[`${topic.id}:${kind}`] = revisionView(topic.id, kind, {choices: [choice(120)], history: []});
   const h = await studio(t, {width: options.width ?? 1440, active: [selectedTopic], views, async intercept({route, url, request, fixture}) {
     const path = url.pathname;
-    if (path.endsWith("/brief")) { await route.fulfill(ok({verified: [{claimId, text: quote}, {claimId: otherClaim, text: "Unselected synthetic observation"}], history: [{snapshot: {id: snapshotId(120), topicId: topic.id, version: 1, direction: "Compare", evidence: [{claimId, text: quote, value: citation.citation}, {claimId: otherClaim, text: "Unselected synthetic observation", value: "Fixture row 2"}]}, needsReview: false}]})); return true; }
+    if (path.endsWith("/evidence")) {
+      if (state.failEvidence) { await route.fulfill(httpError(503)); return true; }
+      const listed = state.evidence ?? evidence(state.current, state.quotes);
+      await route.fulfill(ok(state.saved ? {...listed, quotes: listed.quotes.map(q => ({...q, claimId: q.claimId ?? claimId, state: "verified", newSource: false, inBrief: true}))} : listed)); return true;
+    }
     if (path.endsWith("/studio/current")) { await route.fulfill(state.current ? ok(state.current) : httpError(404)); return true; }
     if (path.endsWith("/studio/prepare")) { const body = request.postDataJSON(); const prepared = preparation(body.change); if (state.clarify) prepared.blockers.push({code: "clarification", message: "Name one scene and its pace"}); if (state.malformedChange && prepared.change) prepared.change.change = {text: {unsafe: true}, targets: ["arbitrary"]}; await route.fulfill(ok(prepared)); return true; }
     if (path.endsWith("/studio/runs")) { state.current = run({status: "queued", candidates: {brief: null, post: null, video: null}, files: []}); await route.fulfill(ok(state.current)); state.current = run(); return true; }
@@ -156,9 +164,11 @@ async function previewChange(h) {
   await h.button("Preview change").click();
   await h.review.getByRole("region", {name: "Change consent"}).waitFor();
 }
+const tick = (h, text = quote) => h.review.getByRole("checkbox", {name: new RegExp("^I checked this at the source, .*: " + text.replaceAll(".", "\\.") + "$")});
+async function record(h) { await h.button("Save checked drafts").click(); await h.button("Record and save").click(); }
 async function save(h) {
-  await h.review.getByLabel(`Confirm claim: ${quote}`, {exact: true}).check();
-  await h.button("Save selected drafts").click();
+  await tick(h).check();
+  await record(h);
   await h.review.getByText("Saved Post revision 1", {exact: true}).waitFor();
 }
 async function approve(h) { await save(h); await h.button("Approve selected scripts").click(); await h.review.getByRole("status").filter({hasText: "Scripts approved"}).waitFor(); }
@@ -211,16 +221,16 @@ test("AC-7 rejected change retains typed feedback", async t => {
   const h = await setup(t, {rejectChange: true}); await previewChange(h); await h.button("Confirm change").click();
   await h.review.getByRole("alert").waitFor(); assert.equal(await changeField(h).inputValue(), "Slow down scene three");
 });
-test("AC-8 save sends only manually confirmed claims and reviewed candidate heads", async t => {
+test("AC-8 save sends only the quotes the creator checked and reviewed candidate heads", async t => {
   const h = await setup(t); assert.equal(await h.review.locator('input[type="checkbox"]:checked').count(), 2, "only the two output selections start checked, never claims");
   await save(h); const body = h.action("save")[0];
-  assert.deepEqual(body.confirmedClaimIds, [claimId]); assert.equal(body.snapshotId, snapshotId(120)); assert.equal(body.expectedVersion, 9);
+  assert.deepEqual(body.quotes, [{claimId, citation: citation.citation, quote}]); assert.deepEqual(Object.keys(body).sort(), ["expectedVersion", "jobId", "kind", "outputs", "quotes", "requestId"]); assert.equal(body.expectedVersion, 9);
   assert.deepEqual(body.outputs, [{output: "Post", candidateVersion: 2, expectedHeadId: null}, {output: "Video", candidateVersion: 2, expectedHeadId: null}]);
   assert.equal(body.jobId, jobId);
 });
 test("AC-9 stale save retains current change editor text", async t => {
   const h = await setup(t, {staleSave: true}); await changeField(h).fill("Keep this unsent feedback");
-  await h.review.getByLabel(`Confirm claim: ${quote}`, {exact: true}).check(); await h.button("Save selected drafts").click();
+  await tick(h).check(); await record(h);
   await h.review.getByRole("alert").waitFor(); assert.equal(await changeField(h).inputValue(), "Keep this unsent feedback");
   assert.equal(h.action("save").length, 1);
 });
@@ -275,8 +285,8 @@ test("AC-14 at 390px Tab reaches final approval controls without horizontal scro
 
 test("uncertain save offers an identical explicit retry and unlocks only after confirmation", async t => {
   const h = await setup(t, {loseSave: true});
-  await h.review.getByLabel(`Confirm claim: ${quote}`, {exact: true}).check();
-  await h.button("Save selected drafts").click(); await h.review.getByRole("alert").waitFor();
+  await tick(h).check();
+  await record(h); await h.review.getByRole("alert").waitFor();
   assert.equal(h.action("save").length, 1);
   await h.button("Retry identical action").click();
   await h.review.getByText("Saved Post revision 1", {exact: true}).waitFor();
@@ -285,7 +295,7 @@ test("uncertain save offers an identical explicit retry and unlocks only after c
 });
 test("replaying a lost save receipt never rewinds a newer observed run version", async t => {
   const h = await setup(t, {loseCommittedSave: true});
-  await h.review.getByLabel(`Confirm claim: ${quote}`, {exact: true}).check(); await h.button("Save selected drafts").click();
+  await tick(h).check(); await record(h);
   await h.review.getByRole("alert").waitFor(); await h.button("Review current selection").click();
   await h.review.getByText("Saved Post revision 1", {exact: true}).waitFor();
   await h.button("Retry identical action").click();
@@ -597,4 +607,119 @@ test("a scene without a drawing starts a title card, and stale words are kept to
   await h.button("Recheck progress").click();
   const kept = h.review.getByRole("region", {name: "Unsaved correction"}); await kept.waitFor();
   assert.equal(await kept.getByRole("textbox").inputValue(), "My title");
+});
+
+const page = "https://example.com/lab";
+const several = () => [
+  item({claimId: null, state: "new", newSource: true, citation: page, title: "Lab page", quote: "Used by all."}),
+  item({claimId: null, state: "new", newSource: true, citation: page, title: "Lab page", quote: "Only the script.", usedBy: ["Video"]}),
+  item({state: "verified", quote: "Known fact.", usedBy: ["Post"]}),
+];
+const panel = h => h.review.getByRole("region", {name: "Check the evidence"});
+test("SPEC-030 quotes are listed by source and never ticked in advance", async t => {
+  const h = await setup(t, {quotes: several()});
+  await panel(h).getByText("Used by all.").waitFor();
+  assert.deepEqual(await panel(h).getByRole("heading", {level: 4}).allInnerTexts(), ["Lab page", citation.title]);
+  const link = panel(h).getByRole("link", {name: page}); assert.equal(await link.getAttribute("href"), page);
+  assert.equal(await link.getAttribute("target"), "_blank"); assert.match(await link.getAttribute("rel"), /noopener/);
+  assert.equal(await panel(h).locator("input:checked").count(), 0); assert.equal(await panel(h).locator("input").count(), 2);
+  await panel(h).getByText("Already verified").waitFor(); await panel(h).getByText("Used by the brief, the Post and the script").waitFor();
+  await panel(h).getByText("Post: 1 quote left to check.").waitFor(); await panel(h).getByText("Video: 2 quotes left to check.").waitFor();
+  assert.equal(await h.button("Save checked drafts").isDisabled(), true);
+  assert.equal(await panel(h).getByRole("button", {name: /all/i}).count(), 0);
+});
+test("SPEC-030 the confirmation names what is recorded before anything is sent", async t => {
+  const h = await setup(t, {quotes: several()});
+  await tick(h, "Used by all.").check();
+  await panel(h).getByText("Video: 1 quote left to check.").waitFor(); assert.equal(await h.button("Save checked drafts").isDisabled(), true);
+  await h.review.getByLabel("Select Video output").uncheck();
+  await h.button("Save checked drafts").click();
+  await h.page.waitForFunction(() => document.activeElement?.textContent === "What will be recorded");
+  const asked = h.review.getByRole("region", {name: "What will be recorded"});
+  assert.deepEqual(await asked.getByRole("listitem").allInnerTexts(), ["1 new source", "1 verified claim", "A new brief with the topic's verified claims. Direction: The main answer.", "The Post, as a draft to review"]);
+  assert.equal(h.action("save").length, 0);
+  await h.button("Cancel").click(); await asked.waitFor({state: "detached"});
+  await h.page.waitForFunction(() => document.activeElement?.textContent === "Save checked drafts");
+  await record(h); await h.review.getByText("Saved Post revision 1", {exact: true}).waitFor();
+  assert.deepEqual(h.action("save").map(b => [b.quotes, b.outputs.map(o => o.output), b.jobId]), [[[{claimId: null, citation: page, quote: "Used by all."}], ["Post"], null]]);
+});
+test("SPEC-030 changing the choice closes an open confirmation", async t => {
+  const h = await setup(t, {quotes: several()});
+  await tick(h, "Used by all.").check(); await tick(h, "Only the script.").check(); await h.button("Save checked drafts").click();
+  const asked = h.review.getByRole("region", {name: "What will be recorded"}); await asked.getByText("The script and its video, as a draft to review").waitFor();
+  await tick(h, "Only the script.").uncheck(); await asked.waitFor({state: "detached"});
+  assert.equal(h.action("save").length, 0);
+});
+test("SPEC-030 verified evidence and a current brief need no tick", async t => {
+  const h = await setup(t, {evidence: evidence({version: 9}, [item({state: "verified", inBrief: true}), item({state: "verified", inBrief: false, quote: "Script.", usedBy: ["Video"]})])});
+  await h.review.getByLabel("Select Video output").uncheck(); await h.button("Save checked drafts").click();
+  assert.deepEqual(await h.review.getByRole("region", {name: "What will be recorded"}).getByRole("listitem").allInnerTexts(), ["The current brief is used as it is", "The Post, as a draft to review"]);
+  await h.review.getByLabel("Select Video output").check(); await h.button("Save checked drafts").click();
+  assert.match((await h.review.getByRole("region", {name: "What will be recorded"}).getByRole("listitem").allInnerTexts())[0], /^A new brief/, "the script needs a claim the brief lacks");
+});
+test("SPEC-030 a disputed or overlong quote says why it cannot be ticked", async t => {
+  const h = await setup(t, {quotes: [item({state: "disputed"}), item({claimId: null, state: "long", quote: "Long quote.", usedBy: ["Video"]})]});
+  await panel(h).getByText("The topic holds this as disputed.", {exact: false}).waitFor();
+  assert.equal(await panel(h).getByRole("link", {name: "Open Research"}).getAttribute("href"), `/?topic=${topic.id}&section=research`);
+  await panel(h).getByText("Too long to record as a claim.", {exact: false}).waitFor();
+  assert.equal(await panel(h).locator("input").count(), 0); assert.equal(await h.button("Save checked drafts").isDisabled(), true);
+  await panel(h).getByText("Post: 1 quote cannot be confirmed.").waitFor();
+});
+for (const [blocked, text] of [["topic", "The topic's title, format or style changed"], ["saved", "Another version was saved"], ["stopped", "This run was stopped"], ["writing", "The script is still being written"]])
+  test(`SPEC-030 a run that cannot be saved says why: ${blocked}`, async t => {
+    const h = await setup(t, {evidence: evidence({version: 9}, [item()], {blocked})});
+    await panel(h).getByText(text, {exact: false}).waitFor();
+    assert.equal(await panel(h).locator("input").count(), 0); assert.equal(await h.button("Save checked drafts").count(), 0);
+  });
+test("SPEC-030 ticks survive a refresh and a refused save, and guard leaving", async t => {
+  const h = await setup(t, {quotes: several(), staleSave: true});
+  await tick(h, "Used by all.").check(); await tick(h, "Only the script.").check();
+  await record(h); await h.review.getByRole("alert").waitFor();
+  h.state.quotes = several().slice(0, 1);
+  await h.button("Review current selection").click();
+  await panel(h).getByText("Only the script.").waitFor({state: "detached"});
+  assert.equal(await tick(h, "Used by all.").isChecked(), true);
+  const asked = []; h.page.on("dialog", async d => { asked.push(d.message()); await d.dismiss(); });
+  await h.button("Rename").click(); assert.equal(asked.length, 1);
+  await tick(h, "Used by all.").uncheck(); await h.button("Rename").click(); assert.equal(asked.length, 1);
+});
+for (const invalid of [{quotes: [item({state: "sure"})]}, {quotes: [item({usedBy: []})]}, {runId: id(1)}, {blocked: "no"}])
+  test(`SPEC-030 invalid evidence fails closed: ${JSON.stringify(invalid).slice(0, 24)}`, async t => {
+    const h = await setup(t, {evidence: {...evidence({version: 9}), ...invalid}});
+    await h.review.getByRole("alert").waitFor(); assert.equal(await h.button("Save checked drafts").count(), 0);
+  });
+test("SPEC-030 an address that is no link is shown as text", async t => {
+  const h = await setup(t, {quotes: [item({citation: "javascript:alert(1)"})]});
+  await panel(h).getByText("javascript:alert(1)").waitFor(); assert.equal(await panel(h).getByRole("link").count(), 0);
+});
+for (const width of [320, 390, 1000, 1440])
+  test(`SPEC-030 the evidence list fits at ${width} px`, async t => {
+    const h = await setup(t, {width, quotes: [...several(), item({claimId: null, state: "new", citation: "https://example.com/" + "a".repeat(300), quote: "b".repeat(400)})]});
+    await tick(h, "Used by all.").check();
+    assert.equal(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (process.env.SHOTS) await panel(h).screenshot({path: `${process.env.SHOTS}/evidence-${width}.png`});
+  });
+test("SPEC-030 a draft that is not written yet cannot be chosen for saving", async t => {
+  const h = await setup(t, {current: run({candidates: {brief: null, post: null, video: null}, files: [], renderJobId: null})});
+  await h.review.getByLabel("Select Post output").check(); await tick(h).check();
+  await panel(h).getByText("Post: it can be saved once it is written.").waitFor();
+  assert.equal(await h.button("Save checked drafts").isDisabled(), true);
+});
+test("SPEC-030 evidence that cannot be read says so and can be read again", async t => {
+  const h = await setup(t, {failEvidence: true});
+  await panel(h).getByText("What these drafts cite could not be read.").waitFor();
+  h.state.failEvidence = false; await h.button("Review current selection").click(); await tick(h).waitFor();
+});
+test("SPEC-030 ticks that can no longer be used do not hold the creator on the page", async t => {
+  const h = await setup(t, {quotes: several(), staleSave: true});
+  await tick(h, "Used by all.").check(); await tick(h, "Only the script.").check(); await record(h); await h.review.getByRole("alert").waitFor();
+  h.state.evidence = evidence({version: 9}, several(), {blocked: "saved"});
+  await h.button("Review current selection").click(); await panel(h).getByText("Another version was saved", {exact: false}).waitFor();
+  const asked = []; h.page.on("dialog", async d => { asked.push(d.message()); await d.dismiss(); });
+  await h.button("Rename").click(); assert.equal(asked.length, 0);
+});
+test("SPEC-030 the same quote from two sources has two names", async t => {
+  const h = await setup(t, {quotes: [item({claimId: null, state: "new", citation: page, title: "Lab page"}), item({claimId: null, state: "new", title: "Other page"})]});
+  await panel(h).locator("li input").first().waitFor();
+  assert.equal(new Set(await panel(h).locator("li input").evaluateAll(els => els.map(e => e.getAttribute("aria-label")))).size, 2);
 });
