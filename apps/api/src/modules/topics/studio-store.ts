@@ -3,6 +3,7 @@ import { overlaps } from "./studio-terms";
 import type {
   Claim, PreviewBoard, ResearchSource, RunProgress, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioEditAction, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
+import type { AutomaticOrigin } from "../automation/standing";
 import { studioEdited } from "./studio-edit";
 import { NARRATION_BEATS } from "./narration-view";
 import type { StoredRevision, StoredSnapshot } from "./brief-view";
@@ -28,6 +29,8 @@ export interface StudioStartInput {
   startKey?: string;
   /** Frozen server receipt, never accepted from the browser. */
   preparation?: StudioPrepare;
+  /** Set only when Veyra starts the run under a standing consent. */
+  auto?: AutomaticOrigin;
 }
 export interface StudioStepInput {
   stage: StudioStageKey;
@@ -131,6 +134,8 @@ export interface StudioRun {
   ownDrawings?: Record<string, string>;
   /** Canonical browser wire submission of the first start; internal replay key. */
   startKey?: string;
+  /** Veyra started it. The digest names the consent it began with, so a creator's own renewal can be told apart. */
+  auto?: AutomaticOrigin & { inputDigest: string };
 }
 export interface StudioInvalidation { stage: StudioStageKey; scene?: string }
 export interface StudioActionInput {
@@ -168,7 +173,7 @@ export function studioPendingExample(run: StudioRun): Extract<StudioCandidate, {
   return studioActiveSteps(run).some(step => step.state !== "retry" && (step.stage === "post" || step.stage === "storyboard")) ? null : brief;
 }
 /** The part of a stored run the topic library needs; it carries no copy. */
-export type StudioRunOutline = Pick<StudioRun, "generation" | "version" | "status" | "heads" | "consent" | "acceptedExample"> & {
+export type StudioRunOutline = Pick<StudioRun, "generation" | "version" | "status" | "heads" | "consent" | "acceptedExample" | "auto"> & {
   candidates: Pick<StudioCandidate, "id" | "output" | "dependencies">[];
   steps: Pick<StudioStep, "key" | "stage" | "state" | "invalidated">[];
 };
@@ -190,6 +195,7 @@ export function studioRunProgress(outline: StudioRunOutline, heads: StudioHeads,
     ...(example ? { example } : {}),
     ...(held ? { held } : {}),
     mark: run.generation + "." + run.version,
+    ...(run.auto ? { auto: true as const } : {}),
   };
 }
 /**
@@ -637,7 +643,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         const payload = studioCanonical(normalized);
         if (state.request) return state.request.payload === payload ? structuredClone(state.request.receipt) : conflict;
         if (normalized.topicId !== null && !state.scope) return null;
-        if (normalized.consent.expiresAt <= state.now || normalized.consent.expiresAt > state.now + 3_600_000 ||
+        if (normalized.consent.expiresAt <= state.now || normalized.consent.expiresAt > state.now + (normalized.auto ? 91 * 86_400_000 : 3_600_000) ||
             !normalized.consent.inputDigest || state.scope?.archived ||
             normalized.expectedScopeDigest !== (state.scope?.digest ?? null) ||
             state.summaries.some(run => run.status !== "stopped") ||
@@ -654,6 +660,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           consent: structuredClone(normalized.consent), steps: [], candidates: [],
           ...(normalized.preparation ? { preparation: structuredClone(normalized.preparation) } : {}),
           ...(normalized.startKey ? { startKey: normalized.startKey } : {}),
+          ...(normalized.auto ? { auto: { ...normalized.auto, inputDigest: normalized.consent.inputDigest } } : {}),
         };
         state.runs.push(run);
         state.touch(run);

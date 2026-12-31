@@ -179,6 +179,8 @@ import {
   type StoredRenderState,
 } from "./render-view";
 import type { BrandInput, BrandUpdate } from "@veyra/contracts";
+import type { AutomationStore } from "../automation/standing";
+import { PrismaAutomation } from "../automation/prisma-automation";
 import { UnknownBrandError } from "../brands/brand-profile";
 import { PrismaBrands } from "../brands/prisma-brands";
 import type { BackupRecord } from "../backup/backup-records";
@@ -272,6 +274,13 @@ export class PrismaTopicRepository
   }
 
   private readonly brands = new PrismaBrands(this.tx, name => this.table(name));
+  private readonly automation = new PrismaAutomation(this.tx, name => this.table(name), input => this.startRun(input));
+  readonly listStanding: AutomationStore["listStanding"] = () => this.automation.listStanding();
+  readonly changeStanding: AutomationStore["changeStanding"] = (id, change) => this.automation.changeStanding(id, change);
+  readonly listPicks: AutomationStore["listPicks"] = () => this.automation.listPicks();
+  readonly setPick: AutomationStore["setPick"] = (id, brandId) => this.automation.setPick(id, brandId);
+  readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
+  readonly startAutomatic: AutomationStore["startAutomatic"] = (input, since, allowed) => this.automation.startAutomatic(input, since, allowed);
   readonly listBrands = () => this.brands.listBrands();
   readonly readBrand = (id: string) => this.brands.readBrand(id);
   readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);
@@ -606,7 +615,7 @@ export class PrismaTopicRepository
       LEFT JOIN outputs o ON o."topicId" = t.id
       LEFT JOIN LATERAL (
         SELECT jsonb_build_object(
-          'generation', r.generation, 'version', r.data->'version', 'status', r.status, 'heads', r.data->'heads', 'consent', r.data->'consent', 'acceptedExample', r.data->'acceptedExample',
+          'generation', r.generation, 'version', r.data->'version', 'status', r.status, 'heads', r.data->'heads', 'consent', r.data->'consent', 'acceptedExample', r.data->'acceptedExample', 'auto', r.data->'auto',
           'candidates', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
             'id', c->'id', 'output', c->'output', 'dependencies', c->'dependencies') ORDER BY n), '[]'::jsonb)
             FROM jsonb_array_elements(r.data->'candidates') WITH ORDINALITY AS x(c, n)),

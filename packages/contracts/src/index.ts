@@ -44,6 +44,51 @@ export interface Result<T> {
   data: T;
 }
 
+/** Why Veyra holds back although a brand is on: no answers, or another model than agreed. */
+export type AutomationPause = "unanswered" | "changed";
+/** What a creator agrees to before a brand may draft by itself. */
+export interface AutomationTerms {
+  /** Null while no model is configured. Nothing can be turned on then. */
+  provider: AiPair | null;
+  inputs: StudioOutgoingInput[];
+  /** The instructions of one run, with a placeholder for the topic. */
+  prompts: StudioPrompt[];
+  /** The most AI requests one draft may use. */
+  completions: number;
+}
+/** The agreement exactly as shown. Refused when the terms changed meanwhile. */
+export interface AutomationInput {
+  confirmed: true;
+  /** Drafts a day, 1 to 10. */
+  perDay: number;
+  /** The last day, as YYYY-MM-DD in Malaysia. At most 90 days ahead. */
+  until: string;
+  provider: AiPair;
+  inputs: StudioOutgoingInput[];
+}
+/** One brand that is not off. */
+export interface BrandAutomation {
+  brandId: string;
+  state: "on" | "paused" | "ended";
+  pause: AutomationPause | null;
+  perDay: number;
+  until: string;
+  confirmedAt: string;
+  provider: AiPair;
+  /** Drafts started today, and the AI requests of the drafts started today and in 30 days. */
+  today: number;
+  requestsToday: number;
+  requestsMonth: number;
+}
+/** What a picked topic waits for. */
+export type PickWait = "off" | "paused" | "ended" | "source" | "limit" | "full" | "turn";
+export interface TopicPick {
+  /** False once the topic has a run or saved work, or has no brand. */
+  available: boolean;
+  picked: boolean;
+  waits: PickWait | null;
+}
+
 export interface AiPair {
   provider: string;
   modelId: string;
@@ -171,6 +216,8 @@ export interface RunProgress {
   held?: true;
   /** Opaque. Differs once the run changed. */
   mark?: string;
+  /** Veyra started it under a standing consent. */
+  auto?: true;
 }
 export interface OutputProgress {
   storyboard?: boolean;
@@ -1012,6 +1059,8 @@ export interface RunView {
   candidates: StudioCandidates;
   citations: StudioCitation[];
   files: StudioFileLink[];
+  /** Set when Veyra started the run by itself. */
+  automatic?: { confirmedAt: string };
   /** Set only while the run waits for the creator to accept its example. */
   example?: StudioExampleCheck | null;
   /** Set once a post or a script exists. */

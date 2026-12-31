@@ -48,6 +48,8 @@ import type {
 import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../../config/topics";
 import { prismaOptions } from "../../config/prisma";
 import type { BrandInput, BrandProfile, BrandUpdate } from "@veyra/contracts";
+import type { AutomationStore } from "../automation/standing";
+import { MemoryAutomation } from "../automation/memory-automation";
 import { UnknownBrandError } from "../brands/brand-profile";
 import { MemoryBrands } from "../brands/memory-brands";
 import type { BackupRecord } from "../backup/backup-records";
@@ -335,6 +337,16 @@ class MemoryTopicStore implements TopicStore, BackupStore {
 
   private readonly brandRows: BrandProfile[] = [];
   private readonly brands = new MemoryBrands(this.brandRows, this.topics);
+  private readonly automation = new MemoryAutomation({
+    topic: id => { const record = this.find(id); return record && { topic: record.topic, archived: record.archived, saved: record.revisions.length > 0 }; },
+    hasBrand: id => this.brands.has(id), runs: () => [...this.studioRuns.values()].flat(), start: input => this.startRun(input),
+  });
+  readonly listStanding: AutomationStore["listStanding"] = () => this.automation.listStanding();
+  readonly changeStanding: AutomationStore["changeStanding"] = (id, change) => this.automation.changeStanding(id, change);
+  readonly listPicks: AutomationStore["listPicks"] = () => this.automation.listPicks();
+  readonly setPick: AutomationStore["setPick"] = async (id, brandId) => this.automation.setPick(id, brandId);
+  readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
+  readonly startAutomatic: AutomationStore["startAutomatic"] = (input, since, allowed) => this.automation.startAutomatic(input, since, allowed);
   readonly listBrands = () => this.brands.listBrands();
   readonly readBrand = (id: string) => this.brands.readBrand(id);
   readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);

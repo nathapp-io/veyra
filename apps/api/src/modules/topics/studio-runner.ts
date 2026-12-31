@@ -16,6 +16,8 @@ export interface StudioRunnerOptions {
   now?: () => number;
   complete?: StudioCompletion;
   writeStage?: (input: StudioWritingInput) => Promise<StudioWritingResult>;
+  /** Whether a run Veyra started may send its next AI request. */
+  standing?: (run: StudioRun) => Promise<"on" | "held" | "ended">;
 }
 /** The runner needs the library bytes to freeze approved media into a claimed job. */
 export interface StudioRunnerStore extends StudioStore {
@@ -62,10 +64,12 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   private capabilities: StudioWorkerHeartbeat["capabilities"] = {};
   private readonly now: () => number;
   private readonly writer: (input: StudioWritingInput) => Promise<StudioWritingResult>;
+  private readonly standing: NonNullable<StudioRunnerOptions["standing"]>;
   private readonly logger = new Logger(StudioRunner.name);
 
   constructor(private readonly store: StudioRunnerStore, options: StudioRunnerOptions = {}) {
     this.now = options.now ?? Date.now;
+    this.standing = options.standing ?? (async () => "on");
     this.writer = options.writeStage ?? (input => writeStage(input, options.complete ?? (async () => { throw new Error("AI unavailable"); })));
   }
   onModuleInit() {
@@ -97,6 +101,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
   }
   private async fenceReason(run: StudioRun): Promise<string | null> {
     if (this.consentExpired(run)) return "Consent expired; prepare a new preview";
+    if (await this.standing(run) === "ended") return "Automatic work ended; prepare a new preview";
     return this.inputFence(run);
   }
   private async block(run: StudioRun, reason: string, blocker?: StudioRun["blocker"]) {
@@ -135,6 +140,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       if (stage) {
         // The copy and the video are built on the example, so the creator sees it first.
         if ((stage === "post" || stage === "storyboard") && studioPendingExample(run)) continue;
+        if (await this.standing(run) !== "on") continue;
         await this.write(run, stage);
         continue;
       }
@@ -534,6 +540,8 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         const view = this.project(run, "blocked", "Check the example before the copy is written", false, { kind: "approve-example", label: "Check the example" });
         return { ...view, example: studioExampleCheck(pending, run) };
       }
+      if (await this.standing(run) === "held")
+        return this.project(run, "blocked", "Automatic work is paused for this brand", false, { kind: "recheck", label: "Continue it on the Brands page" });
     }
     const next = run.topic.format === "Post" ? null : await this.nextWorkerStep(run);
     if (status !== "stopped" && status !== "blocked" && next) {
@@ -571,6 +579,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       citations: [...run.candidates.flatMap(c => c.citations), ...(run.blocker?.citations ?? [])], files: [],
       eligibility: { post: blockedByApproval, video: blockedByApproval, both: blockedByApproval },
       footage: studioFootageScenes(run),
+      ...(run.auto ? { automatic: { confirmedAt: new Date(run.auto.confirmedAt).toISOString() } } : {}),
       worker: run.topic.format === "Post" ? null : { online: !receipt && this.online(), lastHeartbeatAt: receipt || this.lastHeartbeat === null ? null : new Date(this.lastHeartbeat).toISOString() },
     };
   }

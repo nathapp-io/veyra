@@ -26,6 +26,7 @@ model Topic {
   previewRequests     PreviewRequest[]
   motionJobs          MotionJob[]
   studioRuns          StudioRun[]
+  pick                TopicPick?
   id                  String           @id @db.Uuid
   title               String
   format              String
@@ -50,8 +51,31 @@ model BrandProfile {
   guide    Json
   seq      Int     @unique @default(autoincrement())
   topics   Topic[]
+  picks      TopicPick[]
+  automation BrandAutomation?
 
   @@map("brand_profiles")
+}
+
+/// One standing consent. No row means the brand does nothing by itself.
+model BrandAutomation {
+  brandId String       @id @db.Uuid
+  brand   BrandProfile @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  data    Json
+
+  @@map("brand_automation")
+}
+
+/// A topic the creator picked for automatic drafting, used up when it starts.
+model TopicPick {
+  topicId String       @id @db.Uuid
+  topic   Topic        @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  brandId String       @db.Uuid
+  brand   BrandProfile @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  seq     Int          @unique @default(autoincrement())
+
+  @@index([brandId])
+  @@map("topic_picks")
 }
 
 model ResearchSource {

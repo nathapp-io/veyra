@@ -41,6 +41,7 @@ import type {
   Topic,
 } from "@veyra/contracts";
 import { TOPIC_DATABASE_UNAVAILABLE_MESSAGE } from "../../config/topics";
+import type { AutomationStore } from "../automation/standing";
 import type { BrandStore } from "../brands/brand-profile";
 import type { StudioStore } from "./studio-store";
 
@@ -310,7 +311,7 @@ export type FinishMotionResult =
 export type TopicChange = { title: string } | { archived: boolean } | { brandId: string | null };
 
 /** The storage contract the topic routes read and write through. */
-export interface TopicStore extends StudioStore, BrandStore {
+export interface TopicStore extends StudioStore, BrandStore, AutomationStore {
   /** All selected output writes and the action receipt commit or roll back together. */
   studioReviewTransaction<T>(topicId: string, requestId: string | null, apply: (store: TopicStore) => Promise<T>): Promise<T>;
   /** Trusted promotion only: installs the reviewed ready production under that transaction. */

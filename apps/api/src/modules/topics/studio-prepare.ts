@@ -220,6 +220,16 @@ export class StudioPrepareService {
     return structuredClone(binding.receipt);
   }
 
+  /** Drops a preparation nobody will confirm any more. */
+  discard(token: string): void {
+    this.previews.delete(token);
+  }
+  /** What every branded run sends, shown before a creator lets Veyra start them. */
+  terms() {
+    const topic: TopicInput = { title: "(the topic's title)", format: "Both", style: "Simple" };
+    return { provider: structuredClone(this.ai.options().pairs[0] ?? null), prompts: promptTemplates(topic, { ...this.defaults, style: "Simple" }, true), completions: 8 };
+  }
+
   private async brandOf(id: unknown): Promise<BrandProfile | undefined> {
     if (id === undefined || id === null) return undefined;
     if (typeof id !== "string" || !studioUuid(id)) throw new BadRequestException();
