@@ -121,9 +121,56 @@ test("R4 numbers and links compare by value beside any script", () => {
     ["See example.com.", "请看example.com。", none], ["https://a.com/x", "看https://a.com/x，好", none], ["(https://a.com/x)", "https://a.com/x!", none],
     ["https://a.com/2024", "https://a.com/2024", none], ["https://a.com/2024", "2024", { numbers: ["2024"], links: [], lost: ["https://a.com/2024"] }],
     ["HTTPS://A.com/X", "https://a.com/X", none], ["https://a.com/X", "https://a.com/x", { numbers: [], links: ["https://a.com/x"], lost: ["https://a.com/X"] }],
+    ["https://zh.wikipedia.org/wiki/薄荷", "https://zh.wikipedia.org/wiki/茶。", { numbers: [], links: ["https://zh.wikipedia.org/wiki/茶"], lost: ["https://zh.wikipedia.org/wiki/薄荷"] }],
+    ["https://a.com/x", "看https://a.com/x好看", none], ["none", "kedai.shop", { ...none, links: ["kedai.shop"] }],
     ["No link", "file.docx e.g. zip.The", none], ["3 3", "3", none], ["none", "5 and 5", { ...none, numbers: ["5"] }],
   ];
   for (const [copy, text, expected] of cases) assert.deepEqual(versionFacts(copy, text), expected, `${copy} -> ${text}`);
+});
+
+test("odd input of any size is read quickly", async () => {
+  const dots = "http://" + ".".repeat(9990) + "a";
+  const started = performance.now();
+  versionFacts(dots, dots);
+  versionFacts("a.".repeat(5000), "1,".repeat(5000));
+  versionFacts("https://a.com/" + "薄/".repeat(4900), "x");
+  const h = setup({ answer: { text: "{" + " ".repeat(15990) + "}", stopReason: "stop" } });
+  const { token } = await h.service.preview(board(), body());
+  await refused(h.service.send(board(), { token, confirmed: true }));
+  assert.ok(performance.now() - started < 200, "took " + (performance.now() - started) + " ms");
+});
+
+test("the routes answer a preview, versions and a refusal, and log only the kind of a fault", async () => {
+  const { SocialController } = await import("../dist/modules/social/social.controller.js");
+  const { AiService } = await import("../dist/modules/ai/ai.service.js");
+  const { Logger } = await import("@nestjs/common");
+  const old = process.env.VEYRA_SOCIAL_OWNER_KEY;
+  process.env.VEYRA_SOCIAL_OWNER_KEY = "k".repeat(40);
+  const logged = [], error = Logger.prototype.error;
+  Logger.prototype.error = (...args) => { logged.push(args.join(" ")); };
+  try {
+    const topics = { listBrands: async () => [{ ...profile, topics: 0 }] };
+    const ai = Object.create(AiService.prototype);
+    ai.options = () => ({ pairs: [{ provider: "test", modelId: "one" }] });
+    const c = new SocialController(topics, ai, {});
+    c.storage = { durable: true, read: async () => board(), close: async () => {} };
+    const auth = "Bearer " + "k".repeat(40);
+    const preview = await c.previewVersions(auth, body());
+    assert.equal(preview.ret, 0);
+    assert.equal(preview.data.brand.name, "HERBS");
+    assert.equal((await c.previewVersions(auth, body({ accounts: [] }))).ret, 422);
+    ai.loadSdk = async () => { throw new Error("offline fixture"); };
+    ai.scheduleDeadline = () => () => {};
+    assert.equal((await c.sendVersions(auth, { token: preview.data.token, confirmed: true })).ret, 422);
+    topics.listBrands = async () => { throw new TypeError("Private words"); };
+    await assert.rejects(c.previewVersions(auth, body()), { status: 503 });
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /TypeError/);
+    assert.doesNotMatch(logged[0], /Private words/);
+  } finally {
+    Logger.prototype.error = error;
+    if (old === undefined) delete process.env.VEYRA_SOCIAL_OWNER_KEY; else process.env.VEYRA_SOCIAL_OWNER_KEY = old;
+  }
 });
 
 test("R6 both routes need the owner key and say nothing about the copy", async (t) => {

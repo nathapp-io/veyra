@@ -36,6 +36,7 @@ Two chosen accounts start with identical copy. Adapting them today takes one req
 - Each account card shows its version beside its current caption, with `Use this` and `Dismiss`. `Use all` fills every card that has a version without a warning, and asks first when it would replace a caption the creator edited.
 - Using a version replaces only that account's caption. It can be undone until the caption is edited. Nothing is saved, scheduled or posted.
 - An account the answer left out, or answered unusably, says so. The other versions stay usable. An unreadable answer changes nothing and offers another preview. Nothing is retried automatically.
+- Changing the starting copy or an account's language marks the versions written before it, and `Use all` leaves them out.
 - Leaving with unused versions asks first, like other unsaved work.
 
 ### R4 Checks
@@ -84,6 +85,7 @@ Every caption in the composer shows its length, and each version shows what to l
 
 - How well the current model writes Malay and Chinese is not known. A test uses paid requests and needs separate approval.
 - A wrong fact without a number or link is not caught by the checks.
+- A link without `https://` is recognized only with a common ending such as `.com` or `.my`, and Chinese text counts as part of a link only after a separator such as `/`.
 - Number words, such as `two` or `dua`, are not compared.
 
 ## Acceptance

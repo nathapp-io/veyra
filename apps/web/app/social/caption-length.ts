@@ -2,7 +2,7 @@ import type { Network } from "@veyra/contracts";
 
 // The API checks links with the same pattern in social/versions.ts.
 const LINK =
-  /https?:\/\/[!-~]+|(?<![\w@.-])(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|co|my|sg|cn|edu|gov|info|me|tv|uk)(?![\w-])(?:\/[!-~]*)?/gi;
+  /https?:\/\/[!-~]+(?:(?<=[/=_-])[^\s\p{P}!-~]+[!-~]*)*|(?<![\w@.-])(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|co|my|sg|cn|id|asia|shop|store|online|site|xyz|biz|edu|gov|info|me|tv|uk)(?![\w-])(?:\/[!-~]*)?/giu;
 const TAG = /#(?=[\p{N}_]*\p{L})[\p{L}\p{M}\p{N}_]+/gu;
 const EMOJI = /\p{Emoji_Presentation}|\p{Regional_Indicator}|[\uFE0F\u20E3]/u;
 const parts = new Intl.Segmenter("en", { granularity: "grapheme" });
@@ -13,7 +13,9 @@ function xLength(text: string): number {
   const rest = text.normalize("NFC").replace(LINK, (link) => {
     length += 23;
     // Punctuation after a link is not part of it.
-    return /[.,;:!?'")\]}]*$/.exec(link)![0];
+    let end = link.length;
+    while (end > 0 && ".,;:!?'\")]}".includes(link[end - 1]!)) end--;
+    return link.slice(end);
   });
   for (const { segment } of parts.segment(rest)) {
     if (EMOJI.test(segment)) length += 2;

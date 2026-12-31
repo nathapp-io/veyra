@@ -15,7 +15,7 @@ async function compose(t, { versions, brand = profile, width = 1440, accounts, m
   const h = await studio(t, { width, height: 900 });
   const { page } = h;
   const list = accounts ?? [account("a", "Mint", "instagram", "Malay"), account("b", "Basil", "x", "Chinese (Simplified)")];
-  const board = { version: 1, brands: ["Herbs"], accounts: list, posts: [], inbox: [], stale: [], durable: true, live: false, model };
+  const board = { version: 1, brands: ["Herbs", "Other"], accounts: list, posts: [], inbox: [], stale: [], durable: true, live: false, model };
   const state = { previews: [], sends: [], changes: [], fail: [], hold: null,
     versions: versions ?? [version("a", "Tanam pudina di rumah."), version("b", "在家种薄荷。")] };
   await page.route("**/api/**", async (route) => {
@@ -39,7 +39,11 @@ async function compose(t, { versions, brand = profile, width = 1440, accounts, m
     // A durable planner also reads its health, which is not part of these cases.
     if (path === "/api/social/health") return route.fulfill({ status: 503, json: {} });
     if (path === "/api/social") {
-      if (request.method() === "POST") state.changes.push(request.postDataJSON().change);
+      if (request.method() === "POST") {
+        const { change } = request.postDataJSON();
+        state.changes.push(change);
+        if (change.op === "language") list.find((a) => a.id === change.id).language = change.language;
+      }
       return answer(board);
     }
     return answer([]);
@@ -62,7 +66,7 @@ test("R4 caption lengths follow each network", () => {
     ["x", "a".repeat(280), "280 of 280 characters", false], ["x", "a".repeat(281), "281 of 280 characters. Too long for X.", true],
     ["x", "茶".repeat(140), "280 of 280 characters", false], ["x", "茶".repeat(141), "282 of 280 characters. Too long for X.", true],
     ["x", "👩‍👩‍👧‍👦", "2 of 280 characters", false], ["x", "🇲🇾", "2 of 280 characters", false], ["x", "👍🏽", "2 of 280 characters", false], ["x", "é", "1 of 280 characters", false], ["x", "e\u0301", "1 of 280 characters", false],
-    ["x", "https://example.com/" + "a".repeat(200), "23 of 280 characters", false], ["x", "看https://example.com/abc。", "27 of 280 characters", false], ["x", "example.com now", "27 of 280 characters", false], ["x", "zip.The", "7 of 280 characters", false],
+    ["x", "https://example.com/" + "a".repeat(200), "23 of 280 characters", false], ["x", "看https://example.com/abc。", "27 of 280 characters", false], ["x", "example.com now", "27 of 280 characters", false], ["x", "https://zh.wikipedia.org/wiki/薄荷", "23 of 280 characters", false], ["x", "zip.The", "7 of 280 characters", false],
     ["instagram", "👍".repeat(2200), "2200 of 2200 characters", false], ["instagram", "a".repeat(2201), "2201 of 2200 characters. Too long for Instagram.", true],
     ["tiktok", "👍".repeat(1100), "2200 of 2200 characters", false], ["tiktok", "👍".repeat(1101), "2202 of 2200 characters. Too long for TikTok.", true],
     ["facebook", "a".repeat(9000), "9000 characters", false],
@@ -199,7 +203,76 @@ test("R3 the review cannot close or send twice while it waits", async (t) => {
   assert.equal(state.sends.length, 1);
 });
 
-test("R3 changing the brand's destinations clears old versions", async (t) => {
+test("R3 changed copy or language marks the versions written before it", async (t) => {
+  const { page, card, send, caption } = await compose(t);
+  await send();
+  await page.getByRole("button", { name: "Use all" }).waitFor();
+  await page.getByLabel("Starting copy").fill("Grow basil instead.");
+  await card("Mint").getByText("Written from earlier starting copy").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Use all" }).count(), 0);
+  await page.getByLabel("Starting copy").fill(COPY);
+  await page.getByRole("button", { name: "Use all" }).click();
+  assert.equal(await caption("Mint").inputValue(), "Tanam pudina di rumah.");
+  assert.ok(await page.evaluate(() => document.activeElement.closest(".versions-bar") !== null), "focus stays in the bar");
+  await card("Mint").getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+  await page.getByLabel("Language for Mint").selectOption("English");
+  await page.getByText("Instagram · Mint · English").first().waitFor();
+  await page.goBack();
+  await card("Mint").getByText("Written in Malay, before the language changed").waitFor();
+  assert.equal(await card("Mint").locator('[lang="ms"]').count(), 1);
+});
+
+test("R3 Use all does not call untouched captions edited", async (t) => {
+  const { page, send, caption } = await compose(t);
+  const asked = [];
+  page.on("dialog", (d) => { asked.push(d.message()); return d.dismiss(); });
+  await page.getByLabel("Starting copy").fill("Grow basil instead.");
+  await send();
+  await page.getByRole("button", { name: "Use all" }).click();
+  assert.deepEqual(asked, []);
+  assert.equal(await caption("Mint").inputValue(), "Tanam pudina di rumah.");
+});
+
+test("R3 a second answer keeps what is still useful", async (t) => {
+  const { card, send, state, caption } = await compose(t);
+  await send();
+  await card("Mint").getByRole("button", { name: "Use this" }).click();
+  state.versions = [version("a", "Versi kedua."), version("b", null)];
+  await send();
+  await card("Mint").getByText("Versi kedua.").waitFor();
+  assert.equal(await card("Mint").getByRole("button", { name: "Undo" }).count(), 0, "undo would discard the new version");
+  assert.equal(await caption("Mint").inputValue(), "Tanam pudina di rumah.");
+  await card("Basil").getByText("在家种薄荷。").waitFor();
+});
+
+test("R3 leaving asks while versions wait, and Back closes the review", async (t) => {
+  const { page, send, write, dialog } = await compose(t);
+  await send();
+  await write.click();
+  await dialog.getByText("Synthetic prompt 2").waitFor();
+  await page.goBack();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  const types = [];
+  page.on("dialog", (d) => { types.push(d.type()); return d.dismiss(); });
+  await page.locator("#studio-rail").getByText("Topics", { exact: true }).click();
+  for (let i = 0; i < 50 && !types.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(types, ["beforeunload"]);
+});
+
+test("R3 another brand starts without versions", async (t) => {
+  const { page, send, write } = await compose(t);
+  await send();
+  page.on("dialog", (d) => d.accept());
+  await page.getByLabel("Brand", { exact: true }).selectOption("Other");
+  await page.getByLabel("Brand", { exact: true }).selectOption("Herbs");
+  await page.locator(".destination", { hasText: "Mint" }).getByRole("checkbox").check();
+  await write.waitFor();
+  assert.equal(await page.getByText("Version from AI").count(), 0);
+});
+
+test("R3 unchoosing an account hides its version until it is chosen again", async (t) => {
   const { page, card, send } = await compose(t);
   await send();
   const mint = page.locator(".destination", { hasText: "Mint" }).getByRole("checkbox");

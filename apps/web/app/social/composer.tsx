@@ -6,7 +6,6 @@ import type {
   Topic,
   RevisionView,
   OutputKind,
-  PostVersion,
   Source,
 } from "@veyra/contracts";
 import {
@@ -21,7 +20,11 @@ import {
 
 import { AssetContent, useAsset } from "./library";
 import { AccountCard } from "./account-card";
-import { VersionsDialog, versionWarnings } from "./versions";
+import {
+  VersionsDialog,
+  versionWarnings,
+  type WaitingVersion,
+} from "./versions";
 export function Composer({
   b,
   initial,
@@ -67,9 +70,16 @@ export function Composer({
     Record<string, { caption: string; at: string }>
   >({});
   // Versions wait beside the captions and never replace one by themselves.
-  const [versions, setVersions] = useState<Record<string, PostVersion>>({});
+  const [versions, setVersions] = useState<Record<string, WaitingVersion>>(
+    {},
+  );
+  // Captions the creator typed in, unlike ones that hold copy or a version.
+  const [edited, setEdited] = useState<Record<string, true>>({});
   const [used, setUsed] = useState<
-    Record<string, { before: string; version: PostVersion }>
+    Record<
+      string,
+      { before: string; edited: boolean; version: WaitingVersion }
+    >
   >({});
   const [asking, askVersions] = useState(false);
   const writeButton = useRef<HTMLButtonElement>(null);
@@ -82,23 +92,27 @@ export function Composer({
     setVariants({});
     setVersions({});
     setUsed({});
+    setEdited({});
   }
   const without = <T,>(all: Record<string, T>, id: string) =>
     Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
   const setCaption = (id: string, caption: string) =>
     setVariants((prev) => ({ ...prev, [id]: { ...prev[id]!, caption } }));
+  const edit = (id: string) => setEdited((prev) => ({ ...prev, [id]: true }));
   function apply(id: string) {
     const version = versions[id];
     if (!version || version.text === null) return;
     setUsed((prev) => ({
       ...prev,
-      [id]: { before: variants[id]!.caption, version },
+      [id]: { before: variants[id]!.caption, edited: !!edited[id], version },
     }));
+    setEdited((prev) => without(prev, id));
     setVersions((prev) => without(prev, id));
     setCaption(id, version.text);
   }
   function undo(id: string) {
-    const { before, version } = used[id]!;
+    const { before, edited: typed, version } = used[id]!;
+    if (typed) setEdited((prev) => ({ ...prev, [id]: true }));
     setUsed((prev) => without(prev, id));
     setVersions((prev) => ({ ...prev, [id]: version }));
     setCaption(id, before);
@@ -210,7 +224,7 @@ export function Composer({
   );
   const waiting = targets.filter((a) => versions[a.id]?.text != null);
   const clean = waiting
-    .filter((a) => !versionWarnings(a.network, versions[a.id]!).length)
+    .filter((a) => !versionWarnings(a, versions[a.id]!, text).length)
     .map((a) => a.id);
   const blocked = !b.model
     ? "Versions need a configured model."
@@ -533,12 +547,8 @@ export function Composer({
             <button
               type="button"
               onClick={() => {
-                const start = videoMode && !text.trim() ? title : text;
                 if (
-                  clean.some((id) => {
-                    const { caption } = variants[id]!;
-                    return caption.trim() && caption !== start;
-                  }) &&
+                  clean.some((id) => edited[id]) &&
                   !confirm(
                     "Replace captions you edited? Each one can be undone.",
                   )
@@ -565,10 +575,25 @@ export function Composer({
           }}
           onVersions={(next) => {
             askVersions(false);
+            // An empty answer never replaces a usable version still waiting.
+            const kept = next.filter(
+              (v) => v.text !== null || versions[v.account]?.text == null,
+            );
+            const language = (id: string) =>
+              targets.find((a) => a.id === id)?.language ?? "";
             setVersions((prev) => ({
               ...prev,
-              ...Object.fromEntries(next.map((v) => [v.account, v])),
+              ...Object.fromEntries(
+                kept.map((v) => [
+                  v.account,
+                  { ...v, copy: text, language: language(v.account) },
+                ]),
+              ),
             }));
+            // Undo would put the older version back over the new one.
+            setUsed((prev) =>
+              kept.reduce((all, v) => without(all, v.account), prev),
+            );
             arrive((n) => n + 1);
           }}
         />
@@ -582,26 +607,27 @@ export function Composer({
               key={k}
               a={a}
               draft={variants[k]!}
-              update={(draft) =>
-                setVariants((prev) => ({ ...prev, [k]: draft }))
-              }
-              setCaption={(caption) =>
-                setVariants((prev) => ({
-                  ...prev,
-                  [k]: { ...prev[k]!, caption },
-                }))
-              }
-              reset={() =>
+              update={(draft) => {
+                if (draft.caption !== variants[k]!.caption) edit(k);
+                setVariants((prev) => ({ ...prev, [k]: draft }));
+              }}
+              setCaption={(caption) => {
+                edit(k);
+                setCaption(k, caption);
+              }}
+              reset={() => {
+                setEdited((prev) => without(prev, k));
                 setVariants((prev) => ({
                   ...prev,
                   [k]: {
                     caption: videoMode && !text.trim() ? title : text,
                     at,
                   },
-                }))
-              }
+                }));
+              }}
               ask={ask}
               version={versions[k]}
+              copy={text}
               onUse={() => apply(k)}
               onDismiss={() => setVersions((prev) => without(prev, k))}
               onUndo={

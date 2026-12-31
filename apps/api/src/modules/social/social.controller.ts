@@ -7,6 +7,7 @@ import {
   Headers,
   HttpCode,
   Inject,
+  Logger,
   Post,
   UnauthorizedException,
   ServiceUnavailableException,
@@ -478,6 +479,11 @@ export class SocialController {
       return JsonResponse.Ok(await call(await this.storage.read()));
     } catch (e) {
       if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);
+      // The kind only: a message could repeat copy or profile text.
+      new Logger(SocialController.name).error(
+        "Post versions failed: " +
+          (e instanceof Error ? e.constructor.name : typeof e),
+      );
       throw new ServiceUnavailableException();
     }
   }

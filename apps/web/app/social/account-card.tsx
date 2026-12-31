@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import type { Account, PostVersion } from "@veyra/contracts";
+import type { Account } from "@veyra/contracts";
 import { captionNote } from "./caption-length";
-import { VersionPanel } from "./versions";
+import { VersionPanel, type WaitingVersion } from "./versions";
 import type { useAsset } from "./library";
 import { Platform } from "./demo/visuals";
 import { Menu } from "./menu";
@@ -18,6 +18,7 @@ export function AccountCard({
   ask,
   attached,
   version,
+  copy,
   onUse,
   onDismiss,
   onUndo,
@@ -30,7 +31,9 @@ export function AccountCard({
   reset: () => void;
   ask: Ask;
   attached?: ReturnType<typeof useAsset>;
-  version?: PostVersion;
+  version?: WaitingVersion;
+  /** The starting copy as it is now. */
+  copy: string;
   onUse: () => void;
   onDismiss: () => void;
   /** Present while a used version has not been edited. */
@@ -110,6 +113,7 @@ export function AccountCard({
           <VersionPanel
             a={a}
             version={version}
+            copy={copy}
             onUse={then(onUse)}
             onDismiss={then(onDismiss)}
           />

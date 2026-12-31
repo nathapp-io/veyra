@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Account,
-  Network,
   PostVersion,
   VersionsPreview,
 } from "@veyra/contracts";
@@ -14,13 +13,25 @@ const codes: Record<string, string> = {
   "Chinese (Simplified)": "zh-Hans",
 };
 
+/** A version with what it was written from, which may have changed since. */
+export type WaitingVersion = PostVersion & { copy: string; language: string };
+
 /** What to look at before using a version. */
-export function versionWarnings(network: Network, v: PostVersion): string[] {
+export function versionWarnings(
+  a: Account,
+  v: WaitingVersion,
+  copy: string,
+): string[] {
   if (v.text === null) return [];
-  const { note, warn } = captionNote(network, v.text);
+  const { note, warn } = captionNote(a.network, v.text);
   const list = (label: string, items: string[]) =>
     items.length ? [label + ": " + items.join(", ")] : [];
   return [
+    // The other checks compare with that earlier copy, so this comes first.
+    ...(v.copy === copy ? [] : ["Written from earlier starting copy"]),
+    ...(v.language === a.language
+      ? []
+      : ["Written in " + v.language + ", before the language changed"]),
     ...(warn ? [note] : []),
     ...list("Numbers not in the starting copy", v.numbers),
     ...list("Links not in the starting copy", v.links),
@@ -33,22 +44,25 @@ export function versionWarnings(network: Network, v: PostVersion): string[] {
 export function VersionPanel({
   a,
   version,
+  copy,
   onUse,
   onDismiss,
 }: {
   a: Account;
-  version: PostVersion;
+  version: WaitingVersion;
+  /** The starting copy as it is now. */
+  copy: string;
   onUse: () => void;
   onDismiss: () => void;
 }) {
-  const warnings = versionWarnings(a.network, version);
+  const warnings = versionWarnings(a, version, copy);
   return (
     <section className="version" aria-label={"Version for " + a.name}>
       <h4>Version from AI</h4>
       {version.text === null ? (
         <p>The model gave no usable version for this account.</p>
       ) : (
-        <p className="improved" lang={codes[a.language]}>
+        <p className="improved" lang={codes[version.language]}>
           {version.text}
         </p>
       )}
@@ -101,6 +115,8 @@ export function VersionsDialog({
   const run = useCallback(async (label: string, call: () => Promise<void>) => {
     if (waiting.current) return;
     waiting.current = true;
+    // The button is about to be disabled or removed, which drops focus.
+    heading.current?.focus();
     wait(label);
     warn("");
     try {
@@ -133,6 +149,15 @@ export function VersionsDialog({
     void load();
     return () => el.close();
   }, [load]);
+
+  // Back hides the composer, and a hidden modal would block the whole page.
+  const closed = useRef(onClose);
+  closed.current = onClose;
+  useEffect(() => {
+    const back = () => closed.current();
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
 
   function close() {
     if (!waiting.current) onClose();
