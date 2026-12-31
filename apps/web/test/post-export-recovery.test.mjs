@@ -231,14 +231,14 @@ test("AC-3: downloads are disabled during a save and during a revisions read", a
   assert.deepEqual(await enabledDownloads(h), ["Markdown", "Plain text"]);
   await draft(h).fill("A new draft to save");
   control.holdSaves();
-  await named(h, "Save revision").click();
+  await named(h, "Save draft").click();
   await until(() => control.heldSaves.length === 1, "the held save");
   assert.deepEqual(await enabledDownloads(h), []);
   assert.equal(await enabledDownloads(h).then((labels) => labels.length), 0);
   await control.heldSaves[0].fulfill(httpError(500));
   await h.outputs().locator('[data-role="outputs-save-error"]').waitFor();
   control.set("hold");
-  await named(h, "Reload outputs").click();
+  await named(h, "Reload drafts").click();
   await until(() => control.held.length === 1, "the held revisions read");
   assert.deepEqual(await enabledDownloads(h), [], "a blocked save also disables downloads");
   assert.equal(downloads.length, 0);
@@ -278,7 +278,7 @@ test("AC-3: downloads are disabled while a decision recovery stands", async (t) 
   await h.page.locator('[data-role="decision-dialog"]').waitFor();
   // The saved head moves to an Approved revision behind the open dialog.
   h.fixture.setView(topic.id, "Post", approvedPost(topic.id, "Approved head", 5));
-  await named(h, "Reload outputs").dispatchEvent("click");
+  await named(h, "Reload drafts").dispatchEvent("click");
   await h.outputs().locator('[data-role="post-download-actions"]').waitFor();
   await h.page.locator('[data-role="decision-confirm"]').click();
   await h.outputs().locator('[data-role="decision-error"]').waitFor();
@@ -297,8 +297,8 @@ test("AC-4: while an export read is held with a valid dirty draft Save and every
     const buttons = Array.from(document.querySelectorAll('[data-role="outputs"] button'));
     const byLabel = (label) => buttons.filter((b) => b.textContent.trim() === label);
     for (const button of byLabel("Markdown")) button.click();
-    for (const button of byLabel("Save revision")) button.click();
-    for (const button of byLabel("Reload outputs")) button.click();
+    for (const button of byLabel("Save draft")) button.click();
+    for (const button of byLabel("Reload drafts")) button.click();
   });
   await until(() => control.held.length >= 1, "the held export read");
   await h.page.waitForTimeout(200);
@@ -312,11 +312,11 @@ test("AC-4: while an export read is held with a valid dirty draft Save and every
       buttons.filter((b) => !b.disabled).map((b) => b.textContent.trim()),
     );
   assert.deepEqual(
-    enabled.filter((label) => label === "Save revision" || label === "Reload outputs"),
+    enabled.filter((label) => label === "Save draft" || label === "Reload drafts"),
     [],
   );
-  assert.equal(await named(h, "Save revision").isDisabled(), true);
-  assert.equal(await named(h, "Reload outputs").isDisabled(), true);
+  assert.equal(await named(h, "Save draft").isDisabled(), true);
+  assert.equal(await named(h, "Reload drafts").isDisabled(), true);
   await control.held[0].fulfill(ok(approvedPost(topic.id)));
   await h.page.waitForTimeout(150);
   assert.equal(await draft(h).inputValue(), "A valid dirty draft");
@@ -434,14 +434,14 @@ test("AC-8, AC-9, AC-10: a verification block survives departure and automatic r
   await h.outputs().locator('[data-role="post-download-actions"]').waitFor();
   trace.push(await enabledDownloads(h));
   control.set(503);
-  await named(h, "Reload outputs").click();
+  await named(h, "Reload drafts").click();
   await h.outputs().locator('[data-role="outputs-error"]').waitFor();
   control.set("fixture");
   trace.push(await enabledDownloads(h));
   assert.deepEqual(trace, [[], [], []]);
   assert.equal(downloads.length, 0, "no download started without another click");
   // AC-9 and AC-10: a successful manual Reload of an eligible head re-enables.
-  await named(h, "Reload outputs").click();
+  await named(h, "Reload drafts").click();
   await until(
     async () => (await enabledDownloads(h)).length === 2,
     "downloads offered after a successful manual Reload",
@@ -462,7 +462,7 @@ test("a manual Video Reload does not clear the Post verification block", async (
   await exportError(h).waitFor();
   control.set("fixture");
   await switchKind(h, "Video");
-  await named(h, "Reload outputs").click();
+  await named(h, "Reload drafts").click();
   await until(
     async () => (await h.outputs().locator('[data-role="outputs-error"]').count()) === 0,
     "the Video reload to settle",
@@ -502,7 +502,7 @@ test("AC-11: a successful manual Reload onto a newer Draft leaves the old approv
     }),
   );
   control.set("fixture");
-  await named(h, "Reload outputs").click();
+  await named(h, "Reload drafts").click();
   await h.page.waitForFunction(
     () =>
       document.querySelector('[data-role="saved-review"] [data-part="revision-text"]')

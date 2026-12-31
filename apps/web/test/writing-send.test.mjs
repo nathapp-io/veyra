@@ -234,7 +234,7 @@ async function waitForReloadSettled(page) {
   await page.waitForTimeout(100);
   await page.waitForFunction(() => {
     const reload = Array.from(document.querySelectorAll("button")).find(
-      (node) => node.textContent?.trim() === "Reload outputs",
+      (node) => node.textContent?.trim() === "Reload drafts",
     );
     const refreshing = Array.from(
       document.querySelectorAll('[role="status"]'),
@@ -775,7 +775,7 @@ test("AC-14: a suggestion does not survive reloading revisions even when the hea
   await suggestion(app).waitFor();
   const reload = app
     .outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true });
+    .getByRole("button", { name: "Reload drafts", exact: true });
   const refreshed = app.page.waitForResponse(
     (response) =>
       response.url().includes(`/api/topics/${app.topicId}/outputs/Post/revisions`) &&
@@ -807,7 +807,7 @@ test("AC-14: a delayed suggestion from before a refresh never appears", async (t
   await waitForRequests(app.draftsSeen, 1);
   const reload = app
     .outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true });
+    .getByRole("button", { name: "Reload drafts", exact: true });
   const refreshed = app.page.waitForResponse(
     (response) =>
       response.url().includes(`/api/topics/${app.topicId}/outputs/Post/revisions`) &&
@@ -844,7 +844,7 @@ test("Save initiation blocks assistance and clears a displayed suggestion", asyn
   await suggestion(app).waitFor();
   await app
     .outputs()
-    .getByRole("button", { name: "Save revision", exact: true })
+    .getByRole("button", { name: "Save draft", exact: true })
     .click();
   await suggestion(app).waitFor({ state: "detached" });
   assert.equal(
@@ -866,7 +866,7 @@ test("Save initiation invalidates a pending send", async (t) => {
   await waitForRequests(app.draftsSeen, 1);
   await app
     .outputs()
-    .getByRole("button", { name: "Save revision", exact: true })
+    .getByRole("button", { name: "Save draft", exact: true })
     .click();
   await app.outputs().locator('[data-role="outputs-history"] [data-version="3"]').waitFor();
   sendGate.resolve(success("Late pre-save suggestion"));

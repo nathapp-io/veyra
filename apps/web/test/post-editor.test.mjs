@@ -65,7 +65,7 @@ test("AC-6: clean Post draft follows the latest reloaded head", async (t) => {
   const h = await open(t, topic, revisionView(topic.id, "Post", { history: [entry(topic, 2, "r2")], choices: [choice(2)] }));
   h.fixture.setView(topic.id, "Post", revisionView(topic.id, "Post", { history: [entry(topic, 3, "r3"), entry(topic, 2, "r2")], choices: [choice(2)] }));
   const refreshed = wait(h.page, endpoint(topic));
-  await h.outputs().getByRole("button", { name: "Reload outputs" }).click(); await refreshed;
+  await h.outputs().getByRole("button", { name: "Reload drafts" }).click(); await refreshed;
   // The reply arrives before the page commits it, so wait for the new draft.
   await h.page.waitForFunction(() => document.querySelector('[data-role="outputs-draft"]')?.value === "r3");
 });
@@ -77,7 +77,7 @@ test("AC-7/8: first delayed response preserves typed text and Reload preserves h
   await h.waitForCollection([topic.id]); const request = h.page.waitForRequest(r => new URL(r.url()).pathname===endpoint(topic)); await h.openOutputs(topic.id); await request;
   const draft = h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("typed while loading"); gate.resolve(); await h.page.waitForFunction(() => document.querySelector('[data-role="outputs-draft"]')?.value === "typed while loading");
   h.fixture.setView(topic.id, "Post", revisionView(topic.id, "Post", { history: [entry(topic, 3, "r3")], choices: [choice(2)] }));
-  const refreshed=wait(h.page, endpoint(topic)); await h.outputs().getByRole("button", {name:"Reload outputs"}).click(); await refreshed;
+  const refreshed=wait(h.page, endpoint(topic)); await h.outputs().getByRole("button", {name:"Reload drafts"}).click(); await refreshed;
   assert.equal(await draft.inputValue(), "typed while loading"); delay = false;
 });
 
@@ -86,7 +86,7 @@ test("AC-9: matching held text becomes clean when Reload confirms it as head", a
   const h=await open(t,topic,revisionView(topic.id,"Post",{history:[entry(topic,2,"old")],choices:[choice(1)]}));
   const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("confirmed held text");
   h.fixture.setView(topic.id,"Post",revisionView(topic.id,"Post",{history:[entry(topic,3,"confirmed held text")],choices:[choice(1)]}));
-  const refreshed=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await refreshed; await settled(h.page);
+  const refreshed=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload drafts"}).click(); await refreshed; await settled(h.page);
   const dialogs=[]; h.page.on("dialog",d=>{dialogs.push(d.message());void d.dismiss();});
   await h.outputs().getByRole("button",{name:"Back to topic"}).click(); assert.deepEqual(dialogs,[]);
 });
@@ -105,7 +105,7 @@ test("AC-11/12: saves Post with exact selected brief and Post head", async (t) =
   ]) {
     const h=await open(t,topic,revisionView(topic.id,"Post",{history,choices:[choice(2),choice(1)]}));
     const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill(text); await h.outputs().locator('[data-role="outputs-brief"]').selectOption(snapshotId(snap));
-    const saved=wait(h.page,endpoint(topic),"POST"); await h.outputs().getByRole("button",{name:"Save revision"}).click(); assert.equal((await saved).status(),201);
+    const saved=wait(h.page,endpoint(topic),"POST"); await h.outputs().getByRole("button",{name:"Save draft"}).click(); assert.equal((await saved).status(),201);
     assert.deepEqual(JSON.parse(h.requests.filter(r=>r.method==="POST")[0].body),{snapshotId:snapshotId(snap),expectedHeadId:head,text});
   }
 });
@@ -113,8 +113,8 @@ test("AC-11/12: saves Post with exact selected brief and Post head", async (t) =
 test("AC-13/14: rejected save reload retains clean prior head and prompts on exit", async (t) => {
   const topic=post(10,"Conflict"); const r3=revisionView(topic.id,"Post",{history:[entry(topic,3,"r3")],choices:[choice(2),choice(1)]}); const r4=revisionView(topic.id,"Post",{history:[entry(topic,4,"r4"),entry(topic,3,"r3")],choices:[choice(2),choice(1)]});
   const h=await open(t,topic,r3,{intercept:async({route,request,url,fixture})=>{if(request.method()==="POST"&&url.pathname===endpoint(topic)){fixture.setView(topic.id,"Post",r4);await route.fulfill(httpError(409));return true;}return false;}});
-  const draft=h.outputs().locator('[data-role="outputs-draft"]'); await h.page.waitForFunction(() => !document.querySelector('[data-role="outputs-save"]')?.disabled); await h.outputs().locator('[data-role="outputs-brief"]').selectOption(snapshotId(1)); await h.outputs().getByRole("button",{name:"Save revision"}).click(); await h.outputs().locator('[data-role="outputs-save-error"]').waitFor();
-  const reload=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload outputs"}).click(); await reload; await settled(h.page); assert.equal(await draft.inputValue(),"r3");
+  const draft=h.outputs().locator('[data-role="outputs-draft"]'); await h.page.waitForFunction(() => !document.querySelector('[data-role="outputs-save"]')?.disabled); await h.outputs().locator('[data-role="outputs-brief"]').selectOption(snapshotId(1)); await h.outputs().getByRole("button",{name:"Save draft"}).click(); await h.outputs().locator('[data-role="outputs-save-error"]').waitFor();
+  const reload=wait(h.page,endpoint(topic)); await h.outputs().getByRole("button",{name:"Reload drafts"}).click(); await reload; await settled(h.page); assert.equal(await draft.inputValue(),"r3");
   const dialogs=[]; h.page.on("dialog",d=>{dialogs.push(d.message());void d.dismiss();}); await h.outputs().getByRole("button",{name:"Back to topic"}).click(); assert.equal(dialogs.length,1);
 });
 

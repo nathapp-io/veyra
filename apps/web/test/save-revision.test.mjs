@@ -426,7 +426,7 @@ test("AC-6: Save revision cannot submit without an eligible brief selection", as
     topic.id,
     "Post",
   );
-  await outputs().getByText("Freeze a brief first.", { exact: true }).waitFor();
+  await outputs().getByText("Confirm the brief to start writing.", { exact: true }).waitFor();
   const { save, draft } = controls(outputs);
   await setDraft(page, "Text without an eligible brief");
   assert.equal(await draft.inputValue(), "Text without an eligible brief");
@@ -485,7 +485,7 @@ test("AC-6: Save revision cannot submit while a revisions load is pending", asyn
     );
     const reloaded = waitForResponse(page, topic.id, "Post", "GET");
     await outputs()
-      .getByRole("button", { name: "Reload outputs", exact: true })
+      .getByRole("button", { name: "Reload drafts", exact: true })
       .click();
     await requested;
     assert.equal(await save.isDisabled(), true, "save is disabled while loading");
@@ -540,7 +540,7 @@ test("AC-6: Save revision cannot submit after a failed load and returns after a 
   failReads = true;
   const failed = waitForResponse(page, topic.id, "Post", "GET");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await failed;
   await outputs().locator('[data-role="outputs-error"]').waitFor();
@@ -915,7 +915,7 @@ test("AC-9: Reload after a conflict retains the draft and shows the newly confir
 
   const reloaded = waitForResponse(page, topic.id, "Post", "GET");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   await outputs()
@@ -1000,7 +1000,7 @@ test("AC-10: Reload that flags the selected brief requires explicit selection of
   fixture.setView(topic.id, "Post", flagged);
   const reloaded = waitForResponse(page, topic.id, "Post", "GET");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   await savedText(outputs, "Flagged head").waitFor();
@@ -1506,7 +1506,7 @@ for (const width of [390, 768, 1440]) {
     assert.equal(await editor.count(), 1, "the label names one editor");
 
     const save = outputs().getByRole("button", {
-      name: "Save revision",
+      name: "Save draft",
       exact: true,
     });
     assert.equal(await save.count(), 1, "one Save revision action");
@@ -1634,7 +1634,7 @@ test("a save that persisted with a lost response is revealed by a manual Reload 
 
   const reloaded = waitForResponse(page, topic.id, "Post", "GET");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   await savedText(outputs, "Second").waitFor();

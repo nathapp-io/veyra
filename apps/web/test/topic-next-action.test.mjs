@@ -94,6 +94,13 @@ test("AC-1 a library card for a topic with no source and no output shows Generat
   assert.equal(await action.isVisible(), true);
 });
 
+test("US-006 AC-4 progress shows Brief 2 confirmed", async (t) => {
+  const h = await studio(t, { active: [topic], intercept: serve({ rows: [row({ brief: 2, hasSource: true, verified: true })] }) });
+  await h.waitForCollection([topic.id]);
+  await card(h.page).getByText("Brief 2 confirmed", { exact: true }).waitFor();
+  assert.equal(await card(h.page).getByText("Brief 2 frozen", { exact: true }).count(), 0);
+});
+
 test("AC-2 activating that button opens the topic with address parameter section=studio", async (t) => {
   const h = await studio(t, { active: [topic], intercept: serve({ rows: [row()] }) });
   await h.waitForCollection([topic.id]);

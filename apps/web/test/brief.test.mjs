@@ -108,6 +108,7 @@ test("AC-3: an empty brief shows a draft state and guidance to verify a claim in
   await guidance.waitFor();
   assert.match(await guidance.textContent(), /verify a claim in research/i);
   assert.equal(await brief().locator('[data-role="brief-verified"]').count(), 0);
+  await brief().getByText("No confirmed briefs yet.", { exact: true }).waitFor();
   assert.equal(
     await brief().locator('[data-role="brief-history"] > li').count(),
     0,
@@ -561,7 +562,7 @@ test("AC-13: a Research round trip whose returning refresh fails keeps the confi
   );
 
   // The unrefreshed preview cannot be frozen: a successful reload is required.
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   const message = brief().locator('[data-role="freeze-message"]');
   await message.waitFor();
   assert.match(
@@ -589,7 +590,7 @@ test("AC-13: a Research round trip whose returning refresh fails keeps the confi
   );
   assert.equal(writes(requests, topic.id).length, 0, "reloading never writes");
 
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await page.waitForFunction(
     () =>
       document

@@ -1107,7 +1107,7 @@ test("AC-8: changing the saved revision clears stale cut controls and late revie
       response.request().method() === "GET"
     );
   });
-  await h.page.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await h.page.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await reloaded;
   await waitOutputsIdle(h.page);
   await h.outputs().locator('[data-role="video-preview-open"]').waitFor();
@@ -1164,7 +1164,7 @@ test("AC-8: changing topic clears stale launch controls even when an older respo
   // Delay a Reload's revisions answer for the first topic, then leave the
   // topic for the second while the old request is still pending.
   holdFirst = true;
-  await h.page.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await h.page.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await holdStarted.promise;
   await h.closeDetail();
   await openOutputsFor(h, second.id, "Post");

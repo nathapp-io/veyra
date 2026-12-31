@@ -215,7 +215,7 @@ test("AC-9 and AC-10: duplicate confirm and pending locks", async (t) => {
   await confirmBtn(h).click({ force: true, timeout: 500 }).catch(() => {});
   await h.page.getByText("Recording decision…").waitFor();
   assert.equal(await h.outputs().locator('[data-role="outputs-save"]').isDisabled(), true);
-  assert.equal(await h.outputs().getByRole("button", { name: "Reload outputs" }).isDisabled(), true);
+  assert.equal(await h.outputs().getByRole("button", { name: "Reload drafts" }).isDisabled(), true);
   assert.equal(await h.outputs().getByRole("button", { name: "Video", exact: true }).isDisabled(), true);
   assert.equal(h.requests.filter(isDecision).length, 1);
   g.release();
@@ -320,7 +320,7 @@ for (const [name, handler] of Object.entries(bad)) {
     await confirmBtn(h).click();
     await h.outputs().locator('[data-role="decision-error"]').waitFor();
     // Failed manual Reload (incomplete view) keeps the block.
-    await h.outputs().getByRole("button", { name: "Reload outputs" }).click();
+    await h.outputs().getByRole("button", { name: "Reload drafts" }).click();
     await h.outputs().locator('[data-role="outputs-error"]').waitFor();
     assert.deepEqual(await actions(h), []);
     // Kind switch round trip keeps the block.
@@ -362,7 +362,7 @@ for (const [name, mutate] of Object.entries(malformed)) {
     await confirmBtn(h).click();
     await h.outputs().locator('[data-role="decision-error"]').waitFor();
     h.fixture.setView(topic.id, "Post", mk());
-    await h.outputs().getByRole("button", { name: "Reload outputs" }).click();
+    await h.outputs().getByRole("button", { name: "Reload drafts" }).click();
     await h.outputs().locator('[data-role="outputs-error"]').waitFor();
     assert.deepEqual(await actions(h), []);
     assert.equal(h.requests.filter(isDecision).length, 1);
@@ -381,7 +381,7 @@ test("AC-15: manual Reload after a lost response offers only the returned head's
   await confirmBtn(h).click();
   await h.outputs().locator('[data-role="decision-error"]').waitFor();
   assert.deepEqual(await actions(h), []);
-  await h.outputs().getByRole("button", { name: "Reload outputs" }).click();
+  await h.outputs().getByRole("button", { name: "Reload drafts" }).click();
   await h.outputs().locator('[data-role="decision-error"]').waitFor({ state: "hidden" });
   assert.deepEqual(await actions(h), []);
   assert.equal(await h.outputs().locator('[data-role="review-primary"]').textContent(), "Approved");
@@ -394,7 +394,7 @@ test("AC-15: manual Reload after a lost response offers only the returned head's
   await act(h2, "Approve r2").click();
   await confirmBtn(h2).click();
   await h2.outputs().locator('[data-role="decision-error"]').waitFor();
-  await h2.outputs().getByRole("button", { name: "Reload outputs" }).click();
+  await h2.outputs().getByRole("button", { name: "Reload drafts" }).click();
   await h2.outputs().locator('[data-role="decision-error"]').waitFor({ state: "hidden" });
   assert.deepEqual(await actions(h2), ["Approve r2", "Request changes"]);
   assert.equal(h2.requests.filter(isDecision).length, 1);

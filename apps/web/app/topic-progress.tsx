@@ -188,7 +188,7 @@ export function Progress({
     <div className="progress-card">
       <p>
         {row.brief
-          ? "Brief " + row.brief + " frozen"
+          ? "Brief " + row.brief + " confirmed"
           : row.verified
             ? "Verified evidence"
             : row.hasSource

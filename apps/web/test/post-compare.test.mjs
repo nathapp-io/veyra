@@ -58,11 +58,11 @@ test("AC-5: multiline markup in saved comparison remains literal text", async (t
 test("AC-9 and AC-10: successful reload and save close comparison", async (t) => {
   const { outputs } = await opened(t);
   await outputs.getByRole("button", { name: "Compare r1", exact: true }).click();
-  await outputs.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await outputs.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await outputs.locator('[data-role="post-comparison"]').waitFor({ state: "hidden" });
   await outputs.getByRole("button", { name: "Compare r1", exact: true }).click();
   await outputs.locator('[data-role="outputs-draft"]').fill("New saved revision");
-  await outputs.getByRole("button", { name: "Save revision", exact: true }).click();
+  await outputs.getByRole("button", { name: "Save draft", exact: true }).click();
   await outputs.locator('[data-role="post-comparison"]').waitFor({ state: "hidden" });
 });
 

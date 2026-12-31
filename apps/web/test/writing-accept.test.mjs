@@ -37,7 +37,7 @@ function assertSingleSave(ui, expectedHeadId = revisionId(72)) {
 async function saveRevision(ui) {
   const response = ui.page.waitForResponse(r =>
     r.request().method() === "POST" && new URL(r.url()).pathname === endpoint(ui.topic.id));
-  await Promise.all([response, ui.root.getByRole("button", { name: "Save revision" }).click()]);
+  await Promise.all([response, ui.root.getByRole("button", { name: "Save draft" }).click()]);
   await ui.root.getByText("Saving revision…", { exact: true }).waitFor({ state: "hidden" });
 }
 

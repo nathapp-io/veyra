@@ -331,9 +331,9 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
       </section>}
     </section>
     <section aria-label="Save reviewed drafts"><h3>Confirm evidence, then save drafts</h3>
-      <p>Only already verified claims in the current frozen snapshot can be confirmed here. To verify or freeze evidence, use Research and Brief in Edit details.</p>
+      <p>Only already verified claims in the current confirmed snapshot can be confirmed here. To verify claims or confirm the brief, use Research and Brief in Edit details.</p>
       {!data && <p>Checking current snapshots and saved heads…</p>}
-      {data && !snapshot && <p>No current eligible snapshot. Review evidence and freeze a brief before saving.</p>}
+      {data && !snapshot && <p>No current eligible snapshot. Review evidence and confirm the brief before saving.</p>}
       {snapshot?.claims.map(c => <label key={c.id}><input type="checkbox" disabled={pending} aria-label={`Confirm claim: ${c.text}`} checked={confirmed.includes(c.id)} onChange={e => setConfirmed(s => e.target.checked ? [...s, c.id] : s.filter(id => id !== c.id))}/>{c.text} · {c.citation}</label>)}
       <button className="primary" type="button" disabled={disabled || !canSave} onClick={() => snapshot && void action({kind: "save", requestId: crypto.randomUUID(), expectedVersion: run.version, snapshotId: snapshot.id, confirmedClaimIds: confirmed, outputs: picked.map(output => ({output, candidateVersion: output === "Post" ? post!.version : video!.version, expectedHeadId: data?.heads[output]?.id ?? null})), jobId: picked.includes("Video") ? run.renderJobId ?? null : null})}>Save selected drafts</button>
     </section>

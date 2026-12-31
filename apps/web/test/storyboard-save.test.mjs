@@ -142,7 +142,7 @@ const draftArea = (h) => h.outputs().locator('[data-role="outputs-draft"]');
 const historyRows = (h) =>
   h.outputs().locator('[data-role="outputs-history"] > li');
 const reloadOutputs = (h) =>
-  h.outputs().getByRole("button", { name: "Reload outputs", exact: true });
+  h.outputs().getByRole("button", { name: "Reload drafts", exact: true });
 const backToTopic = (h) =>
   h.outputs().getByRole("button", { name: "Back to topic", exact: true });
 const kindButton = (h, kind) =>
@@ -391,7 +391,7 @@ test("AC-3: no eligible brief prevents Save", async (t) => {
   await reloaded;
   await h
     .outputs()
-    .getByText("Freeze a brief first.", { exact: true })
+    .getByText("Confirm the brief to start writing.", { exact: true })
     .waitFor();
   await waitForSaveDisabled(h);
   assert.equal(await briefSelect(h).count(), 0, "no brief choice is offered");
