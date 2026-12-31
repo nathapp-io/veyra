@@ -461,10 +461,16 @@ export default function Social() {
         <a href="/social/demo" target="_blank" rel="noopener">
           Try Demo Mode ↗
         </a>
-        <span className="pill">
-          {b.durable ? "PostgreSQL" : "Temporary demo · resets on restart"} ·{" "}
-          {b.live ? "Live controls enabled" : "Manual delivery"}
-        </span>
+        {!b.durable && (
+          <details className="demo-note">
+            <summary>Demo</summary>
+            <p>
+              Posts and accounts are kept in memory and cleared when the API
+              restarts.{!b.live && " Nothing is posted for you."}
+            </p>
+          </details>
+        )}
+        {b.live && <span className="pill">Live controls enabled</span>}
         <button onClick={() => refresh(key)} disabled={busy}>
           Refresh
         </button>

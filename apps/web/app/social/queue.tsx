@@ -6,6 +6,19 @@ import { ProductionActions, VideoProject } from "./video";
 import { Attachment } from "./library";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
 
+// Counts every active destination of a post, including those a filter hides.
+function postedStatus(posts: Delivery[], plan: string) {
+  const active = posts.filter(
+    (p) => p.plan === plan && p.state !== "cancelled",
+  );
+  if (active.length < 2) return undefined;
+  const done = active.filter((p) => p.state === "recorded").length;
+  if (!done) return "Not posted yet";
+  return done === active.length
+    ? "Posted to all " + done
+    : done + " of " + active.length + " posted";
+}
+
 export function Queue({
   filtered,
   save,
@@ -205,7 +218,11 @@ export function Queue({
           date = local(p.at).slice(0, 10),
           open = !["recorded", "cancelled"].includes(p.state),
           editable = open && (!p.dispatch || p.dispatch.state === "queued"),
-          stale = b.stale.includes(p.id);
+          stale = b.stale.includes(p.id),
+          posted =
+            !calendar && !production
+              ? postedStatus(b.posts, p.plan)
+              : undefined;
         return (
           <div
             key={p.id}
@@ -223,7 +240,8 @@ export function Queue({
                       (q) => q.production?.cut && !b.stale.includes(q.id),
                     ).length
                   }{" "}
-                  renditions reviewed · Each account needs separate approval
+                  of {linked.length} versions reviewed · Each account needs
+                  separate approval
                 </span>
                 <span>
                   Review the script and cut once for all linked accounts.
@@ -276,7 +294,7 @@ export function Queue({
               )}
               {drafts.get(p.id).rendition && (
                 <p>
-                  Approve or discard rendition changes before changing delivery.
+                  Approve or discard video changes before changing delivery.
                 </p>
               )}
               {p.campaign && <span>Campaign · {p.campaign}</span>}
@@ -296,19 +314,7 @@ export function Queue({
               {p.attachment && (
                 <Attachment file={p.attachment} secret={secret} />
               )}
-              {!calendar &&
-                !production &&
-                filtered.filter((q) => q.plan === p.plan).length > 1 && (
-                  <span>
-                    {
-                      filtered.filter(
-                        (q) => q.plan === p.plan && q.state === "recorded",
-                      ).length
-                    }{" "}
-                    of {filtered.filter((q) => q.plan === p.plan).length}{" "}
-                    destinations recorded in this view
-                  </span>
-                )}
+              {posted && <span>{posted}</span>}
               <p>{p.text}</p>
               <div className="line">
                 {p.source && (

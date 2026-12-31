@@ -64,3 +64,42 @@ test("dates are plain and the time zone is stated once", async (t) => {
     .waitFor();
   assert.equal(await page.getByText(/Week of/).count(), 0);
 });
+
+test("the demo badge explains itself and live stays visible", async (t) => {
+  const page = await open(t, board());
+  const note = page.getByText(/cleared when the API restarts/);
+  assert.equal(await note.isVisible(), false);
+  await page.locator(".demo-note summary").click();
+  assert.equal(await note.isVisible(), true);
+  assert.equal(await page.getByText("Live controls enabled").count(), 0);
+  const live = await open(t, board({ durable: true, live: true }));
+  await live.getByText("Live controls enabled", { exact: true }).waitFor();
+  assert.equal(await live.locator(".demo-note").count(), 0);
+});
+test("posted status counts destinations hidden by a filter", async (t) => {
+  const posts = [
+    delivery(),
+    delivery({ id: "p2", account: "two", state: "recorded" }),
+    delivery({ id: "p3", account: "two", state: "cancelled" }),
+  ];
+  const page = await open(
+    t,
+    board({ posts }),
+    "/social?section=Posts&status=draft",
+  );
+  await page.getByText("1 of 2 posted", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Not posted yet").count(), 0);
+});
+for (const [state, text] of [
+  ["draft", "Not posted yet"],
+  ["recorded", "Posted to all 2"],
+])
+  test("posted status reads " + text, async (t) => {
+    const posts = [
+      delivery({ state }),
+      delivery({ id: "p2", account: "two", state }),
+    ];
+    const page = await open(t, board({ posts }), "/social?section=Posts");
+    await page.getByText(text, { exact: true }).first().waitFor();
+    assert.equal(await page.getByText(text, { exact: true }).count(), 2);
+  });
