@@ -7,12 +7,6 @@
 .studio-work {
   max-width: 1280px;
 }
-.studio-work .wordmark {
-  font-size: 22px;
-  font-weight: 800;
-  color: var(--ink);
-  margin-right: auto;
-}
 .studio-work .tabs {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -172,9 +166,6 @@
   .studio-work .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .studio-work .title {
-    margin-top: 12px;
-  }
   .studio-work .stats button {
     padding: 12px;
   }
@@ -312,25 +303,7 @@
 .production-room .studio-run {
   min-width: 0;
 }
-.studio-work > .title {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-.studio-work > .title h1 {
-  white-space: nowrap;
-}
 @media (max-width: 640px) {
-  .studio-work > .title {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .studio-work > .title h1 {
-    grid-column: 1/-1;
-  }
-  .studio-work > .title button {
-    font-size: 14px;
-    padding: 8px;
-  }
   .studio-work .box label select {
     width: 100%;
     display: block;
@@ -359,7 +332,6 @@
  .studio-work .tabs button {flex:1 0 auto;font-size:13px;white-space:nowrap;padding:7px;min-height:44px}
  .studio-work .studio-top {gap:6px;margin-bottom:10px}
  .studio-work.composing .studio-top .pill {order:3;margin:0}
- .studio-work.composing .studio-top a[target] {display:none}
  .studio-work.composing .tabs {margin-top:4px}
  .studio-work .production-room nav.line {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -380,9 +352,11 @@
 
 .studio-work .demo-note summary {display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:18px;background:#312d57;color:#d6cfff;font-size:13px;cursor:pointer}
 .studio-work .demo-note p {max-width:320px;margin-top:6px;color:var(--soft);font-size:13px}
-.studio-work .studio-top .demo-note {margin-left:auto}
+.studio-work .studio-top h1 {margin-right:auto}
+.studio-work .studio-top .pill {margin-left:0}
+.studio-work .studio-top {margin-bottom:22px}
 @media(max-width:640px){
- .studio-work .studio-top .demo-note {margin-left:0}
+ .studio-work .studio-top > .primary,.studio-work .studio-top > .refresh ~ button {flex:1 1 45%}
  .studio-work.composing .studio-top .demo-note {order:3}
 }
 

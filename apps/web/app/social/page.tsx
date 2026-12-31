@@ -284,7 +284,6 @@ export default function Social() {
   if (!board)
     return (
       <div className="social studio-login">
-        <a href="/">← Veyra</a>
         <h1>Social studio</h1>
         <p>Plan posts, manage accounts and review results in one workspace.</p>
         <a href="/social/demo" target="_blank" rel="noopener">
@@ -478,12 +477,7 @@ export default function Social() {
       className={"social studio-work" + (tab === "Compose" ? " composing" : "")}
     >
       <div className="line studio-top">
-        <a href="/" className="wordmark">
-          Veyra
-        </a>
-        <a href="/social/demo" target="_blank" rel="noopener">
-          Try Demo Mode ↗
-        </a>
+        <h1 hidden={tab === "Compose"}>Social studio</h1>
         {!b.durable && (
           <details className="demo-note">
             <summary>Demo</summary>
@@ -494,22 +488,25 @@ export default function Social() {
           </details>
         )}
         {b.live && <span className="pill">Live controls enabled</span>}
-        <button onClick={() => refresh(key)} disabled={busy}>
+        <button
+          className="refresh"
+          onClick={() => refresh(key)}
+          disabled={busy}
+        >
           Refresh
         </button>
-      </div>
-      <div className="line title" hidden={tab === "Compose"}>
-        <h1>Social studio</h1>
         <button
-          disabled={!b.accounts.length || tab === "Compose" || busy}
+          hidden={tab === "Compose"}
+          disabled={!b.accounts.length || busy}
           onClick={() => compose(undefined, undefined, true)}
         >
           Create AI video
         </button>
         <button
           className="primary"
+          hidden={tab === "Compose"}
           onClick={() => compose()}
-          disabled={!b.accounts.length || tab === "Compose" || busy}
+          disabled={!b.accounts.length || busy}
         >
           ＋ New post
         </button>
@@ -943,7 +940,10 @@ export default function Social() {
         </PreviewDialog>
       )}
       <footer className="time-note">
-        All times are Malaysia time (MYT, UTC+8).
+        All times are Malaysia time (MYT, UTC+8).{" "}
+        <a href="/social/demo" target="_blank" rel="noopener">
+          Try Demo Mode ↗
+        </a>
       </footer>
     </div>
   );

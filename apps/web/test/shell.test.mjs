@@ -130,3 +130,110 @@ test("Nax-AI opens over a topic and Escape closes only the dialog", async (t) =>
   await dialog.waitFor({ state: "detached" });
   assert.equal(await detail().isVisible(), true);
 });
+
+const board = (changes = {}) => ({
+  version: 1,
+  brands: ["Example"],
+  accounts: [
+    {
+      id: "one",
+      brand: "Example",
+      name: "one",
+      network: "instagram",
+      language: "English",
+      paused: false,
+    },
+  ],
+  posts: [],
+  inbox: [],
+  stale: [],
+  durable: false,
+  live: false,
+  ...changes,
+});
+async function social(t, { path = "/social", data = board(), ...size } = {}) {
+  const { page } = await studio(t, { ...collections, ...size });
+  await page.route("**/api/social**", (route) =>
+    data
+      ? route.fulfill({ json: { ret: 0, data } })
+      : route.fulfill({ status: 401, json: { ret: 1 } }),
+  );
+  await page.goto(studioBase() + path);
+  return page;
+}
+
+for (const [name, options, ready] of [
+  ["Social Studio", {}, "＋ New post"],
+  ["Demo Mode", { path: "/social/demo" }, "Reset demo"],
+  ["the owner key page", { data: null }, "Retry"],
+])
+  test(name + " shows the rail with links back to the library", async (t) => {
+    const page = await social(t, options);
+    await page.getByRole("button", { name: ready }).waitFor();
+    assert.equal(
+      await item(page, "Social studio").getAttribute("aria-current"),
+      "page",
+    );
+    assert.equal(await item(page, "Topics").getAttribute("href"), "/");
+    assert.equal(
+      await item(page, "Archive").getAttribute("href"),
+      "/?archive=1",
+    );
+    assert.equal(await page.title(), "Social studio · Veyra");
+  });
+
+test("Social studio opens in the same tab from the library", async (t) => {
+  const { page, waitForCollection } = await studio(t, collections);
+  await waitForCollection([one.id]);
+  await page.route("**/api/social**", (route) =>
+    route.fulfill({ json: { ret: 0, data: board() } }),
+  );
+  assert.equal(await item(page, "Social studio").getAttribute("target"), null);
+  await item(page, "Social studio").click();
+  await page.getByRole("button", { name: "＋ New post" }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: "Social studio" })
+    .waitFor();
+});
+
+test("leaving an unfinished Social draft through the rail asks first", async (t) => {
+  const page = await social(t);
+  await page.getByRole("button", { name: "＋ New post" }).click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Half written");
+  // The click settles only once the browser's leave warning is answered.
+  const types = [];
+  page.once("dialog", (dialog) => {
+    types.push(dialog.type());
+    return dialog.dismiss();
+  });
+  await item(page, "Topics").click();
+  assert.deepEqual(types, ["beforeunload"]);
+  assert.equal(await title.inputValue(), "Half written");
+});
+
+test("Social Studio has one header, Nax-AI in place and a demo link", async (t) => {
+  const page = await social(t);
+  await page.getByRole("button", { name: "＋ New post" }).waitFor();
+  assert.equal(await page.locator(".wordmark").count(), 0);
+  assert.equal(
+    await page
+      .locator(".time-note")
+      .getByRole("link", { name: "Try Demo Mode" })
+      .getAttribute("href"),
+    "/social/demo",
+  );
+  const before = page.url();
+  await item(page, "Nax-AI").click();
+  await page.locator("dialog.ai-dialog").waitFor();
+  assert.equal(page.url(), before);
+});
+
+for (const path of ["/social", "/social/demo"])
+  for (const width of [390, 1000])
+    test(path + " fits beside the rail at " + width + " px", async (t) => {
+      const page = await social(t, { path, width });
+      await item(page, "Social studio").waitFor();
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      assert.ok(await fits(page));
+    });
