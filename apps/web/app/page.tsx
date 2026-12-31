@@ -773,6 +773,14 @@ export default function Studio() {
               </svg>
               New topic
             </button>
+            {/* The phone bar has no room for Archive. */}
+            <button
+              type="button"
+              className="secondary phone-only"
+              onClick={() => selectCollection(collection === "archived" ? "active" : "archived")}
+            >
+              {collection === "archived" ? "Show topics" : "Show archive"}
+            </button>
           </div>
 
           <div className="tools">

@@ -1575,3 +1575,21 @@ dialog.outputting { width: min(1040px, 94vw); }
 .topic-brand-choice .info { padding-bottom: 13px; font-size: 13px; }
 .topic-brand-choice [role="alert"] { flex-basis: 100%; color: var(--coral); }
 .run-consent [aria-label="Brand being sent"] :is(p, li) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.phone-only { display: none; }
+@media (max-width: 900px) {
+  #studio-rail nav .wide-only { display: none; }
+  .phone-only { display: inline-flex; }
+}
+.review-page { display: grid; gap: 22px; max-width: 900px; align-content: start; }
+.review-page section, .review-page details { display: grid; gap: 12px; }
+.review-page h2 { font-size: 17px; }
+.review-page h2 .muted { margin-left: 6px; font-weight: 400; }
+.review-page summary { display: list-item; min-height: 44px; padding: 11px 0; cursor: pointer; }
+.review-page .empty a { color: inherit; }
+.review-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.review-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; padding: 14px 18px; }
+.review-list li > div:first-child { flex: 1 1 260px; min-width: 0; display: grid; gap: 4px; }
+.review-list h3 { font-size: 15px; overflow-wrap: anywhere; }
+.review-list p { color: var(--soft); font-size: 14px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.review-actions a { display: inline-flex; align-items: center; text-decoration: none; border-radius: 10px; }

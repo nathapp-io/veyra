@@ -100,12 +100,17 @@ test("a phone shows the rail as one bottom row clear of the page", async (t) => 
     0,
   );
   const boxes = await Promise.all(
-    ["Topics", "Archive", "Brands", "Social studio", "Nax-AI"].map((name) =>
+    ["Review", "Topics", "Brands", "Social studio", "Nax-AI"].map((name) =>
       item(page, name).boundingBox(),
     ),
   );
   assert.equal(new Set(boxes.map((b) => Math.round(b.y))).size, 1);
   assert.ok(boxes.every((b) => b.height >= 44 && b.y > 600));
+  assert.equal(await item(page, "Archive").isVisible(), false);
+  await page.getByRole("button", { name: "Show archive" }).click();
+  await page.getByRole("heading", { level: 1, name: "Archive" }).waitFor();
+  await page.getByRole("button", { name: "Show topics" }).click();
+  await page.getByRole("heading", { level: 1, name: "Topics" }).waitFor();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   const footer = await page.locator("footer").boundingBox();
   const bar = await page.locator("#studio-rail").boundingBox();
