@@ -39,6 +39,7 @@ Starting a draft takes a form, a review of the exact request and a confirmation,
 - The Overview of a topic with a brand gains `Let Veyra draft this`. New topic has the same choice, never ticked in advance.
 - A picked topic is drafted when its brand is at `Draft only` and it is active, has no draft run, no saved Post or script, and at least one source excerpt to write from.
 - The Overview says what a picked topic waits for: its turn, today's limit, a source, or a brand that is off, paused or ended.
+- A pick belongs to the brand the topic had then. Another brand needs a new pick.
 - A pick is used once. When the run starts the pick is cleared, and Veyra never starts that topic again by itself.
 
 ### R3 Starting drafts
@@ -46,7 +47,7 @@ Starting a draft takes a form, a review of the exact request and a confirmation,
 - Veyra looks for work about once a minute, takes the oldest pick first, and writes one automatic draft at a time.
 - It starts a run with the same preparation, evidence rules and limits as one started by hand. The run records that Veyra started it, under which consent, and the exact text it was allowed to send.
 - The daily limit counts runs started by Veyra for that brand since midnight, Malaysia time, whatever became of them.
-- No new draft starts while five automatic drafts wait for the creator, so work does not pile up.
+- No new draft starts while five automatic drafts are unsaved, so work does not pile up. Stopped runs and archived topics do not count.
 - A restart, or two processes, never starts the same topic twice.
 
 ### R4 Waiting and finishing
@@ -64,7 +65,7 @@ Starting a draft takes a form, a review of the exact request and a confirmation,
 
 ### R6 Seeing what happened
 
-- The brand shows today's drafts against the limit, the AI requests of its automatic runs today and in the last 30 days, and the end date.
+- The brand shows today's drafts against the limit, the AI requests of the drafts started today and in the last 30 days, and the end date.
 - Rows on Review that came from Veyra's own runs say `Prepared by Veyra`. The run page says the same, with the date of the consent.
 - A consent that ends within three days is listed on Review with `Renew or let it end`.
 
