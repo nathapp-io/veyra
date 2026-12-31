@@ -3,7 +3,7 @@
   "feature": "one-clear-path",
   "branchName": "feat/one-clear-path",
   "createdAt": "2026-12-31T04:56:19.711Z",
-  "updatedAt": "2026-12-31T05:53:05.020Z",
+  "updatedAt": "2026-12-31T06:24:51.652Z",
   "userStories": [
     {
       "id": "US-001",
@@ -448,14 +448,20 @@
       "dependencies": [
         "US-004"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "complex",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 14 criteria -> complex (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "complex",
+        "modelTier": "balanced",
+        "agent": "native",
+        "initialAgent": "native",
+        "initialModelTier": "balanced",
+        "tierSource": "classifier"
       },
       "contextFiles": [
         "apps/web/app/page.tsx",
@@ -522,7 +528,8 @@
         },
         "costUsd": 0.000023310000000000002,
         "decidedAt": "2026-12-31T05:00:09.705Z"
-      }
+      },
+      "storyGitRef": "e0c843a8243d516661681928d00c499bcc5220c4b8e6d94f8192710ad0fef38e"
     },
     {
       "id": "US-006",
