@@ -32,8 +32,26 @@ model Topic {
   style               String?
   archived            Boolean          @default(false)
   seq                 Int              @unique @default(autoincrement())
+  /// The brand the next draft run follows. Runs keep their own copy.
+  brandId             String?          @db.Uuid
+  brand               BrandProfile?    @relation(fields: [brandId], references: [id], onDelete: SetNull)
 
+  @@index([brandId])
   @@map("topics")
+}
+
+/// Writing guidance only: no account, credential or evidence.
+model BrandProfile {
+  id       String  @id @db.Uuid
+  name     String
+  /// The name in one case and one Unicode form, so it is unique either way.
+  nameKey  String  @unique
+  revision Int
+  guide    Json
+  seq      Int     @unique @default(autoincrement())
+  topics   Topic[]
+
+  @@map("brand_profiles")
 }
 
 model ResearchSource {

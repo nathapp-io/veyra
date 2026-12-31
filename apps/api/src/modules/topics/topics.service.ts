@@ -6,6 +6,7 @@ import {
   TOPIC_STORE,
   type PreviewArtifactKind,
   type MotionBytesKind,
+  type TopicChange,
   type TopicStore,
   type MediaConflict,
   TopicStorageUnavailableError,
@@ -389,7 +390,7 @@ export class TopicsService {
     return this.existing(() => this.store.setClaimStatus(id, claimId, status));
   }
 
-  async patchTopic(id: string, change: { title: string } | { archived: boolean }): Promise<Topic> {
+  async patchTopic(id: string, change: TopicChange): Promise<Topic> {
     const saved = await this.callStore(() => this.store.patchTopic(id, change));
     if (saved === null) {
       throw new NotFoundException();
