@@ -20,6 +20,8 @@ export default {
       { source: "/api/social/sync", destination: `${API}/social/sync` },
       { source: "/api/social/grants", destination: `${API}/social/grants` },
       { source: "/api/social", destination: `${API}/social` },
+      { source: "/api/social/versions/preview", destination: `${API}/social/versions/preview` },
+      { source: "/api/social/versions", destination: `${API}/social/versions` },
       { source: "/api/social/suggest", destination: `${API}/social/suggest` },
       { source: "/api/topic-progress", destination: `${API}/topics/progress` },
       { source: "/api/brands", destination: `${API}/brands` },

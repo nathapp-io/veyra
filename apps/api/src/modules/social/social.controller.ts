@@ -35,6 +35,7 @@ import { AiService } from "../ai/ai.service";
 import { createStudioCompletion } from "../ai/studio-writing";
 
 import { changeBoard, InvalidPlan } from "./board";
+import { PostVersions } from "./versions";
 
 export function authorize(
   header: string | undefined,
@@ -461,6 +462,42 @@ export class SocialController {
       if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);
       throw e;
     }
+  }
+  private readonly versions = new PostVersions({
+    model: () => this.ai.options().pairs[0],
+    brands: () => this.topics.listBrands(),
+    complete: (request) => createStudioCompletion(this.ai)(request),
+  });
+  private async versioned<T>(
+    auth: string | undefined,
+    call: (board: SocialBoard) => Promise<T>,
+  ) {
+    authorize(auth);
+    if (!this.storage.durable) throw new ServiceUnavailableException();
+    try {
+      return JsonResponse.Ok(await call(await this.storage.read()));
+    } catch (e) {
+      if (e instanceof InvalidPlan) return JsonResponse.Error(422, e.message);
+      throw new ServiceUnavailableException();
+    }
+  }
+  @Post("versions/preview")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  previewVersions(
+    @Headers("authorization") auth: string | undefined,
+    @Body() body: unknown,
+  ) {
+    return this.versioned(auth, (b) => this.versions.preview(b, body));
+  }
+  @Post("versions")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  sendVersions(
+    @Headers("authorization") auth: string | undefined,
+    @Body() body: unknown,
+  ) {
+    return this.versioned(auth, (b) => this.versions.send(b, body));
   }
   @Post("suggest")
   @HttpCode(200)
