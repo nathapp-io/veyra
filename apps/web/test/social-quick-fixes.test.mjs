@@ -243,3 +243,13 @@ test("a brand without accounts is not a first visit when other accounts exist", 
     0,
   );
 });
+
+test("the composer offers no tags made from common words", async (t) => {
+  const page = await open(t, board());
+  await page.getByRole("button", { name: "＋ New post" }).click();
+  await page.getByLabel("Starting copy").fill("We converted it. Here is how.");
+  await page.getByLabel("Instagram · one · English").check();
+  await page.getByRole("button", { name: "Suggest hashtags" }).waitFor();
+  assert.equal(await page.getByText("Quick tags").count(), 0);
+  assert.equal(await page.getByRole("button", { name: /^#/ }).count(), 0);
+});

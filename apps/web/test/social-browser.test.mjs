@@ -1160,7 +1160,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.getByLabel("Title", { exact: true }).fill("Launch");
   await page.getByLabel("Starting copy").fill("Growing herbs");
   await page.getByLabel("Instagram · Mint · English").check();
-  await click("#growing");
+  await page.getByLabel("Copy for Mint").fill("Growing herbs #growing");
   await page
     .locator(".variant.instagram")
     .getByText("Growing herbs #growing")

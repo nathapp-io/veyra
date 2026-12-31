@@ -546,12 +546,6 @@ function Variant({
   const k = a.id,
     caption = draft.caption,
     edit = (caption: string) => update({ ...draft, caption });
-  const tags = Array.from(
-    new Set(caption.toLowerCase().match(/[\p{L}][\p{L}\p{N}]{3,}/gu) ?? []),
-  )
-    .filter((w) => !caption.toLowerCase().includes("#" + w))
-    .sort((a, b) => b.length - a.length)
-    .slice(0, 4);
   return (
     <div className="box">
       <h3>
@@ -613,20 +607,6 @@ function Variant({
       >
         Suggest hashtags
       </button>
-      {tags.length > 0 && (
-        <div className="line">
-          Quick tags{" "}
-          {tags.map((w) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => edit(caption.trimEnd() + " #" + w)}
-            >
-              #{w}
-            </button>
-          ))}
-        </div>
-      )}
       <p>
         {Array.from(caption).length} characters · Approximate{" "}
         {networks[a.network]} preview
