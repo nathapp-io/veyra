@@ -85,6 +85,12 @@ export function Composer({
   const writeButton = useRef<HTMLButtonElement>(null);
   const ready = useRef<HTMLParagraphElement>(null);
   const [arrived, arrive] = useState(0);
+  // Once the review is gone, because nothing behind a modal can take focus.
+  const returning = useRef(false);
+  useEffect(() => {
+    if (!asking && returning.current) writeButton.current?.focus();
+    returning.current = false;
+  }, [asking]);
   useEffect(() => {
     if (arrived) ready.current?.focus();
   }, [arrived]);
@@ -570,8 +576,8 @@ export function Composer({
           accounts={targets}
           secret={secret}
           onClose={() => {
+            returning.current = true;
             askVersions(false);
-            requestAnimationFrame(() => writeButton.current?.focus());
           }}
           onVersions={(next) => {
             askVersions(false);

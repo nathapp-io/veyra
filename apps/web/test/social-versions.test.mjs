@@ -91,7 +91,7 @@ test("R1 the review shows everything and only Send to model sends", async (t) =>
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   assert.equal(state.sends.length, 0);
-  assert.ok(await write.evaluate((el) => el === document.activeElement));
+  await page.waitForFunction(() => document.activeElement?.textContent.trim() === "Write versions with AI");
   await write.click();
   await dialog.getByText("Synthetic prompt 2").waitFor();
   await dialog.getByRole("button", { name: "Send to model" }).click();
