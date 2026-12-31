@@ -16,6 +16,7 @@ import {
   revisionEntry,
   revisionView,
   settled,
+  writePlainText,
 } from "./outputs-browser.mjs";
 
 const pathOf = (topicId, kind) =>
@@ -1182,6 +1183,7 @@ test("AC-12: confirming discard on Outputs navigation prevents unsaved text from
         ?.textContent.trim() === "Video",
   );
   assert.equal(dialogs.messages.length, 1, "the switch asked for confirmation");
+  await writePlainText(page);
   assert.equal(
     await draft.inputValue(),
     "",
@@ -1327,6 +1329,7 @@ test("AC-13: a delayed POST response cannot change the other kind's editor", asy
           ?.textContent.trim() === "Video",
     );
     assert.equal(dialogs.messages.length, 1, "the switch asked before discarding");
+    await writePlainText(page);
 
     gate.resolve();
     await page.waitForTimeout(300);

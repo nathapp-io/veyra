@@ -7,35 +7,36 @@ export type Destination = "studio" | "view" | "research" | "brief" | "outputs" |
 export type Go = (target: Destination) => void;
 
 const sections = [
-  ["research", "Research", "Sources & verified claims", "M11 4a7 7 0 1 0 .01 14A7 7 0 0 0 11 4M16 16l5 5"],
-  ["brief", "Brief", "Direction & evidence", "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"],
-  ["post", "Post", "Write & review copy", "M4 16 17 3l4 4L8 20H4zM14 6l4 4"],
-  ["video", "Storyboard", "Scenes, timing & captions", "M3 5h18v14H3zM9 5v14M15 5v14"],
-  ["media", "Media", "Images, clips & audio", "M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1"],
-  ["narration", "Narration", "Voice, pace & takes", "M3 10v4M7 6v12M12 3v18M17 6v12M21 10v4"],
-  ["preview", "Preview", "Render, review & export", "M5 3v18l16-9z"],
+  ["research", "Research", "Sources & verified claims"],
+  ["brief", "Brief", "Direction & evidence"],
+  ["post", "Post", "Write & review copy"],
+  ["video", "Storyboard", "Scenes, timing & captions"],
+  ["media", "Media", "Images, clips & audio"],
+  ["narration", "Narration", "Voice, pace & takes"],
+  ["preview", "Preview", "Render, review & export"],
 ] as const;
+
+/** The sections a topic's format offers, in working order. */
+export function sectionsFor(topic: Topic) {
+  return sections.filter(([key]) =>
+    key === "post" ? topic.format !== "Video" :
+      topic.format !== "Post" || key === "research" || key === "brief");
+}
 
 export function TopicSections({topic, go, current, disabled}: {
   topic: Topic; go: Go; current: Destination; disabled: boolean;
 }) {
-  const overview = current === "view";
   useEffect(()=>{
     const active=document.querySelector<HTMLElement>('.topic-tabs [aria-current="page"]');
     if(active && active.offsetParent) active.scrollIntoView({block:"nearest",inline:"nearest"});
   },[current]);
-  return <div className={overview ? "topic-grid" : "topic-tabs"} role="navigation" aria-label="Topic sections">
-    {!overview && <button type="button" disabled={disabled} onClick={() => go("view")}>Overview</button>}
-    {sections.map(([key, name, description, path]) => {
-      if (key === "post" && topic.format === "Video") return null;
-      if (topic.format === "Post" && !["research","brief","post"].includes(key)) return null;
-      return <button type="button" key={key} aria-label={!overview && key === "post" ? "Post workspace" : name} disabled={disabled}
+  return <div className="topic-tabs" role="navigation" aria-label="Topic sections">
+    <button type="button" disabled={disabled} onClick={() => go("view")}>Overview</button>
+    {sectionsFor(topic).map(([key, name]) =>
+      <button type="button" key={key} aria-label={key === "post" ? "Post workspace" : name} disabled={disabled}
         aria-current={key === current ? "page" : undefined} onClick={() => go(key)}>
-        {overview && <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={path}/></svg>}
-        <span>{name}{overview && <small>{description}</small>}</span>
-        {overview && <span className="topic-chevron" aria-hidden="true">›</span>}
-      </button>;
-    })}
+        <span>{name}</span>
+      </button>)}
   </div>;
 }
 

@@ -75,8 +75,6 @@ const field = (h, role) => h.outputs().locator(`[data-role="${role}"]`);
 const saveButton = (h) => h.outputs().locator('[data-role="outputs-save"]');
 const briefSelect = (h) => h.outputs().locator('[data-role="outputs-brief"]');
 const draftArea = (h) => h.outputs().locator('[data-role="outputs-draft"]');
-const startStoryboard = (h) =>
-  h.outputs().locator('[data-role="outputs-start-storyboard"]');
 const decisionActions = (h) =>
   h.outputs().locator('[data-role="decision-actions"]');
 const decisionDialog = (h) => h.page.locator('[data-role="decision-dialog"]');
@@ -227,8 +225,6 @@ test("AC-1: saving the example renders all five saved beats in Private review in
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id, "Video");
-  await draftArea(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   await fillExampleText(h);
   await briefSelect(h).selectOption(snapshotId(1));

@@ -86,6 +86,8 @@ type StoryboardDraft = {
   active: boolean;
   board: Storyboard | null;
   dirty: boolean;
+  /** The creator chose plain text for a first script, so scenes stay closed. */
+  plain?: boolean;
 };
 
 const EMPTY_STORYBOARD: StoryboardDraft = {
@@ -411,32 +413,46 @@ function storyboardDocument(board: Storyboard | null): string | null {
 }
 
 /**
- * A successful load hydrates a clean storyboard draft from the saved head and
- * clears a clean storyboard mode when the head is plain or unreadable. Dirty
- * or blocked edits stay exactly as the creator left them.
+ * The clean storyboard for a confirmed view: the saved board, five empty
+ * scenes when nothing was ever saved, or none beside a plain text script.
+ * `starter` is the style of those empty scenes, null where none are offered.
+ */
+function cleanStoryboard(
+  view: RevisionView | null,
+  held: StoryboardDraft,
+  starter: Style | null,
+): StoryboardDraft {
+  const saved = savedStoryboard(view);
+  if (saved !== null) return { active: true, board: saved, dirty: false };
+  if (view?.history.length === 0 && starter !== null && !held.plain)
+    return { active: true, board: newStoryboard(starter), dirty: false };
+  return { active: false, board: null, dirty: false, plain: held.plain };
+}
+
+/**
+ * A successful load hydrates a clean storyboard draft from the confirmed view.
+ * Dirty or blocked edits stay exactly as the creator left them.
  */
 function hydratedStoryboard(
   target: OutputKind,
   view: RevisionView,
   held: StoryboardDraft,
   keepEdits: boolean,
+  starter: Style | null,
 ): StoryboardDraft {
   if (target !== "Video" || keepEdits) return held;
-  const saved = savedStoryboard(view);
-  return saved === null
-    ? { active: false, board: null, dirty: false }
-    : { active: true, board: saved, dirty: false };
+  return cleanStoryboard(view, held, starter);
 }
 
 /** Drop unsaved storyboard edits back to the board the confirmed head carries. */
-function discardStoryboard(state: PanelState, target: OutputKind): PanelState {
+function discardStoryboard(
+  state: PanelState,
+  target: OutputKind,
+  starter: Style | null,
+): PanelState {
   const held = state.storyboards[target];
   if (!held.active || !held.dirty) return state;
-  const saved = savedStoryboard(state.slots[target].view);
-  const reset: StoryboardDraft =
-    saved === null
-      ? { active: false, board: null, dirty: false }
-      : { active: true, board: saved, dirty: false };
+  const reset = cleanStoryboard(state.slots[target].view, held, starter);
   return withSlotState(
     {
       ...state,
@@ -620,6 +636,8 @@ export function OutputsPanel({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [dialog]);
 
+  // An archived topic is only read, so it is never offered empty scenes.
+  const starter: Style | null = archived ? null : (style ?? "Color");
   const load = useCallback(
     // Only an explicit Reload may clear a rejected save's recovery block; an
     // automatic load (first mount or kind switch) keeps it until then.
@@ -727,7 +745,7 @@ export function OutputsPanel({
             storyboards: {
               ...prev.storyboards,
               [target]: recovered
-                ? hydratedStoryboard(target, view, heldBoard, false)
+                ? hydratedStoryboard(target, view, heldBoard, false, starter)
                 : hydratedStoryboard(
                     target,
                     view,
@@ -737,6 +755,7 @@ export function OutputsPanel({
                     // refreshed head even while its retry block remains.
                     heldDirty ||
                       (loaded.blocked && loaded.unconfirmed !== null),
+                    starter,
                   ),
             },
           };
@@ -755,7 +774,7 @@ export function OutputsPanel({
         );
       }
     },
-    [topicId],
+    [topicId, starter],
   );
 
   useEffect(() => {
@@ -805,14 +824,16 @@ export function OutputsPanel({
       const released = withSlotState(prev, kind, (slot) =>
         slot.saving ? { ...slot, saving: false } : slot,
       );
-      return discardStoryboard(discardDraft(released, kind), kind);
+      return discardStoryboard(discardDraft(released, kind), kind, starter);
     });
     setKind(option);
   }
 
   function goBack() {
     if (!canDiscard(kind)) return;
-    setState((prev) => discardStoryboard(discardDraft(prev, kind), kind));
+    setState((prev) =>
+      discardStoryboard(discardDraft(prev, kind), kind, starter),
+    );
     // Navigating away abandons any export verification still in flight.
     abandonExport();
     onBack();
@@ -837,8 +858,25 @@ export function OutputsPanel({
         [kind]: {
           active: true,
           board: newStoryboard(style ?? "Color"),
-          dirty: true,
+          // Over a saved plain script this is a change. On a first script the
+          // scenes are as untouched as when the section opened.
+          dirty: state.slots[kind].view?.history.length !== 0,
         },
+      },
+    }));
+  }
+
+  /** Close the empty scenes for a plain text script, asking before losing any. */
+  function writePlainText() {
+    if (kind !== "Video" || savingRef.current) return;
+    if (state.storyboards.Video.dirty && !window.confirm(REPLACE_QUESTION)) {
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      storyboards: {
+        ...prev.storyboards,
+        Video: { active: false, board: null, dirty: false, plain: true },
       },
     }));
   }
@@ -1459,8 +1497,28 @@ export function OutputsPanel({
               storyboard={storyboard.board}
               disabled={slot.saving}
               onChange={editStoryboard}
+              pristine={
+                slot.view?.history.length === 0 && !storyboard.dirty ? (
+                  <>
+                    <p>
+                      Fill in each scene below, or let Generate draft write all
+                      five.
+                    </p>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => go("studio")}
+                    >
+                      Generate draft
+                    </button>
+                  </>
+                ) : undefined
+              }
             />
-          ) : (
+          ) : kind === "Video" &&
+            !archived &&
+            slot.view === null &&
+            slot.pending ? null : (
             <div className="field">
               <label htmlFor="outputs-draft">Draft</label>
               {kind === "Post" && (
@@ -1518,6 +1576,19 @@ export function OutputsPanel({
                 Start storyboard
               </button>
             )}
+            {kind === "Video" &&
+              storyboard.active &&
+              !archived &&
+              slot.view?.history.length === 0 && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={writePlainText}
+                  disabled={slot.saving || locked || slot.blocked}
+                >
+                  Write as plain text instead
+                </button>
+              )}
             {slot.saving && (
               <p className="info" role="status">
                 Saving revision…

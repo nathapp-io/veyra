@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Progress, nextStep, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
+import { TopicPipeline } from "./topic-pipeline";
 import { BriefPanel, headSnapshot } from "./brief";
 import { StudioRun } from "./studio-run";
 import type { TopicInput } from "@veyra/contracts";
@@ -10,7 +11,7 @@ import { OutputsPanel } from "./outputs";
 import { ResearchPanel, type ResearchDraft } from "./research";
 import { SuggestionPanel } from "./suggestion-panel";
 import { Rail } from "./rail";
-import type { BriefView, Format, Result, Style, Topic } from "@veyra/contracts";
+import type { BriefView, RunView, Format, Result, Style, Topic } from "@veyra/contracts";
 
 type Collection = "active" | "archived";
 type FormatFilter = "All topics" | Format;
@@ -147,6 +148,9 @@ export default function Studio() {
   // Whether the Overview has read an existing run for the open topic. The
   // header action then labels Generate draft as Open draft run.
   const [hasRun, setHasRun] = useState(false);
+  // Counts moments when saved work may have changed on the Overview itself.
+  const [refresh, setRefresh] = useState(0);
+  const seenRun = useRef<string | null>(null);
   const [returnTool, setReturnTool] = useState<Destination>();
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
   // Each opening of a topic is a distinct session, so delayed responses from
@@ -384,7 +388,16 @@ export default function Studio() {
     setDetailMode(target === "brief" || target === "research" || target === "generate" || target === "studio" || target === "view" ? target : "outputs");
   }
 
+  /** A run saves and approves drafts on the Overview, so its stages follow it. */
+  function observeRun(run: RunView | null) {
+    setHasRun(run !== null);
+    const seen = run && JSON.stringify([run.runId, run.version, run.status, run.eligibility]);
+    if (seenRun.current !== null && seen !== seenRun.current) setRefresh((n) => n + 1);
+    seenRun.current = seen;
+  }
+
   function applyDetail(topic: Topic | null) {
+    seenRun.current = null;
     if (!topic && new URLSearchParams(location.search).has("topic")) {
       history.replaceState(null, "", location.pathname);
     }
@@ -636,7 +649,7 @@ export default function Studio() {
   }
 
   const current = collections[collection];
-  const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library");
+  const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library", refresh);
   const detailProgress = detail ? progress?.get(detail.id) : undefined;
   // One primary action in the topic header for the sections without an editor
   // of their own. Editor sections keep their own primary action, the guided
@@ -959,15 +972,19 @@ export default function Studio() {
                 Work by hand
               </button>}
             </div>
-            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate} action={false}/>}
-            {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
-            {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
+            {detailMode === "view" && <>
+              <h2 className="topic-heading">Workspace</h2>
+              <TopicPipeline key={detail.id} topic={detail} progress={detailProgress} loading={!progress}
+                archived={collection === "archived"} disabled={pending !== null} refresh={refresh}
+                onRetry={() => setRefresh((n) => n + 1)} go={navigate} />
+            </>}
+            {(["research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate} progress={detailProgress}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
               prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
-              onRunChange={detailMode === "view" ? (run) => setHasRun(run !== null) : undefined}
+              onRunChange={detailMode === "view" ? observeRun : undefined}
               hideEmpty={detailMode === "view"} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">

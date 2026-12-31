@@ -71,7 +71,6 @@ async function openExample(t) {
   return h;
 }
 
-const draft = (h) => h.outputs().locator('[data-role="outputs-draft"]');
 const editor = (h) => h.outputs().locator('[data-role="storyboard-editor"]');
 const seconds = (h) => h.outputs().locator('[data-role="scene-seconds"]');
 const line = (h) => h.outputs().locator('[data-role="scene-line"]');
@@ -130,11 +129,6 @@ test("AC-1: a new board shows durations 4, 6, 6, 7 and 7 seconds in order", asyn
     }),
   };
   const h = await openVideoOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
-  await h
-    .outputs()
-    .getByRole("button", { name: "Start storyboard", exact: true })
-    .click();
   await editor(h).waitFor();
 
   const shown = [];

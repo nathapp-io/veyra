@@ -296,6 +296,14 @@ export async function settled(page) {
   });
 }
 
+/** A first Video script opens as scenes. Switch to the plain text editor. */
+export async function writePlainText(page) {
+  await page
+    .getByRole("button", { name: "Write as plain text instead", exact: true })
+    .click();
+  await page.locator('[data-role="outputs-draft"]').waitFor();
+}
+
 /**
  * Open the built studio on a fresh browser context. `requests` captures every
  * /api/topics request with its method, path and raw body. `intercept` can
@@ -318,9 +326,18 @@ export async function studio(
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const requests = [];
+  // On the way to Outputs the topic overview reads its own stages. Those reads
+  // belong to topic-pipeline.test.mjs, so here they fail quietly and are neither
+  // counted nor passed to a scenario that scripts the editors' reads.
+  let passingOverview = false;
+  const stageRead = (request, url) =>
+    passingOverview &&
+    request.method() === "GET" &&
+    /^\/api\/topics\/[^/]+\/(research|outputs)(\/|$)/.test(url.pathname);
   page.on("request", (request) => {
     try {
       const url = new URL(request.url());
+      if (stageRead(request, url)) return;
       if (url.origin === baseUrl && isTopicsPath(url)) {
         requests.push({
           method: request.method(),
@@ -340,6 +357,7 @@ export async function studio(
   await page.route((url) => isTopicsPath(url) || url.pathname.startsWith("/api/ai/"), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (stageRead(request, url)) { await route.fulfill(httpError(404)); return; }
     if ((await intercept?.({ route, request, url, fixture })) === true) return;
     if (url.pathname.startsWith("/api/ai/")) { await route.fulfill(httpError(404)); return; }
     if (url.pathname === "/api/topics" && request.method() === "GET") {
@@ -417,7 +435,12 @@ export async function studio(
   }
 
   async function openOutputs(topicId) {
+    // An archived topic reads no stages, so there is nothing to wait for.
+    passingOverview = fixture.list("active").some((row) => row.id === topicId);
     await openTopic(topicId);
+    if (passingOverview)
+      await page.getByText("Some stages could not be read.").waitFor();
+    passingOverview = false;
     await detail()
       .getByRole("button", { name: "Outputs", exact: true })
       .click();

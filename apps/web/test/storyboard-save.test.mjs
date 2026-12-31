@@ -270,11 +270,6 @@ test("AC-1: with no head the first explicit Save posts {snapshotId:S1, expectedH
     topic.id,
     "Video",
   );
-  await draftArea(h).waitFor();
-  await h
-    .outputs()
-    .getByRole("button", { name: "Start storyboard", exact: true })
-    .click();
   await editor(h).waitFor();
   await fillExampleText(h);
   await briefSelect(h).selectOption(snapshotId(1));

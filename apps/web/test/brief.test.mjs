@@ -395,6 +395,10 @@ test("AC-8: Check sources opens the same topic's Research and returning to Brief
     .waitFor();
   assert.equal(briefRequests(requests, topic.id).length, 1);
 
+  // The overview read research too on the way here. Count the panel's reads.
+  const overviewReads = requests.filter(
+    (entry) => entry.path === `/api/topics/${topic.id}/research`,
+  ).length;
   await button("Check sources").click();
   const panel = page.getByRole("region", {
     name: "Topic research",
@@ -409,7 +413,7 @@ test("AC-8: Check sources opens the same topic's Research and returning to Brief
   assert.equal(
     requests.filter(
       (entry) => entry.path === `/api/topics/${topic.id}/research`,
-    ).length,
+    ).length - overviewReads,
     1,
   );
   assert.equal(
@@ -950,6 +954,11 @@ test("AC-14: Research stays reachable directly from topic detail without enterin
     true,
     "Brief sits beside Research in topic detail",
   );
+  // The overview reads research for its stages. Count only the panel's reads.
+  await page.getByText("1 source, no verified claims").waitFor();
+  const overviewReads = requests.filter(
+    (entry) => entry.path === `/api/topics/${topic.id}/research`,
+  ).length;
   await button("Research").click();
   const panel = page.getByRole("region", {
     name: "Topic research",
@@ -961,7 +970,7 @@ test("AC-14: Research stays reachable directly from topic detail without enterin
   assert.equal(
     requests.filter(
       (entry) => entry.path === `/api/topics/${topic.id}/research`,
-    ).length,
+    ).length - overviewReads,
     1,
   );
   await panel.getByRole("button", { name: "Back to topic", exact: true }).click();
