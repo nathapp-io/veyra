@@ -52,6 +52,8 @@ For a saved topic, the preview shows the blocker message and one button with the
 
 For a new topic that is not saved yet, there is no Research section to open. The button reads Save topic and add a source. It saves the topic once with the title, format and style of the preview, closes the dialog and opens Research for the saved topic. It does not start a run. A save error appears inside the preview, because the New topic form is hidden while the preview is open.
 
+Social Studio's video production window (`apps/web/app/social/video.tsx`) shows the same guided run panel. There, the evidence button opens the topic's Research section in a new tab, at `/?topic=<id>&section=research`. The rest of that panel stays as it is.
+
 ### AI setup (US-003)
 
 The Nax-AI dialog replaces "No providers configured" with a setup view:
@@ -76,23 +78,31 @@ The suggestion and writing panels keep their current wording for failures. When 
 
 Row 3 does not look at sources, claims or the brief. When progress cannot be read, or holds no valid row for the topic, treat the topic as having no output. The action is then Generate draft, because opening the preview is read only.
 
-### Where the action appears (US-004, US-005)
+### Where the action appears (US-004)
 
 - Library card: the action stays in the progress block with its trailing arrow. It appears also when progress is unavailable.
 - Topic page header: one primary button with the same label and no arrow, on the Overview, Research, Brief and Work by hand sections. The Overview progress block keeps its status text and loses its own button.
 - While progress is loading, the header button is disabled. Progress is read in each of those four sections, so a direct link to one of them also works. It is read again when the section changes or the window regains focus. Between those moments the label may be out of date, which is accepted because each action checks current state itself.
 - Editor sections (Post, Storyboard, Media, Narration, Preview and Outputs) keep their own primary action and show no header action.
-- Guided studio section: no header action. With no run and no open preview, the section itself offers Generate draft.
+- Guided studio section: no header action.
 - When the Overview has read an existing run, the header label is Open draft run wherever it would otherwise be Generate draft. This includes the case where progress is unavailable.
 - Archived topics show no header action, read no progress and keep their current sections.
 - The rename and archive confirmation views show no header action.
-- New topic dialog: Generate draft is the primary button and replaces Preview AI draft request. Create topic keeps its name and stays the form's submit action with secondary style.
+- The header button Create draft is removed.
 
-The Overview shows the guided run panel only when a run exists or reading it failed. Existing unsaved-change prompts apply to every one of these actions.
+Existing unsaved-change prompts apply to every one of these actions.
+
+### Guided panel and New topic dialog (US-005)
+
+- Guided studio section: with no run and no open preview, the section itself offers Generate draft.
+- New topic dialog: Generate draft is the primary button and replaces Preview AI draft request. Create topic keeps its name and stays the form's submit action with secondary style.
+- The Overview shows the guided run panel only when a run exists or reading it failed.
+
+Existing unsaved-change prompts apply to every one of these actions.
 
 ### Work by hand (US-005)
 
-The Production tools button in the topic header, the Production tools button on each library card and the page heading all become Work by hand. The section address `section=generate` and the page content stay the same. The header button Create draft is removed. When topic progress reports a Post or Video output, the Work by hand page offers Open guided draft, which opens the guided studio section. When progress is loading or unavailable, that button is absent.
+The Production tools button in the topic header, the Production tools button on each library card and the page heading all become Work by hand. The section address `section=generate` and the page content stay the same. When topic progress reports a Post or Video output, the Work by hand page offers Open guided draft, which opens the guided studio section. When progress is loading or unavailable, that button is absent.
 
 ### Words (US-006)
 
@@ -124,7 +134,7 @@ Applies to: US-001, US-002, US-003, US-004.
 - Changing how a run is saved. Saving reviewed drafts still needs a verified claim in a current brief.
 - US-001 only: blocking a resumed run or a change request that has no excerpts. Those paths keep their current behaviour.
 - Reporting run status in the topic progress endpoint. The library card does not know about an unsaved run.
-- Social Studio pages, their labels and their quick tags. These belong to SPEC-023.
+- Social Studio pages, their labels and their quick tags, except the evidence button that US-002 adds to the video production window. These belong to SPEC-023.
 - A shared app shell, new navigation, the pipeline view of a topic and the storyboard empty state. These belong to SPEC-024 and later.
 - The library footer about demo storage keeps its current text.
 - Choosing a provider, entering credentials or editing host configuration in the browser.
@@ -153,6 +163,7 @@ Applies to: US-001, US-002, US-003, US-004.
 
 - `apps/web/app/studio-run.tsx`
 - `apps/web/app/page.tsx`
+- `apps/web/app/social/video.tsx`
 - `apps/web/test/studio-run.test.mjs`
 - `apps/web/test/outputs-browser.mjs`
 
@@ -274,6 +285,7 @@ _No existing assertion breaks. New cases are added beside the current ones._
 - [integration] That journey sends no request to `/api/studio/runs`.
 - [integration] When that save answers 503, the preview shows "Could not save this topic. Check the API and try again."
 - [integration] After a 503, activating "Save topic and add a source" again sends a second `POST /api/topics`.
+- [integration] In Social Studio's video production window, activating the evidence button opens a new tab with address parameters `topic` set to that topic id and `section=research`.
 
 ### US-003: Explain AI setup
 
