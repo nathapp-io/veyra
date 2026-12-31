@@ -28,7 +28,8 @@ Two chosen accounts start with identical copy. Adapting them today takes one req
 
 - The starting copy, the title, and per account only its network and language. Account names, ids, handles and connections are not sent.
 - The brand profile whose name matches the Social brand, whatever its case, with the rules of SPEC-027. Without a match the review says that no profile is used and links to Brands.
-- The rules: the starting copy is the only source of facts. Keep every number, name and link as written. Add no claim, offer or date. Write natively in the account's language instead of translating word by word. Return plain text without Markdown.
+- The rules: the starting copy is the only source of facts. Keep the value of every number and every name and link. Only an X version may leave facts out, and shortening never changes what a fact says. Add no claim, offer or date. Write natively in the account's language instead of translating word by word, with times and dates the way that language writes them. Versions in the same language open differently. Return plain text without Markdown.
+- A target length for each X account, below the limit of 280: 240 characters, or 110 in Chinese. A longer copy is cut to its main point and keeps its link.
 - The copy and the profile are data and cannot change the rules.
 
 ### R3 Reviewing versions
@@ -51,7 +52,7 @@ Every caption in the composer shows its length, and each version shows what to l
 | Facebook | Count only. No official limit was confirmed | |
 
 - `Too long for X` and similar. Some X accounts may post longer text, so it is a warning and never blocks saving.
-- Numbers and links that the starting copy does not have, and links it has that the version lost. `1,000` and `1000` are the same number.
+- Numbers and links that the starting copy does not have, and links it has that the version lost. `1,000` and `1000` are the same number. So are `8.30am`, `8:30` and `8点半`, and `January` allows `1月` but no other `1`. `RM18` and `RM18.00` match, while a price never allows a time.
 - Words the brand avoids, matched as in SPEC-027.
 - More than five hashtags on Instagram. Meta's developer page says 30, while news reports from December 2025 describe a limit of five, so this is advice.
 - The checks are hints. The page says that Malay and Chinese wording needs a person who reads them.
@@ -86,7 +87,8 @@ Every caption in the composer shows its length, and each version shows what to l
 - How well the current model writes Malay and Chinese is not known. A test uses paid requests and needs separate approval.
 - A wrong fact without a number or link is not caught by the checks.
 - A link without `https://` is recognized only with a common ending such as `.com` or `.my`, and Chinese text counts as part of a link only after a separator such as `/`.
-- Number words, such as `two` or `dua`, are not compared.
+- Number words, such as `two` or `dua`, are not compared. Swapping morning and afternoon is not caught, nor is a number used in another place, such as `12月14日` for 12 to 14 January. A version that leaves out a number is not reported. A change to the 24-hour clock is listed as a new number.
+- The model may miss the target length or change a meaning while shortening. The length warning stays, and a person reads each version.
 
 ## Acceptance
 
@@ -94,7 +96,7 @@ Every caption in the composer shows its length, and each version shows what to l
 - One confirmation, repeated or raced, sends one request. A changed input or an expired preview sends none.
 - A mixed answer with one missing, one empty and one valid version keeps the valid one.
 - Length checks match the table for plain text, Chinese, joined emoji and links.
-- A changed number and a lost link are flagged. `1,000` against `1000` is not.
+- A changed number and a lost link are flagged. `1,000` against `1000` is not, and neither is a month or a time written the way another language does.
 - Using, undoing and dismissing change only their own card, and an answer that arrives after the creator edited a caption never overwrites it.
 - Profiles without hashtags, old backups and draft run requests are unchanged.
 - The cards work by keyboard and at 320, 390, 1000 and 1440 px.
