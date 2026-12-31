@@ -125,8 +125,9 @@ const region = page => page.getByRole("region", { name: "Guided studio" });
 
 test("AC-1 opening a topic restores observations with zero model requests", async t => {
   const { page, requests } = await setup(t);
-  await region(page).waitFor();
-  await page.getByText("No active draft run.").waitFor();
+  await page.getByText("Workspace").waitFor();
+  // The Overview hides the guided run panel when no run exists (US-005).
+  assert.equal(await region(page).count(), 0);
   assert.ok(requests.some(r => r.path.endsWith("/studio/current")));
   assert.deepEqual(requests.filter(r => r.method !== "GET"), []);
 });
@@ -156,7 +157,7 @@ test("AC-4 confirmed new form starts once even on same-tick double activation", 
   const { page, button, requests } = await setup(t, {}, false);
   await button("New topic").click();
   await page.getByLabel("Title", { exact: true }).fill("Synthetic new topic");
-  await button("Preview AI draft request").click();
+  await button("Generate draft").click();
   await button("Confirm create draft").evaluate(el => { el.click(); el.click(); });
   await region(page).getByText("queued", { exact: true }).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");
@@ -402,7 +403,7 @@ test("uncertain new-topic confirmation offers an identical retry, not a new prep
   const { page, button, requests } = await setup(t, { failStart: true }, false);
   await button("New topic").click();
   await page.getByLabel("Title", {exact: true}).fill("Synthetic uncertain topic");
-  await button("Preview AI draft request").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await button("Retry confirmation").click();
   await region(page).getByText("queued", {exact: true}).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");
@@ -444,7 +445,7 @@ async function newTopicPreview(t, overrides = {}, fields = {}) {
   await page.getByLabel("Title", { exact: true }).fill(fields.title ?? "Synthetic evidence topic");
   await page.getByRole("radio", { name: fields.format ?? "Video", exact: true }).check();
   if ((fields.format ?? "Video") !== "Post") await page.getByLabel("Video style").selectOption(fields.style ?? "Documentary");
-  await button("Preview AI draft request").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.waitFor();
   return { page, button, requests, consent };
@@ -569,4 +570,74 @@ test("AC-11 Social Studio evidence button opens Research in a new tab", async t 
   await consent.getByRole("button", { name: "Record a claim", exact: true }).click();
   const popup = await opened;
   await popup.waitForURL(url => url.searchParams.get("topic") === topic.id && url.searchParams.get("section") === "research");
+});
+
+// --- US-005: Generate draft in the guided studio section and New topic ----
+
+/** Open the guided studio section from the Overview's header action. */
+async function studioSection(t) {
+  const opened = await setup(t);
+  await opened.button("Generate draft").click();
+  await opened.page.getByRole("region", { name: "Run consent" }).waitFor();
+  return opened;
+}
+
+test("AC-10 cancelling the preview in the guided studio section shows one Generate draft button", async t => {
+  const { page, button } = await studioSection(t);
+  await button("Cancel preview").click();
+  const generate = region(page).getByRole("button", { name: "Generate draft", exact: true });
+  await generate.waitFor();
+  assert.equal(await generate.count(), 1);
+  assert.equal(await generate.evaluate(el => el.className), "primary");
+  assert.equal(await page.getByRole("region", { name: "Run consent" }).count(), 0);
+});
+
+test("AC-11 activating that button sends a new prepare request", async t => {
+  const { page, button, requests } = await studioSection(t);
+  const prepares = () => requests.filter(r => r.path.endsWith("/studio/prepare"));
+  assert.equal(prepares().length, 1);
+  await button("Cancel preview").click();
+  await region(page).getByRole("button", { name: "Generate draft", exact: true }).click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  assert.equal(prepares().length, 2);
+  assert.equal(prepares()[1].body.topic, undefined, "the section asks for a fresh preview, not a new topic");
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+
+/** Open the New topic dialog with a typed title, ready to submit. */
+async function newTopicDialog(t, title = "Synthetic manual topic") {
+  const opened = await setup(t, {}, false);
+  await opened.button("New topic").click();
+  await opened.page.getByLabel("Title", { exact: true }).fill(title);
+  return opened;
+}
+
+test("AC-12 activating Generate draft in the New topic dialog sends one prepare request with the typed title", async t => {
+  const { button, page, requests } = await newTopicDialog(t, "Synthetic manual topic");
+  const generate = button("Generate draft");
+  await generate.waitFor();
+  assert.equal(await generate.evaluate(el => el.className), "primary");
+  await generate.click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  const prepares = requests.filter(r => r.path.endsWith("/studio/prepare"));
+  assert.equal(prepares.length, 1);
+  assert.equal(prepares[0].body.topic.title, "Synthetic manual topic");
+  assert.equal(requests.filter(r => r.method === "POST" && r.path === "/topics").length, 0);
+});
+
+test("AC-13 pressing Enter in the New topic title field sends one POST /api/topics", async t => {
+  const { page, requests } = await newTopicDialog(t, "Synthetic typed topic");
+  await page.getByLabel("Title", { exact: true }).press("Enter");
+  await page.getByRole("heading", { name: "Synthetic typed topic", exact: true }).waitFor();
+  const creates = requests.filter(r => r.method === "POST" && r.path === "/topics");
+  assert.equal(creates.length, 1);
+  assert.equal(creates[0].body.title, "Synthetic typed topic");
+});
+
+test("AC-14 pressing Enter in the New topic title field sends no prepare request", async t => {
+  const { page, requests } = await newTopicDialog(t, "Synthetic typed topic");
+  await page.getByLabel("Title", { exact: true }).press("Enter");
+  await page.getByRole("heading", { name: "Synthetic typed topic", exact: true }).waitFor();
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
 });

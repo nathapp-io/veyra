@@ -128,7 +128,7 @@ function ProductionRoom({
               ))}
             </nav>
             {step === "studio" ? (
-              <GuidedStudio topic={topic} onDirtyChange={mark} />
+              <GuidedStudio topic={topic} onDirtyChange={mark} emptyAction="preview" />
             ) : (
               <SceneTools
                 key={step}

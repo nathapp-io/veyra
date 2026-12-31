@@ -70,7 +70,7 @@ function nextActionLabel(blocker: StudioBlocker): string | null {
   return record(action) && typeof action.label === "string" && action.label.trim() !== "" ? action.label : null;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange }: {
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange, hideEmpty = false, emptyAction = "generate" }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
@@ -87,6 +87,16 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   onSaveNewTopic?: (input: TopicInput) => Promise<void>;
   /** Report each run the server returns, so the page can label its action. */
   onRunChange?: (run: RunView | null) => void;
+  /**
+   * The Overview shows the guided run panel only when a run exists or reading
+   * it failed, so an empty panel renders nothing at all.
+   */
+  hideEmpty?: boolean;
+  /**
+   * With no run and no preview the panel offers Generate draft, except in
+   * Social Studio's video production window, which keeps its preview request.
+   */
+  emptyAction?: "generate" | "preview";
 }) {
   const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
   const [run, setRun] = useState<RunView | null>(null);
@@ -266,6 +276,9 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     } finally { busy.current = false; if (mounted.current) setPending(false); }
   }
 
+  // The Overview keeps this panel out of the way until there is something to
+  // show: a run exists, reading it failed, or the creator asked for a preview.
+  if (hideEmpty && !run && !preview && error === "") return null;
   const worker = run?.worker;
   const online = worker?.online && worker.lastHeartbeatAt !== null && clock - Date.parse(worker.lastHeartbeatAt) < 45000;
   const stage = run?.stages.find(s => s.state === "running") ?? run?.stages.find(s => s.state === "blocked" || s.state === "failed" || s.state === "pending");
@@ -355,7 +368,8 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     </section>}
     {loaded && !run && !preview && <>
       <p>Provider and voice defaults will be shown in the server preview.</p>
-      <button type="button" className="secondary" disabled={pending} onClick={() => void prepare()}>Preview draft request</button>
+      <button type="button" className={emptyAction === "preview" ? "secondary" : "primary"} disabled={pending}
+        onClick={() => void prepare()}>{emptyAction === "preview" ? "Preview draft request" : "Generate draft"}</button>
     </>}
     <small>Closing this page does not cancel a run. Memory-mode runs reset on API restart; configured PostgreSQL retains them.</small>
   </section>;

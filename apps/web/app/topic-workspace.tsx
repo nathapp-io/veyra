@@ -1,6 +1,6 @@
 import { ProductionGuide } from "./production-guide";
 import { useEffect, useState } from "react";
-import type { AiOptions, BriefView, RevisionView, Topic } from "@veyra/contracts";
+import type { AiOptions, BriefView, RevisionView, Topic, TopicProgress } from "@veyra/contracts";
 import { captionCues, decodeStoryboard, storyboardSceneName, type Storyboard } from "./storyboard";
 
 export type Destination = "studio" | "view" | "research" | "brief" | "outputs" | "post" | "video" | "media" | "narration" | "preview" | "generate";
@@ -127,7 +127,7 @@ function SceneFiles({board, id}: {board: Storyboard; id: string}) {
 
 type Inputs = { brief: BriefView; video?: RevisionView; writing: boolean | null };
 
-export function Generate({topic,go}: {topic: Topic;go: Go}) {
+export function Generate({topic,go,progress}: {topic: Topic;go: Go;progress?: TopicProgress}) {
   const [inputs,setInputs] = useState<Inputs | null>(null);
   const [failed,setFailed] = useState(false);
   const [attempt,retry] = useState(0);
@@ -152,8 +152,11 @@ export function Generate({topic,go}: {topic: Topic;go: Go}) {
   const decoded = head && decodeStoryboard(head.revision.text);
   const ready = inputs.brief.history.some(entry=>!entry.needsReview);
   return <section className="generate-area" aria-label="Generate">
-    <h2>Production tools</h2>
+    <h2>Work by hand</h2>
     <p>Choose what to make from your saved work. Generating files here keeps your drafts unchanged.</p>
+    {(progress?.Post || progress?.Video) && <div className="outputs-actions">
+      <button className="primary" type="button" onClick={()=>go("studio")}>Open guided draft</button>
+    </div>}
     {!ready && <div className="studio-files">
       {inputs.brief.verified.length === 0 ? <>
         <h3>Start with a source</h3><p>Verify a claim before creating your first brief.</p>

@@ -1108,13 +1108,13 @@ export default function Studio() {
             </button>
             <button
               type="submit"
-              className="primary"
+              className="secondary"
               disabled={saving || !validDraftTitle(draftTitle)}
             >
               {saving ? "Creating…" : "Create topic"}
             </button>
-            <button type="button" className="secondary" disabled={saving || !validDraftTitle(draftTitle)}
-              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Preview AI draft request</button>
+            <button type="button" className="primary" disabled={saving || !validDraftTitle(draftTitle)}
+              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Generate draft</button>
           </div>
           <p className="info">Create topic saves your idea privately. AI drafting requires a separate confirmation.</p>
         </form>
@@ -1165,7 +1165,7 @@ export default function Studio() {
               )}
               {collection === "active" && detailMode !== "generate" && <button className="secondary generate-button" type="button"
                 onClick={() => navigate("generate")} disabled={pending !== null}>
-                Production tools
+                Work by hand
               </button>}
             </div>
             {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate} action={false}/>}
@@ -1173,10 +1173,11 @@ export default function Studio() {
             {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
-            {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
+            {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate} progress={detailProgress}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
               prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
-              onRunChange={detailMode === "view" ? (run) => setHasRun(run !== null) : undefined} />}
+              onRunChange={detailMode === "view" ? (run) => setHasRun(run !== null) : undefined}
+              hideEmpty={detailMode === "view"} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>
@@ -1404,7 +1405,7 @@ function TopicCard({
           Open
         </button>
         {active && <button type="button" className="secondary" onClick={() => onOpen(topic, true)}>
-          Production tools
+          Work by hand
         </button>}
         </div>
       </div>

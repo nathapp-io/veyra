@@ -33,7 +33,7 @@ async function setup(t,width) {
 
 for (const width of [390,768,1440]) test("Generate opens a shareable topic page at "+width,async t=>{
   const {page,button,requests}=await setup(t,width);
-  await button("Production tools").click();
+  await button("Work by hand").click();
   const preview=page.locator('[data-role="timing-preview"]');
   await preview.waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
