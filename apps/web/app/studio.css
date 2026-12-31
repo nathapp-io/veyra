@@ -1472,6 +1472,7 @@ dialog.outputting { width: min(1040px, 94vw); }
 .studio-review :is(video, img) { width: 100%; max-width: 320px; max-height: 480px; object-fit: contain; border-radius: 10px; background: #101126; }
 .check-evidence ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .check-evidence a { overflow-wrap: anywhere; color: var(--mist); }
+.evidence-source h4 { margin: 0; }
 .evidence-source { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
 .evidence-source li { display: grid; gap: 4px; min-width: 0; }
 .evidence-source li + li { border-top: 1px solid var(--border); padding-top: 12px; }

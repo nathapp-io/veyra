@@ -698,7 +698,7 @@ for (const width of [320, 390, 1000, 1440])
     if (process.env.SHOTS) await panel(h).screenshot({path: `${process.env.SHOTS}/evidence-${width}.png`});
   });
 test("SPEC-030 a draft that is not written yet cannot be chosen for saving", async t => {
-  const h = await setup(t, {current: run({candidates: {brief: null, post: null, video}})});
+  const h = await setup(t, {current: run({status: "blocked", candidates: {brief: null, post: null, video: null}, files: [], renderJobId: null})});
   await h.review.getByLabel("Select Post output").check(); await tick(h).check();
   await panel(h).getByText("Post: it can be saved once it is written.").waitFor();
   assert.equal(await h.button("Save checked drafts").isDisabled(), true);
