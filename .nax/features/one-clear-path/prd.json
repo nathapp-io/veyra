@@ -3,7 +3,7 @@
   "feature": "one-clear-path",
   "branchName": "feat/one-clear-path",
   "createdAt": "2026-12-31T04:56:19.711Z",
-  "updatedAt": "2026-12-31T06:24:51.652Z",
+  "updatedAt": "2026-12-31T06:35:33.032Z",
   "userStories": [
     {
       "id": "US-001",
@@ -548,14 +548,17 @@
       "dependencies": [
         "US-005"
       ],
-      "status": "pending",
-      "passes": false,
+      "status": "passed",
+      "passes": true,
       "attempts": 0,
       "escalations": [],
       "routing": {
         "complexity": "medium",
         "testStrategy": "test-after",
-        "reasoning": "compiled from the spec: 7 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)"
+        "reasoning": "compiled from the spec: 7 criteria -> medium (1-4 simple, 5-9 medium, 10+ complex)",
+        "initialComplexity": "medium",
+        "modelTier": "fast",
+        "initialModelTier": "fast"
       },
       "contextFiles": [
         "apps/web/app/brief.tsx",
@@ -673,7 +676,8 @@
         },
         "costUsd": 0.000020810999999999998,
         "decidedAt": "2026-12-31T05:00:09.705Z"
-      }
+      },
+      "storyGitRef": "e147e2b9fa04658b1adfb98dd3ee2acd47b4c02de5f9efab7d80231d9a4590a7"
     }
   ],
   "outOfScope": [
