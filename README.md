@@ -25,7 +25,6 @@ finished drafts to read, posts to review and stopped runs. Each row opens the
 place where that decision is made. **Skip for now** sets a row aside in this
 browser until something about it changes.
 
-
 **Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption
