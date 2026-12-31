@@ -1211,7 +1211,7 @@ test("AC-12: confirming discard on Outputs navigation prevents unsaved text from
 
 // --- selecting the already active collection is not navigation -------------
 
-test("selecting the already active collection asks nothing and keeps the dirty-draft guard armed", async (t) => {
+test("Topics leaves an open topic only after the dirty-draft guard and keeps it armed", async (t) => {
   const topic = post(1, "Active collection topic");
   const views = {
     [`${topic.id}:Post`]: revisionView(topic.id, "Post", {
@@ -1225,25 +1225,22 @@ test("selecting the already active collection asks nothing and keeps the dirty-d
     topic.id,
     "Post",
   );
-  const dialogs = dialogControl(page, { accept: true });
+  const dialogs = dialogControl(page);
   const { draft } = controls(outputs);
   await draft.fill("Unsaved active collection text");
 
-  // Activate the collection that is already selected, the way the rail nav
-  // does. The topic dialog stays open for it.
-  await page.evaluate(() => {
-    const nav = document.querySelector('nav[aria-label="Collections"]');
-    const active = Array.from(nav?.querySelectorAll("button") ?? []).find(
-      (button) => button.getAttribute("aria-current") === "page",
-    );
-    active?.click();
-  });
+  // The rail stays beside an open topic, so Topics leads back to the library
+  // and must ask before dropping the draft.
+  await page
+    .getByRole("navigation", { name: "Collections" })
+    .getByRole("button", { name: "Topics", exact: true })
+    .click();
   await page.waitForTimeout(200);
 
-  assert.deepEqual(
-    dialogs.messages,
-    [],
-    "selecting the already active collection is not navigation and asks nothing",
+  assert.equal(
+    dialogs.messages.length,
+    1,
+    "leaving the topic through the rail asks once",
   );
   assert.equal(await outputs().isVisible(), true, "Outputs stays mounted");
   assert.equal(
@@ -1253,11 +1250,12 @@ test("selecting the already active collection asks nothing and keeps the dirty-d
   );
 
   // The guard is still armed: closing the editor still asks to discard.
+  dialogs.answer(true);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
   assert.equal(
     dialogs.messages.length,
-    1,
+    2,
     "closing the editor still confirms the discard",
   );
   await detail().waitFor({ state: "hidden" });

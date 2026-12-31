@@ -343,10 +343,7 @@ export default function Demo() {
   return (
     <main className="social demo">
       <div className="demo-top pair">
-        <a href="/social">
-          <span className="brand-icon" aria-hidden="true" /> <b>Veyra</b>{" "}
-          <span className="crumb">/ &nbsp;Social Studio</span>
-        </a>
+        <a href="/social">← Social studio</a>
         <span className="mode">Demo Mode</span>
         <button className="plain" onClick={reset}>
           <Glyph name="reset" /> Reset demo

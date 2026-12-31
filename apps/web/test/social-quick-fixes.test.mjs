@@ -58,7 +58,7 @@ test("dates are plain and the time zone is stated once", async (t) => {
     1,
   );
   assert.equal(await page.getByText("MYT · UTC+8").count(), 0);
-  await page.getByRole("button", { name: "Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
   await page
     .getByRole("heading", { name: "Wed 2 Apr 2025", exact: true })
     .waitFor();

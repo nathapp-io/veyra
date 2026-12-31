@@ -38,16 +38,6 @@
   color: var(--ink);
   font-size: 17px;
 }
-.demo .demo-top .crumb {
-  font-size: 14px;
-  color: var(--soft);
-  font-weight: 500;
-}
-.demo .brand-icon {
-  width: 26px;
-  height: 26px;
-  background: url(/icon.svg) center/contain no-repeat;
-}
 .demo .demo-top button {
   margin-left: auto;
   color: var(--soft);
@@ -557,7 +547,6 @@
   .social.demo {
     padding: 8px 12px 60px;
   }
-  .demo .demo-top .crumb,
   .demo .date .icon {
     display: none;
   }
