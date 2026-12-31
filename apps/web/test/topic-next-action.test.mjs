@@ -113,7 +113,7 @@ for (const [name, overrides, expected, action] of [
   ["a run past its Post", { run: run("running", true) }, { Post: "Draft ready", "Video script": "In progress" }, "Open draft run →"],
   ["a run stopped before the Video", { run: run("stopped", true) }, { Post: "Draft ready", "Video script": "Needs attention" }, "Open draft run →"],
   ["a blocked run without a draft", { run: run("blocked") }, { Post: "Needs attention", "Video script": "Not started" }, "Open draft run →"],
-  ["a finished run that needs a check", { run: run("blocked", true, true) }, { Post: "Needs attention", "Video script": "Needs attention" }, "Open draft run →"],
+  ["a run blocked after both drafts", { run: run("blocked", true, true) }, { Post: "Draft ready", "Video script": "Draft ready" }, "Open draft run →"],
   [
     "a saved Post and a held run",
     { hasSource: true, verified: true, brief: 1, Post: { version: 2, status: "Approved", needsReview: false }, run: run("blocked", true, true) },

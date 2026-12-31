@@ -59,8 +59,9 @@ function drafted(topic: Topic, row: TopicProgress, kind: OutputKind) {
     (k) => (topic.format === "Both" || topic.format === k) && !row[k] && !has(k),
   );
   if (has(kind))
-    // Every draft is there but the run is held, so it needs a check first.
-    return run.status === "blocked" && !next
+    // Work saved beside a held run means this draft cannot be saved as it is.
+    // Without any, only later work such as media stopped.
+    return run.status === "blocked" && !next && (row.Post || row.Video)
       ? "Needs attention"
       : "Draft ready";
   if (kind !== next) return null;

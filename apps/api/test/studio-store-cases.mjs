@@ -221,6 +221,7 @@ export const sharedStudioCases = [
     assert.deepEqual(await decide(other, { expectedVersion: drafted.version - 1 }), conflict);
     const requestId = randomUUID();
     const first = await decide(store, { requestId, decision: 'another' });
+    assert.notEqual(await hint(), 'blocked', 'a rejected brief no longer waits for the creator');
     assert.deepEqual(first.rejectedExamples, ['First example']); assert.ok(first.generation > drafted.generation);
     assert.equal((await decide(other, { requestId, decision: 'another' })).version, first.version, 'a repeated submission is one decision');
     assert.deepEqual(await decide(other, { expectedVersion: first.version }), conflict, 'the rejected brief can no longer be accepted');

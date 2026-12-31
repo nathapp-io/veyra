@@ -63,7 +63,7 @@ Added on 31 December 2026, after the list met real topics: a finished draft run 
 Added on 31 December 2026 for the same reason: the cards said Not started and offered Generate draft again.
 
 - Topic progress gains an optional `run` with the status of the topic's newest draft run and whether it holds a drafted Post and Video script. It carries no text. A topic without a run has no such field.
-- An output with nothing saved says `Draft ready` when the run drafted it. The first one still missing says `In progress` while the run works and `Needs attention` when it does not. When every draft is there but the run is held, each says `Needs attention`. These rows open the draft run.
+- An output with nothing saved says `Draft ready` when the run drafted it. The first one still missing says `In progress` while the run works and `Needs attention` when it does not. A drafted output beside saved work says `Needs attention` when the run is held, because it cannot be saved as it is. These rows open the draft run.
 - With nothing saved the card and the topic header offer `Open draft run` instead of Generate draft. With one output saved they offer it only for a finished run that holds the missing one. Saved work and rechecks otherwise come first, as before.
 - A run reads as held when it waits for the creator to check the example, when its consent ran out, or when other work was saved since. Changed evidence and worker trouble show only after the run is opened, because the library does not run those checks.
 - The line about sources and the brief is never taken from a run, like Research and Brief in R5.
