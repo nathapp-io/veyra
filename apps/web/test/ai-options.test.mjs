@@ -160,8 +160,73 @@ test("AC-10: preview and cancellation never POST the test route", async () => {
 });
 test("AC-11: empty choices replace the form", async () => {
   const { context, page } = await studio({ responses: [envelope({ pairs: [], prompt: "Reply with OK" })] }); await open(page);
-  await page.getByText("No providers configured").waitFor();
+  await page.getByRole("heading", { name: "Connect an AI model" }).waitFor();
   assert.equal(await providerSelect(page).count(), 0);
+  await context.close();
+});
+const empty = envelope({ pairs: [], prompt: "Reply with OK" });
+const dialogText = (page) => page.locator("dialog.ai-dialog").innerText();
+/** Open Nax-AI against an empty pair list and wait for the setup view. */
+async function setupView(page) {
+  await page.getByRole("heading", { name: "Connect an AI model" }).waitFor();
+}
+test("US-003 AC-1: opening Nax-AI with an empty pair list shows the setup heading", async () => {
+  const { context, page } = await studio({ responses: [empty] });
+  await open(page);
+  await page.getByRole("heading", { name: "Connect an AI model" }).waitFor();
+  await context.close();
+});
+test("US-003 AC-2: the setup view names VEYRA_AI_PAIRS and keeps secrets out of the browser", async () => {
+  const { context, page } = await studio({ responses: [empty] });
+  await open(page); await setupView(page);
+  const text = await dialogText(page);
+  assert.match(text, /VEYRA_AI_PAIRS/);
+  assert.match(text, /API host/);
+  assert.match(text, /never enter secrets in the browser/i);
+  await context.close();
+});
+test("US-003: the setup view lists what a model enables and that every step works by hand", async () => {
+  const { context, page } = await studio({ responses: [empty] });
+  await open(page); await setupView(page);
+  const text = await dialogText(page);
+  for (const item of ["Generate draft", "idea and citation suggestions", "writing assistance"]) {
+    assert.ok(text.toLowerCase().includes(item.toLowerCase()), `missing ${item}`);
+  }
+  assert.match(text, /by hand/i);
+  await context.close();
+});
+test("US-003 AC-3: the setup view contains no input element", async () => {
+  const { context, page } = await studio({ responses: [empty] });
+  await open(page); await setupView(page);
+  assert.equal(await page.locator("dialog.ai-dialog input, dialog.ai-dialog select, dialog.ai-dialog textarea").count(), 0);
+  await context.close();
+});
+test("US-003 AC-4: Recheck after a pair is configured shows the Provider field", async () => {
+  const { context, page } = await studio({ responses: [empty, envelope({ pairs, prompt: "Reply with OK" })] });
+  await open(page); await setupView(page);
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await page.getByLabel("Provider").waitFor();
+  assert.equal(await page.getByLabel("Provider").isVisible(), true);
+  assert.equal(await page.getByRole("heading", { name: "Connect an AI model" }).count(), 0);
+  await context.close();
+});
+test("US-003 AC-5: a failed Recheck shows Cannot load providers", async () => {
+  const { context, page } = await studio({ responses: [empty, { status: 503, body: envelope(null, -503) }] });
+  await open(page); await setupView(page);
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await page.getByText("Cannot load providers").waitFor();
+  assert.equal(await providerSelect(page).count(), 0);
+  await context.close();
+});
+test("US-003 AC-6: after a failed Recheck another Recheck sends another options request", async () => {
+  const { context, page, gets } = await studio({ responses: [empty, { status: 503, body: envelope(null, -503) }, envelope({ pairs, prompt: "Reply with OK" })] });
+  await open(page); await setupView(page);
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await page.getByText("Cannot load providers").waitFor();
+  assert.deepEqual(gets, ["GET", "GET"]);
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await page.getByLabel("Provider").waitFor();
+  assert.deepEqual(gets, ["GET", "GET", "GET"]);
   await context.close();
 });
 for (const [label, response] of [

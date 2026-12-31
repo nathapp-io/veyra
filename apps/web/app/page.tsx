@@ -171,6 +171,9 @@ function AiDialog({ onClose }: { onClose: () => void }) {
   // disabled control cannot stop the second dispatch: only a ref set inside
   // the handler does. It lives in this session, so dismissal drops it.
   const sending = useRef(false);
+  // Each options read has its own token, so a settled earlier read can never
+  // overwrite the choices a later Recheck delivered.
+  const reading = useRef(0);
 
   useEffect(() => {
     session.current = true;
@@ -180,20 +183,29 @@ function AiDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    void (async () => {
-      try {
-        const response = await fetch("/api/ai/options");
-        if (!session.current) return;
-        if (!response.ok) throw Error("Options request failed");
-        const parsed = parseAiOptions(await response.json());
-        if (!session.current) return;
-        setOptions(parsed);
-        setLoadState("ready");
-      } catch {
-        if (session.current) setLoadState("error");
-      }
-    })();
+    void loadOptions();
   }, []);
+
+  /** Read the options again; Recheck uses it, so the dialog stays open. */
+  async function loadOptions() {
+    const token = (reading.current += 1);
+    const current = () => session.current && reading.current === token;
+    setLoadState("loading");
+    try {
+      const response = await fetch("/api/ai/options");
+      if (!current()) return;
+      if (!response.ok) throw Error("Options request failed");
+      const parsed = parseAiOptions(await response.json());
+      if (!current()) return;
+      setOptions(parsed);
+      setProvider("");
+      setModelId("");
+      setSent("idle");
+      setLoadState("ready");
+    } catch {
+      if (current()) setLoadState("error");
+    }
+  }
 
   /**
    * Send the preview the creator confirmed. Only a fresh preview can be sent,
@@ -246,7 +258,23 @@ function AiDialog({ onClose }: { onClose: () => void }) {
         </div>
         {loadState === "loading" && <p role="status">Loading providers…</p>}
         {loadState === "error" && <p role="alert">Cannot load providers</p>}
-        {loadState === "ready" && options?.pairs.length === 0 && <p>No providers configured</p>}
+        {loadState === "ready" && options?.pairs.length === 0 && (
+          <>
+            <h3>Connect an AI model</h3>
+            <p>Set VEYRA_AI_PAIRS and the provider credentials on the API host. Never enter secrets in the browser.</p>
+            <ul>
+              <li>Generate draft</li>
+              <li>Idea and citation suggestions</li>
+              <li>Writing assistance</li>
+            </ul>
+            <p>Every step can still be done by hand.</p>
+          </>
+        )}
+        {(loadState === "error" || (loadState === "ready" && options?.pairs.length === 0)) && (
+          <div className="dialog-actions">
+            <button type="button" className="secondary" onClick={() => { void loadOptions(); }}>Recheck</button>
+          </div>
+        )}
         {sent === "connected" && <p role="status">{AI_CONNECTED}</p>}
         {sent === "failed" && <p role="alert">{AI_FAILED}</p>}
         {loadState === "ready" && options !== null && options.pairs.length > 0 && preview === null && sent !== "connected" && (

@@ -163,6 +163,20 @@ test("AC-14: options from a dismissed session cannot initialize a reopened topic
   await page.waitForTimeout(50);
   assert.deepEqual(await page.getByLabel("Suggestion provider").locator("option").evaluateAll((items) => items.map((item) => item.value)), ["", "fresh"]); await context.close();
 });
+test("US-003 AC-7: opening Explore ideas with an empty pair list says no model is connected", async () => {
+  const { context, page } = await studio({ fixture: options([]) });
+  await openExplore(page);
+  await page.getByText("No AI model is connected.").waitFor();
+  assert.match(await page.locator(".suggestion-panel").innerText(), /No AI model is connected\. Open Nax-AI in the sidebar for setup steps\./);
+  await context.close();
+});
+test("US-003 AC-9: a failed options request does not claim no model is connected", async () => {
+  const { context, page } = await studio({ fixture: { status: 503, body: options() } });
+  await openExplore(page);
+  await page.getByText("Suggestions unavailable.").waitFor();
+  assert.equal(await page.getByText("No AI model is connected.").count(), 0);
+  await context.close();
+});
 test("AC-15: every interactive Explore ideas control is at least 44px at 390px", async () => {
   const { context, page } = await studio({ width: 390 }); await page.getByRole("button", { name: "New topic" }).click(); await explore(page).click(); await ready(page);
   await page.getByLabel("Suggestion provider").selectOption("alpha"); await page.getByLabel("Suggestion model").selectOption("one");

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AiOptions, AiPair, AiSuggestionInput } from "@veyra/contracts";
 
 type SuggestionPanelProps = { kind: AiSuggestionInput["kind"]; disabled: boolean; applyDisabled?: boolean; onApply: (text: string) => void };
-type LoadState = "idle" | "loading" | "ready" | "error";
+type LoadState = "idle" | "loading" | "ready" | "error" | "empty";
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*(?![\s\S])/;
 /** Each destination names its own assistance, so Research never shows two alike. */
 const LABELS: Record<AiSuggestionInput["kind"], string> = {
@@ -106,7 +106,7 @@ export function SuggestionPanel({ kind, disabled, applyDisabled = false, onApply
       if (!response.ok) throw Error("Options request failed");
       const options = parseOptions(await response.json());
       if (session.current !== token) return;
-      if (options.pairs.length === 0) { setLoadState("error"); return; }
+      if (options.pairs.length === 0) { setLoadState("empty"); return; }
       setPairs(options.pairs); setLoadState("ready");
     } catch {
       if (session.current === token) setLoadState("error");
@@ -146,7 +146,8 @@ export function SuggestionPanel({ kind, disabled, applyDisabled = false, onApply
     {!open ? <button type="button" className="secondary" disabled={disabled} onClick={() => void openPanel()}>{label}</button> : <div className="suggestion-content">
       <div className="suggestion-heading"><h3>{label}</h3><button type="button" className="secondary" onClick={closePanel}>Dismiss</button></div>
       {loadState === "loading" && <p role="status">Loading configured models…</p>}
-      {loadState === "error" && <p role="alert">Suggestions unavailable. Manual topic creation is still available.</p>}
+      {(loadState === "error" || loadState === "empty") && <p role="alert">Suggestions unavailable. Manual topic creation is still available.</p>}
+      {loadState === "empty" && <p className="info">No AI model is connected. Open Nax-AI in the sidebar for setup steps.</p>}
       {loadState === "ready" && preview === null && <>
         <label className="field">Provider<select aria-label="Suggestion provider" value={provider} disabled={disabled || reviewing} onChange={(event) => { setProvider(event.target.value); setModelId(""); }}>
           <option value="">Select provider</option>{[...new Set(pairs.map((pair) => pair.provider))].map((value) => <option key={value} value={value}>{value}</option>)}
