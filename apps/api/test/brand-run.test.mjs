@@ -59,6 +59,14 @@ test("R4 the brief, post and script follow the brand and the evidence request do
   }
 });
 
+test("SPEC-028 R5 a draft run never receives hashtags", async (t) => {
+  const { store, prepare } = await open(t);
+  const [plain, tagged] = [await store.createBrand(newBrand("Plain")), await store.createBrand({ ...newBrand("Tagged"), hashtags: ["#tea"] })];
+  const [a, b] = [await prepare.prepareStudio({ topic: { ...input, brandId: plain.id } }), await prepare.prepareStudio({ topic: { ...input, brandId: tagged.id } })];
+  assert.equal(Object.hasOwn(b.brand, "hashtags"), false);
+  assert.deepEqual(await requests(b), await requests(a));
+});
+
 test("R4 editing or deleting the brand after consent changes no later request", async (t) => {
   const { store, prepare } = await open(t);
   const brand = await store.createBrand(newBrand());

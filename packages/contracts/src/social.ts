@@ -1,4 +1,4 @@
-import type { AiPair, OutputKind } from "./index";
+import type { AiPair, BrandProfile, OutputKind } from "./index";
 export type Network = "facebook" | "instagram" | "x" | "tiktok";
 export interface Account {
   id: string;
@@ -298,4 +298,32 @@ export interface WorkerPulse {
   state: "disabled" | "starting" | "healthy" | "stalled" | "failed";
   lastSuccess?: number;
   failures: number;
+}
+
+/** The starting copy to write a version of for each account. */
+export interface VersionsInput {
+  title: string;
+  text: string;
+  accounts: string[];
+}
+/** The exact request one confirmation sends, once, until it expires. */
+export interface VersionsPreview {
+  token: string;
+  expiresAt: string;
+  model: AiPair;
+  prompt: string;
+  accounts: { account: string; network: Network; language: string }[];
+  /** The profile named like the brand. Absent without one. */
+  brand?: BrandProfile;
+}
+/** One account's version with hints to check. Null when none was usable. */
+export interface PostVersion {
+  account: string;
+  text: string | null;
+  /** Numbers and links that the starting copy does not have. */
+  numbers: string[];
+  links: string[];
+  /** Links of the starting copy that the version lost. */
+  lost: string[];
+  avoided: string[];
 }

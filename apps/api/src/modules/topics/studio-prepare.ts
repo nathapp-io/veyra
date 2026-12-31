@@ -225,7 +225,9 @@ export class StudioPrepareService {
     if (typeof id !== "string" || !studioUuid(id)) throw new BadRequestException();
     const brand = await this.store.readBrand(id.toLowerCase());
     if (!brand) throw new ConflictException();
-    return brand;
+    // Hashtags belong to social posts, so a draft run neither shows nor sends them.
+    const { hashtags: _, ...writing } = brand;
+    return writing;
   }
 
   private async readScope(topicId: string): Promise<StudioScope> {

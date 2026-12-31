@@ -2,7 +2,7 @@ import type { Brand, BrandGuide, BrandInput, BrandProfile, BrandUpdate } from "@
 
 export const BRAND_LIMITS = {
   brands: 50, name: 80, voice: 600, readers: 300, avoidTopics: 300,
-  examples: 5, example: 1000, avoidWords: 30, avoidWord: 60,
+  examples: 5, example: 1000, avoidWords: 30, avoidWord: 60, hashtags: 10, hashtag: 60,
 } as const;
 
 /** Refused without a change: a stale revision, a taken name or a full list. */
@@ -54,7 +54,18 @@ function cleanList(value: unknown, count: number, max: number, line = false): st
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const hasKeys = (value: Record<string, unknown>, extra: string) =>
-  Object.keys(value).sort().join() === [...GUIDE_KEYS, extra].sort().join();
+  Object.keys(value).filter(key => key !== "hashtags").sort().join() === [...GUIDE_KEYS, extra].sort().join();
+
+const HASHTAG = /^#(?=[\p{N}_]*\p{L})[\p{L}\p{M}\p{N}_]+$/u;
+/** Undefined without any, null for a list that is not hashtags. */
+function cleanHashtags(value: unknown): string[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 200) return null;
+  const tags = cleanList(value.map((item: unknown) => typeof item === "string" && item.trim() ? "#" + item.trim().replace(/^#/, "") : item),
+    BRAND_LIMITS.hashtags, BRAND_LIMITS.hashtag, true);
+  if (tags === null || !tags.every(tag => HASHTAG.test(tag))) return null;
+  return tags.length ? tags : undefined;
+}
 
 function brandGuide(value: Record<string, unknown>): BrandGuide | null {
   const voice = clean(value.voice, BRAND_LIMITS.voice);
@@ -62,8 +73,9 @@ function brandGuide(value: Record<string, unknown>): BrandGuide | null {
   const avoidTopics = clean(value.avoidTopics, BRAND_LIMITS.avoidTopics);
   const examples = cleanList(value.examples, BRAND_LIMITS.examples, BRAND_LIMITS.example);
   const avoidWords = cleanList(value.avoidWords, BRAND_LIMITS.avoidWords, BRAND_LIMITS.avoidWord, true);
-  return voice === null || readers === null || avoidTopics === null || examples === null || avoidWords === null
-    ? null : { voice, readers, examples, avoidWords, avoidTopics };
+  const hashtags = cleanHashtags(value.hashtags);
+  return voice === null || readers === null || avoidTopics === null || examples === null || avoidWords === null || hashtags === null
+    ? null : { voice, readers, examples, avoidWords, avoidTopics, ...(hashtags ? { hashtags } : {}) };
 }
 
 /** The normalized new brand, or null for anything outside the limits. */
@@ -83,5 +95,6 @@ export function brandUpdate(value: unknown): BrandUpdate | null {
 }
 
 /** Only the guide's own fields, copied, so no other value is ever stored. */
-export const guideOf = ({ voice, readers, examples, avoidWords, avoidTopics }: BrandGuide): BrandGuide =>
-  ({ voice, readers, examples: [...examples], avoidWords: [...avoidWords], avoidTopics });
+export const guideOf = ({ voice, readers, examples, avoidWords, avoidTopics, hashtags }: BrandGuide): BrandGuide =>
+  ({ voice, readers, examples: [...examples], avoidWords: [...avoidWords], avoidTopics,
+    ...(hashtags?.length ? { hashtags: [...hashtags] } : {}) });

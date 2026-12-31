@@ -41,7 +41,7 @@ A BackupRecord is exactly the parsed JSON of one record line: a type and a row o
 
 | type | row | identity | references that must already have appeared |
 | --- | --- | --- | --- |
-| brand | id, name, revision, voice, readers, examples, avoidWords, avoidTopics | id, and name whatever its case | none |
+| brand | id, name, revision, voice, readers, examples, avoidWords, avoidTopics, and hashtags only for a brand with some | id, and name whatever its case | none |
 | topic | id, title, format, style or null, archived, and brandId only for a topic with a brand | id | the named brand |
 | source | id, topicId, kind, value | id | topic |
 | claim | id, topicId, sourceId, text, status, verificationLosses | id | source of the same topic |

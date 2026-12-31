@@ -37,6 +37,14 @@ export const sharedBrandCases = [
     const both = await Promise.all([store, other].map(s => s.saveBrand(brand.id, { revision: 2, ...brandFields() })));
     assert.equal(both.filter(result => result.conflict).length, 1, "only one of two savers wins");
   }],
+  ["R5", "hashtags are stored, changed and cleared", async (store, other = store) => {
+    const brand = await store.createBrand(brandInput({ name: "Tagged", ...brandFields(), hashtags: ["tea"] }));
+    assert.deepEqual((await other.listBrands())[0].hashtags, ["#tea"]);
+    await store.saveBrand(brand.id, { revision: 1, ...brandFields(), hashtags: ["#mint"] });
+    assert.deepEqual((await other.readBrand(brand.id)).hashtags, ["#mint"]);
+    await store.saveBrand(brand.id, { revision: 2, ...brandFields() });
+    assert.equal(Object.hasOwn(await other.readBrand(brand.id), "hashtags"), false);
+  }],
   ["R1", "an installation holds at most 50 brands", async (store, other = store) => {
     for (let i = 0; i < BRAND_LIMITS.brands - 1; i++) assert.ok((await store.createBrand(newBrand(`Brand ${i}`))).id);
     const last = await Promise.all([store, other].map((s, i) => s.createBrand(newBrand(`Last ${i}`))));
@@ -88,6 +96,15 @@ export const inputCases = [
   ["trims, drops blanks and keeps a repeated word once", () => {
     assert.deepEqual(brandInput({ name: "  Synthetic  ", ...brandFields({ voice: " Calm.\nPlain. ", examples: [" One ", "", "  "], avoidWords: ["Leverage", " leverage ", ""] }) }),
       { name: "Synthetic", ...brandFields({ voice: "Calm.\nPlain.", examples: ["One"], avoidWords: ["Leverage"] }) });
+  }],
+  ["normalizes hashtags and leaves them out when there are none", () => {
+    const tags = hashtags => brandInput({ name: "Synthetic", ...brandFields(), hashtags });
+    assert.deepEqual(tags(["tea", " #Tea ", "", "#teh_tarik2", "茶"]).hashtags, ["#tea", "#teh_tarik2", "#茶"]);
+    assert.equal(Object.hasOwn(tags([]), "hashtags"), false);
+    assert.equal(Object.hasOwn(brandInput({ name: "Synthetic", ...brandFields() }), "hashtags"), false);
+    assert.ok(tags(Array.from({ length: 10 }, (_, i) => `tag${i}`)));
+    for (const bad of [["two words"], ["#"], ["#123"], ["a#b"], ["a-b"], ["x".repeat(60)], [1], "tea", Array.from({ length: 11 }, (_, i) => `tag${i}`)])
+      assert.equal(tags(bad), null, JSON.stringify(bad));
   }],
   ["accepts each limit in code points and refuses one more", () => {
     const wide = n => "\u{1F600}".repeat(n);

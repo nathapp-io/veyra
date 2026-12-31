@@ -446,7 +446,8 @@ export function createBackupValidator(): BackupRecordValidator {
 
     switch (type) {
       case "brand": {
-        const { id: brandId, revision, ...input } = expectObject(row, BRAND_KEYS);
+        const { id: brandId, revision, ...input } = expectObject(row,
+          row !== null && typeof row === "object" && Object.hasOwn(row, "hashtags") ? [...BRAND_KEYS, "hashtags"] : BRAND_KEYS);
         const id = identifier(brandId);
         const revised = integerField(revision);
         const brand = brandInput(input);

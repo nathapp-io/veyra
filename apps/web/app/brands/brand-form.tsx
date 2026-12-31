@@ -10,6 +10,8 @@ const EXAMPLE = 1000;
 const WORDS = 30;
 const WORD = 60;
 const FULL = 50;
+const TAGS = 10;
+const TAG = /^#(?=[\p{N}_]*\p{L})[\p{L}\p{M}\p{N}_]+$/u;
 const size = (text: string) => [...text.trim()].length;
 
 type Draft = {
@@ -18,6 +20,7 @@ type Draft = {
   readers: string;
   examples: string[];
   words: string;
+  tags: string;
   avoidTopics: string;
 };
 const draftOf = (brand: Brand | null): Draft => ({
@@ -26,6 +29,7 @@ const draftOf = (brand: Brand | null): Draft => ({
   readers: brand?.readers ?? "",
   examples: brand?.examples.length ? brand.examples : [""],
   words: brand?.avoidWords.join("\n") ?? "",
+  tags: brand?.hashtags?.join("\n") ?? "",
   avoidTopics: brand?.avoidTopics ?? "",
 });
 function wordList(text: string): string[] {
@@ -37,13 +41,18 @@ function wordList(text: string): string[] {
   }
   return [...kept.values()];
 }
+/** Hashtags split at any space, with a missing # added. */
+const tagList = (text: string) =>
+  wordList(text.trim().replace(/(^|\s+)#?(?=\S)/g, "\n#"));
 function guideOf(draft: Draft): BrandGuide {
+  const hashtags = tagList(draft.tags);
   return {
     voice: draft.voice.trim(),
     readers: draft.readers.trim(),
     examples: draft.examples.map((text) => text.trim()).filter(Boolean),
     avoidWords: wordList(draft.words),
     avoidTopics: draft.avoidTopics.trim(),
+    ...(hashtags.length ? { hashtags } : {}),
   };
 }
 
@@ -68,6 +77,15 @@ function problem(draft: Draft, isNew: boolean): [string, string] | null {
     ];
   if (size(draft.avoidTopics) > LIMITS.avoidTopics)
     return ["brand-topics", "Shorten the topics to avoid."];
+  const tags = tagList(draft.tags);
+  if (tags.length > TAGS)
+    return ["brand-tags", "Keep at most " + TAGS + " hashtags."];
+  const odd = tags.find((tag) => !TAG.test(tag) || size(tag) > WORD);
+  if (odd)
+    return [
+      "brand-tags",
+      "“" + [...odd].slice(0, 20).join("") + "” cannot be a hashtag. Use letters, numbers and underscores, with at least one letter.",
+    ];
   return null;
 }
 
@@ -218,6 +236,7 @@ export function BrandForm({
   }
 
   const words = wordList(draft.words).length;
+  const tags = tagList(draft.tags).length;
   return (
     <form
       className="brand-form panel"
@@ -296,6 +315,17 @@ export function BrandForm({
       </div>
       <Text id="brand-topics" label="Topics to avoid" hint="The AI is asked to leave these out. Veyra cannot check them for you."
         value={draft.avoidTopics} max={LIMITS.avoidTopics} rows={3} disabled={saving} onChange={(avoidTopics) => change({ avoidTopics })} />
+      <div className="field">
+        <label htmlFor="brand-tags">Hashtags</label>
+        <p className="info" id="brand-tags-hint">
+          Used for social post versions, not for drafts. One per line.
+        </p>
+        <textarea id="brand-tags" rows={3} value={draft.tags} disabled={saving} aria-invalid={tags > TAGS}
+          aria-describedby="brand-tags-hint brand-tags-count" onChange={(event) => change({ tags: event.target.value })} />
+        <p className="info count-of" id="brand-tags-count" data-over={tags > TAGS}>
+          {tags} of {TAGS} hashtags
+        </p>
+      </div>
       {error !== "" && (
         <div className="alert" role="alert" ref={problemBox} tabIndex={-1}>
           <p>{error}</p>

@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 import type { Account } from "@veyra/contracts";
+import { captionNote } from "./caption-length";
+import { VersionPanel, type WaitingVersion } from "./versions";
 import type { useAsset } from "./library";
 import { Platform } from "./demo/visuals";
 import { Menu } from "./menu";
@@ -15,6 +17,11 @@ export function AccountCard({
   reset,
   ask,
   attached,
+  version,
+  copy,
+  onUse,
+  onDismiss,
+  onUndo,
 }: {
   a: Account;
   draft: { caption: string; at: string };
@@ -24,6 +31,13 @@ export function AccountCard({
   reset: () => void;
   ask: Ask;
   attached?: ReturnType<typeof useAsset>;
+  version?: WaitingVersion;
+  /** The starting copy as it is now. */
+  copy: string;
+  onUse: () => void;
+  onDismiss: () => void;
+  /** Present while a used version has not been edited. */
+  onUndo?: () => void;
 }) {
   const { caption } = draft;
   const [shown, show] = useState(false);
@@ -37,6 +51,12 @@ export function AccountCard({
         requestAnimationFrame(() => text.current?.focus());
       },
     });
+  // The button that was used disappears, so focus goes to the caption.
+  const then = (action: () => void) => () => {
+    action();
+    requestAnimationFrame(() => text.current?.focus());
+  };
+  const length = captionNote(a.network, caption);
   const where = networks[a.network] + " in " + a.language;
   return (
     <div
@@ -78,7 +98,26 @@ export function AccountCard({
             onChange={(e) => update({ ...draft, caption: e.target.value })}
           />
         </label>
-        <p>{Array.from(caption).length} characters</p>
+        <p className="caption-length" data-warn={length.warn}>
+          {length.note}
+        </p>
+        {onUndo && (
+          <p className="line">
+            Version used.{" "}
+            <button type="button" onClick={then(onUndo)}>
+              Undo
+            </button>
+          </p>
+        )}
+        {version && (
+          <VersionPanel
+            a={a}
+            version={version}
+            copy={copy}
+            onUse={then(onUse)}
+            onDismiss={then(onDismiss)}
+          />
+        )}
         <div className="card-actions">
           <label>
             Time<span className="visually-hidden"> for {a.name}</span>
