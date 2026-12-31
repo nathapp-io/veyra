@@ -95,6 +95,7 @@ async function open(t, data, options = {}) {
     width: options.width ?? 1440,
     async intercept({ route, request, url }) {
       paths.push(request.method() + " " + url.pathname);
+      if (url.pathname.endsWith("/studio/current")) await data.beforeCurrent;
       const end = url.pathname.split("/").at(-1);
       const body =
         end === "topic-progress"
@@ -251,6 +252,79 @@ test("the list follows a draft run that changes on the same page", async (t) => 
   // No focus change here: the run panel's own polling reports the new version.
   await says(page, "Post", "Revision 1", "Draft");
   await says(page, "Research", "3 sources, 2 verified claims", "Ready");
+});
+
+test("an unsaved draft run shows on its stages and a row opens it", async (t) => {
+  const blocked = { eligible: false, blockedBy: "approval" };
+  const run = {
+    topicId: topic.id,
+    runId: "77777777-7777-4777-8777-000000000062",
+    version: 9,
+    format: "Both",
+    status: "stopped",
+    stages: [
+      "brief",
+      "post",
+      "storyboard",
+      "narration",
+      "visuals",
+      "render",
+    ].map((stage) => ({
+      stage,
+      label: stage,
+      state: "done",
+      completed: 1,
+      total: 1,
+    })),
+    reason: null,
+    nextAction: null,
+    usage: { completions: 6, remaining: 2 },
+    candidates: { brief: null, post: null, video: null },
+    citations: [],
+    files: [],
+    eligibility: { post: blocked, video: blocked, both: blocked },
+    worker: null,
+  };
+  const data = world({
+    current: run,
+    row: progress({
+      brief: null,
+      hasSource: false,
+      verified: false,
+      Post: null,
+      Video: null,
+    }),
+    research: { sources: [], claims: [] },
+    history: [],
+  });
+  const { page, button } = await open(t, data);
+  for (const name of ["Post", "Storyboard", "Media", "Narration", "Preview"])
+    await says(page, name, "In the draft run, not saved yet", "Draft ready");
+  await says(page, "Research", "No sources yet", "Not started");
+  await says(page, "Brief", "Not confirmed yet", "Not started");
+  await button("Post").click();
+  await page.waitForFunction(() => location.search.includes("section=studio"));
+});
+
+test("empty stages wait for the draft run and own up when it is unread", async (t) => {
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const data = world({
+    row: progress({ brief: null, Post: null, Video: null }),
+    history: [],
+    current: null,
+    beforeCurrent: gate.promise,
+  });
+  const { page, button } = await open(t, data);
+  await says(page, "Research", "3 sources, 2 verified claims", "Ready");
+  await says(page, "Post", "Checking…", null);
+  gate.resolve();
+  await says(page, "Post", "Could not check", null);
+  await says(page, "Brief", "Not confirmed yet", "Not started");
+  // The run panel owns this read, so its own Recheck puts the rows right.
+  data.current = undefined;
+  await button("Recheck run").click();
+  await says(page, "Post", "No post yet", "Not started");
 });
 
 test("changed inputs leave a finished cut out of date", async (t) => {

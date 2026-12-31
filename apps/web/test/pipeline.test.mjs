@@ -40,7 +40,9 @@ const video = (changes = {}) => ({
   ...changes,
 });
 const row = (key, facts, format = "Both") => {
-  const found = stages(format, facts).find((s) => s.key === key);
+  const found = stages(format, { run: null, ...facts }).find(
+    (s) => s.key === key,
+  );
   return [found.detail, found.state];
 };
 const filled = (n, value) =>
@@ -323,4 +325,186 @@ test("a failed research read is not dressed up with a coarse fact", () => {
     row("research", { progress: progress(), research: "failed" }),
     ["Could not check", null],
   );
+});
+
+const runStages = (states) =>
+  [
+    "evidence",
+    "brief",
+    "post",
+    "storyboard",
+    "narration",
+    "visuals",
+    "alignment",
+    "render",
+  ].map((stage, i) => ({ stage, state: states[i] }));
+const all = (state) => runStages(Array(8).fill(state));
+const empty = {
+  progress: progress({ brief: null }),
+  video: video({ version: null, scenes: null, production: null }),
+};
+const waiting = ["In the draft run, not saved yet", "Draft ready"];
+
+test("a finished but unsaved run marks its stages as drafted", () => {
+  const facts = { ...empty, run: all("done") };
+  for (const key of ["post", "video", "media", "narration", "preview"]) {
+    assert.deepEqual(row(key, facts), waiting);
+    assert.equal(
+      stages("Both", facts).find((s) => s.key === key).open,
+      "studio",
+    );
+  }
+  // Saving needs claims and a brief the creator confirmed, so a run never
+  // speaks for either.
+  assert.deepEqual(row("brief", facts), ["Not confirmed yet", "Not started"]);
+  assert.deepEqual(
+    row("research", { ...facts, research: { sources: 0, verified: 0 } }),
+    ["No sources yet", "Not started"],
+  );
+});
+
+test("saved work always wins over the run", () => {
+  const saved = {
+    progress: progress({ Post: head(), Video: head() }),
+    video: video(),
+    run: all("done"),
+  };
+  assert.deepEqual(row("post", saved), ["Revision 1", "Draft"]);
+  assert.deepEqual(row("media", saved), [
+    "0 of 5 scenes have media",
+    "Not started",
+  ]);
+  assert.deepEqual(row("narration", saved), ["No voice yet", "Not started"]);
+  assert.ok(stages("Both", saved).every((s) => s.open === undefined));
+  // A saved Post leaves the unsaved video in the run.
+  const half = {
+    ...empty,
+    progress: progress({ Post: head() }),
+    run: all("done"),
+  };
+  assert.deepEqual(row("post", half), ["Revision 1", "Draft"]);
+  assert.deepEqual(row("video", half), waiting);
+});
+
+test("a stopped run points at the first stage that needs attention", () => {
+  const facts = {
+    ...empty,
+    run: runStages([
+      "done",
+      "done",
+      "done",
+      "blocked",
+      "blocked",
+      "blocked",
+      "blocked",
+      "blocked",
+    ]),
+  };
+  assert.deepEqual(row("post", facts), waiting);
+  assert.deepEqual(row("video", facts), [
+    "The draft run stopped here",
+    "Needs attention",
+  ]);
+  for (const key of ["media", "narration", "preview"])
+    assert.equal(row(key, facts)[1], "Not started");
+  // Aligning captions has no row of its own, so Preview carries it.
+  const aligning = {
+    ...empty,
+    run: runStages([
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "done",
+      "blocked",
+      "blocked",
+    ]),
+  };
+  assert.deepEqual(row("preview", aligning), [
+    "The draft run stopped here",
+    "Needs attention",
+  ]);
+});
+
+test("a run held up before any draft shows on the first output", () => {
+  const at = (state) =>
+    runStages([
+      "done",
+      state,
+      ...Array(6).fill(state === "blocked" ? "blocked" : "pending"),
+    ]);
+  for (const [format, key] of [
+    ["Both", "post"],
+    ["Post", "post"],
+    ["Video", "video"],
+  ]) {
+    assert.deepEqual(row(key, { ...empty, run: at("blocked") }, format), [
+      "The draft run stopped here",
+      "Needs attention",
+    ]);
+    assert.deepEqual(row(key, { ...empty, run: at("running") }, format), [
+      "The draft run is on this now",
+      "In progress",
+    ]);
+  }
+  assert.equal(
+    row("video", { ...empty, run: at("blocked") })[1],
+    "Not started",
+  );
+});
+
+test("a run at work shows where it is", () => {
+  const facts = {
+    ...empty,
+    run: runStages([
+      "done",
+      "done",
+      "running",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+    ]),
+  };
+  assert.deepEqual(row("post", facts), [
+    "The draft run is on this now",
+    "In progress",
+  ]);
+  assert.equal(row("video", facts)[1], "Not started");
+});
+
+test("a run never hides changed evidence or an unread stage", () => {
+  const stale = progress({ brief: null, Post: head({ needsReview: true }) });
+  assert.deepEqual(
+    row("brief", { ...empty, progress: stale, run: all("done") }),
+    ["Evidence changed", "Needs recheck"],
+  );
+  assert.deepEqual(
+    row("media", { progress: progress(), video: "failed", run: all("done") }),
+    ["Could not check", null],
+  );
+});
+
+test("until the run is read, an empty output is not called Not started", () => {
+  for (const key of ["post", "video", "media", "narration", "preview"]) {
+    assert.deepEqual(row(key, { ...empty, run: undefined }), [
+      "Checking…",
+      null,
+    ]);
+    assert.deepEqual(row(key, { ...empty, run: "failed" }), [
+      "Could not check",
+      null,
+    ]);
+    assert.equal(row(key, { ...empty, run: null })[1], "Not started");
+  }
+  // What is saved, and what only the creator can do, needs no run.
+  for (const run of [undefined, "failed"]) {
+    assert.equal(row("brief", { ...empty, run })[1], "Not started");
+    assert.deepEqual(
+      row("post", { ...empty, run, progress: progress({ Post: head() }) }),
+      ["Revision 1", "Draft"],
+    );
+  }
 });

@@ -70,7 +70,7 @@ function nextActionLabel(blocker: StudioBlocker): string | null {
   return record(action) && typeof action.label === "string" && action.label.trim() !== "" ? action.label : null;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange, hideEmpty = false, emptyAction = "generate" }: {
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange, onRunUnread, hideEmpty = false, emptyAction = "generate" }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
@@ -87,6 +87,8 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   onSaveNewTopic?: (input: TopicInput) => Promise<void>;
   /** Report each run the server returns, so the page can label its action. */
   onRunChange?: (run: RunView | null) => void;
+  /** The current run could not be read. Rechecking reports through onRunChange. */
+  onRunUnread?: () => void;
   /**
    * The Overview shows the guided run panel only when a run exists or reading
    * it failed, so an empty panel renders nothing at all.
@@ -140,7 +142,10 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       setClock(Date.now());
       setError("");
     } catch (failure) {
-      if (mounted.current && generation === epoch.current) setError(failure instanceof Error ? failure.message : "Could not read the run.");
+      if (mounted.current && generation === epoch.current) {
+        setError(failure instanceof Error ? failure.message : "Could not read the run.");
+        onRunUnread?.();
+      }
     } finally {
       if (mounted.current && generation === epoch.current) setClock(Date.now());
     }

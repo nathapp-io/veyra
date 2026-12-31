@@ -147,7 +147,9 @@ export default function Studio() {
   const [detail, setDetail] = useState<Topic | null>(null);
   // Whether the Overview has read an existing run for the open topic. The
   // header action then labels Generate draft as Open draft run.
-  const [hasRun, setHasRun] = useState(false);
+  // Undefined until it was read, so its stages are not called Not started early.
+  const [draftRun, setDraftRun] = useState<RunView | null | "failed">();
+  const hasRun = !!draftRun && draftRun !== "failed";
   // Counts moments when saved work may have changed on the Overview itself.
   const [refresh, setRefresh] = useState(0);
   const seenRun = useRef<string | null>(null);
@@ -390,7 +392,7 @@ export default function Studio() {
 
   /** A run saves and approves drafts on the Overview, so its stages follow it. */
   function observeRun(run: RunView | null) {
-    setHasRun(run !== null);
+    setDraftRun(run);
     const seen = run && JSON.stringify([run.runId, run.version, run.status, run.eligibility]);
     if (seenRun.current !== null && seen !== seenRun.current) setRefresh((n) => n + 1);
     seenRun.current = seen;
@@ -417,7 +419,7 @@ export default function Studio() {
     setDetailMode(generate ? "generate" : "view");
     setRenameTitle(topic.title);
     setWriteError("");
-    setHasRun(false);
+    setDraftRun(undefined);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
@@ -437,7 +439,7 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
-    setHasRun(false);
+    setDraftRun(undefined);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
@@ -975,7 +977,7 @@ export default function Studio() {
             {detailMode === "view" && <>
               <h2 className="topic-heading">Workspace</h2>
               <TopicPipeline key={detail.id} topic={detail} progress={detailProgress} loading={!progress}
-                archived={collection === "archived"} disabled={pending !== null} refresh={refresh}
+                archived={collection === "archived"} disabled={pending !== null} refresh={refresh} run={draftRun}
                 onRetry={() => setRefresh((n) => n + 1)} go={navigate} />
             </>}
             {(["research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
@@ -985,6 +987,7 @@ export default function Studio() {
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
               prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
               onRunChange={detailMode === "view" ? observeRun : undefined}
+              onRunUnread={() => setDraftRun((seen) => seen === undefined ? "failed" : seen)}
               hideEmpty={detailMode === "view"} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">

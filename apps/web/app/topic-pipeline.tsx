@@ -5,6 +5,7 @@ import type {
   PreviewView,
   Research,
   RevisionView,
+  RunView,
   Topic,
   TopicProgress,
 } from "@veyra/contracts";
@@ -179,6 +180,7 @@ export function TopicPipeline({
   archived,
   disabled,
   refresh,
+  run,
   onRetry,
   go,
 }: {
@@ -190,6 +192,8 @@ export function TopicPipeline({
   disabled: boolean;
   /** Changes whenever the topic's saved work may have changed on this page. */
   refresh: number;
+  /** The topic's draft run as last read. Undefined until the first read. */
+  run: RunView | null | undefined | "failed";
   /** Read the shared progress and the topic's own facts again. */
   onRetry: () => void;
   go: Go;
@@ -197,10 +201,13 @@ export function TopicPipeline({
   const { research, video, failed } = useFacts(topic, archived, refresh);
   const unread = !archived && (failed || (!loading && !progress));
   const rows = new Map(
-    stages(topic.format, { progress, loading, research, video }).map((row) => [
-      row.key,
-      row,
-    ]),
+    stages(topic.format, {
+      progress,
+      loading,
+      research,
+      video,
+      run: run && run !== "failed" ? run.stages : run,
+    }).map((row) => [row.key, row]),
   );
   return (
     <>
@@ -216,7 +223,7 @@ export function TopicPipeline({
                 aria-label={name}
                 aria-describedby={id + (state ? " " + id + "-state" : "")}
                 disabled={disabled}
-                onClick={() => go(key)}
+                onClick={() => go(row?.open ?? key)}
               >
                 <span className="step" aria-hidden="true" />
                 <span className="stage">{name}</span>
