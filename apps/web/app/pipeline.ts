@@ -2,6 +2,7 @@ import type {
   Format,
   OutputProgress,
   PreviewView,
+  StudioRunStatus,
   StudioStage,
   StudioStageKey,
   Style,
@@ -42,6 +43,10 @@ export type VideoFacts = {
   style: Style | null;
   production: Production | null;
 };
+type DraftRun = {
+  status: StudioRunStatus;
+  stages: Pick<StudioStage, "stage" | "state">[];
+};
 export type Facts = {
   /** The shared progress has not settled yet. */
   loading?: boolean;
@@ -50,10 +55,10 @@ export type Facts = {
   research?: { sources: number; verified: number } | "failed";
   video?: VideoFacts | "failed";
   /**
-   * The current draft run's stages, in the order it works through them. Null
+   * The current draft run, its stages in the order it works through them. Null
    * without a run, undefined until it was read.
    */
-  run?: Pick<StudioStage, "stage" | "state">[] | null | "failed";
+  run?: DraftRun | null | "failed";
 };
 
 type Row = [detail: string, state: string | null];
@@ -232,17 +237,22 @@ function drafted(
   const owns = (stage: StudioStageKey) =>
     mine.includes(stage) ||
     (key === first && (stage === "evidence" || stage === "brief"));
-  // Everything after the stop is blocked too, so only the first one counts.
-  const stop = run.find((s) => s.state === "blocked" || s.state === "failed");
-  if (stop && owns(stop.stage))
-    return ["The draft run stopped here", "Needs attention"];
-  if (run.some((s) => s.state === "running" && owns(s.stage)))
-    return ["The draft run is on this now", "In progress"];
-  const own = run.filter((s) => mine.includes(s.stage));
-  return own.length > 0 &&
-    own.every((s) => s.state === "done" || s.state === "skipped")
-    ? ["In the draft run, not saved yet", "Draft ready"]
-    : null;
+  const settled = ({ state }: DraftRun["stages"][number]) =>
+    state === "done" || state === "skipped";
+  // The status decides what the first unfinished stage means. A run the creator
+  // stopped keeps saying its last step is running.
+  const live = run.status === "queued" || run.status === "running";
+  const next = run.stages.find((s) => !settled(s));
+  if (next && owns(next.stage))
+    return live
+      ? ["The draft run is on this now", "In progress"]
+      : ["The draft run stopped here", "Needs attention"];
+  const own = run.stages.filter((s) => mine.includes(s.stage));
+  if (!own.length || !own.every(settled)) return null;
+  // Finished but held back: its inputs changed, so it cannot be saved as it is.
+  return !next && run.status === "blocked"
+    ? ["Drafted, but the run needs a check first", "Needs attention"]
+    : ["In the draft run, not saved yet", "Draft ready"];
 }
 
 /** What each stage of a topic holds and where it stands. Hints, not permission. */

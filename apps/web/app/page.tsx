@@ -986,7 +986,7 @@ export default function Studio() {
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate} progress={detailProgress}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
               prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
-              onRunChange={detailMode === "view" ? observeRun : undefined}
+              onRunChange={observeRun}
               onRunUnread={() => setDraftRun((seen) => seen === undefined ? "failed" : seen)}
               hideEmpty={detailMode === "view"} />}
             {writeError !== "" && (

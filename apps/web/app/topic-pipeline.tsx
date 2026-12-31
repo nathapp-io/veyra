@@ -206,7 +206,7 @@ export function TopicPipeline({
       loading,
       research,
       video,
-      run: run && run !== "failed" ? run.stages : run,
+      run,
     }).map((row) => [row.key, row]),
   );
   return (

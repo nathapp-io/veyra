@@ -261,7 +261,7 @@ test("an unsaved draft run shows on its stages and a row opens it", async (t) =>
     runId: "77777777-7777-4777-8777-000000000062",
     version: 9,
     format: "Both",
-    status: "stopped",
+    status: "review",
     stages: [
       "brief",
       "post",
@@ -297,13 +297,18 @@ test("an unsaved draft run shows on its stages and a row opens it", async (t) =>
     research: { sources: [], claims: [] },
     history: [],
   });
-  const { page, button } = await open(t, data);
+  const { page, button, paths } = await open(t, data);
   for (const name of ["Post", "Storyboard", "Media", "Narration", "Preview"])
     await says(page, name, "In the draft run, not saved yet", "Draft ready");
   await says(page, "Research", "No sources yet", "Not started");
   await says(page, "Brief", "Not confirmed yet", "Not started");
   await button("Post").click();
   await page.waitForFunction(() => location.search.includes("section=studio"));
+  await page.getByRole("region", { name: "Guided studio" }).waitFor();
+  assert.ok(
+    paths.every((p) => p.startsWith("GET ")),
+    "opening a waiting draft prepares and sends nothing",
+  );
 });
 
 test("empty stages wait for the draft run and own up when it is unread", async (t) => {

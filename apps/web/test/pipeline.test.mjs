@@ -327,8 +327,16 @@ test("a failed research read is not dressed up with a coarse fact", () => {
   );
 });
 
-const runStages = (states) =>
-  [
+/** A run as the server projects it. The status decides what a gap means. */
+const runStages = (states, status) => ({
+  status:
+    status ??
+    (states.includes("blocked")
+      ? "blocked"
+      : states.every((s) => s === "done")
+        ? "review"
+        : "running"),
+  stages: [
     "evidence",
     "brief",
     "post",
@@ -337,7 +345,8 @@ const runStages = (states) =>
     "visuals",
     "alignment",
     "render",
-  ].map((stage, i) => ({ stage, state: states[i] }));
+  ].map((stage, i) => ({ stage, state: states[i] })),
+});
 const all = (state) => runStages(Array(8).fill(state));
 const empty = {
   progress: progress({ brief: null }),
@@ -507,4 +516,49 @@ test("until the run is read, an empty output is not called Not started", () => {
       ["Revision 1", "Draft"],
     );
   }
+});
+
+test("a run the creator stopped is never still in progress", () => {
+  // Stopping changes only the status. The step at work keeps saying running.
+  for (const state of ["running", "pending"]) {
+    const facts = {
+      ...empty,
+      run: runStages(
+        ["done", "done", "done", state, ...Array(4).fill("pending")],
+        "stopped",
+      ),
+    };
+    assert.deepEqual(row("post", facts), waiting);
+    assert.deepEqual(row("video", facts), [
+      "The draft run stopped here",
+      "Needs attention",
+    ]);
+    assert.equal(row("media", facts)[1], "Not started");
+  }
+});
+
+test("a live run between two steps still shows where it is", () => {
+  for (const status of ["queued", "running"]) {
+    const facts = {
+      ...empty,
+      run: runStages(
+        ["done", "done", "done", ...Array(5).fill("pending")],
+        status,
+      ),
+    };
+    assert.deepEqual(row("video", facts), [
+      "The draft run is on this now",
+      "In progress",
+    ]);
+    assert.equal(row("media", facts)[1], "Not started");
+  }
+});
+
+test("a finished run that can no longer be saved is not called ready", () => {
+  const facts = { ...empty, run: runStages(Array(8).fill("done"), "blocked") };
+  for (const key of ["post", "video", "media", "narration", "preview"])
+    assert.deepEqual(row(key, facts), [
+      "Drafted, but the run needs a check first",
+      "Needs attention",
+    ]);
 });

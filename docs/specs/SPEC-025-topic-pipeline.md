@@ -52,7 +52,7 @@ The overview lists Research, Brief, Post, Storyboard, Media, Narration and Previ
 
 Added on 31 December 2026, after the list met real topics: a finished draft run that nobody had saved left every stage at Not started.
 
-- A stage that would say Not started, while the topic's draft run has finished that work, says `Draft ready` with `In the draft run, not saved yet`. Work in progress says `In progress` with `The draft run is on this now`. The first stage where a run stopped says `Needs attention` with `The draft run stopped here`.
+- A stage that would say Not started, while the topic's draft run has finished that work, says `Draft ready` with `In the draft run, not saved yet`. Work in progress says `In progress` with `The draft run is on this now`. The first stage where a run stopped, by itself or by the creator, says `Needs attention` with `The draft run stopped here`. A finished run that can no longer be saved, because its inputs changed, says `Needs attention` with `Drafted, but the run needs a check first`.
 - Such a row opens the draft run instead of an empty section.
 - Until the run is read these rows say `Checking…`, and `Could not check` when it cannot be read. The run panel's own Recheck puts them right.
 - Saved work always wins. Media, Narration and Preview follow the run only while no storyboard is saved. Research and Brief are never taken from a run. Saving a run needs verified claims and a brief the creator confirmed, so those rows keep saying what is still to do. A run that is busy or stopped before the first draft shows that on the first output row.
