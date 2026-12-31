@@ -220,11 +220,13 @@ import {
   studioLiftRun,
   studioNeedsLift,
   studioPickBodies,
+  studioRunProgress,
   studioScope,
   studioStepMeta,
   type StudioJobOwner,
   type StudioJson,
   type StudioRun,
+  type StudioRunOutline,
   type StudioStepBody,
   type StudioTransact,
   type StudioTransaction,
@@ -542,7 +544,9 @@ export class PrismaTopicRepository
    * Only fixed table names go through the configured schema helper. */
   async progress() {
     const db = this.tx.getClient<PrismaClient>();
-    type Row = import("@veyra/contracts").TopicProgress & { videoText: string | null; ready: boolean };
+    type Row = import("@veyra/contracts").TopicProgress & {
+      videoText: string | null; ready: boolean; postId: string | null; videoId: string | null; outline: StudioRunOutline | null;
+    };
     const rows = await db.$queryRawUnsafe<Row[]>(`
       WITH briefs AS (
         SELECT s.id, s."topicId", s.version, EXISTS (
@@ -573,21 +577,37 @@ export class PrismaTopicRepository
           SELECT 1 FROM ${this.table("preview_jobs")} j
           WHERE j."revisionId" = v.id AND j.state = 'ready'
         ) AS ready,
-        b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video"
+        b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video",
+        hp.id AS "postId", hv.id AS "videoId", run.outline
       FROM ${this.table("topics")} t
       LEFT JOIN (SELECT "topicId", max(version) AS version FROM briefs WHERE NOT flagged GROUP BY "topicId") b
         ON b."topicId" = t.id
       LEFT JOIN outputs o ON o."topicId" = t.id
+      LEFT JOIN LATERAL (
+        SELECT jsonb_build_object(
+          'status', r.status, 'heads', r.data->'heads', 'consent', r.data->'consent', 'acceptedExample', r.data->'acceptedExample',
+          'candidates', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+            'id', c->'id', 'output', c->'output', 'dependencies', c->'dependencies') ORDER BY n), '[]'::jsonb)
+            FROM jsonb_array_elements(r.data->'candidates') WITH ORDINALITY AS x(c, n)),
+          'steps', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+            'key', s->'key', 'stage', s->'stage', 'state', s->'state', 'invalidated', s->'invalidated') ORDER BY n), '[]'::jsonb)
+            FROM jsonb_array_elements(r.data->'steps') WITH ORDINALITY AS y(s, n))
+        ) AS outline
+        FROM ${this.table("studio_runs")} r WHERE r."topicId" = t.id ORDER BY r.generation DESC LIMIT 1
+      ) run ON true
+      LEFT JOIN heads hp ON hp."topicId" = t.id AND hp.kind = 'Post'
       LEFT JOIN heads hv ON hv."topicId" = t.id AND hv.kind = 'Video'
       LEFT JOIN ${this.table("output_revisions")} v ON v.id = hv.id
       WHERE NOT t.archived ORDER BY t.seq DESC
     `);
     // Decode only the current video. Never return private script text to the library.
-    return rows.map(({ videoText, ready, ...row }) => {
+    const now = this.now().getTime();
+    return rows.map(({ videoText, ready, postId, videoId, outline, ...row }) => {
       if (row.Video && videoText && decodeNarrationBoard(videoText)) {
         row.Video.storyboard = true;
         row.Video.previewReady = ready;
       }
+      if (outline) row.run = studioRunProgress(outline, { Post: postId, Video: videoId }, now);
       return row;
     });
   }

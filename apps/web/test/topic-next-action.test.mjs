@@ -98,6 +98,64 @@ test("AC-1 a library card for a topic with no source and no output shows Generat
   assert.equal(await action.isVisible(), true);
 });
 
+/** What a library card says about each output, by its label. */
+const outputs = (page) =>
+  card(page).locator(".output-status").evaluateAll((els) =>
+    Object.fromEntries(els.map((el) => [
+      el.querySelector("span").textContent.trim(),
+      el.querySelector("strong").textContent.trim(),
+    ])));
+const run = (status, post = false, video = false) => ({ status, post, video });
+
+for (const [name, overrides, expected, action] of [
+  ["a finished run", { run: run("review", true, true) }, { Post: "Draft ready", "Video script": "Draft ready" }, "Open draft run →"],
+  ["a run writing its first draft", { run: run("running") }, { Post: "In progress", "Video script": "Not started" }, "Open draft run →"],
+  ["a run past its Post", { run: run("running", true) }, { Post: "Draft ready", "Video script": "In progress" }, "Open draft run →"],
+  ["a run stopped before the Video", { run: run("stopped", true) }, { Post: "Draft ready", "Video script": "Needs attention" }, "Open draft run →"],
+  ["a blocked run without a draft", { run: run("blocked") }, { Post: "Needs attention", "Video script": "Not started" }, "Open draft run →"],
+  ["a finished run that needs a check", { run: run("blocked", true, true) }, { Post: "Needs attention", "Video script": "Needs attention" }, "Open draft run →"],
+  [
+    "a saved Post and a held run",
+    { hasSource: true, verified: true, brief: 1, Post: { version: 2, status: "Approved", needsReview: false }, run: run("blocked", true, true) },
+    { "Post r2": "Approved", "Video script": "Needs attention" },
+    "Start storyboard →",
+  ],
+  [
+    "saved work beside an unsaved Video",
+    { hasSource: true, verified: true, brief: 1, Post: { version: 2, status: "Draft", needsReview: false }, run: run("review", true, true) },
+    { "Post r2": "Draft", "Video script": "Draft ready" },
+    "Continue Post →",
+  ],
+  [
+    "a saved Post whose Video is only drafted",
+    { hasSource: true, verified: true, brief: 1, Post: { version: 2, status: "Approved", needsReview: false }, run: run("review", true, true) },
+    { "Post r2": "Approved", "Video script": "Draft ready" },
+    "Open draft run →",
+  ],
+  ["a run status this page does not know", { run: run("paused", true) }, null, "Generate draft →"],
+])
+  test(`R6 a library card with ${name} says so`, async (t) => {
+    const h = await studio(t, { active: [topic], intercept: serve({ rows: [row(overrides)] }) });
+    await h.waitForCollection([topic.id]);
+    await card(h.page).getByRole("button", { name: action, exact: true }).waitFor();
+    if (expected) assert.deepEqual(await outputs(h.page), expected);
+    else await card(h.page).getByText("Progress unavailable").waitFor();
+  });
+
+test("R6 a drafted output and the card action both open the draft run", async (t) => {
+  const h = await studio(t, {
+    active: [topic],
+    intercept: serve({ rows: [row({ run: run("review", true, true) })], current: stoppedRun() }),
+  });
+  for (const name of [/^Post\s*Draft ready$/, "Open draft run →"]) {
+    await h.page.goto(studioBase());
+    await h.waitForCollection([topic.id]);
+    await card(h.page).getByRole("button", { name }).click();
+    await h.page.getByRole("region", { name: "Guided studio" }).waitFor();
+    assert.equal(new URL(h.page.url()).searchParams.get("section"), "studio");
+  }
+});
+
 test("US-006 AC-4 progress shows Brief 2 confirmed", async (t) => {
   const h = await studio(t, { active: [topic], intercept: serve({ rows: [row({ brief: 2, hasSource: true, verified: true })] }) });
   await h.waitForCollection([topic.id]);

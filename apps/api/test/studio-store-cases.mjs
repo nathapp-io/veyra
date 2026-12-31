@@ -57,6 +57,52 @@ export async function completed(store, clock) {
 }
 
 export const sharedStudioCases = [
+  ["P-1", "library progress says where the newest draft run stands and never its text", async (store, clock, other = store) => {
+    const hint = async id => (await other.progress()).find(row => row.id === id);
+    const input = startInput(clock);
+    const run = await store.startRun({ ...input, topic: { ...input.topic, format: "Both", style: "Simple" } });
+    assert.deepEqual((await hint(run.topicId)).run, { status: "queued", post: false, video: false });
+    const claim = await store.claimStep(run.topicId, run.runId, stepInput(run));
+    assert.deepEqual((await hint(run.topicId)).run, { status: "running", post: false, video: false });
+    await store.finishStep(run.topicId, run.runId, claim.key, completion(run, claim));
+    const drafted = await hint(run.topicId);
+    assert.equal(drafted.run.post, true);
+    assert.equal(drafted.run.video, false);
+    assert.equal(drafted.Post, null, "a draft is not a saved revision");
+    assert.doesNotMatch(JSON.stringify(drafted), /Synthetic/, "only status and flags leave the store");
+    const meta = await store.readRunMeta(run.topicId);
+    await store.stopRun(run.topicId, run.runId, meta.version);
+    assert.deepEqual((await hint(run.topicId)).run, { status: "stopped", post: true, video: false }, "a stopped run is still the current one");
+    // The next run starts over, so the older draft no longer counts.
+    const next = await store.startRun({ ...await existingInput(store, clock, run.topicId), topic: run.topic });
+    assert.ok(next?.runId);
+    assert.deepEqual((await hint(run.topicId)).run, { status: "queued", post: false, video: false });
+    clock.advance(3_600_001);
+    assert.equal((await hint(run.topicId)).run.status, "blocked", "nothing continues once the consent ran out");
+  }],
+  ["P-2", "library progress leaves the run out for a topic without one", async (store) => {
+    const { subject } = await cleanBrief(store, "Post");
+    const row = (await store.progress()).find(item => item.id === subject.id);
+    assert.equal(Object.hasOwn(row, "run"), false);
+  }],
+  ["P-3", "library progress holds a run back once other work was saved", async (store, clock, other = store) => {
+    const { subject, brief } = await cleanBrief(store, "Post", "Synthetic studio");
+    const hint = async () => (await other.progress()).find(row => row.id === subject.id).run;
+    const run = await store.startRun(await existingInput(store, clock, subject.id));
+    const claim = await store.claimStep(subject.id, run.runId, stepInput(run));
+    await store.finishStep(subject.id, run.runId, claim.key, completion(run, claim));
+    const ready = await store.readRunMeta(subject.id);
+    await store.setStudioState(subject.id, run.runId, ready.version, "review", null);
+    assert.deepEqual(await hint(), { status: "review", post: true, video: false });
+    clock.advance(3_600_001);
+    assert.equal((await hint()).status, "review", "a finished run needs no consent");
+    await store.saveRevision(subject.id, "Post", { snapshotId: brief.id, expectedHeadId: null, text: "Written by hand" });
+    assert.deepEqual(await hint(), { status: "blocked", post: true, video: false });
+    await store.stopRun(subject.id, run.runId, (await store.readRunMeta(subject.id)).version);
+    const again = await store.startRun(await existingInput(store, clock, subject.id));
+    assert.ok(again?.runId);
+    assert.deepEqual(await hint(), { status: "queued", post: false, video: false }, "a run that starts from the saved Post is current");
+  }],
   ["D-1", "worker rejection is leased, durable and isolated to exact scene content", async (store, clock, other = store) => {
     const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic scene', format: 'Video', style: 'Simple' } });
     const assetId = randomUUID();
@@ -167,6 +213,8 @@ export const sharedStudioCases = [
         brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'First example, told at length', subject: 'First example', evidence: [] } } });
     const post = input => other.claimStep(run.topicId, run.runId, stepInput(input, { inputDigest: 'post-1' }));
     assert.equal(await post(drafted), null, 'the store itself refuses copy from an undecided example');
+    const hint = async () => (await other.progress()).find(row => row.id === run.topicId).run.status;
+    assert.equal(await hint(), 'blocked', 'the library says the creator is needed');
     const decide = (target, extra) => { const action = { kind: 'example', requestId: randomUUID(), expectedVersion: drafted.version, decision: 'use', candidateId: id, ...extra };
       return target.applyStudioAction({ topicId: run.topicId, runId: run.runId, action, payload: JSON.stringify(action) }); };
     assert.deepEqual(await decide(other, { candidateId: randomUUID() }), conflict);
@@ -182,6 +230,7 @@ export const sharedStudioCases = [
         brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Second example', evidence: [] } } });
     const accepted = await decide(other, { expectedVersion: next.version, candidateId: next.candidates.at(-1).id });
     assert.equal((await store.readRunMeta(run.topicId)).acceptedExample, next.candidates.at(-1).id);
+    assert.notEqual(await hint(), 'blocked');
     assert.ok(await post(accepted));
     assert.deepEqual(await decide(store, { expectedVersion: (await store.readRunMeta(run.topicId)).version, candidateId: next.candidates.at(-1).id }), conflict, 'nothing is left to decide');
   }],

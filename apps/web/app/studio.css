@@ -1513,7 +1513,7 @@ dialog.outputting { width: min(1040px, 94vw); }
 .output-status strong {font-weight:550;color:#c6baff}
 .output-status[data-state="Not started"] strong {color:var(--soft)}
 .output-status[data-state="Approved"] strong {color:#84e5c8}
-.output-status:is([data-state="Changes requested"],[data-state="Needs recheck"]) strong {color:#ffb299}
+.output-status:is([data-state="Changes requested"],[data-state="Needs recheck"],[data-state="Needs attention"]) strong {color:#ffb299}
 .progress-card .primary {margin-top:6px}
 .list .progress-card {grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));align-items:center;gap:16px}
 .list .topic-links {grid-row:1;grid-column:2}

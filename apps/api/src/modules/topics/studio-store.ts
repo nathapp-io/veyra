@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { overlaps } from "./studio-terms";
 import type {
-  Claim, PreviewBoard, ResearchSource, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioEditAction, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
+  Claim, PreviewBoard, ResearchSource, RunProgress, StudioBlock, StudioBrief, StudioCandidate, StudioCitation, StudioCitationRefs, StudioEditAction, StudioExampleAction, StudioNextAction, StudioPrepare, StudioResumeAction, StudioReviseAction, StudioSceneGraphic, StudioStageKey, StudioStopAction, Style, Topic, TopicInput,
 } from "@veyra/contracts";
 import { studioEdited } from "./studio-edit";
 import { NARRATION_BEATS } from "./narration-view";
@@ -162,6 +162,27 @@ export function studioPendingExample(run: StudioRun): Extract<StudioCandidate, {
   if (brief?.output !== "Brief" || run.acceptedExample === brief.id) return null;
   // Copy that is finished, or was already being written, is past this decision.
   return studioActiveSteps(run).some(step => step.state !== "retry" && (step.stage === "post" || step.stage === "storyboard")) ? null : brief;
+}
+/** The part of a stored run the topic library needs; it carries no copy. */
+export type StudioRunOutline = Pick<StudioRun, "status" | "heads" | "consent" | "acceptedExample"> & {
+  candidates: Pick<StudioCandidate, "id" | "output" | "dependencies">[];
+  steps: Pick<StudioStep, "key" | "stage" | "state" | "invalidated">[];
+};
+/**
+ * Where the current run stands, for the topic library. A run that waits for the
+ * creator, or whose saved outputs or consent moved on, reads as blocked. Changed
+ * evidence and worker trouble are only seen when the run itself is opened.
+ */
+export function studioRunProgress(outline: StudioRunOutline, heads: StudioHeads, now: number): RunProgress {
+  const run = outline as StudioRun;
+  const live = run.status === "queued" || run.status === "running";
+  const held = (live || run.status === "review") && studioCanonical(run.heads) !== studioCanonical(heads);
+  const waiting = live && (run.consent.expiresAt <= now || studioPendingExample(run) !== null);
+  return {
+    status: held || waiting ? "blocked" : run.status,
+    post: studioLatestCandidate(run, "Post") !== null,
+    video: studioLatestCandidate(run, "Video") !== null,
+  };
 }
 /**
  * Projects one stored candidate for a read. A candidate written before typed
