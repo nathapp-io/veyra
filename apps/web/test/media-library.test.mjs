@@ -230,11 +230,15 @@ test("AC-4: unreadable, mismatched or duplicate libraries are unknown with Refre
   for (const get of bad) {
     const state = newState({ get });
     const h = await openVideo(t, topic, state);
-    await openBtn(h).click();
+    // Under a full-suite run the renderer can take longer than the page default
+    // to acknowledge this click; the step itself asserts nothing about timing.
+    await openBtn(h).click({ timeout: 30000 });
     await refresh(h).waitFor();
     assert.equal(await h.page.locator('[data-role="media-asset"]').count(), 0);
     assert.equal(await h.page.locator('[data-role="media-unknown"]').count(), 1);
     assert.equal(await importBtn(h).count(), 0);
+    // Release this iteration's page so the loop never holds seven at once.
+    await h.context.close();
   }
 });
 
