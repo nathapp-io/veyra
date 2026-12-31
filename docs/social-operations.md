@@ -4,8 +4,19 @@
 
 Use the [regular development setup](../README.md). Open /social. Without PostgreSQL this is a temporary demo. Use synthetic examples only. Reminders never contact a provider.
 
-Overview, Posts, Calendar and Inbox stay on the main navigation. Open **More**
-for planning, insights, media and accounts. The Social URL remembers the
+The sidebar, or the bottom bar on a phone, moves between Topics, Archive,
+Social studio and Nax-AI on every page. Social sections are grouped by job.
+
+| Group | Sections |
+|---|---|
+| Overview | Overview |
+| Plan | Calendar, Weekly plan, Campaigns, Ideas |
+| Create | Posts, Media |
+| Engage | Inbox, with the number of open conversations |
+| Learn | Analytics, Weekly brief, Experiments |
+| Settings | Accounts |
+
+A group opens its first section. The Social URL remembers the
 current section and applicable account, status and production filters.
 
 The composer retains one unfinished draft in this page. **Resume unfinished
