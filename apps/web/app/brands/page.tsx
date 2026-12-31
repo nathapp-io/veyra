@@ -7,7 +7,7 @@ import { BrandForm } from "./brand-form";
 const used = (n: number) => (n === 1 ? "1 topic" : n + " topics");
 
 export default function BrandsPage() {
-  const { brands, reload } = useBrands(true);
+  const { brands, reload, apply } = useBrands(true);
   const [open, setOpen] = useState<Brand | "new" | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +21,9 @@ export default function BrandsPage() {
     returning.current = open !== null;
   }, [open]);
 
+  // The buttons stay enabled while deleting, because disabling one drops focus.
   function show(next: Brand | "new") {
+    if (deleting) return;
     setNote("");
     setError("");
     setOpen(next);
@@ -50,6 +52,7 @@ export default function BrandsPage() {
         await deleteBrand(brand.id).catch((cause) => {
           if (!(cause instanceof BrandError && cause.status === 404)) throw cause;
         });
+      apply((seen) => seen.filter(({ id }) => id !== brand.id));
       setNote(brand.name + " deleted.");
       heading.current?.focus();
       await reload();
@@ -92,6 +95,11 @@ export default function BrandsPage() {
           onSaved={(brand) => {
             setOpen(null);
             setNote(brand.name + " saved.");
+            apply((seen) =>
+              seen.some(({ id }) => id === brand.id)
+                ? seen.map((old) => (old.id === brand.id ? brand : old))
+                : [...seen, brand],
+            );
             void reload();
           }}
         />
@@ -120,10 +128,10 @@ export default function BrandsPage() {
                 {brand.voice && <p className="brand-voice">{brand.voice}</p>}
               </div>
               <div className="brand-actions">
-                <button type="button" className="secondary" aria-label={"Edit " + brand.name} disabled={deleting} onClick={() => show(brand)}>
+                <button type="button" className="secondary" aria-label={"Edit " + brand.name} onClick={() => show(brand)}>
                   Edit
                 </button>
-                <button type="button" className="secondary" aria-label={"Delete " + brand.name} disabled={deleting} onClick={() => void remove(brand)}>
+                <button type="button" className="secondary" aria-label={"Delete " + brand.name} onClick={() => void remove(brand)}>
                   Delete
                 </button>
               </div>

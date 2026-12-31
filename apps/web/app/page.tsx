@@ -61,7 +61,7 @@ async function topics<T>(
         ? "/api/topics?archived=true"
         : "/api/topics";
   const res = await fetch(url, init);
-  if (!res.ok) throw Error("Topic request failed");
+  if (!res.ok) throw Error("Topic request failed", { cause: res.status });
   const body: Result<T> = await res.json();
   if (body.ret !== 0) throw Error("Invalid topic");
   return body.data;
@@ -576,18 +576,25 @@ export default function Studio() {
 
   /** Show the saved brand choice, also when another topic is open by now. */
   function brandSaved(saved: Topic) {
+    // Only the brand comes from this answer. A rename may have finished since.
+    const branded = (old: Topic): Topic => {
+      const next = { ...old };
+      delete next.brandId;
+      return saved.brandId === undefined ? next : { ...next, brandId: saved.brandId };
+    };
     setCollections((prev) =>
       prev.active.status === "ready"
         ? withCollection(prev, "active", {
             status: "ready",
-            rows: prev.active.rows.map((row) => row.id === saved.id ? saved : row),
+            rows: prev.active.rows.map((row) => row.id === saved.id ? branded(row) : row),
           })
         : prev,
     );
-    if (detailTopicRef.current?.id !== saved.id) return;
+    const shown = detailTopicRef.current;
+    if (shown?.id !== saved.id) return;
     keepPlace.current = true;
-    detailTopicRef.current = saved;
-    setDetail(saved);
+    detailTopicRef.current = branded(shown);
+    setDetail(detailTopicRef.current);
   }
 
   function openDialog() {
@@ -644,12 +651,16 @@ export default function Studio() {
         title,
         format: draftFormat,
         ...(draftFormat === "Post" ? {} : { style: draftStyle }),
-        ...(draftBrand === "" ? {} : { brandId: draftBrand }),
+        ...(chosenBrand === "" ? {} : { brandId: chosenBrand }),
       });
       closeDialog();
       setDraftTitle("");
-    } catch {
-      setSaveError(SAVE_TOPIC_ERROR);
+    } catch (cause) {
+      if (draftBrand !== "" && cause instanceof Error && cause.cause === 409) {
+        setDraftBrand("");
+        setSaveError("That brand was deleted. Choose another one or none.");
+        void reloadBrands();
+      } else setSaveError(SAVE_TOPIC_ERROR);
     } finally {
       setSaving(false);
     }
@@ -666,7 +677,12 @@ export default function Studio() {
     const session = dialogSession.current;
     let saved: Topic;
     try {
-      saved = await createTopic(input);
+      saved = await createTopic(input).catch((cause: unknown) => {
+        // The brand was deleted after the preview, so the topic starts without one.
+        if (input.brandId === undefined || !(cause instanceof Error) || cause.cause !== 409) throw cause;
+        const { brandId: _, ...rest } = input;
+        return createTopic(rest);
+      });
     } catch {
       throw Error(SAVE_TOPIC_ERROR);
     }
@@ -678,6 +694,8 @@ export default function Studio() {
   }
 
   const { brands, reload: reloadBrands } = useBrands(dialogOpen || (detail !== null && detailMode === "view"));
+  // A brand deleted since it was chosen counts as no brand.
+  const chosenBrand = Array.isArray(brands) && brands.some(({ id }) => id === draftBrand) ? draftBrand : "";
   const current = collections[collection];
   const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library", refresh);
   const detailProgress = detail ? progress?.get(detail.id) : undefined;
@@ -931,7 +949,7 @@ export default function Studio() {
             </div>
           )}
           {Array.isArray(brands) && brands.length > 0 && (
-            <BrandSelect id="new-topic-brand" brands={brands} value={draftBrand} disabled={saving} onChange={setDraftBrand} />
+            <BrandSelect id="new-topic-brand" brands={brands} value={chosenBrand} disabled={saving} onChange={setDraftBrand} />
           )}
           {saveError !== "" && <p role="alert">{saveError}</p>}
           <div className="dialog-actions">
@@ -951,11 +969,11 @@ export default function Studio() {
               {saving ? "Creating…" : "Create topic"}
             </button>
             <button type="button" className="primary" disabled={saving || !validDraftTitle(draftTitle)}
-              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle}), ...(draftBrand === "" ? {} : {brandId: draftBrand})})}>Generate draft</button>
+              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle}), ...(chosenBrand === "" ? {} : {brandId: chosenBrand})})}>Generate draft</button>
           </div>
           <p className="info">Create topic saves your idea privately. AI drafting requires a separate confirmation.</p>
         </form>
-        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onSaveNewTopic={savePreviewTopic} onStarted={run => {
+        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => { setNewStudio(null); void reloadBrands(); }} onSaveNewTopic={savePreviewTopic} onStarted={run => {
           const created: Topic = {...newStudio, id: run.topicId};
           closeDialog();
           setNewStudio(null);

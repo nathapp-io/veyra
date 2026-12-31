@@ -3,6 +3,7 @@
 // is intercepted. Synthetic data only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import nextConfig from "../next.config.mjs";
 import { both, httpError, ok, post, studio, studioBase } from "./outputs-browser.mjs";
 
 const brandId = (n) => `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
@@ -34,7 +35,12 @@ function api(brands = []) {
       if (method === "DELETE") { state.brands = state.brands.filter((b) => b.id !== id); await route.fulfill(ok(null)); }
       return true;
     }
-    if (path === "/api/topics" && method === "POST") { state.posts.push(body()); await route.fulfill(ok({ id: topic.id, ...body() }, 201)); return true; }
+    if (path === "/api/topics" && method === "POST") {
+      state.posts.push(body());
+      if (state.topicFail) { const status = state.topicFail; state.topicFail = null; await route.fulfill(httpError(status)); return true; }
+      await route.fulfill(ok({ id: topic.id, ...body() }, 201));
+      return true;
+    }
     if (method === "PATCH") {
       state.patches.push(body());
       if (state.topicFail) { const status = state.topicFail; state.topicFail = null; await route.fulfill(httpError(status)); return true; }
@@ -167,7 +173,8 @@ test("R2 deleting asks with the current number of topics", async (t) => {
   const asked = dialogs(page, () => accept);
   state.brands = [brand(1, "First", { topics: 3 }), state.brands[1]];
   await button(page, "Delete First").click();
-  await page.waitForFunction(() => !document.querySelector('[aria-label="Delete First"]').disabled);
+  for (let i = 0; i < 50 && asked.length === 0; i++) await page.waitForTimeout(20);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Delete First", "a refusal keeps focus");
   assert.deepEqual(asked, ["Delete First? 3 topics will continue without a brand. Runs that already started keep their copy."]);
   assert.equal(state.writes.length, 0);
   accept = true;
@@ -175,9 +182,46 @@ test("R2 deleting asks with the current number of topics", async (t) => {
   await button(page, "Delete First").click();
   await page.getByText("First was not deleted. Try again.").waitFor();
   await button(page, "Delete First").click();
+  // The list is right even when it cannot be read again.
   await page.getByText("First deleted.").waitFor();
   await button(page, "Edit First").waitFor({ state: "detached" });
   await button(page, "Edit Second").waitFor();
+});
+
+test("R6 the browser reaches both brand routes", async () => {
+  const rules = await nextConfig.rewrites();
+  for (const path of ["/brands", "/brands/:id"])
+    assert.ok(rules.some((rule) => rule.source === "/api" + path && rule.destination === "http://127.0.0.1:8080" + path), path);
+});
+
+test("R2 the list shows a save although reading it again fails", async (t) => {
+  const state = api([brand(1, "First")]);
+  const { page } = await brandsPage(t, state);
+  await button(page, "Edit First").click();
+  await page.getByLabel("Voice").fill("Newer voice");
+  state.readFails = true;
+  await button(page, "Save brand").click();
+  await page.getByText("First saved.").waitFor();
+  await page.getByText("Newer voice").waitFor();
+  await button(page, "Edit First").click();
+  await page.getByLabel("Voice").fill("Newest voice");
+  await button(page, "Save brand").click();
+  await page.getByText("Newest voice").waitFor();
+  assert.deepEqual(state.writes.map((w) => w.body.revision), [1, 2]);
+});
+
+test("R2 focus is never lost in the form", async (t) => {
+  const state = api([brand(1, "First")]);
+  const { page } = await brandsPage(t, state);
+  await button(page, "Edit First").click();
+  for (let n = 2; n <= 5; n++) {
+    await button(page, "Add an example post").click();
+    await page.waitForFunction((id) => document.activeElement.id === id, "brand-example-" + (n - 1));
+  }
+  assert.equal(await button(page, "Add an example post").count(), 0);
+  state.fail = 503;
+  await button(page, "Save brand").click();
+  await page.waitForFunction(() => document.activeElement.getAttribute("role") === "alert");
 });
 
 test("R2 a failed read offers a retry", async (t) => {
@@ -209,6 +253,47 @@ test("R3 New topic sends the chosen brand and starts at No brand", async (t) => 
   await button(dialog, "Create topic").click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(state.posts, [{ title: "With a brand", format: "Post", brandId: brandId(1) }, { title: "Without", format: "Post" }]);
+});
+
+test("R3 a brand deleted while New topic is open can be replaced", async (t) => {
+  const state = api([brand(1, "First")]);
+  const { page } = await studio(t, { intercept: state.intercept });
+  await button(page, "New topic").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Brand").selectOption({ label: "First" });
+  await dialog.getByLabel("Title").fill("Kept title");
+  state.brands = [brand(2, "Second")];
+  state.topicFail = 409;
+  await button(dialog, "Create topic").click();
+  await dialog.getByText("That brand was deleted. Choose another one or none.").waitFor();
+  assert.equal(await dialog.getByLabel("Brand").inputValue(), "");
+  assert.equal(await dialog.getByLabel("Title").inputValue(), "Kept title");
+  await button(dialog, "Create topic").click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(state.posts.at(-1), { title: "Kept title", format: "Post" });
+});
+
+test("R3 a late brand answer keeps a newer title", async (t) => {
+  const state = api([brand(1, "First")]);
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const h = await studio(t, { active: [topic], intercept: async (call) => {
+    if (call.request.method() !== "PATCH") return state.intercept(call);
+    const change = JSON.parse(call.request.postData());
+    if ("title" in change) { await call.route.fulfill(ok({ ...topic, ...change })); return true; }
+    await held;
+    return state.intercept(call);
+  } });
+  await h.waitForCollection([topic.id]);
+  await h.openTopic(topic.id);
+  await h.detail().getByLabel("Brand").selectOption({ label: "First" });
+  await button(h.page, "Rename").click();
+  await h.page.getByLabel("Title").last().fill("Newer title");
+  await button(h.page, "Save title").click();
+  await h.page.getByRole("heading", { level: 1, name: "Newer title" }).waitFor();
+  release();
+  await h.page.waitForFunction(() => { const s = document.querySelector("#topic-brand"); return s && !s.disabled && s.value !== ""; });
+  assert.equal(await h.page.locator("#topic-detail-heading").innerText(), "Newer title");
 });
 
 test("R3 no brand choice appears while no brand exists", async (t) => {

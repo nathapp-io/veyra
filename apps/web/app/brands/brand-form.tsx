@@ -138,7 +138,20 @@ export function BrandForm({
   const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(base));
   const change = (part: Partial<Draft>) => setDraft((seen) => ({ ...seen, ...part }));
 
+  const problemBox = useRef<HTMLDivElement>(null);
+  const added = useRef(false);
+
   useEffect(() => heading.current?.focus(), []);
+  // Fields and buttons are disabled while saving, which drops keyboard focus.
+  useEffect(() => {
+    if (!saving && error !== "" && document.activeElement === document.body)
+      problemBox.current?.focus();
+  }, [saving, error]);
+  useEffect(() => {
+    if (added.current)
+      document.getElementById("brand-example-" + (draft.examples.length - 1))?.focus();
+    added.current = false;
+  }, [draft.examples.length]);
   useEffect(() => {
     if (!dirty && !saving) return;
     const protect = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -262,7 +275,10 @@ export function BrandForm({
         ))}
         {draft.examples.length < EXAMPLES && (
           <button type="button" className="secondary" disabled={saving}
-            onClick={() => change({ examples: [...draft.examples, ""] })}>
+            onClick={() => {
+              added.current = true;
+              change({ examples: [...draft.examples, ""] });
+            }}>
             Add an example post
           </button>
         )}
@@ -281,7 +297,7 @@ export function BrandForm({
       <Text id="brand-topics" label="Topics to avoid" hint="The AI is asked to leave these out. Veyra cannot check them for you."
         value={draft.avoidTopics} max={LIMITS.avoidTopics} rows={3} disabled={saving} onChange={(avoidTopics) => change({ avoidTopics })} />
       {error !== "" && (
-        <div className="alert" role="alert">
+        <div className="alert" role="alert" ref={problemBox} tabIndex={-1}>
           <p>{error}</p>
           {stale && (
             <button type="button" className="secondary" disabled={saving} onClick={() => void loadNewer()}>

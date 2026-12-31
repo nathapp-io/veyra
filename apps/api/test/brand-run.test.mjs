@@ -77,6 +77,31 @@ test("R4 editing or deleting the brand after consent changes no later request", 
   assert.ok(changed.disclosure.inputs.includes("brand-profile"));
 });
 
+test("R4 a brand changed between the review and the confirmation is refused for a saved topic", async (t) => {
+  const { store, prepare } = await open(t);
+  const [one, two] = [await store.createBrand(newBrand("One")), await store.createBrand(newBrand("Two"))];
+  const topic = await store.insert({ id: randomUUID(), title: input.title, format: "Post", brandId: one.id });
+  const prepared = await prepare.prepareStudio({ topicId: topic.id, topic });
+  await store.patchTopic(topic.id, { brandId: two.id });
+  await assert.rejects(start(prepare, prepared, topic.id), { status: 409 });
+});
+
+test("R4 repeating a branded confirmation returns the same consent and run", async (t) => {
+  const { store, prepare } = await open(t);
+  const brand = await store.createBrand(newBrand());
+  const prepared = await prepare.prepareStudio({ topic: { ...input, brandId: brand.id } });
+  const request = { consent: true, requestId: randomUUID(), token: prepared.token };
+  const runs = [];
+  for (const _ of [1, 2]) {
+    const consent = await prepare.consumeConsent(request, { topicId: null });
+    runs.push(await store.startRun({ ...consent.start, preparation: consent.preparation }));
+    await store.deleteBrand(brand.id);
+  }
+  assert.equal(runs[0].runId, runs[1].runId);
+  assert.deepEqual(runs[1].preparation.brand, prepared.brand);
+  assert.equal((await store.list()).length, 1);
+});
+
 test("R4 a run that started without a brand stays without one", async (t) => {
   const { store, prepare } = await open(t);
   const topic = await store.insert({ id: randomUUID(), title: input.title, format: "Post" });
@@ -125,8 +150,15 @@ test("R5 avoided words match whole words, phrases, symbols and Chinese", () => {
     ["leverage", "Leveraged", false], ["game changer", "A game\n  changer.", true], ["C++", "Learn C++ now", true], ["C++", "Learn C now", false],
     ["don't", "We don\u2019t know", true], ["革命性", "这是革命性的产品", true], ["革命性", "这是革命", false], ["人工 智能", "人工智能", true],
     ["caf\u00e9", "The cafe\u0301 opens", true], ["a.b", "axb", false],
+    ["game-changer", "A game-changer.", true], ["game-changer", "A game changer.", false], ["-", "a - b", true], ["\uff0d", "a - b", true],
+    ["AI", "用AI写作", true], ["AI", "said", false], ["AI 技术", "said技术", false], ["AI 技术", "用AI技术", true], ["\u{1F600}", "Hi \u{1F600}!", true],
   ];
   for (const [word, text, found] of cases) assert.deepEqual(usedWords([word], [text]), found ? [word] : [], `${word} in ${text}`);
+  // Nothing a creator may type can break reading the run.
+  for (let code = 33; code < 127; code++) {
+    const sign = String.fromCharCode(code);
+    assert.deepEqual(usedWords([sign, `x${sign}y`], [`before ${sign} after`, `x${sign}y`]), [sign, `x${sign}y`], sign);
+  }
   assert.deepEqual(usedWords(["one two"], ["one", "two"]), [], "a phrase never spans two texts");
 });
 

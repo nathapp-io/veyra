@@ -62,6 +62,7 @@ export const brandRecordCases = [
     for (const bad of [
       [brandRow("Synthetic", { extra: 1 })], [brandRow("Synthetic", { revision: 0 })], [brandRow("Synthetic", { revision: 2 ** 31 })], [brandRow("")],
       [brandRow("Synthetic", { voice: "x".repeat(601) })], [brandRow("Synthetic", { id: "nope" })],
+      [brandRow("Synthetic ")], [brandRow("Synthetic", { examples: ["", "One"] })], [brandRow("Synthetic", { avoidWords: ["a", "A"] })],
       [good, good], [good, brandRow("SYNTHETIC")], [topicRow({ brandId: good.row.id })], [good, topicRow({ brandId: null })],
       [topicRow(), good], Array.from({ length: 51 }, (_, i) => brandRow(`Brand ${i}`)),
     ]) assert.throws(() => validated(bad), BackupInvalidError);

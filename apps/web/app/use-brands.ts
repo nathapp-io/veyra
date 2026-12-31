@@ -70,5 +70,9 @@ export function useBrands(active: boolean) {
     if (active) void reload();
     return () => controller.current?.abort();
   }, [active, reload]);
-  return { brands, reload };
+  /** Show a confirmed write at once, whether or not the next read succeeds. */
+  const apply = useCallback((change: (brands: Brand[]) => Brand[]) => {
+    setBrands((seen) => (Array.isArray(seen) ? change(seen) : seen));
+  }, []);
+  return { brands, reload, apply };
 }

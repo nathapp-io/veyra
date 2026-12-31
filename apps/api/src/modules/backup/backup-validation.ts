@@ -1,4 +1,5 @@
-import { BRAND_LIMITS, brandInput, brandNameKey } from "../brands/brand-profile";
+import type { BrandGuide } from "@veyra/contracts";
+import { BRAND_LIMITS, brandInput, brandNameKey, guideOf } from "../brands/brand-profile";
 import { isNarrationSpeed } from "../topics/narration-view";
 import {
   BACKUP_RECORD_TYPES,
@@ -449,7 +450,8 @@ export function createBackupValidator(): BackupRecordValidator {
         const id = identifier(brandId);
         const revised = integerField(revision);
         const brand = brandInput(input);
-        if (brand === null || revised < 1 || revised > 2147483647) recordFailure();
+        // Only the form a save would have stored, so limits and unique names hold.
+        if (brand === null || JSON.stringify(brand) !== JSON.stringify({ name: input.name, ...guideOf(input as unknown as BrandGuide) }) || revised < 1 || revised > 2147483647) recordFailure();
         uniqueValue(seen.brands, id);
         uniqueValue(seen.brandNames, brandNameKey(brand.name));
         if (seen.brands.size > BRAND_LIMITS.brands) recordFailure();
