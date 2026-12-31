@@ -91,9 +91,11 @@ export class StudioPrepareService {
     if (topic.format === "Post") delete prefs.style;
     else prefs.style = topic.style;
     const evidence: StudioExcerpt[] = [];
+    let hasSource = false;
     if (topicId !== null) {
       const research = await this.store.research(topicId);
       if (!research) throw new NotFoundException();
+      hasSource = research.sources.length > 0;
       for (const claim of research.claims) {
         const source = research.sources.find(item => item.id === claim.sourceId);
         if (source) evidence.push({ id: claim.id, title: `Topic claim (${claim.status})`, citation: source.value, text: claim.text });
@@ -144,6 +146,14 @@ export class StudioPrepareService {
       prepared.blockers.push({ code: "worker-offline", message: "Waiting for local worker",
         nextAction: { kind: "recheck", label: "Recheck local worker" } });
     }
+    // A fresh start is refused without evidence the creator can point at: a
+    // resumed run or a targeted change keeps the evidence it already consented
+    // to, so only a preparation with neither runId nor change carries this.
+    if (run === null && excerpts.length === 0) {
+      prepared.blockers.push({ code: "evidence",
+        message: "No evidence to write from. Add a source and record at least one claim from it.",
+        nextAction: { kind: "clarify", label: hasSource ? "Record a claim" : "Add a source" } });
+    }
     for (const [key, binding] of this.previews) {
       const expiry = binding.receipt?.start.consent.expiresAt ?? Date.parse(binding.preparation.expiresAt);
       if (expiry <= this.now()) this.previews.delete(key);
@@ -182,6 +192,9 @@ export class StudioPrepareService {
     };
     const previous = replay();
     if (previous) return previous;
+    // A fresh start without evidence is never authorized. An accepted start
+    // replays above, so an identical retry of it is unaffected.
+    if (binding.run === undefined && binding.preparation.blockers.some(blocker => blocker.code === "evidence")) throw new ConflictException();
     if (binding.topicId !== null && studioCanonical(await this.readScope(binding.topicId)) !== studioCanonical(binding.scope)) throw new ConflictException();
     if (binding.run && (await this.store.readRun(binding.topicId!, binding.run.runId))?.version !== binding.run.version) throw new ConflictException();
     // Recheck after the awaited read: concurrent confirmations may have won.

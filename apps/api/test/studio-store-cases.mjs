@@ -4,8 +4,11 @@ import { cleanBrief } from "./save-revision-cases.mjs";
 import { StudioPrepareService } from "../dist/modules/topics/studio-prepare.js";
 import { StudioChanges } from "../dist/modules/topics/studio-changes.js";
 
+/** The operator catalog these cases prepare from: one source matching the fixture topic. */
+const catalog = [{ id: "fixture-source", title: "Synthetic studio", citation: "Synthetic catalog", text: "Synthetic studio notes cover sample size." }];
+
 async function recoveryHarness(store, clock) {
-  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: "fixture", modelId: "one" }] }) }, store, { now: () => clock.now().getTime() });
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: "fixture", modelId: "one" }] }) }, store, { now: () => clock.now().getTime(), catalog });
   return { prepare, changes: new StudioChanges(store, prepare) };
 }
 

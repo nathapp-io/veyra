@@ -13,12 +13,15 @@ import { studioCover, decideExample } from './studio-fixtures.mjs';
 const claimInput = (h, extra) => ({ scene: null, dependencies: [], inputs: {}, billable: true,
   generation: h.run.generation, consentDigest: h.run.consent.inputDigest, ...extra });
 
+/** The operator catalog the fixtures start runs from: one matching source. */
+const catalog = [{ id: 'fixture-source', title: 'Synthetic compression', citation: 'Synthetic catalog', text: 'Synthetic compression reduces image size.' }];
+
 export async function runnerFixture(t, format = 'Post', overrides = {}, style = 'Simple') {
   const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
   let time = Date.parse('2026-01-01T00:00:00Z');
   const now = () => time;
   const store = await openStorage(null, { defer: fn => t.after(fn) }, { now: () => new Date(time) });
-  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, store, { now });
+  const prepare = new StudioPrepareService({ options: () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] }) }, store, { now, catalog });
   const preview = await prepare.prepareStudio({ topic: { title: 'Synthetic compression', format, ...(format === 'Post' ? {} : { style }) } });
   const consent = await prepare.consumeConsent({ token: preview.token, requestId: randomUUID(), consent: true });
   overrides.prepared?.(consent.preparation);
