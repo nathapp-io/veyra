@@ -15,19 +15,22 @@ export function validExample(value: unknown): boolean {
 }
 
 export function validWords(value: unknown): boolean {
-  return value === undefined || value === null || (record(value) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
+  return value === undefined || value === null || (record(value) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) &&
+    (value.avoided === undefined || (Array.isArray(value.avoided) && value.avoided.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
 }
 
 /** Hints for the finished copy. They point at words and repeats to read again and never block anything. */
 export function StudioWords({ words }: { words: StudioWordCheck }) {
   const repeats = words.repeats ?? [];
-  if (words.answer === undefined && words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0) return null;
+  const avoided = words.avoided ?? [];
+  if (words.answer === undefined && words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0 && avoided.length === 0) return null;
   return <section aria-label="Words to check">
     {words.answer !== undefined && <><h3>The answer you approved</h3><blockquote>{words.answer}</blockquote><p>Check that both the post and the video really say this.</p></>}
-    {(words.typos.length > 0 || words.unfamiliar.length > 0 || repeats.length > 0) && <h3>Words to check</h3>}
+    {(words.typos.length > 0 || words.unfamiliar.length > 0 || repeats.length > 0 || avoided.length > 0) && <h3>Words to check</h3>}
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}
+    {avoided.length > 0 && <p><strong>Uses words this brand avoids:</strong> {avoided.join(", ")}</p>}
     {repeats.length > 0 && <><p><strong>Said twice</strong> in the post:</p><ul>{repeats.map((text, i) => <li key={i}>“{text}”</li>)}</ul></>}
     {words.unfamiliar.length > 0 && <details><summary>{words.unfamiliar.length} {words.unfamiliar.length === 1 ? "word" : "words"} not in the sources the AI read</summary>
       <p>{words.unfamiliar.join(", ")}</p><p>Most are harmless. Look for a thing, name or number that nobody gave the AI.</p></details>}

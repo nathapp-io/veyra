@@ -621,7 +621,7 @@ footer {
   }
   #studio-rail nav {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     margin: 0;
   }
   #studio-rail nav :is(button, a) {
@@ -631,6 +631,7 @@ footer {
     min-height: 52px;
     padding: 4px 2px;
     font-size: 12px;
+    text-align: center;
   }
   .beside-rail {
     margin-left: 0;
@@ -1547,3 +1548,30 @@ dialog.outputting { width: min(1040px, 94vw); }
 
 .storyboard-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
 .storyboard-hint p { flex: 1 1 220px; }
+
+/* Brands */
+.brands-page { display: grid; gap: 18px; max-width: 900px; align-content: start; }
+.brands-page .heading { justify-content: space-between; }
+.brands-page > [role="status"]:empty { display: none; }
+.brand-list { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.brand-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 18px 20px; }
+.brand-list li > div:first-child { flex: 1 1 240px; min-width: 0; display: grid; gap: 6px; }
+.brand-list h2, .brand-voice { overflow-wrap: anywhere; }
+.brand-voice { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.brand-actions { display: flex; gap: 10px; align-items: start; }
+.brand-form { display: grid; gap: 22px; padding: 22px 20px; }
+.brand-form h2 { overflow-wrap: anywhere; }
+.brand-form textarea { width: 100%; min-height: 88px; resize: vertical; padding: 11px 13px; font: inherit; font-size: 15px; line-height: 1.5; color: inherit; background: #13142c; border: 1px solid #40425f; border-radius: 9px; }
+.brand-form [aria-invalid="true"] { border-color: var(--coral); }
+.brand-form .info { font-size: 13px; }
+.brand-examples { display: grid; gap: 14px; }
+.brand-examples legend { padding: 0; }
+.brand-examples > div { display: grid; gap: 8px; }
+.brand-examples button { justify-self: start; }
+.count-of[data-over="true"] { color: var(--coral); }
+.topic-brand-choice { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 14px; }
+.topic-brand-choice .field { flex: 0 1 280px; min-width: 0; }
+.topic-brand-choice select { width: 100%; }
+.topic-brand-choice .info { padding-bottom: 13px; font-size: 13px; }
+.topic-brand-choice [role="alert"] { flex-basis: 100%; color: var(--coral); }
+.run-consent [aria-label="Brand being sent"] :is(p, li) { white-space: pre-wrap; overflow-wrap: anywhere; }

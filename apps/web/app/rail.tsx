@@ -5,6 +5,7 @@ import { AiDialog } from "./ai-dialog";
 const icons = {
   Topics: "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z",
   Archive: "M4 7h16v13H4zM3 4h18v3H3zM9 12h6",
+  Brands: "M3 12V4h8l10 10-8 8zM7.5 8h.01",
   "Social studio": "M4 4h16v13H9l-5 4zM8 9h8M8 13h5",
   "Nax-AI":
     "M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1M8 9h8v6H8z",
@@ -20,7 +21,7 @@ export function Rail({
   exact = true,
   onCollection,
 }: {
-  current: "topics" | "archive" | "social";
+  current: "topics" | "archive" | "brands" | "social";
   /** False when a page inside the area is open, such as one topic. */
   exact?: boolean;
   onCollection?: (which: "active" | "archived") => void;
@@ -76,6 +77,9 @@ export function Rail({
               </a>
             </>
           )}
+          <a href="/brands" {...state("brands")}>
+            {face("Brands")}
+          </a>
           <a href="/social" {...state("social")}>
             {face("Social studio")}
           </a>

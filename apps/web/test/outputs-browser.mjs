@@ -354,6 +354,11 @@ export async function studio(
     if(await intercept?.({route,request,url,fixture})===true)return;
     await route.fulfill(ok([]));
   });
+  await page.route("**/api/brands**", async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if ((await intercept?.({ route, request, url, fixture })) === true) return;
+    await route.fulfill(ok([]));
+  });
   await page.route((url) => isTopicsPath(url) || url.pathname.startsWith("/api/ai/"), async (route) => {
     const request = route.request();
     const url = new URL(request.url());

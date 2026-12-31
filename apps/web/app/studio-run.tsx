@@ -49,6 +49,8 @@ function preparation(value: unknown): StudioPrepare {
     !["Post", "Video", "Both"].includes(String(value.topic.format)) ||
     !(value.topic.style === undefined || ["Color", "Simple", "Documentary"].includes(String(value.topic.style))) ||
     typeof value.preferences.voice !== "string" ||
+    !(value.brand === undefined || (record(value.brand) && [value.brand.name, value.brand.voice, value.brand.readers, value.brand.avoidTopics].every(s => typeof s === "string") && Number.isSafeInteger(value.brand.revision) &&
+      [value.brand.examples, value.brand.avoidWords].every(list => Array.isArray(list) && list.every(s => typeof s === "string")))) ||
     !(value.preferences.speed === undefined || (Number.isInteger(value.preferences.speed) && Number(value.preferences.speed) >= 75 && Number(value.preferences.speed) <= 125)) ||
     !Array.isArray(value.blockers) || !value.blockers.every(b => record(b) && typeof b.code === "string" && typeof b.message === "string") ||
     !record(value.limits) || ![value.limits.completions, value.limits.responseChars, value.limits.consentSeconds].every(n => typeof n === "number" && Number.isFinite(n)) ||
@@ -347,6 +349,15 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         <p>Change instructions: {preview.change.change.text}</p>
         <p>Change targets: {preview.change.change.targets.join(", ")}</p>
         {preview.change.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
+      </section>}
+      {preview.brand && <section aria-label="Brand being sent">
+        <h4>Brand: {preview.brand.name}, version {preview.brand.revision}</h4>
+        <p>Sent with the brief, post and script requests. This run keeps this version.</p>
+        {preview.brand.voice && <p><strong>Voice:</strong> {preview.brand.voice}</p>}
+        {preview.brand.readers && <p><strong>Readers:</strong> {preview.brand.readers}</p>}
+        {preview.brand.examples.length > 0 && <><p><strong>Example posts, for style only:</strong></p><ul>{preview.brand.examples.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
+        {preview.brand.avoidWords.length > 0 && <p><strong>Words to avoid:</strong> {preview.brand.avoidWords.join(", ")}</p>}
+        {preview.brand.avoidTopics && <p><strong>Topics to avoid:</strong> {preview.brand.avoidTopics}</p>}
       </section>}
       <h4>Numbered prompt templates</h4>
       {preview.prompts.map(prompt => <div key={prompt.number}><strong>{prompt.number}. {prompt.stage}</strong><pre>{prompt.template}</pre></div>)}
