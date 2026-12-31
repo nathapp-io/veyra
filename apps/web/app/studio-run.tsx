@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { StudioReview, validReviewArtifacts } from "./studio-review";
 import { StudioExample, StudioWords, validExample, validWords } from "./studio-example";
-import type { Result, RunView, StudioExampleAction, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
+import type { Result, RunView, StudioBlocker, StudioExampleAction, StudioPreferences, StudioPrepare, StudioStart, Topic, TopicInput } from "@veyra/contracts";
 
 const preferenceKey = "veyra.studio.preferences.v1";
 const statuses = ["queued", "running", "blocked", "stopped", "failed", "review", "approved"];
@@ -60,7 +60,17 @@ function preparation(value: unknown): StudioPrepare {
   return value as unknown as StudioPrepare;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange }: {
+/**
+ * The label the server chose for a blocker's next action. Older responses may
+ * omit it, so only a non-empty string is used; the browser still performs the
+ * evidence step itself and never infers success from the label.
+ */
+function nextActionLabel(blocker: StudioBlocker): string | null {
+  const action: unknown = blocker.nextAction;
+  return record(action) && typeof action.label === "string" && action.label.trim() !== "" ? action.label : null;
+}
+
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange, hideEmpty = false, emptyAction = "generate" }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
@@ -68,6 +78,25 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   onCancel?: () => void;
   editDetails?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Open the current page's Research section for the saved topic. */
+  onResearch?: () => void;
+  /**
+   * Save the previewed topic once and open its Research section. Rejects with
+   * the message the preview shows when the save fails.
+   */
+  onSaveNewTopic?: (input: TopicInput) => Promise<void>;
+  /** Report each run the server returns, so the page can label its action. */
+  onRunChange?: (run: RunView | null) => void;
+  /**
+   * The Overview shows the guided run panel only when a run exists or reading
+   * it failed, so an empty panel renders nothing at all.
+   */
+  hideEmpty?: boolean;
+  /**
+   * With no run and no preview the panel offers Generate draft, except in
+   * Social Studio's video production window, which keeps its preview request.
+   */
+  emptyAction?: "generate" | "preview";
 }) {
   const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
   const [run, setRun] = useState<RunView | null>(null);
@@ -79,6 +108,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   const resumeButton = useRef<HTMLButtonElement>(null);
   const focusResume = useRef(false);
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [pending, setPending] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const [preferences, setPreferences] = useState<Partial<StudioPreferences>>({});
@@ -103,7 +133,9 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     try {
       const value = await json(base + "/current");
       if (!mounted.current || generation !== epoch.current) return;
-      setRun(value === null ? null : runView(value, topic?.id));
+      const observed = value === null ? null : runView(value, topic?.id);
+      setRun(observed);
+      onRunChange?.(observed);
       setLoaded(true);
       setClock(Date.now());
       setError("");
@@ -117,7 +149,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
   async function prepare(resume?: RunView, prefs = preferences) {
     if (busy.current) return;
     busy.current = true; epoch.current++;
-    setPending(true); setError(""); setSetup(false);
+    setPending(true); setError(""); setSaveError(""); setSetup(false);
     try {
       const value = preparation(await json(base + "/prepare", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -168,12 +200,45 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       }), topic?.id);
       if (!mounted.current) return;
       setRun(result); setPreview(null); submission.current = null;
+      onRunChange?.(result);
       onStarted?.(result);
     } catch (failure) {
       // Keep the identical requestId/token for a lost-response retry. Never
       // infer running or create a second topic from an uncertain response.
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not confirm the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
+  }
+
+  /**
+   * Lead the creator from an evidence blocker to the Research section. A
+   * saved topic navigates in place, or opens its own page from Social Studio.
+   * An unsaved preview saves its displayed topic once, then the page closes
+   * the dialog and opens Research for the returned topic.
+   */
+  async function leadToEvidence() {
+    const shown = preview;
+    if (!shown || busy.current) return;
+    if (!topic) {
+      if (!onSaveNewTopic) return;
+      busy.current = true;
+      setPending(true);
+      setSaveError("");
+      try {
+        await onSaveNewTopic({
+          title: shown.topic.title,
+          format: shown.topic.format,
+          ...(shown.topic.format === "Post" || shown.topic.style === undefined ? {} : { style: shown.topic.style }),
+        });
+      } catch (failure) {
+        if (mounted.current) setSaveError(failure instanceof Error && failure.message ? failure.message : "Could not save this topic. Check the API and try again.");
+      } finally {
+        busy.current = false;
+        if (mounted.current) setPending(false);
+      }
+      return;
+    }
+    if (onResearch) { onResearch(); return; }
+    window.open("/?topic=" + encodeURIComponent(topic.id) + "&section=research", "_blank", "noopener");
   }
 
   async function stop() {
@@ -185,7 +250,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "stop", requestId: crypto.randomUUID(), expectedVersion: run.version }),
       }), topic?.id);
-      if (mounted.current) { focusResume.current = true; setRun(result); }
+      if (mounted.current) { focusResume.current = true; setRun(result); onRunChange?.(result); }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not stop. Recheck the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
@@ -205,12 +270,15 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
       }), topic?.id);
       // The buttons disappear with the decision, so focus moves to the progress they started.
-      if (mounted.current) { setRun(result); progress.current?.focus(); }
+      if (mounted.current) { setRun(result); onRunChange?.(result); progress.current?.focus(); }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not send the decision. Recheck the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
   }
 
+  // The Overview keeps this panel out of the way until there is something to
+  // show: a run exists, reading it failed, or the creator asked for a preview.
+  if (hideEmpty && !run && !preview && error === "") return null;
   const worker = run?.worker;
   const online = worker?.online && worker.lastHeartbeatAt !== null && clock - Date.parse(worker.lastHeartbeatAt) < 45000;
   const stage = run?.stages.find(s => s.state === "running") ?? run?.stages.find(s => s.state === "blocked" || s.state === "failed" || s.state === "pending");
@@ -250,7 +318,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     {run && (run.candidates.post || run.candidates.video || run.status === "review" || run.status === "approved") && <div hidden={preview !== null}>
       {run.words && <StudioWords words={run.words} />}
       <StudioReview key={run.runId} run={run}
-        onRun={value => { const next = runView(value, run.topicId); if (next.runId !== run.runId) throw Error("Run changed. Recheck before reviewing."); epoch.current++; if (next.version >= run.version) setRun(next); }}
+        onRun={value => { const next = runView(value, run.topicId); if (next.runId !== run.runId) throw Error("Run changed. Recheck before reviewing."); epoch.current++; if (next.version >= run.version) { setRun(next); onRunChange?.(next); } }}
         onBusyChange={value => { busy.current = value; if (value) epoch.current++; setPending(value); }}
         onDirtyChange={onDirtyChange} readPreparation={preparation} />
     </div>}
@@ -280,20 +348,28 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       <h4>Source excerpts (untrusted data)</h4>
       {preview.excerpts.length === 0 && <p>No source excerpts selected.</p>}
       {preview.excerpts.map(excerpt => <div key={excerpt.id}><strong>{excerpt.title}</strong><p>{excerpt.citation}</p><pre>{excerpt.text}</pre></div>)}
-      {preview.blockers.map(blocker => <p key={blocker.code}>{blocker.message}</p>)}
+      {preview.blockers.map(blocker => <div key={blocker.code}>
+        <p>{blocker.message}</p>
+        {blocker.code === "evidence" && <button type="button" className="primary" disabled={pending}
+          onClick={() => void leadToEvidence()}>
+          {topic ? nextActionLabel(blocker) ?? "Add a source" : "Save topic and add a source"}
+        </button>}
+      </div>)}
+      {saveError && <p role="alert">{saveError}</p>}
       {preview.provider === null && <button type="button" className="primary" onClick={() => setSetup(true)}>Set up AI</button>}
       {setup && <div><p>On the API host, configure VEYRA_AI_PAIRS and the provider credentials in the server environment. Never enter secrets in this browser.</p>
         <button type="button" className="secondary" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Recheck AI</button></div>}
       {previewExpired && <p>Preview expired. Prepare again before confirming.</p>}
       <div className="outputs-actions">
         <button type="button" className="secondary" disabled={pending} onClick={() => { setPreview(null); submission.current = null; onCancel?.(); }}>Cancel preview</button>
-        {preview.provider && <button type="button" className="primary" disabled={pending || previewExpired || preferencesDirty || preview.blockers.some(b => b.code === "clarification" || b.code === "setup-required")} onClick={() => void confirm()}>{resumeVersion.current === null ? "Confirm create draft" : "Confirm resume"}</button>}
+        {preview.provider && <button type="button" className="primary" disabled={pending || previewExpired || preferencesDirty || preview.blockers.some(b => b.code === "clarification" || b.code === "setup-required" || b.code === "evidence")} onClick={() => void confirm()}>{resumeVersion.current === null ? "Confirm create draft" : "Confirm resume"}</button>}
         {previewExpired && <button type="button" disabled={pending} onClick={() => void prepare(run ?? undefined)}>Prepare again</button>}
       </div>
     </section>}
     {loaded && !run && !preview && <>
       <p>Provider and voice defaults will be shown in the server preview.</p>
-      <button type="button" className="secondary" disabled={pending} onClick={() => void prepare()}>Preview draft request</button>
+      <button type="button" className={emptyAction === "preview" ? "secondary" : "primary"} disabled={pending}
+        onClick={() => void prepare()}>{emptyAction === "preview" ? "Preview draft request" : "Generate draft"}</button>
     </>}
     <small>Closing this page does not cancel a run. Memory-mode runs reset on API restart; configured PostgreSQL retains them.</small>
   </section>;

@@ -178,7 +178,7 @@ test("AC-11 prepareStudio spy receives and applies saved style and voice prefere
 const start = prepared => ({ token: prepared.token, requestId: randomUUID(), consent: true });
 
 test("AC-8 consumeConsent rejects an expired ten-minute preview", async () => {
-  const { service, advance } = await fixture();
+  const { service, advance } = await fixture({ catalog: [entry("source")] });
   const prepared = await service.prepareStudio({ topic });
   assert.equal(prepared.expiresAt, "2026-01-01T00:10:00.000Z");
   advance(600_000);
@@ -221,12 +221,12 @@ test("consent fences changed heads, evidence, archive, ownership and configured 
     f => { f.scope.archived = true; },
     f => { f.ai.options = () => ({ pairs: [], prompt: "Reply with OK" }); },
   ]) {
-    const f = await fixture();
+    const f = await fixture({ catalog: [entry("source")] });
     const prepared = await f.service.prepareStudio({ topicId: f.scope.topic.id, topic });
     mutate(f);
     await assert.rejects(f.service.consumeConsent(start(prepared), { topicId: f.scope.topic.id }), { status: 409 });
   }
-  const f = await fixture();
+  const f = await fixture({ catalog: [entry("source")] });
   const prepared = await f.service.prepareStudio({ topicId: f.scope.topic.id, topic });
   await assert.rejects(f.service.consumeConsent(start(prepared), { topicId: randomUUID() }), { status: 404 });
   const receipt = await f.service.consumeConsent(start(prepared), { topicId: f.scope.topic.id });
@@ -235,7 +235,7 @@ test("consent fences changed heads, evidence, archive, ownership and configured 
 });
 
 test("consent requires explicit confirmation and permits only identical requestId replay", async () => {
-  const { service, advance, ai } = await fixture();
+  const { service, advance, ai } = await fixture({ catalog: [entry("source")] });
   const prepared = await service.prepareStudio({ topic });
   for (const malformed of [{ ...start(prepared), consent: false }, { ...start(prepared), requestId: "bad" },
     { ...start(prepared), prompt: "extra" }]) {
@@ -401,7 +401,7 @@ test("Post never queries worker readiness and rejects malformed input before sto
 });
 
 test("one concurrent confirmation owns a preview; worker freshness and format defaults are explicit", async () => {
-  const { service, scope, advance } = await fixture({ workerHeartbeat: () => Date.parse("2026-01-01T00:00:00Z") });
+  const { service, scope, advance } = await fixture({ catalog: [entry("source")], workerHeartbeat: () => Date.parse("2026-01-01T00:00:00Z") });
   const prepared = await service.prepareStudio({ topicId: scope.topic.id, topic });
   const results = await Promise.allSettled([service.consumeConsent(start(prepared), { topicId: scope.topic.id }),
     service.consumeConsent(start(prepared), { topicId: scope.topic.id })]);
@@ -414,4 +414,88 @@ test("one concurrent confirmation owns a preview; worker freshness and format de
   assert.equal(movie.prompts.some(p => p.stage === "storyboard"), true);
   advance(45_000);
   assert.equal((await service.prepareStudio({ topic: video })).blockers[0].code, "worker-offline");
+});
+
+/** A synthetic source whose words match the shared fixture topic title. */
+const evidence = () => [entry("source")];
+
+test("US-001 AC-1 prepareStudio for a new topic with no catalog match carries exactly one evidence blocker", async () => {
+  const { service } = await fixture();
+  const prepared = await service.prepareStudio({ topic });
+  assert.deepEqual(prepared.excerpts, [], "no catalog entry and no topic, so nothing to write from");
+  assert.equal(prepared.blockers.length, 1);
+  assert.equal(prepared.blockers[0].code, "evidence");
+});
+
+test("US-001 AC-2 the evidence blocker asks the creator to add a source", async () => {
+  const { service } = await fixture();
+  const [blocker] = (await service.prepareStudio({ topic })).blockers;
+  assert.equal(blocker.code, "evidence");
+  assert.deepEqual(blocker.nextAction, { kind: "clarify", label: "Add a source" });
+  assert.equal(blocker.message, "No evidence to write from. Add a source and record at least one claim from it.");
+});
+
+test("US-001 AC-3 a saved topic with a source and no claim asks the creator to record a claim", async () => {
+  const { service, store, scope } = await fixture();
+  store.research = async () => ({
+    sources: [{ id: "source-1", kind: "citation", value: "Synthetic lab notebook" }], claims: [],
+  });
+  const prepared = await service.prepareStudio({ topicId: scope.topic.id, topic });
+  assert.deepEqual(prepared.excerpts, []);
+  assert.equal(prepared.blockers.length, 1);
+  assert.equal(prepared.blockers[0].code, "evidence");
+  assert.deepEqual(prepared.blockers[0].nextAction, { kind: "clarify", label: "Record a claim" });
+  assert.equal(prepared.blockers[0].message, "No evidence to write from. Add a source and record at least one claim from it.");
+});
+
+test("US-001 AC-4 a saved topic with one open, unverified claim carries no evidence blocker", async () => {
+  const { service, store, scope } = await fixture();
+  const sources = [{ id: "source-1", kind: "citation", value: "Synthetic lab notebook" }];
+  store.research = async () => ({ sources, claims: [] });
+  const unsupported = await service.prepareStudio({ topicId: scope.topic.id, topic });
+  assert.deepEqual(unsupported.blockers.map(item => item.code), ["evidence"], "the same topic without a claim is blocked");
+  store.research = async () => ({ sources,
+    claims: [{ id: "claim-1", sourceId: "source-1", text: "Image compression saves 40%", status: "open" }] });
+  const prepared = await service.prepareStudio({ topicId: scope.topic.id, topic });
+  assert.deepEqual(prepared.excerpts.map(item => item.id), ["claim-1"]);
+  assert.deepEqual(prepared.blockers, [], "a claim counts whatever its status");
+});
+
+test("US-001 AC-5 a new topic whose title matches a catalog entry carries no evidence blocker", async () => {
+  const unmatched = await fixture();
+  assert.equal((await unmatched.service.prepareStudio({ topic })).blockers.some(item => item.code === "evidence"), true,
+    "the same title without a catalog match is blocked");
+  const { service } = await fixture({ catalog: evidence() });
+  const prepared = await service.prepareStudio({ topic });
+  assert.equal(prepared.excerpts.length, 1);
+  assert.equal(prepared.blockers.some(item => item.code === "evidence"), false);
+});
+
+test("US-001 AC-6 an unconfigured Post topic without excerpts reports setup-required then evidence", async () => {
+  const { service, ai } = await fixture();
+  ai.options = () => ({ pairs: [], prompt: "Reply with OK" });
+  const prepared = await service.prepareStudio({ topic });
+  assert.deepEqual(prepared.blockers.map(item => item.code), ["setup-required", "evidence"]);
+});
+
+test("US-001 AC-7 consumeConsent rejects a fresh preparation that carries the evidence blocker", async () => {
+  const { service } = await fixture();
+  const prepared = await service.prepareStudio({ topic });
+  assert.equal(prepared.blockers.some(item => item.code === "evidence"), true);
+  await assert.rejects(service.consumeConsent(start(prepared)), { status: 409 });
+  // The same preview starts a run as soon as evidence exists.
+  const withEvidence = await fixture({ catalog: evidence() });
+  await withEvidence.service.consumeConsent(start(await withEvidence.service.prepareStudio({ topic })));
+});
+
+test("US-001 AC-8 a preparation for an existing run without excerpts carries no evidence blocker", async () => {
+  const { service, store, scope } = await fixture();
+  const run = runFixture(scope, topic);
+  store.readRun = async () => structuredClone(run);
+  const fresh = await service.prepareStudio({ topicId: scope.topic.id, topic });
+  assert.deepEqual(fresh.excerpts, []);
+  assert.deepEqual(fresh.blockers.map(item => item.code), ["evidence"], "the same topic is blocked as a fresh preparation");
+  const resumed = await service.prepareStudio({ topicId: scope.topic.id, topic, runId: run.runId });
+  assert.deepEqual(resumed.excerpts, []);
+  assert.equal(resumed.blockers.some(item => item.code === "evidence"), false);
 });

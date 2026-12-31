@@ -33,7 +33,7 @@ async function setup(t,width) {
 
 for (const width of [390,768,1440]) test("Generate opens a shareable topic page at "+width,async t=>{
   const {page,button,requests}=await setup(t,width);
-  await button("Production tools").click();
+  await button("Work by hand").click();
   const preview=page.locator('[data-role="timing-preview"]');
   await preview.waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
@@ -135,7 +135,7 @@ test("Library shows independent output heads and refreshes evidence on return",a
   await page.getByRole("button",{name:"Back to Topics",exact:true}).click();
   await page.getByText("Needs recheck",{exact:true}).waitFor();
   assert.equal(await page.getByText("Approved",{exact:true}).count(),0);
-  assert.ok(await page.getByText("Review evidence →").isVisible());
+  assert.ok(await page.getByText("Recheck evidence →").isVisible());
 });
 
 test("Approved scripts only offer video review after a ready storyboard preview",async t=>{

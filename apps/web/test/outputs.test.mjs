@@ -628,7 +628,7 @@ test("AC-10: empty choices display Freeze a brief first", async (t) => {
   await openOutputs(topic.id);
   await response;
   await outputs()
-    .getByText("Freeze a brief first.", { exact: true })
+    .getByText("Confirm the brief to start writing.", { exact: true })
     .waitFor();
   assert.equal(await outputs().locator('[data-role="outputs-brief"]').count(), 0);
   assert.equal(
@@ -669,7 +669,7 @@ test("AC-11: Outputs Reload retains a still eligible selection instead of the ne
   fixture.setView(topic.id, "Post", refreshed);
   const reloaded = outputsResponse(page, topic.id, "Post");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   await page.waitForFunction(
@@ -715,7 +715,7 @@ test("AC-11: Outputs Reload leaves the selector unselected when the selected bri
   fixture.setView(topic.id, "Post", refreshed);
   const reloaded = outputsResponse(page, topic.id, "Post");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   await page.waitForFunction(
@@ -759,13 +759,13 @@ test("AC-11: Outputs Reload keeps the selector unselected when a previously empt
   await openOutputs(topic.id);
   await initial;
   await outputs()
-    .getByText("Freeze a brief first.", { exact: true })
+    .getByText("Confirm the brief to start writing.", { exact: true })
     .waitFor();
 
   fixture.setView(topic.id, "Post", refreshed);
   const reloaded = outputsResponse(page, topic.id, "Post");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await reloaded;
   const select = outputs().locator('[data-role="outputs-brief"]');
@@ -874,7 +874,7 @@ test("AC-12: a failed reload shows an error with Reload while preserving the con
   failReload = true;
   const failed = outputsResponse(page, topic.id, "Post");
   await outputs()
-    .getByRole("button", { name: "Reload outputs", exact: true })
+    .getByRole("button", { name: "Reload drafts", exact: true })
     .click();
   await failed;
   const alert = outputs().getByRole("alert");

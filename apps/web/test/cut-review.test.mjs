@@ -1651,7 +1651,7 @@ test("AC-13: a delayed review read after the saved revision changes never reache
   await h.refresh().click();
   await waitUntil(() => h.reviewGets().length === 2);
   h.setHead(revisionId(402));
-  await h.page.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await h.page.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await h.page.waitForFunction(
     (rev) =>
       document.querySelector('[data-role="video-preview"]')?.dataset.revisionId === rev,

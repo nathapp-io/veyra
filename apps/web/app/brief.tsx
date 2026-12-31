@@ -15,12 +15,12 @@ const DIRECTION_LIMIT = 4000;
 
 const RECOVERY_TEXT: Record<Exclude<Recovery, "">, string> = {
   conflict:
-    "The preview changed or there are no verified claims, so nothing was saved. Your direction is kept. Reload the evidence, then freeze again.",
+    "The preview changed or there are no verified claims, so nothing was saved. Your direction is kept. Reload the evidence, then confirm the brief again.",
   rejected:
-    "Could not save the brief, so nothing was confirmed. Your confirmed preview and direction are kept. Reload the evidence before freezing again.",
-  lost: "The response was lost, so the freeze may have saved. Reload the evidence to check the history before freezing again.",
+    "Could not save the brief, so nothing was confirmed. Your confirmed preview and direction are kept. Reload the evidence before confirming the brief again.",
+  lost: "The response was lost, so the brief may have been confirmed. Reload the evidence to check the history before confirming again.",
   stale:
-    "The evidence could not be refreshed, so the preview is not confirmed. Your direction is kept. Reload the evidence before freezing again.",
+    "The evidence could not be refreshed, so the preview is not confirmed. Your direction is kept. Reload the evidence before confirming the brief again.",
 };
 
 /** Unpaired surrogates cannot be stored; the API rejects them too. */
@@ -46,7 +46,7 @@ function directionProblem(raw: string): string {
   if (Array.from(raw).length > DIRECTION_LIMIT) {
     return `Use at most ${DIRECTION_LIMIT} characters before trimming.`;
   }
-  if (raw.trim() === "") return "Write a direction before freezing the brief.";
+  if (raw.trim() === "") return "Write a direction before confirming the brief.";
   return "";
 }
 
@@ -203,7 +203,7 @@ export function BriefPanel({
       setAttempted(true);
       setNotice({
         tone: "error",
-        text: "Wait for the brief to finish loading before freezing.",
+        text: "Wait for the brief to finish loading before confirming the brief.",
       });
       return;
     }
@@ -220,7 +220,7 @@ export function BriefPanel({
       setAttempted(true);
       setNotice({
         tone: "error",
-        text: "Verify at least one claim in Research before freezing the brief.",
+        text: "Verify at least one claim in Research before confirming the brief.",
       });
       return;
     }
@@ -401,11 +401,11 @@ export function BriefPanel({
                 )}
                 <div className="brief-freeze-actions">
                   <button type="submit" className="primary">
-                    Freeze brief
+                    Confirm brief
                   </button>
                   {freezing && (
                     <span className="info" role="status">
-                      Freezing…
+                      Confirming…
                     </span>
                   )}
                 </div>
@@ -466,7 +466,7 @@ export function BriefPanel({
             <section className="brief-panel" aria-label="Snapshot history">
               <h3>Snapshot history</h3>
               {orderedHistory.length === 0 ? (
-                <p className="info">No frozen snapshots yet.</p>
+                <p className="info">No confirmed briefs yet.</p>
               ) : (
                 <ol
                   ref={historyRef}

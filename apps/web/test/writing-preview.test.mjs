@@ -153,6 +153,18 @@ test("unavailable options, empty pairs and failed brief leave editor usable", as
   }
 });
 
+test("US-003 AC-8: empty pairs say no AI model is connected", async (t) => {
+  const app = await setup(t, { topicNo: 61, optionsResponse: options([]) });
+  await openAssistance(app);
+  await app.page.getByText("No AI model is connected.").waitFor();
+  assert.match(await app.page.locator('section[aria-label="Post writing assistance"]').innerText(), /No AI model is connected\. Open Nax-AI in the sidebar for setup steps\./);
+});
+test("US-003 AC-10: a failed options request does not claim no model is connected", async (t) => {
+  const app = await setup(t, { topicNo: 62, optionsResponse: "failure" });
+  await openAssistance(app);
+  await app.page.getByText("Writing assistance unavailable. Manual editing is still available.").waitFor();
+  assert.equal(await app.page.getByText("No AI model is connected.").count(), 0);
+});
 test("pair and snapshot changes clear a preview", async (t) => {
   const app = await setup(t, { topicNo: 50, choices: [choice(2), choice(3)], optionsResponse: options([{ provider: "Design", modelId: "model-1" }, { provider: "Design", modelId: "model-2" }]) });
   await app.page.locator('[data-role="outputs-brief"]').selectOption(choice(2).snapshotId);

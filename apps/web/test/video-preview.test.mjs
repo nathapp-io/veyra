@@ -1615,7 +1615,7 @@ test("AC-13: a late GET response for a previous revision cannot replace the curr
   await h.panel.locator('[data-role="video-preview-open"]').click();
   await h.panel.locator('[data-role="video-preview-pending"]').waitFor();
   h.setHead(revisionId(402));
-  await h.page.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await h.page.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await h.page.waitForFunction(
     (rev) =>
       document.querySelector('[data-role="video-preview"]')?.dataset.revisionId === rev,
@@ -1656,7 +1656,7 @@ test("AC-13: a late POST response for a previous revision cannot replace the cur
   await h.queue().click();
   await h.panel.locator('[data-role="video-preview-pending"]').waitFor();
   h.setHead(revisionId(402));
-  await h.page.getByRole("button", { name: "Reload outputs", exact: true }).click();
+  await h.page.getByRole("button", { name: "Reload drafts", exact: true }).click();
   await h.page.waitForFunction(
     (rev) =>
       document.querySelector('[data-role="video-preview"]')?.dataset.revisionId === rev,

@@ -112,7 +112,7 @@ const INITIAL_STATE: PanelState = {
 const DISCARD_QUESTION = "Discard the unsaved text?";
 const REPLACE_QUESTION = "Replace the unsaved text?";
 const SAVE_FAILURE =
-  "Could not save the revision. Reload outputs to see what persisted, then save again.";
+  "Could not save the revision. Reload drafts to see what persisted, then save again.";
 const TEXT_LIMIT = 4000;
 const EXPORT_VERIFY_FAILURE = "Could not verify Post. Reload to retry.";
 const EXPORT_LOCAL_FAILURE = "Download failed. Try again.";
@@ -212,9 +212,9 @@ function validRevisionText(value: string): boolean {
 
 const NOTE_LIMIT = 500;
 const STALE_MESSAGE =
-  "This review is stale: the saved head changed. Reload outputs to see the current head before deciding.";
+  "This review is stale: the saved head changed. Reload drafts to see the current head before deciding.";
 const AMBIGUOUS_MESSAGE =
-  "The decision could not be confirmed. Reload outputs to see what persisted; no decision is sent again automatically.";
+  "The decision could not be confirmed. Reload drafts to see what persisted; no decision is sent again automatically.";
 
 type DecisionStatus = EditorialState["status"];
 
@@ -1335,7 +1335,7 @@ export function OutputsPanel({
           onClick={() => void load(kind, true)}
           disabled={reloadLocked}
         >
-          Reload outputs
+          Reload drafts
         </button>
       </div>
 
@@ -1417,7 +1417,7 @@ export function OutputsPanel({
                 className="info outputs-empty"
                 data-role="outputs-choices-empty"
               >
-                <span>Freeze a brief first.</span>
+                <span>Confirm the brief to start writing.</span>
                 {!archived && (prerequisite ?
                   <button type="button" className="secondary" onClick={()=>go(prerequisite[0])}>{prerequisite[1]}</button> :
                   <a href={"/?topic="+encodeURIComponent(topicId)+"&section=brief"} target="_blank" rel="noopener"> Open brief ↗</a>)}
@@ -1505,7 +1505,7 @@ export function OutputsPanel({
               onClick={() => void saveRevision()}
               disabled={!canSave}
             >
-              Save revision
+              Save draft
             </button>
             {kind === "Video" && !storyboard.active && (
               <button
@@ -1526,7 +1526,7 @@ export function OutputsPanel({
           </div>
           {slot.blocked && (
             <p className="info" data-role="outputs-save-blocked">
-              Reload outputs to confirm what persisted before saving again.
+              Reload drafts to confirm what persisted before saving again.
             </p>
           )}
         </section>

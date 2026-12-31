@@ -250,7 +250,7 @@ test("AC-2: after checking sources, freezing sends the preserved draft with the 
   assert.notEqual(refreshed.previewToken, first.previewToken);
   assert.equal(writes(requests, topic.id).length, 0);
 
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 2");
   assert.deepEqual(writes(requests, topic.id).map(captured), [
     { direction: draft, previewToken: refreshed.previewToken },
@@ -355,7 +355,7 @@ test("AC-4: blank, over-limit raw input and zero verified claims prevent a freez
   ];
   for (const { label, value, hint } of cases) {
     await setDirection(page, value);
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     const element = brief().locator('[data-role="direction-hint"]');
     await element.waitFor();
     assert.match(((await element.textContent()) ?? "").trim(), hint, label);
@@ -373,7 +373,7 @@ test("AC-4: blank, over-limit raw input and zero verified claims prevent a freez
   await openBrief(empty.id);
   await brief().locator('[data-role="brief-guidance"]').waitFor();
   await page.getByLabel("Direction").fill("A perfectly good direction");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   const block = brief().locator('[data-role="freeze-message"]');
   await block.waitFor();
   assert.match(
@@ -429,7 +429,7 @@ test("AC-4: freezing while a preview reload is in flight writes nothing", async 
     await button("Reload brief").click();
     await held.promise;
 
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     const message = brief().locator('[data-role="freeze-message"]');
     await message.waitFor();
     assert.match(
@@ -465,7 +465,7 @@ test("AC-11: a 404 on the freeze request shows the unavailable brief with a way 
   await openBrief(topic.id);
   await brief().getByText("Verified claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("Freeze a missing topic");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
 
   const unavailable = brief().locator('[data-role="brief-unavailable"]');
   await unavailable.waitFor();
@@ -528,7 +528,7 @@ test("AC-5: a direction of exactly 4000 raw code points with supplementary chara
     0,
     "the limit itself is not reported as over it",
   );
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 1");
 
   const posts = writes(requests, topic.id);
@@ -570,7 +570,7 @@ test("AC-6: Freeze brief sends exactly one POST with only the trimmed direction 
   await openBrief(topic.id);
   await brief().getByText("Verified claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("   Lead with the savings   ");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 1");
 
   const posts = writes(requests, topic.id);
@@ -631,7 +631,7 @@ test("AC-7: a repeated submission before the first response leaves exactly one w
     await openBrief(topic.id);
     await brief().getByText("Verified claim", { exact: true }).waitFor();
     await page.getByLabel("Direction").fill("Freeze once");
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     await started.promise;
 
     // Two more submissions in the same tick while the first is unanswered.
@@ -717,7 +717,7 @@ test("AC-8: a 201 response shows the new clean head with its exact citations and
   await openBrief(topic.id);
   await brief().getByText("First verified claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("  Freeze this direction  ");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 3");
 
   assert.deepEqual(await versions(brief()), ["3", "2", "1"]);
@@ -838,11 +838,11 @@ test("AC-9: a subsequent explicit freeze sends the latest returned token", async
   await openBrief(topic.id);
   await brief().getByText("Verified claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("First freeze");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 1");
 
   await page.getByLabel("Direction").fill("Second freeze");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 2");
 
   const posts = writes(requests, topic.id);
@@ -904,7 +904,7 @@ test("AC-10: a 409 retains the draft and requires reloading evidence before a fr
   await openBrief(topic.id);
   await brief().getByText("Verified claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("Keep this direction");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   const message = brief().locator('[data-role="freeze-message"]');
   await message.waitFor();
   assert.match(
@@ -925,7 +925,7 @@ test("AC-10: a 409 retains the draft and requires reloading evidence before a fr
   assert.equal(writes(requests, topic.id).length, 1);
 
   // Trying again without reloading the evidence writes nothing.
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await page.waitForTimeout(200);
   assert.equal(
     writes(requests, topic.id).length,
@@ -946,7 +946,7 @@ test("AC-10: a 409 retains the draft and requires reloading evidence before a fr
     "the recovery guidance clears once the preview is reloaded",
   );
 
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 1");
   const posts = writes(requests, topic.id);
   assert.equal(posts.length, 2, "the fresh explicit freeze is a new write");
@@ -993,7 +993,7 @@ for (const status of [409, 503]) {
     await openBrief(topic.id);
     await brief().getByText("Confirmed claim", { exact: true }).waitFor();
     await page.getByLabel("Direction").fill("Typed before the failure");
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     const message = brief().locator('[data-role="freeze-message"]');
     await message.waitFor();
     assert.match(
@@ -1076,7 +1076,7 @@ test("AC-12: a lost response followed by a manual reload shows the committed sna
   await openBrief(topic.id);
   await brief().getByText("Confirmed claim", { exact: true }).waitFor();
   await page.getByLabel("Direction").fill("Keep me through the loss");
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   const message = brief().locator('[data-role="freeze-message"]');
   await message.waitFor();
   assert.match(
@@ -1097,7 +1097,7 @@ test("AC-12: a lost response followed by a manual reload shows the committed sna
   );
 
   // Requiring the reload keeps a lost response from creating a duplicate.
-  await button("Freeze brief").click();
+  await button("Confirm brief").click();
   await page.waitForTimeout(200);
   assert.equal(
     writes(requests, topic.id).length,
@@ -1202,7 +1202,7 @@ test("AC-13: a late freeze response after changing the topic cannot replace the 
     await openBrief(source.id);
     await brief().getByText("Source claim", { exact: true }).waitFor();
     await page.getByLabel("Direction").fill("Unsaved source direction");
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     await started.promise;
 
     page.once("dialog", d=>d.accept());
@@ -1293,7 +1293,7 @@ test("AC-13: a late freeze response after closing and reopening the same topic c
     await brief().getByText("Verified claim", { exact: true }).waitFor();
     await waitForInput(page, "Direction", "First frozen direction");
     await page.getByLabel("Direction").fill("Unsaved direction");
-    await button("Freeze brief").click();
+    await button("Confirm brief").click();
     await started.promise;
 
     page.once("dialog", d=>d.accept());
@@ -1386,12 +1386,12 @@ for (const width of [360, 1280]) {
     // Tab reaches the freeze control, which also shows its focus ring.
     await page.keyboard.press("Tab");
     const freezeControl = await focused(page);
-    assert.equal(freezeControl?.text, "Freeze brief", "Tab reaches the freeze control");
-    assertFocusRing(freezeControl, "Freeze brief");
+    assert.equal(freezeControl?.text, "Confirm brief", "Tab reaches the freeze control");
+    assertFocusRing(freezeControl, "Confirm brief");
     await page.keyboard.press("Enter");
     await waitForText(brief().locator('[data-role="brief-label"]'), "Snapshot 2");
     const afterFreeze = await focused(page);
-    assert.equal(afterFreeze?.text, "Freeze brief", "focus stays on the freeze control");
+    assert.equal(afterFreeze?.text, "Confirm brief", "focus stays on the freeze control");
     assertFocusRing(afterFreeze, "Freeze brief after freezing");
 
     // Tab to the saved version and open it with the keyboard.

@@ -20,7 +20,7 @@ async function open(t, options = {}) {
   return { ...ui, topic, view, root: ui.outputs() };
 }
 const restore = (root) => root.getByRole("button", { name: "Restore as new draft", exact: true });
-const save = (root) => root.getByRole("button", { name: "Save revision", exact: true });
+const save = (root) => root.getByRole("button", { name: "Save draft", exact: true });
 const draft = (root) => root.locator('[data-role="outputs-draft"]');
 const dialogs = (page, accept) => { const seen = []; page.on("dialog", d => { seen.push(d.message()); accept ? void d.accept() : void d.dismiss(); }); return seen; };
 
@@ -50,7 +50,7 @@ test("AC-7, AC-8: restore is disabled during Post reload and save", async t => {
     return false;
   }});
   try {
-    delay = true; const reload = ui.root.getByRole("button", { name: "Reload outputs", exact: true }).click();
+    delay = true; const reload = ui.root.getByRole("button", { name: "Reload drafts", exact: true }).click();
     await ui.root.getByText("Refreshing revisions…").waitFor(); assert.equal(await restore(ui.root).isDisabled(), true); release(); await reload;
   } finally { release(); }
   // A separate pending-save test below also verifies the synchronous duplicate guard.

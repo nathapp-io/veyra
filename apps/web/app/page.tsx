@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Progress, prerequisite, useProgress } from "./topic-progress";
+import { Progress, nextStep, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
 import { BriefPanel, headSnapshot } from "./brief";
 import { StudioRun } from "./studio-run";
@@ -34,6 +34,7 @@ type WriteKind = "title" | "archive" | "restore";
 type PendingKind = WriteKind | "reload";
 
 const TITLE_MAX_LENGTH = 160;
+const SAVE_TOPIC_ERROR = "Could not save this topic. Check the API and try again.";
 
 const FORMAT_FILTERS: FormatFilter[] = ["All topics", "Post", "Video", "Both"];
 const SORT_ORDERS: SortOrder[] = ["Newest first", "Oldest first", "Title A–Z"];
@@ -170,6 +171,9 @@ function AiDialog({ onClose }: { onClose: () => void }) {
   // disabled control cannot stop the second dispatch: only a ref set inside
   // the handler does. It lives in this session, so dismissal drops it.
   const sending = useRef(false);
+  // Each options read has its own token, so a settled earlier read can never
+  // overwrite the choices a later Recheck delivered.
+  const reading = useRef(0);
 
   useEffect(() => {
     session.current = true;
@@ -179,20 +183,29 @@ function AiDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    void (async () => {
-      try {
-        const response = await fetch("/api/ai/options");
-        if (!session.current) return;
-        if (!response.ok) throw Error("Options request failed");
-        const parsed = parseAiOptions(await response.json());
-        if (!session.current) return;
-        setOptions(parsed);
-        setLoadState("ready");
-      } catch {
-        if (session.current) setLoadState("error");
-      }
-    })();
+    void loadOptions();
   }, []);
+
+  /** Read the options again; Recheck uses it, so the dialog stays open. */
+  async function loadOptions() {
+    const token = (reading.current += 1);
+    const current = () => session.current && reading.current === token;
+    setLoadState("loading");
+    try {
+      const response = await fetch("/api/ai/options");
+      if (!current()) return;
+      if (!response.ok) throw Error("Options request failed");
+      const parsed = parseAiOptions(await response.json());
+      if (!current()) return;
+      setOptions(parsed);
+      setProvider("");
+      setModelId("");
+      setSent("idle");
+      setLoadState("ready");
+    } catch {
+      if (current()) setLoadState("error");
+    }
+  }
 
   /**
    * Send the preview the creator confirmed. Only a fresh preview can be sent,
@@ -245,7 +258,23 @@ function AiDialog({ onClose }: { onClose: () => void }) {
         </div>
         {loadState === "loading" && <p role="status">Loading providers…</p>}
         {loadState === "error" && <p role="alert">Cannot load providers</p>}
-        {loadState === "ready" && options?.pairs.length === 0 && <p>No providers configured</p>}
+        {loadState === "ready" && options?.pairs.length === 0 && (
+          <>
+            <h3>Connect an AI model</h3>
+            <p>Set VEYRA_AI_PAIRS and the provider credentials on the API host. Never enter secrets in the browser.</p>
+            <ul>
+              <li>Generate draft</li>
+              <li>Idea and citation suggestions</li>
+              <li>Writing assistance</li>
+            </ul>
+            <p>Every step can still be done by hand.</p>
+          </>
+        )}
+        {(loadState === "error" || (loadState === "ready" && options?.pairs.length === 0)) && (
+          <div className="dialog-actions">
+            <button type="button" className="secondary" onClick={() => { void loadOptions(); }}>Recheck</button>
+          </div>
+        )}
         {sent === "connected" && <p role="status">{AI_CONNECTED}</p>}
         {sent === "failed" && <p role="alert">{AI_FAILED}</p>}
         {loadState === "ready" && options !== null && options.pairs.length > 0 && preview === null && sent !== "connected" && (
@@ -296,6 +325,9 @@ export default function Studio() {
   const [order, setOrder] = useState<SortOrder>("Newest first");
   const [view, setView] = useState<ViewMode>("grid");
   const [dialogOpen, setDialogOpen] = useState(false);
+  // Each opening and dismissal of the New topic dialog is its own session, so
+  // a save that answers late settles into the dialog that asked for it only.
+  const dialogSession = useRef(0);
   const [aiOpen, setAiOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [newStudio, setNewStudio] = useState<TopicInput | null>(null);
@@ -305,6 +337,9 @@ export default function Studio() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [detail, setDetail] = useState<Topic | null>(null);
+  // Whether the Overview has read an existing run for the open topic. The
+  // header action then labels Generate draft as Open draft run.
+  const [hasRun, setHasRun] = useState(false);
   const [returnTool, setReturnTool] = useState<Destination>();
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
   // Each opening of a topic is a distinct session, so delayed responses from
@@ -534,8 +569,8 @@ export default function Studio() {
     setDetail(topic);
   }
 
-  function openTopic(topic: Topic, generate = false, push = true) {
-    if (!confirmTopicExit()) return;
+  function openTopic(topic: Topic, generate = false, push = true): boolean {
+    if (!confirmTopicExit()) return false;
     pendingRef.current = false;
     recoveryToken.current += 1;
     setPending(null);
@@ -546,10 +581,12 @@ export default function Studio() {
     setDetailMode(generate ? "generate" : "view");
     setRenameTitle(topic.title);
     setWriteError("");
+    setHasRun(false);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
     setDetailSession((session) => session + 1);
+    return true;
   }
 
   function closeDetail() {
@@ -560,6 +597,7 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
+    setHasRun(false);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
@@ -683,6 +721,9 @@ export default function Studio() {
   }
 
   function openDialog() {
+    // Each opening is a distinct dialog session, so a late response from an
+    // earlier preview save cannot reset or navigate over this new draft.
+    dialogSession.current += 1;
     setNewStudio(null);
     draftTitleRef.current = "";
     setDraftTitle("");
@@ -692,47 +733,96 @@ export default function Studio() {
     setDialogOpen(true);
   }
 
+  /** Dismiss the dialog and end its session, ignoring any later settlement. */
+  function closeDialog() {
+    dialogSession.current += 1;
+    setDialogOpen(false);
+  }
+
+  /** Save one new topic and show it in the active collection. */
+  async function createTopic(input: TopicInput): Promise<Topic> {
+    const saved = await topics<Topic>(
+      { collection: "active" },
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+    );
+    // The Studio presents the returned topic, not the unconfirmed fields.
+    setCollections((prev) =>
+      prev.active.status === "ready"
+        ? withCollection(prev, "active", {
+            status: "ready",
+            rows: [saved, ...prev.active.rows],
+          })
+        : prev,
+    );
+    if (collections.active.status !== "ready") void load("active");
+    setCollection("active");
+    return saved;
+  }
+
   async function create() {
     const title = draftTitle.trim();
     if (!validDraftTitle(draftTitle) || saving) return;
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await topics<Topic>(
-        { collection: "active" },
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title,
-            format: draftFormat,
-            ...(draftFormat === "Post" ? {} : { style: draftStyle }),
-          }),
-        },
-      );
-      // The Studio presents the returned topic, not the unconfirmed fields.
-      setCollections((prev) =>
-        prev.active.status === "ready"
-          ? withCollection(prev, "active", {
-              status: "ready",
-              rows: [saved, ...prev.active.rows],
-            })
-          : prev,
-      );
-      if (collections.active.status !== "ready") void load("active");
-      setCollection("active");
-      setDialogOpen(false);
+      await createTopic({
+        title,
+        format: draftFormat,
+        ...(draftFormat === "Post" ? {} : { style: draftStyle }),
+      });
+      closeDialog();
       setDraftTitle("");
     } catch {
-      setSaveError("Could not save this topic. Check the API and try again.");
+      setSaveError(SAVE_TOPIC_ERROR);
     } finally {
       setSaving(false);
     }
   }
 
+  /**
+   * Save the previewed new topic once, close the dialog and open Research for
+   * the returned topic. A failure keeps the preview open with the save error.
+   * The save belongs to the dialog session that asked for it: when the creator
+   * dismissed that dialog while it was in flight, the saved topic still joins
+   * the library, but its late answer resets nothing and navigates nowhere.
+   */
+  async function savePreviewTopic(input: TopicInput): Promise<void> {
+    const session = dialogSession.current;
+    let saved: Topic;
+    try {
+      saved = await createTopic(input);
+    } catch {
+      throw Error(SAVE_TOPIC_ERROR);
+    }
+    if (dialogSession.current !== session) return;
+    closeDialog();
+    setNewStudio(null);
+    setDraftTitle("");
+    if (openTopic(saved)) navigate("research");
+  }
+
   const current = collections[collection];
   const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library");
   const detailProgress = detail ? progress?.get(detail.id) : undefined;
+  // One primary action in the topic header for the sections without an editor
+  // of their own. Editor sections keep their own primary action, the guided
+  // studio offers none, archived topics and the rename and confirmation views
+  // show none, and an archived topic reads no progress.
+  const nextAction = detail === null ? null : nextStep(detail, detailProgress);
+  const headerSection = ["view", "research", "brief", "generate"];
+  const headerAction =
+    detail !== null && collection === "active" &&
+    headerSection.includes(detailMode) && nextAction !== null;
+  const headerLabel =
+    nextAction === null
+      ? ""
+      : hasRun && nextAction[1] === "Generate draft"
+        ? "Open draft run"
+        : nextAction[1];
   const rows = current.status === "ready" ? current.rows : [];
   const needle = query.trim().toLowerCase();
   const visible = ordered(
@@ -963,10 +1053,10 @@ export default function Studio() {
         aria-labelledby="new-topic-heading"
         onCancel={(event) => {
           event.preventDefault();
-          if (!saving) setDialogOpen(false);
+          if (!saving) closeDialog();
         }}
         onClose={() => {
-          if (!saving) setDialogOpen(false);
+          if (!saving) closeDialog();
         }}
       >
         <form hidden={newStudio !== null}
@@ -1028,26 +1118,26 @@ export default function Studio() {
             <button
               type="button"
               className="secondary"
-              onClick={() => setDialogOpen(false)}
+              onClick={() => closeDialog()}
               disabled={saving}
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="primary"
+              className="secondary"
               disabled={saving || !validDraftTitle(draftTitle)}
             >
               {saving ? "Creating…" : "Create topic"}
             </button>
-            <button type="button" className="secondary" disabled={saving || !validDraftTitle(draftTitle)}
-              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Preview AI draft request</button>
+            <button type="button" className="primary" disabled={saving || !validDraftTitle(draftTitle)}
+              onClick={() => setNewStudio({title: draftTitle.trim(), format: draftFormat, ...(draftFormat === "Post" ? {} : {style: draftStyle})})}>Generate draft</button>
           </div>
           <p className="info">Create topic saves your idea privately. AI drafting requires a separate confirmation.</p>
         </form>
-        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onStarted={run => {
+        {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onSaveNewTopic={savePreviewTopic} onStarted={run => {
           const created: Topic = {...newStudio, id: run.topicId};
-          setDialogOpen(false);
+          closeDialog();
           setNewStudio(null);
           setCollection("active");
           void load("active");
@@ -1083,20 +1173,28 @@ export default function Studio() {
                 )}
                 <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
               </details>
-              {collection === "active" && <button className="secondary" type="button" onClick={() => navigate("studio")} disabled={pending !== null}>Create draft</button>}
+              {headerAction && nextAction !== null && (
+                <button className="primary generate-button" type="button"
+                  onClick={() => navigate(nextAction[0])}
+                  disabled={pending !== null || progress === undefined}>
+                  {headerLabel}
+                </button>
+              )}
               {collection === "active" && detailMode !== "generate" && <button className="secondary generate-button" type="button"
                 onClick={() => navigate("generate")} disabled={pending !== null}>
-                Production tools
+                Work by hand
               </button>}
             </div>
-            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate}/>}
+            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate} action={false}/>}
             {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
             {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
-            {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
+            {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate} progress={detailProgress}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
-              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} />}
+              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
+              onRunChange={detailMode === "view" ? (run) => setHasRun(run !== null) : undefined}
+              hideEmpty={detailMode === "view"} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>
@@ -1324,7 +1422,7 @@ function TopicCard({
           Open
         </button>
         {active && <button type="button" className="secondary" onClick={() => onOpen(topic, true)}>
-          Production tools
+          Work by hand
         </button>}
         </div>
       </div>

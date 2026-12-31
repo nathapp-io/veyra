@@ -10,10 +10,16 @@ import { chromium } from "playwright";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const next = fileURLToPath(new URL("../../../node_modules/next/dist/bin/next", import.meta.url));
 const topic = { id: "66666666-6666-4666-8666-000000000011", title: "Synthetic space comparison", format: "Both", style: "Simple" };
+const savedTopicId = "66666666-6666-4666-8666-000000000012";
 const runId = "77777777-7777-4777-8777-000000000011";
 const token = "88888888-8888-4888-8888-000000000011";
 const pair = { provider: "synthetic", modelId: "fixture-model" };
 const ineligible = { eligible: false, blockedBy: "approval" };
+const evidenceBlocker = (label) => ({
+  code: "evidence",
+  message: "No evidence to write from. Add a source and record at least one claim from it.",
+  nextAction: { kind: "clarify", label },
+});
 function run(overrides = {}) {
   return { topicId: topic.id, runId, version: 7, format: "Both", status: "running",
     stages: [{ stage: "narration", label: "Recording scene three", state: "running", completed: 2, total: 5 }],
@@ -43,11 +49,20 @@ before(async () => {
     const path = req.url.split("?")[0];
     state.requests.push({ path, method: req.method, body });
     let data; let status = 200;
-    if (path === "/topics") data = [state.topic];
+    if (path === "/topics" && req.method === "POST") {
+      // A deferred save the scenario settles: the request arrived, the topic is
+      // not saved yet.
+      if (state.holdTopicPost) await state.holdTopicPost;
+      if (state.failTopicPost) { state.failTopicPost = false; status = 503; data = null; }
+      else { data = state.createdTopic = { id: savedTopicId, ...body }; state.topic = data; }
+    }
+    else if (path === "/topics") data = [state.topic];
+    else if (path === "/social") data = state.social;
     else if (path === "/ai/options") data = { pairs: state.provider ? [pair] : [], prompt: "Reply with OK" };
     else if (path.endsWith("/studio/prepare")) {
       state.preparedTopic = body.topic ?? state.topic;
       data = prepare(state.preparedTopic, state.provider);
+      if (state.evidence) data.blockers = [...data.blockers, evidenceBlocker(state.evidence)];
       if (body.preferences) data.preferences = { ...data.preferences, ...body.preferences };
       // A run-local recovery preview discloses the exact change text it would send.
       if (body.runId) data.change = { change: { text: "Recover against current inputs", targets: ["brief"] },
@@ -69,6 +84,7 @@ before(async () => {
       else if (state.failAction) { state.failAction = false; status = 503; }
       else data = state.current = run({ status: body.kind === "stop" ? "stopped" : "queued", version: body.expectedVersion + 1 });
     } else if (path.endsWith("/revisions")) data = { topicId: topic.id, kind: path.includes("/Post/") ? "Post" : "Video", history: [], choices: [] };
+    else if (path.endsWith("/research")) data = { sources: [], claims: [] };
     else if (path.endsWith("/brief")) data = { verified: [], history: [] };
     else { status = 404; data = null; }
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -104,22 +120,27 @@ async function setup(t, overrides = {}, open = true) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   t.after(() => context.close());
   const page = await context.newPage(); page.setDefaultTimeout(5000);
+  // Registered before the first navigation so a test can await the mount load
+  // instead of racing it against the first rendered text.
+  const currentResponse = page.waitForResponse(r => r.url().endsWith("/studio/current"), { timeout: 30000 }).catch(() => null);
   await page.goto(base + (open ? `/?topic=${topic.id}` : ""));
   await page.getByRole(open ? "heading" : "button", { name: open ? topic.title : "New topic", exact: true }).waitFor();
-  return { page, button: name => page.getByRole("button", { name, exact: true }), requests: state.requests };
+  return { page, button: name => page.getByRole("button", { name, exact: true }), requests: state.requests, currentResponse };
 }
 const region = page => page.getByRole("region", { name: "Guided studio" });
 
 test("AC-1 opening a topic restores observations with zero model requests", async t => {
-  const { page, requests } = await setup(t);
-  await region(page).waitFor();
-  await page.getByText("No active draft run.").waitFor();
+  const { page, requests, currentResponse } = await setup(t);
+  await currentResponse;
+  await page.getByText("Workspace").waitFor();
+  // The Overview hides the guided run panel when no run exists (US-005).
+  assert.equal(await region(page).count(), 0);
   assert.ok(requests.some(r => r.path.endsWith("/studio/current")));
   assert.deepEqual(requests.filter(r => r.method !== "GET"), []);
 });
 test("AC-2 provider blocker offers one Set up AI and a host-only recheck", async t => {
   const { page, button, requests } = await setup(t, { provider: null });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await button("Set up AI").waitFor();
   assert.equal(await button("Set up AI").count(), 1);
   await button("Set up AI").click();
@@ -132,7 +153,7 @@ test("AC-2 provider blocker offers one Set up AI and a host-only recheck", async
 });
 test("AC-3 Create draft discloses the actual destination and all allowed inputs", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.waitFor();
   const text = await consent.innerText();
@@ -143,7 +164,7 @@ test("AC-4 confirmed new form starts once even on same-tick double activation", 
   const { page, button, requests } = await setup(t, {}, false);
   await button("New topic").click();
   await page.getByLabel("Title", { exact: true }).fill("Synthetic new topic");
-  await button("Preview AI draft request").click();
+  await button("Generate draft").click();
   await button("Confirm create draft").evaluate(el => { el.click(); el.click(); });
   await region(page).getByText("queued", { exact: true }).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");
@@ -154,7 +175,7 @@ test("AC-4 confirmed new form starts once even on same-tick double activation", 
 });
 test("AC-5 existing Create draft uses the scoped real rewrite", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await region(page).getByText("queued", { exact: true }).waitFor();
   assert.equal(requests.filter(r => r.path === `/topics/${topic.id}/studio/runs`).length, 1);
   assert.equal(requests.filter(r => r.path === "/studio/runs").length, 0);
@@ -326,15 +347,15 @@ test("AC-11 unsaved editor blocks guided navigation away from the draft", async 
   const draft = page.getByRole("textbox", { name: "Draft", exact: true });
   await draft.fill("Keep my synthetic unsaved text");
   let prompts = 0; page.on("dialog", async d => { prompts++; await d.dismiss(); });
-  await button("Create draft").click();
+  await button("Overview").click();
   assert.equal(prompts, 1); assert.equal(await draft.inputValue(), "Keep my synthetic unsaved text");
   assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
 });
 test("AC-12 phone 390px keeps Create draft visible without horizontal scrolling", async t => {
   const { page, button } = await setup(t);
-  await button("Create draft").waitFor();
+  await button("Generate draft").waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await page.getByRole("region", { name: "Run consent" }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
@@ -364,7 +385,7 @@ test("AC-15 a heartbeat older than 45s shows offline and its exact last heartbea
 
 test("lost start response retries the identical submission without claiming running", async t => {
   const { page, button, requests } = await setup(t, { failStart: true });
-  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await region(page).getByRole("alert").waitFor();
   assert.equal(await region(page).getByRole("status").count(), 0);
   await button("Confirm create draft").click();
@@ -374,14 +395,14 @@ test("lost start response retries the identical submission without claiming runn
 });
 test("malformed preparation stays in an actionable error instead of crashing", async t => {
   const { page, button, requests } = await setup(t, { malformedPrepare: true });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await region(page).getByRole("alert").filter({ hasText: "Invalid preparation" }).waitFor();
   assert.equal(await button("Confirm create draft").count(), 0);
   assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
 });
 test("a malformed optional style never reaches the consent renderer", async t => {
   const { page, button } = await setup(t, { malformedStyle: true });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await region(page).getByRole("alert").filter({hasText: "Invalid preparation"}).waitFor();
   assert.equal(await button("Confirm create draft").count(), 0);
 });
@@ -389,7 +410,7 @@ test("uncertain new-topic confirmation offers an identical retry, not a new prep
   const { page, button, requests } = await setup(t, { failStart: true }, false);
   await button("New topic").click();
   await page.getByLabel("Title", {exact: true}).fill("Synthetic uncertain topic");
-  await button("Preview AI draft request").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await button("Retry confirmation").click();
   await region(page).getByText("queued", {exact: true}).waitFor();
   const starts = requests.filter(r => r.path === "/studio/runs");
@@ -412,11 +433,248 @@ test("transient polling failure keeps observing the authoritative run", async t 
 });
 test("editing a local preference requires a fresh preview and stores no consent", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await page.getByLabel("Local voice preference").selectOption("River");
   await button("Update preview").click();
   await page.getByRole("region", {name: "Run consent"}).getByText("Voice: River · Speed: 95%").waitFor();
   assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).at(-1).body.preferences.voice, "River");
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("veyra.studio.preferences.v1"))), {voice: "River", speed: 95});
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+
+// --- US-002: evidence step in the preview ---------------------------------
+
+const evidenceMessage = "No evidence to write from. Add a source and record at least one claim from it.";
+
+async function newTopicPreview(t, overrides = {}, fields = {}) {
+  const { page, button, requests } = await setup(t, { evidence: "Add a source", ...overrides }, false);
+  await button("New topic").click();
+  await page.getByLabel("Title", { exact: true }).fill(fields.title ?? "Synthetic evidence topic");
+  await page.getByRole("radio", { name: fields.format ?? "Video", exact: true }).check();
+  if ((fields.format ?? "Video") !== "Post") await page.getByLabel("Video style").selectOption(fields.style ?? "Documentary");
+  await button("Generate draft").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.waitFor();
+  return { page, button, requests, consent };
+}
+
+test("AC-1 a saved topic's evidence blocker shows the next action button", async t => {
+  const { page, button } = await setup(t, { evidence: "Record a claim" });
+  await button("Generate draft").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.getByText(evidenceMessage, { exact: true }).waitFor();
+  assert.equal(await consent.getByRole("button", { name: "Record a claim", exact: true }).count(), 1);
+});
+
+test("AC-2 Confirm create draft is disabled by an evidence blocker", async t => {
+  const { page, button } = await setup(t, { evidence: "Record a claim" });
+  await button("Generate draft").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.getByRole("button", { name: "Confirm create draft", exact: true }).waitFor();
+  assert.equal(await consent.getByRole("button", { name: "Confirm create draft", exact: true }).isDisabled(), true);
+});
+
+test("AC-3 Record a claim opens the topic at section=research", async t => {
+  const { page, button, requests } = await setup(t, { evidence: "Record a claim" });
+  await button("Generate draft").click();
+  const consent = page.getByRole("region", { name: "Run consent" });
+  await consent.getByRole("button", { name: "Record a claim", exact: true }).click();
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  const params = new URL(page.url()).searchParams;
+  assert.equal(params.get("topic"), topic.id);
+  assert.equal(params.get("section"), "research");
+  assert.ok(requests.some(r => r.method === "GET" && r.path === `/topics/${topic.id}/research`));
+});
+
+test("AC-4 an unsaved topic's evidence preview offers Save topic and add a source", async t => {
+  const { consent } = await newTopicPreview(t);
+  assert.equal(await consent.getByRole("button", { name: "Save topic and add a source", exact: true }).count(), 1);
+  assert.equal(await consent.getByRole("button", { name: "Add a source", exact: true }).count(), 0);
+});
+
+test("AC-5 Save topic and add a source saves once on same-tick double activation", async t => {
+  const { page, button, requests } = await newTopicPreview(t);
+  await button("Save topic and add a source").evaluate(el => { el.click(); el.click(); });
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  const creates = requests.filter(r => r.method === "POST" && r.path === "/topics");
+  assert.equal(creates.length, 1);
+});
+
+test("AC-6 the saved topic body holds the preview title, format and style", async t => {
+  const { page, button, requests, consent } = await newTopicPreview(
+    t,
+    { evidence: "Add a source" },
+    { title: "Synthetic evidence topic", format: "Video", style: "Documentary" },
+  );
+  await consent.getByText("Topic: Synthetic evidence topic · Video Documentary", { exact: true }).waitFor();
+  await button("Save topic and add a source").click();
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  const created = requests.find(r => r.method === "POST" && r.path === "/topics");
+  assert.deepEqual(created.body, { title: "Synthetic evidence topic", format: "Video", style: "Documentary" });
+});
+
+test("AC-7 after saving the preview shows Research for the returned topic id", async t => {
+  const { page, button, requests } = await newTopicPreview(t);
+  await button("Save topic and add a source").click();
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  const params = new URL(page.url()).searchParams;
+  assert.equal(params.get("topic"), savedTopicId);
+  assert.equal(params.get("section"), "research");
+  await page.getByRole("heading", { name: "Synthetic evidence topic", exact: true }).waitFor();
+  assert.ok(requests.some(r => r.method === "GET" && r.path === `/topics/${savedTopicId}/research`));
+});
+
+test("AC-8 saving the unsaved preview sends no studio run request", async t => {
+  const { page, button, requests } = await newTopicPreview(t);
+  await button("Save topic and add a source").click();
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  assert.equal(requests.filter(r => r.path === "/studio/runs" || r.path.endsWith("/studio/runs")).length, 0);
+});
+
+test("AC-9 a 503 saving the preview shows the save error inside it", async t => {
+  const { page, consent } = await newTopicPreview(t, { failTopicPost: true });
+  await consent.getByRole("button", { name: "Save topic and add a source", exact: true }).click();
+  await consent.getByText("Could not save this topic. Check the API and try again.", { exact: true }).waitFor();
+  assert.equal(await consent.isVisible(), true);
+  assert.equal(await page.locator("dialog[open]").count(), 1);
+});
+
+test("AC-10 after a 503 activating save again sends a second POST", async t => {
+  const { page, button, requests, consent } = await newTopicPreview(t, { failTopicPost: true });
+  await button("Save topic and add a source").click();
+  await consent.getByText("Could not save this topic. Check the API and try again.", { exact: true }).waitFor();
+  await button("Save topic and add a source").click();
+  await page.getByRole("region", { name: "Topic research" }).waitFor();
+  assert.equal(requests.filter(r => r.method === "POST" && r.path === "/topics").length, 2);
+});
+
+test("B1 a late preview save never closes the replacement New topic draft", async t => {
+  const hold = Promise.withResolvers();
+  const { page, button, requests } = await newTopicPreview(t, { holdTopicPost: hold.promise });
+  const answered = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === "/api/topics");
+  await button("Save topic and add a source").click();
+  // The API has the create request, and has not answered it yet.
+  for (let i = 0; i < 200 && !requests.some(r => r.method === "POST" && r.path === "/topics"); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const creates = () => requests.filter(r => r.method === "POST" && r.path === "/topics");
+  assert.equal(creates().length, 1, "the preview save reached the API");
+  // A save in flight does not hold the dialog open, so Escape dismisses it.
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 0);
+  // A replacement draft opens in the same dialog before that save answers.
+  await button("New topic").click();
+  const replacement = page.getByLabel("Title", { exact: true });
+  await replacement.fill("Synthetic replacement topic");
+  hold.resolve();
+  await answered;
+  // The saved topic joins the library, and the late answer of the abandoned
+  // dialog stops there: the replacement draft stays open and untouched.
+  await page.locator(`article.card[data-topic-id="${savedTopicId}"]`).waitFor({ state: "attached" });
+  assert.equal(await page.locator("dialog[open]").count(), 1);
+  assert.equal(await replacement.inputValue(), "Synthetic replacement topic");
+  assert.equal(new URL(page.url()).search, "");
+  assert.equal(creates().length, 1);
+});
+
+test("AC-11 Social Studio evidence button opens Research in a new tab", async t => {
+  const accountId = "66666666-6666-4666-8666-0000000000a1";
+  const social = {
+    version: 1,
+    brands: ["Synthetic"],
+    accounts: [{ id: accountId, brand: "Synthetic", network: "instagram", name: "main", language: "English", paused: false }],
+    posts: [{
+      id: "66666666-6666-4666-8666-0000000000b1", account: accountId, text: "Synthetic social copy",
+      at: new Date(Date.now() + 3600000).toISOString(), plan: "", title: topic.title, state: "draft",
+      production: { topic: topic.id }, metrics: [], history: [],
+    }],
+    inbox: [], durable: false, stale: [], productionTitles: { [topic.id]: topic.title },
+  };
+  state = { topic: { ...topic }, provider: pair, current: null, requests: [], evidence: "Record a claim", social };
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(base + "/social?production=" + topic.id);
+  await page.getByRole("button", { name: "Generate & review · " + topic.title, exact: true }).click();
+  const room = page.getByRole("dialog", { name: "Video production studio" });
+  await room.waitFor();
+  await room.getByRole("button", { name: "Preview draft request", exact: true }).click();
+  const consent = room.getByRole("region", { name: "Run consent" });
+  await consent.waitFor();
+  const opened = context.waitForEvent("page");
+  await consent.getByRole("button", { name: "Record a claim", exact: true }).click();
+  const popup = await opened;
+  await popup.waitForURL(url => url.searchParams.get("topic") === topic.id && url.searchParams.get("section") === "research");
+});
+
+// --- US-005: Generate draft in the guided studio section and New topic ----
+
+/** Open the guided studio section from the Overview's header action. */
+async function studioSection(t) {
+  const opened = await setup(t);
+  await opened.button("Generate draft").click();
+  await opened.page.getByRole("region", { name: "Run consent" }).waitFor();
+  return opened;
+}
+
+test("AC-10 cancelling the preview in the guided studio section shows one Generate draft button", async t => {
+  const { page, button } = await studioSection(t);
+  await button("Cancel preview").click();
+  const generate = region(page).getByRole("button", { name: "Generate draft", exact: true });
+  await generate.waitFor();
+  assert.equal(await generate.count(), 1);
+  assert.equal(await generate.evaluate(el => el.className), "primary");
+  assert.equal(await page.getByRole("region", { name: "Run consent" }).count(), 0);
+});
+
+test("AC-11 activating that button sends a new prepare request", async t => {
+  const { page, button, requests } = await studioSection(t);
+  const prepares = () => requests.filter(r => r.path.endsWith("/studio/prepare"));
+  assert.equal(prepares().length, 1);
+  await button("Cancel preview").click();
+  await region(page).getByRole("button", { name: "Generate draft", exact: true }).click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  assert.equal(prepares().length, 2);
+  assert.equal(prepares()[1].body.topic, undefined, "the section asks for a fresh preview, not a new topic");
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
+});
+
+/** Open the New topic dialog with a typed title, ready to submit. */
+async function newTopicDialog(t, title = "Synthetic manual topic") {
+  const opened = await setup(t, {}, false);
+  await opened.button("New topic").click();
+  await opened.page.getByLabel("Title", { exact: true }).fill(title);
+  return opened;
+}
+
+test("AC-12 activating Generate draft in the New topic dialog sends one prepare request with the typed title", async t => {
+  const { button, page, requests } = await newTopicDialog(t, "Synthetic manual topic");
+  const generate = button("Generate draft");
+  await generate.waitFor();
+  assert.equal(await generate.evaluate(el => el.className), "primary");
+  await generate.click();
+  await page.getByRole("region", { name: "Run consent" }).waitFor();
+  const prepares = requests.filter(r => r.path.endsWith("/studio/prepare"));
+  assert.equal(prepares.length, 1);
+  assert.equal(prepares[0].body.topic.title, "Synthetic manual topic");
+  assert.equal(requests.filter(r => r.method === "POST" && r.path === "/topics").length, 0);
+});
+
+test("AC-13 pressing Enter in the New topic title field sends one POST /api/topics", async t => {
+  const { page, requests } = await newTopicDialog(t, "Synthetic typed topic");
+  await page.getByLabel("Title", { exact: true }).press("Enter");
+  await page.getByRole("heading", { name: "Synthetic typed topic", exact: true }).waitFor();
+  const creates = requests.filter(r => r.method === "POST" && r.path === "/topics");
+  assert.equal(creates.length, 1);
+  assert.equal(creates[0].body.title, "Synthetic typed topic");
+});
+
+test("AC-14 pressing Enter in the New topic title field sends no prepare request", async t => {
+  const { page, requests } = await newTopicDialog(t, "Synthetic typed topic");
+  await page.getByLabel("Title", { exact: true }).press("Enter");
+  await page.getByRole("heading", { name: "Synthetic typed topic", exact: true }).waitFor();
+  assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
   assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
 });

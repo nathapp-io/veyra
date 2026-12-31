@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../dist/app-wiring.js';
 import { TOPIC_STORE } from '../dist/modules/topics/topic-store.js';
 import { AiService } from '../dist/modules/ai/ai.service.js';
@@ -8,10 +11,26 @@ import { paddedMp4, syntheticVtt } from './preview-lease-cases.mjs';
 import { studioCover } from './studio-fixtures.mjs';
 import { tinyFlacBase64 } from './narration-flac.mjs';
 const TINY_AUDIO = tinyFlacBase64();
+/** The host catalog the app reads at start; one entry matches the fixture topic. */
+const CATALOG = [{ id: 'fixture', title: 'Synthetic compression', citation: 'Fixture source', text: 'Synthetic compression reduces image size.' }];
 
-async function httpFixture(t) {
+/** Point the app at a synthetic catalog for the length of one case. */
+async function catalogEnv(t, catalog) {
+  const dir = await mkdtemp(join(tmpdir(), 'veyra-studio-catalog-'));
+  const path = join(dir, 'catalog.json');
+  await writeFile(path, JSON.stringify(catalog));
+  const ambient = process.env.VEYRA_STUDIO_CATALOG_PATH;
+  process.env.VEYRA_STUDIO_CATALOG_PATH = path;
+  t.after(async () => {
+    if (ambient === undefined) delete process.env.VEYRA_STUDIO_CATALOG_PATH; else process.env.VEYRA_STUDIO_CATALOG_PATH = ambient;
+    await rm(dir, { recursive: true, force: true });
+  });
+}
+
+async function httpFixture(t, catalog = CATALOG) {
   const { StudioRunner } = await import('../dist/modules/topics/studio-runner.js');
   delete process.env.VEYRA_DATABASE_URL;
+  await catalogEnv(t, catalog);
   const app = await createApp(); await app.init(); t.after(() => app.close());
   const runner = app.get(StudioRunner); runner.onModuleDestroy();
   app.get(AiService).options = () => ({ pairs: [{ provider: 'fixture', modelId: 'one' }] });
@@ -19,7 +38,7 @@ async function httpFixture(t) {
   const inject = (method, url, payload, headers = {}) => app.getHttpAdapter().getInstance().inject({ method, url, payload, headers: { 'content-type': 'application/json', ...headers } });
   const preview = await inject('POST', '/studio/prepare', { topic: { title: 'Synthetic compression', format: 'Post' } });
   assert.equal(preview.statusCode, 200, preview.body);
-  return { app, runner, store, inject, token: preview.json().data.token };
+  return { app, runner, store, inject, token: preview.json().data.token, preview: preview.json().data };
 }
 test('AC-1 POST /studio/runs invokes startRun once after valid consent preview', async t => {
   const h = await httpFixture(t); const calls = []; const original = h.store.startRun.bind(h.store);
@@ -219,4 +238,41 @@ test('US-002 AC-1 a durable start receipt answers identical retries after its co
   h.app.get(StudioPrepareService).previews = new Map();
   assert.equal((await h.inject('POST', '/studio/runs', { ...request, requestId: randomUUID() })).statusCode, 409);
   assert.deepEqual((await h.inject('POST', '/studio/runs', request)).json(), first.json());
+});
+
+test('US-001 AC-9 POST /studio/runs with the token of a preparation without evidence answers 409', async t => {
+  const h = await httpFixture(t, []);
+  assert.deepEqual(h.preview.excerpts, []);
+  assert.deepEqual(h.preview.blockers.map(blocker => blocker.code), ['evidence']);
+  const response = await h.inject('POST', '/studio/runs', { token: h.token, requestId: randomUUID(), consent: true });
+  assert.equal(response.statusCode, 409, response.body);
+});
+
+test('US-001 AC-10 a refused start without evidence never calls startRun', async t => {
+  const h = await httpFixture(t, []);
+  let calls = 0; h.store.startRun = async () => { calls++; };
+  const response = await h.inject('POST', '/studio/runs', { token: h.token, requestId: randomUUID(), consent: true });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(calls, 0);
+});
+
+test('US-001 AC-11 POST /topics/:id/studio/runs answers 200 after a claim is recorded and a new preparation is confirmed', async t => {
+  const h = await httpFixture(t, []);
+  const topicId = randomUUID();
+  await h.store.insert({ id: topicId, title: 'Synthetic compression', format: 'Post' });
+  const source = await h.store.addSource(topicId, { id: randomUUID(), kind: 'citation', value: 'Synthetic lab notebook' });
+  const base = `/topics/${topicId}/studio`;
+  const withoutClaim = await h.inject('POST', `${base}/prepare`, {});
+  assert.equal(withoutClaim.statusCode, 200, withoutClaim.body);
+  assert.deepEqual(withoutClaim.json().data.blockers.map(blocker => blocker.code), ['evidence']);
+  assert.equal(withoutClaim.json().data.blockers[0].nextAction.label, 'Record a claim');
+  const refused = await h.inject('POST', `${base}/runs`, { token: withoutClaim.json().data.token, requestId: randomUUID(), consent: true });
+  assert.equal(refused.statusCode, 409, refused.body);
+  await h.store.addClaim(topicId, { id: randomUUID(), sourceId: source.id, text: 'Synthetic compression saves space.', status: 'open' });
+  const withClaim = await h.inject('POST', `${base}/prepare`, {});
+  assert.equal(withClaim.statusCode, 200, withClaim.body);
+  assert.deepEqual(withClaim.json().data.blockers, []);
+  const started = await h.inject('POST', `${base}/runs`, { token: withClaim.json().data.token, requestId: randomUUID(), consent: true });
+  assert.equal(started.statusCode, 200, started.body);
+  assert.equal(started.json().data.topicId, topicId);
 });
