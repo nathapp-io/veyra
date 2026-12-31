@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Progress, nextStep, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
+import { TopicPipeline } from "./topic-pipeline";
 import { BriefPanel, headSnapshot } from "./brief";
 import { StudioRun } from "./studio-run";
 import type { TopicInput } from "@veyra/contracts";
@@ -959,9 +960,12 @@ export default function Studio() {
                 Work by hand
               </button>}
             </div>
-            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate} action={false}/>}
-            {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
-            {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
+            {detailMode === "view" && <>
+              <h2 className="topic-heading">Workspace</h2>
+              <TopicPipeline key={detail.id} topic={detail} progress={detailProgress} loading={!progress}
+                archived={collection === "archived"} disabled={pending !== null} go={navigate} />
+            </>}
+            {(["research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate} progress={detailProgress}/>}

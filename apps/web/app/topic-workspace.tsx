@@ -16,26 +16,27 @@ const sections = [
   ["preview", "Preview", "Render, review & export", "M5 3v18l16-9z"],
 ] as const;
 
+/** The sections a topic's format offers, in working order. */
+export function sectionsFor(topic: Topic) {
+  return sections.filter(([key]) =>
+    key === "post" ? topic.format !== "Video" :
+      topic.format !== "Post" || key === "research" || key === "brief");
+}
+
 export function TopicSections({topic, go, current, disabled}: {
   topic: Topic; go: Go; current: Destination; disabled: boolean;
 }) {
-  const overview = current === "view";
   useEffect(()=>{
     const active=document.querySelector<HTMLElement>('.topic-tabs [aria-current="page"]');
     if(active && active.offsetParent) active.scrollIntoView({block:"nearest",inline:"nearest"});
   },[current]);
-  return <div className={overview ? "topic-grid" : "topic-tabs"} role="navigation" aria-label="Topic sections">
-    {!overview && <button type="button" disabled={disabled} onClick={() => go("view")}>Overview</button>}
-    {sections.map(([key, name, description, path]) => {
-      if (key === "post" && topic.format === "Video") return null;
-      if (topic.format === "Post" && !["research","brief","post"].includes(key)) return null;
-      return <button type="button" key={key} aria-label={!overview && key === "post" ? "Post workspace" : name} disabled={disabled}
+  return <div className="topic-tabs" role="navigation" aria-label="Topic sections">
+    <button type="button" disabled={disabled} onClick={() => go("view")}>Overview</button>
+    {sectionsFor(topic).map(([key, name]) =>
+      <button type="button" key={key} aria-label={key === "post" ? "Post workspace" : name} disabled={disabled}
         aria-current={key === current ? "page" : undefined} onClick={() => go(key)}>
-        {overview && <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={path}/></svg>}
-        <span>{name}{overview && <small>{description}</small>}</span>
-        {overview && <span className="topic-chevron" aria-hidden="true">›</span>}
-      </button>;
-    })}
+        <span>{name}</span>
+      </button>)}
   </div>;
 }
 

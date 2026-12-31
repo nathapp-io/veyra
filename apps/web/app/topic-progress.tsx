@@ -137,14 +137,11 @@ export function Progress({
   row,
   loading,
   go,
-  action = true,
 }: {
   topic: Topic;
   row?: TopicProgress;
   loading: boolean;
   go: Go;
-  /** The topic page header carries the action, so the block omits its button. */
-  action?: boolean;
 }) {
   const [target, label] = nextStep(topic, row);
   if (!row)
@@ -153,12 +150,8 @@ export function Progress({
         <p className="info">
           {loading ? "Checking progress…" : "Progress unavailable"}
         </p>
-        {!loading && action && (
-          <button
-            className="primary"
-            type="button"
-            onClick={() => go(target)}
-          >
+        {!loading && (
+          <button className="primary" type="button" onClick={() => go(target)}>
             {label} →
           </button>
         )}
@@ -197,11 +190,9 @@ export function Progress({
       </p>
       {topic.format !== "Video" && output("Post")}
       {topic.format !== "Post" && output("Video")}
-      {action && (
-        <button className="primary" type="button" onClick={() => go(target)}>
-          {label} →
-        </button>
-      )}
+      <button className="primary" type="button" onClick={() => go(target)}>
+        {label} →
+      </button>
     </div>
   );
 }

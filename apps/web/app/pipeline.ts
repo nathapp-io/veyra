@@ -13,10 +13,10 @@ export type Stage = { key: StageKey; detail: string; state: string | null };
 
 export type Production = {
   preview: PreviewView;
-  /** Finished takes that no scene uses yet. */
-  takes: number;
-  /** The decision on the last finished cut, or null without one. */
-  decision: "Approved" | "Changes requested" | "Pending" | null;
+  /** Finished takes to choose from, or null when they could not be read. */
+  takes: number | null;
+  /** The last finished cut's decision. Null without a cut, Unknown if unread. */
+  decision: "Approved" | "Changes requested" | "Pending" | "Unknown" | null;
 };
 export type VideoFacts = {
   version: number | null;
@@ -143,6 +143,7 @@ function narration(video: VideoFacts): Row {
       chosen + " of 5 scenes have a voice",
       chosen === 5 ? "Ready" : "In progress",
     ];
+  if (takes === null) return UNKNOWN;
   return takes
     ? [count(takes, "take") + " to listen to", "In progress"]
     : ["No voice yet", "Not started"];
@@ -155,6 +156,7 @@ function preview(video: VideoFacts, stale: boolean): Row {
     return ["Rendering", "In progress"];
   if (view.lastReady) {
     if (stale) return ["Evidence changed", "Needs recheck"];
+    if (decision === "Unknown") return UNKNOWN;
     if (decision === "Approved") return ["Cut approved", "Approved"];
     if (decision === "Changes requested")
       return ["Changes requested on the cut", "Changes requested"];

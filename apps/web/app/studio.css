@@ -1366,27 +1366,30 @@ dialog.outputting { width: min(1040px, 94vw); }
 .generate-button { min-width: 160px; min-height: 50px; font-size: 16px; font-weight: 640; }
 .generate-button span { font-size: 20px; }
 .topic-heading { font-size: 20px; }
-.topic-grid {
+.pipeline { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; counter-reset: stage; }
+.pipeline li { counter-increment: stage; min-width: 0; }
+.pipeline button {
   display: grid;
-  gap: 14px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px),1fr));
-}
-.topic-grid button {
+  grid-template-columns: auto minmax(90px, 150px) minmax(0, 1fr) auto auto;
+  gap: 4px 16px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 18px;
   text-align: left;
-  justify-content: start;
-  gap: 16px;
-  min-height: 112px;
-  padding: 20px;
+  justify-content: stretch;
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  font-size: 17px;
-  font-weight: 640;
+  border-radius: 14px;
 }
-.topic-grid button:hover { border-color: var(--accent); background: #232443; }
-.topic-grid svg.icon { width: 42px; height: 42px; color: var(--mist); background: #302956; padding: 10px; border-radius: 12px; }
-.topic-grid button:nth-child(n+5) svg { color: #72ddc1; background: #16363d; }
-.topic-grid small { display: block; font-size: 13px; font-weight: 400; margin-top: 4px; }
+.pipeline button:hover { border-color: var(--accent); background: #232443; }
+.pipeline .step::before { content: counter(stage); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #302956; color: var(--mist); font-size: 13px; }
+.pipeline .stage { font-size: 16px; font-weight: 640; }
+.pipeline [data-part="detail"] { color: var(--soft); font-weight: 400; overflow-wrap: anywhere; }
+.pipeline [data-part="state"] { padding: 3px 10px; border-radius: 16px; background: #ffffff0d; color: var(--soft); font-size: 13px; white-space: nowrap; }
+.pipeline [data-state="Ready"], .pipeline [data-state="Approved"] { background: #163a3a; color: #8be3cb; }
+.pipeline [data-state="In progress"], .pipeline [data-state="Draft"], .pipeline [data-state="Needs review"] { background: #312858; color: #e3dbff; }
+.pipeline [data-state="Changes requested"], .pipeline [data-state="Needs recheck"], .pipeline [data-state="Needs attention"] { background: #47302d; color: #ffb9ad; }
+.pipeline .topic-chevron { grid-column: 5; }
 .topic-chevron { margin-left: auto; color: var(--soft); font-size: 22px; }
 .topic-tabs, .topic-management { padding-block: 10px; border-block: 1px solid var(--border); gap: 5px; }
 .topic-management { border-bottom: 0; gap: 10px; }
@@ -1419,8 +1422,12 @@ dialog.outputting { width: min(1040px, 94vw); }
   .topic-header { gap: 16px; padding: 4px 0; }
   .topic-header h1 { font-size: 26px; }
   .topic-header > div, .generate-button { flex-basis: 100%; }
-  .topic-grid { gap: 9px; }
-  .topic-grid button { min-height: 76px; padding: 12px 14px; }
+  .pipeline { gap: 6px; }
+  .pipeline button { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; min-height: 60px; padding: 9px 12px; }
+  .pipeline .step { grid-row: 1 / span 2; }
+  .pipeline [data-part="detail"] { grid-row: 2; grid-column: 2 / span 2; font-size: 13px; }
+  .pipeline [data-part="state"] { grid-row: 1; grid-column: 3; font-size: 12px; padding: 2px 8px; }
+  .pipeline .topic-chevron { display: none; }
   .topic-tabs { gap: 2px; }
   .topic-tabs button { padding-inline: 8px; font-size: 13px; }
   .topic-page .outputs-panel, .studio-files { padding: 13px; }

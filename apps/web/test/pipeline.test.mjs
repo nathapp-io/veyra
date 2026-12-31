@@ -259,3 +259,24 @@ test("changed evidence never leaves a finished cut or draft looking approved", (
     "Needs recheck",
   ]);
 });
+
+test("an unread voice list or cut review claims nothing", () => {
+  const facts = (changes) => ({
+    video: video({ production: production(changes) }),
+  });
+  assert.deepEqual(row("narration", facts({ takes: null })), [
+    "Could not check",
+    null,
+  ]);
+  assert.deepEqual(
+    row("narration", facts({ takes: null, preview: { audioId: "a" } })),
+    ["Audio file chosen", "Ready"],
+  );
+  assert.deepEqual(
+    row(
+      "preview",
+      facts({ decision: "Unknown", preview: { lastReady: job("ready") } }),
+    ),
+    ["Could not check", null],
+  );
+});
