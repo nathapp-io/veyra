@@ -723,6 +723,8 @@ export class PrismaTopicRepository
       }
       await this.lockTopic(db, id);
       const rows = await db.topic.updateManyAndReturn({ where: { id }, data: change });
+      // A pick belongs to one brand and does not come back with it.
+      if ("brandId" in change) await db.topicPick.deleteMany({ where: { topicId: id, ...(change.brandId === null ? {} : { NOT: { brandId: change.brandId } }) } });
       if (rows.length && "archived" in change && change.archived) {
         for (const row of await db.studioRun.findMany({ where: { topicId: id, active: true } })) {
           const run = row.data as unknown as StudioRun;

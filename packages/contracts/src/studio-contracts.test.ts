@@ -379,6 +379,7 @@ const runStatuses: Expect<
 const runViewKeys: Expect<
   Equal<
     keyof RunView,
+    | "automatic"
     | "topicId"
     | "footage"
     | "runId"

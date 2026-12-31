@@ -1,6 +1,7 @@
 // SPEC-031: what Veyra may start by itself. Runs against both stores.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { BadRequestException } from "@nestjs/common";
 import { AUTOMATIC_INPUTS, AutomationService, standingOf } from "../dist/modules/automation/automation.service.js";
 import { StudioPrepareService } from "../dist/modules/topics/studio-prepare.js";
 import { StudioRunner } from "../dist/modules/topics/studio-runner.js";
@@ -105,7 +106,7 @@ export const sharedAutomationCases = [
     await refused(h.service.setPick(last, true), 409);
   }],
   ["R4", "a consent that is off, ended or for another model sends nothing more", async (h) => {
-    const brand = await h.brand(); await h.agree(brand, { until: "2026-01-06" });
+    const brand = await h.brand(); await h.agree(brand, { until: "2026-01-06", perDay: 10 });
     const waiting = async () => { const id = await h.picked(brand); await h.service.tick(); await h.drive(); await h.accept(id); return id; };
     const first = await waiting(); const sent = h.calls.length;
     h.pair = { provider: "fixture", modelId: "two" }; await h.drive(); assert.equal(h.calls.length, sent);
@@ -115,9 +116,39 @@ export const sharedAutomationCases = [
     const second = await waiting(); const before = h.calls.length;
     await h.service.off(brand); await h.drive(); assert.equal(h.calls.length, before);
     assert.equal((await h.run(second)).status, "blocked"); assert.match((await h.run(second)).reason, /ended/);
-    await h.agree(brand, { until: "2026-01-06" }); await h.drive(); assert.equal(h.calls.length, before, "a new consent does not revive it");
+    await h.agree(brand, { until: "2026-01-06", perDay: 10 }); await h.drive(); assert.equal(h.calls.length, before, "a new consent does not revive it");
+    const again = await waiting(); const held = h.calls.length; await h.service.off(brand); await h.agree(brand, { until: "2026-01-06", perDay: 10 }); await h.drive();
+    assert.equal(h.calls.length, held, "nor when it comes before the runner looked"); assert.equal((await h.run(again)).status, "blocked");
     const third = await waiting(); const last = h.calls.length; h.clock.advance(3 * DAY); await h.drive(); assert.equal(h.calls.length, last);
     assert.equal((await h.run(third)).status, "blocked"); assert.equal((await h.service.list())[0].state, "ended");
+  }],
+  ["R4", "a changed limit or end date keeps waiting drafts, another model does not", async (h) => {
+    const brand = await h.brand(); await h.agree(brand, { until: "2026-01-06" }); const first = await h.picked(brand); await h.service.tick(); await h.drive();
+    await h.agree(brand, { perDay: 5, until: "2026-01-20" }); h.clock.advance(5 * DAY); await h.drive(); await h.accept(first); await h.drive();
+    assert.equal((await h.run(first)).status, "review", "it waits until the consent ends as it is now");
+    const second = await h.picked(brand); await h.service.tick(); await h.drive(); await h.accept(second); const sent = h.calls.length;
+    h.pair = { provider: "fixture", modelId: "two" }; await h.agree(brand, { until: "2026-01-20" }); await h.drive(); assert.equal(h.calls.length, sent);
+    assert.match((await h.run(second)).reason, /ended/); assert.equal((await h.store.listAutomaticRuns(0)).some((r) => r.unanswered), false);
+    assert.equal((await h.service.list())[0].state, "on");
+  }],
+  ["R3", "a topic that cannot be prepared holds nobody back", async (h) => {
+    const brand = await h.brand(); await h.agree(brand); const bad = await h.picked(brand), good = await h.picked(brand);
+    const prepare = h.prepare.prepareStudio.bind(h.prepare); h.prepare.prepareStudio = async (input) => { if (input.topicId === bad) throw new BadRequestException(); return prepare(input); };
+    await h.service.tick(); assert.equal(await h.run(bad), null); assert.ok(await h.run(good)); assert.equal((await h.service.pick(bad)).waits, "source");
+    h.prepare.prepareStudio = prepare; await h.drive(); const long = await h.picked(brand, "Synthetic compression " + "\u{1F600}".repeat(130)); await h.service.tick(); await h.drive(); await h.service.tick();
+    assert.ok(await h.run(long), "titles are measured as the topic form measures them");
+  }],
+  ["R2", "a topic that comes back to its brand needs a new pick", async (h, other) => {
+    const brand = await h.brand(), second = await h.brand("Second"); await h.agree(brand); const topic = await h.picked(brand);
+    await h.store.patchTopic(topic, { brandId: brand }); assert.equal((await other.store.listPicks()).length, 1, "the same brand changes nothing");
+    await h.store.patchTopic(topic, { brandId: second }); await h.store.patchTopic(topic, { brandId: brand });
+    assert.deepEqual(await other.store.listPicks(), []); await h.service.tick(); assert.equal(await h.run(topic), null);
+  }],
+  ["R5", "a restart during a request is not taken for a model that does not answer", async (h) => {
+    const brand = await h.brand(); await h.agree(brand); const topic = await h.picked(brand); await h.service.tick(); const run = await h.run(topic);
+    const claim = () => h.store.claimStep(topic, run.runId, { stage: "evidence", scene: null, inputDigest: "x", dependencies: [], inputs: {}, billable: true, generation: run.generation, consentDigest: run.consent.inputDigest });
+    assert.ok(await claim()); h.clock.advance(60_000); await claim();
+    assert.equal((await h.run(topic)).status, "blocked"); assert.equal((await h.store.listAutomaticRuns(0))[0].unanswered, false);
   }],
   ["R4", "a creator's own renewal continues a run after its brand is off", async (h) => {
     const brand = await h.brand(); await h.agree(brand); const topic = await h.picked(brand); await h.service.tick(); await h.drive();

@@ -4,7 +4,7 @@ import type { AiOptions, AiPair, AutomationInput, AutomationTerms, BrandAutomati
 import { studioCanonical, type StudioRun } from "../topics/studio-store";
 import type { StudioPrepareService } from "../topics/studio-prepare";
 import type { TopicStore } from "../topics/topic-store";
-import { DAY, dayStart, endOf, holdOf, MAX_PER_DAY, standingState, underStanding, unansweredTwice, writingLeft, type AutomaticRun, type Pick, type StandingConsent } from "./standing";
+import { DAY, dayStart, endOf, holdOf, MAX_DAYS, MAX_PER_DAY, standingState, underStanding, unansweredTwice, writingLeft, type AutomaticRun, type Pick, type StandingConsent } from "./standing";
 
 type Ai = { options(): AiOptions };
 /** Every kind of text a branded draft may send, as the review of a single run names it. */
@@ -17,6 +17,8 @@ export const AUTOMATIC_INPUTS: StudioOutgoingInput[] = ["topic", "source-excerpt
 export async function standingOf(store: TopicStore, ai: Ai, run: StudioRun, now: number): Promise<"on" | "held" | "ended"> {
   if (!underStanding(run) || !writingLeft(run)) return "on";
   const row = (await store.listStanding()).find(({ brandId }) => brandId === run.auto!.brandId);
+  // A brand turned off and on again has a new consent, which this run is not part of.
+  if (row?.consentId !== run.auto!.consentId || !same(run.preparation?.provider, row.provider)) return "ended";
   const { state } = standingState(row, now, ai.options().pairs[0], AUTOMATIC_INPUTS);
   return state === "on" ? "on" : state === "paused" ? "held" : "ended";
 }
@@ -92,7 +94,12 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
   private async prepared(topicId: string, brandId: string): Promise<StudioPrepare | null> {
     const scope = await this.untouched(topicId);
     if (!scope || scope.topic.brandId !== brandId) return null;
-    const prepared = await this.prepare.prepareStudio({ topicId, topic: scope.topic } as Parameters<StudioPrepareService["prepareStudio"]>[0]);
+    const prepared = await this.prepare.prepareStudio({ topicId, topic: scope.topic } as Parameters<StudioPrepareService["prepareStudio"]>[0]).catch((error: unknown) => {
+      // One topic that cannot be prepared must not hold back the others.
+      if (error instanceof BadRequestException) return null;
+      throw error;
+    });
+    if (!prepared) return null;
     if (prepared.brand?.id === brandId && prepared.provider && !prepared.blockers.some(({ code }) => code === "evidence" || code === "setup-required")) return prepared;
     this.prepare.discard(prepared.token);
     return null;
@@ -104,8 +111,9 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
       const { start, preparation } = await this.prepare.consumeConsent({ consent: true, requestId: randomUUID(), token: prepared.token }, { topicId });
       this.prepare.discard(prepared.token);
       if (!same(preparation.provider, row.provider) || preparation.disclosure.inputs.some(input => !row.inputs.includes(input))) return false;
-      const { consentId, confirmedAt, endsAt } = row;
-      const run = await this.store.startAutomatic({ ...start, topicId, preparation, consent: { ...start.consent, expiresAt: endsAt },
+      const { consentId, confirmedAt } = row;
+      const run = await this.store.startAutomatic({ ...start, topicId, preparation, // The runner asks for the consent itself before every request, so its end can still be moved.
+        consent: { ...start.consent, expiresAt: this.now() + MAX_DAYS * DAY },
         auto: { brandId, consentId, confirmedAt, startedAt: this.now() } }, this.month(),
         (standing, runs) => standing.some(item => item.brandId === brandId && item.consentId === consentId) && this.hold(brandId, standing, runs) === null);
       if (!run || "conflict" in run) return false;
@@ -139,7 +147,8 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     if (endsAt === null) throw new BadRequestException();
     if (!same(this.provider, input.provider) || studioCanonical([...input.inputs].sort()) !== studioCanonical([...AUTOMATIC_INPUTS].sort())) throw new ConflictException();
     const now = this.now();
-    if (!await this.store.changeStanding(brandId, () => ({ brandId, consentId: randomUUID(), confirmedAt: now, perDay: input.perDay, until: input.until, endsAt,
+    // A change keeps the consent that waiting drafts belong to. After an end or a turn-off it is a new one.
+    if (!await this.store.changeStanding(brandId, row => ({ brandId, consentId: row && row.endsAt > now ? row.consentId : randomUUID(), confirmedAt: now, perDay: input.perDay, until: input.until, endsAt,
       provider: { provider: input.provider.provider, modelId: input.provider.modelId }, inputs: [...AUTOMATIC_INPUTS], paused: false, resumedAt: now }))) throw new NotFoundException();
     return this.list();
   }

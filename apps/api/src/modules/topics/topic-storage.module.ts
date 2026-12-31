@@ -657,7 +657,10 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     else if ("brandId" in change) {
       const { brandId: _, ...rest } = record.topic;
       if (change.brandId !== null && !this.brands.has(change.brandId)) throw new UnknownBrandError();
+      const before = record.topic.brandId;
       record.topic = change.brandId === null ? rest : { ...rest, brandId: change.brandId.toLowerCase() };
+      // A pick belongs to one brand and does not come back with it.
+      if (record.topic.brandId !== before) await this.automation.setPick(id, null);
     }
     else {
       record.archived = change.archived;

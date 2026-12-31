@@ -777,7 +777,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
         if (step?.state === "done" || (step && step.leaseExpiresAt > state.now)) return null;
         // A timeout may have incurred a charge. Block the whole run, not just that key.
         if (active.some(s => s.state === "running" && s.leaseExpiresAt <= state.now && s.billable)) {
-          run.status = "blocked"; run.reason = "Uncertain billable result; renew consent"; run.version++;
+          run.status = "blocked"; run.reason = "An AI request was interrupted and may have been billed; renew consent"; run.version++;
           state.touch(run);
           return null;
         }

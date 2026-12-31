@@ -308,7 +308,7 @@ function preferences(value: unknown): Partial<StudioPreferences> {
     ...(value.speed === undefined ? {} : { speed: value.speed as number }) };
 }
 function normalizeTopic(value: TopicInput, prefs: Partial<StudioPreferences>): TopicInput {
-  if (!record(value) || !text(value.title, 160) || !["Post", "Video", "Both"].includes(value.format) ||
+  if (!record(value) || typeof value.title !== "string" || !text(value.title, 320) || [...value.title].length > 160 || !["Post", "Video", "Both"].includes(value.format) ||
       (value.format !== "Post" && value.style !== undefined && !["Color", "Simple", "Documentary"].includes(value.style))) throw new BadRequestException();
   return value.format === "Post" ? { title: value.title.trim(), format: "Post" } :
     { title: value.title.trim(), format: value.format, style: value.style ?? prefs.style ?? "Simple" };

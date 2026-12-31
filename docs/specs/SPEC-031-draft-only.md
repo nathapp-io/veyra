@@ -31,7 +31,7 @@ Starting a draft takes a form, a review of the exact request and a confirmation,
   - drafts a day, 1 to 10, starting at 3, each with at most 8 AI requests
   - the end date, at most 90 days ahead, starting at 30
   - that Veyra does not know what a request costs, and that a cost limit belongs in the AI gateway or at the provider
-- Changing the limit or the end date shows and confirms it again. Turning it off is one click without a question.
+- Changing the limit or the end date shows and confirms it again, and drafts that already wait stay part of it. After a turn-off, an end or a change of model, waiting drafts need their own consent. Turning it off is one click without a question.
 - Editing the brand keeps the consent, because the creator wrote the edit. Another provider or model, or a new kind of text, pauses the brand until the creator confirms again.
 
 ### R2 Picking topics
@@ -39,7 +39,7 @@ Starting a draft takes a form, a review of the exact request and a confirmation,
 - The Overview of a topic with a brand gains `Let Veyra draft this`. New topic has the same choice, never ticked in advance.
 - A picked topic is drafted when its brand is at `Draft only` and it is active, has no draft run, no saved Post or script, and at least one source excerpt to write from.
 - The Overview says what a picked topic waits for: its turn, today's limit, a source, or a brand that is off, paused or ended.
-- A pick belongs to the brand the topic had then. Another brand needs a new pick.
+- A pick belongs to the brand the topic had then. Another brand needs a new pick, and so does coming back.
 - A pick is used once. When the run starts the pick is cleared, and Veyra never starts that topic again by itself.
 
 ### R3 Starting drafts

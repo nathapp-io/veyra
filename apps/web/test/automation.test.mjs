@@ -108,6 +108,13 @@ test("R2 a topic is picked on its Overview and says what it waits for", async (t
   }
   state.pick = { available: false, picked: false, waits: null }; await h.page.evaluate(() => window.dispatchEvent(new Event("focus"))); await box(h).waitFor({ state: "detached" });
 });
+test("R2 a look at another window never undoes a choice that is being saved", async (t) => {
+  const state = api(), inner = state.intercept; let release; const hold = new Promise((r) => { release = r; });
+  state.intercept = async (c) => { if (c.request.method() === "PUT" && c.url.pathname.endsWith("/automation")) await hold; return inner(c); };
+  const h = await studio(t, { active: [topic], intercept: state.intercept }); await h.openTopic(topic.id); await box(h).click(); await h.detail().getByText("Saving…").waitFor();
+  await h.page.evaluate(() => window.dispatchEvent(new Event("focus"))); await h.page.waitForTimeout(150); release();
+  await h.detail().getByText("Automatic work is off for this brand", { exact: false }).waitFor(); assert.equal(await box(h).isChecked(), true);
+});
 test("R2 a topic without a brand offers no pick", async (t) => {
   const plain = post(82, "Plain"), state = api(), h = await studio(t, { active: [plain], intercept: state.intercept }); await h.openTopic(plain.id);
   await h.detail().getByLabel("Brand").waitFor(); assert.equal(await box(h).count(), 0);

@@ -44,6 +44,8 @@ export class PrismaAutomation implements AutomationStore {
   async setPick(topicId: string, brandId: string | null) {
     if (brandId === null) { await this.db.topicPick.deleteMany({ where: { topicId } }); return true; }
     return this.tx.run(async () => {
+      // Brand before topic, the order a brand's deletion locks them in.
+      await this.db.$queryRawUnsafe(`SELECT 1 FROM ${this.table("brand_profiles")} WHERE id = $1::uuid FOR KEY SHARE`, brandId);
       const topic = await this.db.$queryRawUnsafe<unknown[]>(
         `SELECT 1 FROM ${this.table("topics")} WHERE id = $1::uuid AND "brandId" = $2::uuid FOR UPDATE`, topicId, brandId);
       if (topic.length === 0) return false;

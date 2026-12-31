@@ -19,6 +19,7 @@ export function TopicPick({ topicId, disabled }: { topicId: string; disabled: bo
   const [saving, setSaving] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const turn = useRef(0);
+  const busy = useRef(false);
   const box = useRef<HTMLInputElement>(null);
   const read = async () => {
     const mine = ++turn.current;
@@ -27,12 +28,14 @@ export function TopicPick({ topicId, disabled }: { topicId: string; disabled: bo
   };
   useEffect(() => {
     void read();
-    const again = () => void read();
+    // A read during a save could overtake its answer.
+    const again = () => { if (!busy.current) void read(); };
     window.addEventListener("focus", again);
     return () => { turn.current++; window.removeEventListener("focus", again); };
   }, [topicId]);
   async function choose(picked: boolean) {
     const mine = ++turn.current;
+    busy.current = true;
     setSaving(picked);
     setError("");
     try {
@@ -41,6 +44,7 @@ export function TopicPick({ topicId, disabled }: { topicId: string; disabled: bo
     } catch {
       if (mine === turn.current) { setError("That was not saved. Try again."); void read(); }
     } finally {
+      busy.current = false;
       setSaving(null);
     }
   }
