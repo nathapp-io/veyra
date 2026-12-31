@@ -9,7 +9,7 @@ import type {
   SocialView,
 } from "@veyra/contracts";
 import { form, label, local, value, type Save } from "./shared";
-import { when } from "./dates";
+import { clock, when } from "./dates";
 
 const hourLabel = (hour: number) => String(hour).padStart(2, "0") + ":00";
 const number = (n?: number) =>
@@ -205,7 +205,7 @@ function condition(p: ExperimentPlan, test: boolean) {
         ? "Statement"
         : "Question"
       : p.baselineHook;
-  return hook + " · " + hourLabel(hour) + " MYT";
+  return hook + " · " + clock(Date.UTC(2000, 0, 1, hour - 8));
 }
 export function assignmentLabels(experiments: Experiment[] = []) {
   const labels = new Map<string, string>();

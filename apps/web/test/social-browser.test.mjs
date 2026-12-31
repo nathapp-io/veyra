@@ -791,6 +791,11 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
     .selectOption("Interactions per 100 views");
   await click("Lock plan");
   await page.getByText("Garden openings", { exact: true }).waitFor();
+  await page
+    .getByText(/Question · \d{1,2}:00 (am|pm)$/)
+    .first()
+    .waitFor();
+  assert.equal(await page.getByText(/:00 MYT/).count(), 0);
   await page.getByLabel("Baseline reminder").selectOption("r0");
   await page.getByLabel("Test reminder").selectOption("r1");
   await click("Register pair");

@@ -205,21 +205,25 @@ function Setup({
   accounts: Account[];
   secret: string;
 }) {
-  // Undefined until the creator, or a setup=1 link, decides.
+  // Undefined follows the first-visit default, so it closes with the first account.
   const [choice, show] = useState<boolean>();
   const first = !board.accounts.length;
   const open = choice ?? first;
   const [id, pick] = useState("");
   const [step, next] = useState(1);
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("setup") === "1") show(true);
+    if (new URLSearchParams(location.search).get("setup") === "1")
+      show(first ? undefined : true);
   }, []);
   const account = accounts.find((a) => a.id === id);
   const ready = board.durable && !!secret && !offline && !board.live;
   return (
     <section className="box">
       <div className="line">
-        <button aria-expanded={open} onClick={() => show(!open)}>
+        <button
+          aria-expanded={open}
+          onClick={() => show(open ? false : first ? undefined : true)}
+        >
           Guided setup
         </button>
         {offline && <b>Offline stage · Synthetic accounts only</b>}

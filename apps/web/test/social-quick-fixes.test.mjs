@@ -253,3 +253,30 @@ test("the composer offers no tags made from common words", async (t) => {
   assert.equal(await page.getByText("Quick tags").count(), 0);
   assert.equal(await page.getByRole("button", { name: /^#/ }).count(), 0);
 });
+
+for (const [name, path, toggle] of [
+  ["reopened by hand", "/social", true],
+  ["opened from a setup link", "/social?setup=1", false],
+])
+  test("setup " + name + " still closes after the first account", async (t) => {
+    const data = board({ accounts: [] });
+    const page = await open(
+      t,
+      data,
+      toggle ? path + "?section=Accounts" : path,
+    );
+    await page
+      .getByRole("heading", { name: "Set up your first account" })
+      .waitFor();
+    if (toggle) {
+      await setup(page).click();
+      assert.equal(await setup(page).getAttribute("aria-expanded"), "false");
+      await setup(page).click();
+    }
+    assert.equal(await setup(page).getAttribute("aria-expanded"), "true");
+    await page.getByLabel("Handle or Page name").fill("one");
+    data.accounts = [account("one")];
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByRole("button", { name: "Pause account" }).waitFor();
+    assert.equal(await setup(page).getAttribute("aria-expanded"), "false");
+  });
