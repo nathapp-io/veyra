@@ -37,6 +37,7 @@ import type {
   NarrationView,
   NarrationVoice,
   OutputKind,
+  OutputProgress,
   PreviewBoard,
   PreviewClaim,
   PreviewErrorCode,
@@ -567,7 +568,7 @@ export class PrismaTopicRepository
   async progress() {
     const db = this.tx.getClient<PrismaClient>();
     type Row = import("@veyra/contracts").TopicProgress & {
-      videoText: string | null; ready: boolean; postId: string | null; videoId: string | null; outline: StudioRunOutline | null;
+      videoText: string | null; cutId: string | null; cutStatus: NonNullable<OutputProgress["cut"]>["status"]; claimsOpen: number; postId: string | null; videoId: string | null; outline: StudioRunOutline | null;
     };
     const rows = await db.$queryRawUnsafe<Row[]>(`
       WITH briefs AS (
@@ -595,10 +596,8 @@ export class PrismaTopicRepository
       SELECT t.id,
         EXISTS (SELECT 1 FROM ${this.table("research_sources")} s WHERE s."topicId" = t.id) AS "hasSource",
         EXISTS (SELECT 1 FROM ${this.table("claims")} c WHERE c."topicId" = t.id AND c.status = 'verified') AS verified,
-        v.text AS "videoText", EXISTS (
-          SELECT 1 FROM ${this.table("preview_jobs")} j
-          WHERE j."revisionId" = v.id AND j.state = 'ready'
-        ) AS ready,
+        (SELECT count(*)::int FROM ${this.table("claims")} c WHERE c."topicId" = t.id AND c.status = 'open') AS "claimsOpen",
+        v.text AS "videoText", cut.id AS "cutId", cut.status AS "cutStatus",
         b.version AS brief, o.kinds->'Post' AS "Post", o.kinds->'Video' AS "Video",
         hp.id AS "postId", hv.id AS "videoId", run.outline
       FROM ${this.table("topics")} t
@@ -607,7 +606,7 @@ export class PrismaTopicRepository
       LEFT JOIN outputs o ON o."topicId" = t.id
       LEFT JOIN LATERAL (
         SELECT jsonb_build_object(
-          'status', r.status, 'heads', r.data->'heads', 'consent', r.data->'consent', 'acceptedExample', r.data->'acceptedExample',
+          'generation', r.generation, 'version', r.data->'version', 'status', r.status, 'heads', r.data->'heads', 'consent', r.data->'consent', 'acceptedExample', r.data->'acceptedExample',
           'candidates', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
             'id', c->'id', 'output', c->'output', 'dependencies', c->'dependencies') ORDER BY n), '[]'::jsonb)
             FROM jsonb_array_elements(r.data->'candidates') WITH ORDINALITY AS x(c, n)),
@@ -620,14 +619,21 @@ export class PrismaTopicRepository
       LEFT JOIN heads hp ON hp."topicId" = t.id AND hp.kind = 'Post'
       LEFT JOIN heads hv ON hv."topicId" = t.id AND hv.kind = 'Video'
       LEFT JOIN ${this.table("output_revisions")} v ON v.id = hv.id
+      LEFT JOIN LATERAL (
+        SELECT j.id, d.status FROM ${this.table("preview_jobs")} j
+        LEFT JOIN ${this.table("preview_decisions")} d ON d."jobId" = j.id
+        WHERE j."topicId" = t.id AND j."revisionId" = v.id AND j.state = 'ready' ORDER BY j.seq DESC LIMIT 1
+      ) cut ON true
       WHERE NOT t.archived ORDER BY t.seq DESC
     `);
     // Decode only the current video. Never return private script text to the library.
     const now = this.now().getTime();
-    return rows.map(({ videoText, ready, postId, videoId, outline, ...row }) => {
+    return rows.map(({ videoText, cutId, cutStatus, claimsOpen, postId, videoId, outline, ...row }) => {
+      if (claimsOpen) row.openClaims = claimsOpen;
       if (row.Video && videoText && decodeNarrationBoard(videoText)) {
         row.Video.storyboard = true;
-        row.Video.previewReady = ready;
+        row.Video.previewReady = cutId !== null;
+        if (cutId !== null) row.Video.cut = { id: cutId, status: cutStatus };
       }
       if (outline) row.run = studioRunProgress(outline, { Post: postId, Video: videoId }, now);
       return row;

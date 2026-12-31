@@ -56,9 +56,16 @@ export async function completed(store, clock) {
   return { run, claim, finish, saved: await store.readRun(run.topicId, run.runId) };
 }
 
+/** A progress row without the run's mark, which P-4 covers. */
+const unmarked = ({ run, ...row }) => {
+  if (!run) return row;
+  const { mark, ...rest } = run;
+  assert.equal(typeof mark, "string");
+  return { ...row, run: rest };
+};
 export const sharedStudioCases = [
   ["P-1", "library progress says where the newest draft run stands and never its text", async (store, clock, other = store) => {
-    const hint = async id => (await other.progress()).find(row => row.id === id);
+    const hint = async id => unmarked((await other.progress()).find(row => row.id === id));
     const input = startInput(clock);
     const run = await store.startRun({ ...input, topic: { ...input.topic, format: "Both", style: "Simple" } });
     assert.deepEqual((await hint(run.topicId)).run, { status: "queued", post: false, video: false });
@@ -87,7 +94,7 @@ export const sharedStudioCases = [
   }],
   ["P-3", "library progress holds a run back once other work was saved", async (store, clock, other = store) => {
     const { subject, brief } = await cleanBrief(store, "Post", "Synthetic studio");
-    const hint = async () => (await other.progress()).find(row => row.id === subject.id).run;
+    const hint = async () => unmarked((await other.progress()).find(row => row.id === subject.id)).run;
     const run = await store.startRun(await existingInput(store, clock, subject.id));
     const claim = await store.claimStep(subject.id, run.runId, stepInput(run));
     await store.finishStep(subject.id, run.runId, claim.key, completion(run, claim));
@@ -97,11 +104,26 @@ export const sharedStudioCases = [
     clock.advance(3_600_001);
     assert.equal((await hint()).status, "review", "a finished run needs no consent");
     await store.saveRevision(subject.id, "Post", { snapshotId: brief.id, expectedHeadId: null, text: "Written by hand" });
-    assert.deepEqual(await hint(), { status: "blocked", post: true, video: false });
+    assert.deepEqual(await hint(), { status: "blocked", post: true, video: false, held: true });
     await store.stopRun(subject.id, run.runId, (await store.readRunMeta(subject.id)).version);
     const again = await store.startRun(await existingInput(store, clock, subject.id));
     assert.ok(again?.runId);
     assert.deepEqual(await hint(), { status: "queued", post: false, video: false }, "a run that starts from the saved Post is current");
+  }],
+  ["P-4", "library progress marks a run so any change to it can be told", async (store, clock, other = store) => {
+    const input = startInput(clock);
+    const run = await store.startRun(input);
+    const mark = async () => (await other.progress()).find(row => row.id === run.topicId).run.mark;
+    const first = await mark();
+    assert.match(first, /^\d+\.\d+$/);
+    assert.equal(await mark(), first, "reading changes nothing");
+    const claim = await store.claimStep(run.topicId, run.runId, stepInput(run));
+    await store.finishStep(run.topicId, run.runId, claim.key, completion(run, claim));
+    const second = await mark();
+    assert.notEqual(second, first);
+    await store.stopRun(run.topicId, run.runId, (await store.readRunMeta(run.topicId)).version);
+    await store.startRun({ ...await existingInput(store, clock, run.topicId), topic: run.topic });
+    assert.ok(![first, second].includes(await mark()));
   }],
   ["D-1", "worker rejection is leased, durable and isolated to exact scene content", async (store, clock, other = store) => {
     const run = await store.startRun({ ...startInput(clock), topic: { title: 'Synthetic scene', format: 'Video', style: 'Simple' } });
@@ -213,15 +235,17 @@ export const sharedStudioCases = [
         brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'First example, told at length', subject: 'First example', evidence: [] } } });
     const post = input => other.claimStep(run.topicId, run.runId, stepInput(input, { inputDigest: 'post-1' }));
     assert.equal(await post(drafted), null, 'the store itself refuses copy from an undecided example');
-    const hint = async () => (await other.progress()).find(row => row.id === run.topicId).run.status;
-    assert.equal(await hint(), 'blocked', 'the library says the creator is needed');
+    const hint = async () => (await other.progress()).find(row => row.id === run.topicId).run;
+    assert.equal((await hint()).status, 'blocked', 'the library says the creator is needed');
+    assert.equal((await hint()).example, true); assert.equal((await hint()).held, undefined);
     const decide = (target, extra) => { const action = { kind: 'example', requestId: randomUUID(), expectedVersion: drafted.version, decision: 'use', candidateId: id, ...extra };
       return target.applyStudioAction({ topicId: run.topicId, runId: run.runId, action, payload: JSON.stringify(action) }); };
     assert.deepEqual(await decide(other, { candidateId: randomUUID() }), conflict);
     assert.deepEqual(await decide(other, { expectedVersion: drafted.version - 1 }), conflict);
     const requestId = randomUUID();
     const first = await decide(store, { requestId, decision: 'another' });
-    assert.notEqual(await hint(), 'blocked', 'a rejected brief no longer waits for the creator');
+    assert.equal((await hint()).example, undefined);
+    assert.notEqual((await hint()).status, 'blocked', 'a rejected brief no longer waits for the creator');
     assert.deepEqual(first.rejectedExamples, ['First example']); assert.ok(first.generation > drafted.generation);
     assert.equal((await decide(other, { requestId, decision: 'another' })).version, first.version, 'a repeated submission is one decision');
     assert.deepEqual(await decide(other, { expectedVersion: first.version }), conflict, 'the rejected brief can no longer be accepted');
@@ -231,7 +255,7 @@ export const sharedStudioCases = [
         brief: { audience: 'Readers', question: 'Why?', answer: 'Fact', example: 'Second example', evidence: [] } } });
     const accepted = await decide(other, { expectedVersion: next.version, candidateId: next.candidates.at(-1).id });
     assert.equal((await store.readRunMeta(run.topicId)).acceptedExample, next.candidates.at(-1).id);
-    assert.notEqual(await hint(), 'blocked');
+    assert.notEqual((await hint()).status, 'blocked');
     assert.ok(await post(accepted));
     assert.deepEqual(await decide(store, { expectedVersion: (await store.readRunMeta(run.topicId)).version, candidateId: next.candidates.at(-1).id }), conflict, 'nothing is left to decide');
   }],

@@ -575,21 +575,24 @@ class MemoryTopicStore implements TopicStore, BackupStore {
         const revision = this.head(record, kind);
         if (!revision) return null;
         const decision = record.decisions.find(d => d.revisionId.toLowerCase() === revision.id.toLowerCase());
+        // Preview keeps the last ready cut while a replacement runs or fails.
+        const cut = record.previewJobs.filter(job => job.revisionId === revision.id && job.state === "ready")
+          .reduce<MemoryPreviewJob | null>((last, job) => last && last.seq > job.seq ? last : job, null);
         return {
           version: revision.version,
           status: decision?.status ?? "Draft" as const,
           needsReview: !usable.has(revision.snapshotId),
           ...(kind === "Video" && decodeNarrationBoard(revision.text) ? {
             storyboard: true,
-            // Preview keeps the last ready cut while a replacement runs or fails.
-            previewReady: record.previewJobs.some(
-              job => job.revisionId === revision.id && job.state === "ready",
-            ),
+            previewReady: cut !== null,
+            ...(cut ? { cut: { id: cut.id, status: record.previewDecisions.get(cut.id.toLowerCase())?.status ?? null } } : {}),
           } : {}),
         };
       };
       const run = this.studioRuns.get(record.topic.id.toLowerCase())?.toSorted((a, b) => a.generation - b.generation).at(-1);
+      const openClaims = record.claims.filter(c => c.status === "open").length;
       return {
+        ...(openClaims ? { openClaims } : {}),
         id: record.topic.id, hasSource: record.sources.length > 0,
         verified: record.claims.some(c => c.status === "verified"),
         brief,

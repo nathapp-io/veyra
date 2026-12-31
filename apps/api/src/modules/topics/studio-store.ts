@@ -166,7 +166,7 @@ export function studioPendingExample(run: StudioRun): Extract<StudioCandidate, {
   return studioActiveSteps(run).some(step => step.state !== "retry" && (step.stage === "post" || step.stage === "storyboard")) ? null : brief;
 }
 /** The part of a stored run the topic library needs; it carries no copy. */
-export type StudioRunOutline = Pick<StudioRun, "status" | "heads" | "consent" | "acceptedExample"> & {
+export type StudioRunOutline = Pick<StudioRun, "generation" | "version" | "status" | "heads" | "consent" | "acceptedExample"> & {
   candidates: Pick<StudioCandidate, "id" | "output" | "dependencies">[];
   steps: Pick<StudioStep, "key" | "stage" | "state" | "invalidated">[];
 };
@@ -179,11 +179,15 @@ export function studioRunProgress(outline: StudioRunOutline, heads: StudioHeads,
   const run = outline as StudioRun;
   const live = run.status === "queued" || run.status === "running";
   const held = (live || run.status === "review") && studioCanonical(run.heads) !== studioCanonical(heads);
-  const waiting = live && (run.consent.expiresAt <= now || studioPendingExample(run) !== null);
+  const example = live && studioPendingExample(run) !== null;
+  const waiting = example || (live && run.consent.expiresAt <= now);
   return {
     status: held || waiting ? "blocked" : run.status,
     post: studioLatestCandidate(run, "Post") !== null,
     video: studioLatestCandidate(run, "Video") !== null,
+    ...(example ? { example } : {}),
+    ...(held ? { held } : {}),
+    mark: run.generation + "." + run.version,
   };
 }
 /**
