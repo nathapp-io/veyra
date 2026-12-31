@@ -15,8 +15,8 @@ const topicRow = (extra = {}) => ({ type: "topic", row: { id: randomUUID(), titl
 export const brandBackupCases = [
   ["R7 brands and topic links survive a restore with ids, revisions and order", async (open, target = open) => {
     const source = await open(), restored = await target();
-    const first = await source.createBrand(newBrand("First")), second = await source.createBrand(newBrand("Second"));
-    await source.saveBrand(first.id, { revision: 1, ...brandFields({ voice: "Second try." }) });
+    const first = await source.createBrand({ ...newBrand("First"), hashtags: ["#tea"] }), second = await source.createBrand(newBrand("Second"));
+    await source.saveBrand(first.id, { revision: 1, ...brandFields({ voice: "Second try." }), hashtags: ["#mint"] });
     for (const item of [topic("Branded", { brandId: first.id }), topic("Plain"), topic("Other", { brandId: second.id })]) await source.insert(item);
     const records = await exportRecords(source);
     assert.deepEqual(records.slice(0, 2).map(record => record.type), ["brand", "brand"]);
@@ -63,6 +63,7 @@ export const brandRecordCases = [
       [brandRow("Synthetic", { extra: 1 })], [brandRow("Synthetic", { revision: 0 })], [brandRow("Synthetic", { revision: 2 ** 31 })], [brandRow("")],
       [brandRow("Synthetic", { voice: "x".repeat(601) })], [brandRow("Synthetic", { id: "nope" })],
       [brandRow("Synthetic ")], [brandRow("Synthetic", { examples: ["", "One"] })], [brandRow("Synthetic", { avoidWords: ["a", "A"] })],
+      [brandRow("Synthetic", { hashtags: ["tea"] })], [brandRow("Synthetic", { hashtags: "x" })],
       [good, good], [good, brandRow("SYNTHETIC")], [topicRow({ brandId: good.row.id })], [good, topicRow({ brandId: null })],
       [topicRow(), good], Array.from({ length: 51 }, (_, i) => brandRow(`Brand ${i}`)),
     ]) assert.throws(() => validated(bad), BackupInvalidError);

@@ -16,6 +16,8 @@ export interface BrandGuide {
   examples: string[];
   avoidWords: string[];
   avoidTopics: string;
+  /** Usual hashtags for social posts. Absent without any; drafts never use them. */
+  hashtags?: string[];
 }
 /** The name is fixed once created. */
 export interface BrandInput extends BrandGuide {
