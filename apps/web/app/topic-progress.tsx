@@ -4,48 +4,9 @@ import type {
   TopicProgress,
   Topic,
   Result,
-  StudioRunStatus,
 } from "@veyra/contracts";
 import type { Destination, Go } from "./topic-workspace";
-
-function valid(row: TopicProgress) {
-  return (
-    row &&
-    typeof row.id === "string" &&
-    typeof row.hasSource === "boolean" &&
-    typeof row.verified === "boolean" &&
-    (row.brief === null || Number.isSafeInteger(row.brief)) &&
-    [row.Post, row.Video].every(
-      (h) =>
-        h === null ||
-        (h &&
-          Number.isSafeInteger(h.version) &&
-          typeof h.needsReview === "boolean" &&
-          (h.storyboard === undefined || typeof h.storyboard === "boolean") &&
-          (h.previewReady === undefined ||
-            typeof h.previewReady === "boolean") &&
-          ["Draft", "Approved", "Changes requested", "In review"].includes(
-            h.status,
-          )),
-    ) &&
-    (row.run === undefined ||
-      (row.run !== null &&
-        typeof row.run === "object" &&
-        typeof row.run.post === "boolean" &&
-        typeof row.run.video === "boolean" &&
-        runStatuses.includes(row.run.status)))
-  );
-}
-
-const runStatuses: StudioRunStatus[] = [
-  "queued",
-  "running",
-  "blocked",
-  "stopped",
-  "failed",
-  "review",
-  "approved",
-];
+import { validProgress } from "./progress-row";
 
 /**
  * What the draft run says about an output with nothing saved, in the words the
@@ -113,7 +74,7 @@ export function useProgress(
           setProgress({
             rows: source,
             section,
-            map: new Map(data.data.filter(valid).map((row) => [row.id, row])),
+            map: new Map(data.data.filter(validProgress).map((row) => [row.id, row])),
           });
       } catch {
         if (!signal.aborted && latest === attempt)
