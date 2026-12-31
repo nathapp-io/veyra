@@ -50,6 +50,9 @@ before(async () => {
     state.requests.push({ path, method: req.method, body });
     let data; let status = 200;
     if (path === "/topics" && req.method === "POST") {
+      // A deferred save the scenario settles: the request arrived, the topic is
+      // not saved yet.
+      if (state.holdTopicPost) await state.holdTopicPost;
       if (state.failTopicPost) { state.failTopicPost = false; status = 503; data = null; }
       else { data = state.createdTopic = { id: savedTopicId, ...body }; state.topic = data; }
     }
@@ -539,6 +542,36 @@ test("AC-10 after a 503 activating save again sends a second POST", async t => {
   await button("Save topic and add a source").click();
   await page.getByRole("region", { name: "Topic research" }).waitFor();
   assert.equal(requests.filter(r => r.method === "POST" && r.path === "/topics").length, 2);
+});
+
+test("B1 a late preview save never closes the replacement New topic draft", async t => {
+  const hold = Promise.withResolvers();
+  const { page, button, requests } = await newTopicPreview(t, { holdTopicPost: hold.promise });
+  const answered = page.waitForResponse(response =>
+    response.request().method() === "POST" && new URL(response.url()).pathname === "/api/topics");
+  await button("Save topic and add a source").click();
+  // The API has the create request, and has not answered it yet.
+  for (let i = 0; i < 200 && !requests.some(r => r.method === "POST" && r.path === "/topics"); i++) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const creates = () => requests.filter(r => r.method === "POST" && r.path === "/topics");
+  assert.equal(creates().length, 1, "the preview save reached the API");
+  // A save in flight does not hold the dialog open, so Escape dismisses it.
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelectorAll("dialog[open]").length === 0);
+  // A replacement draft opens in the same dialog before that save answers.
+  await button("New topic").click();
+  const replacement = page.getByLabel("Title", { exact: true });
+  await replacement.fill("Synthetic replacement topic");
+  hold.resolve();
+  await answered;
+  // The saved topic joins the library, and the late answer of the abandoned
+  // dialog stops there: the replacement draft stays open and untouched.
+  await page.locator(`article.card[data-topic-id="${savedTopicId}"]`).waitFor({ state: "attached" });
+  assert.equal(await page.locator("dialog[open]").count(), 1);
+  assert.equal(await replacement.inputValue(), "Synthetic replacement topic");
+  assert.equal(new URL(page.url()).search, "");
+  assert.equal(creates().length, 1);
 });
 
 test("AC-11 Social Studio evidence button opens Research in a new tab", async t => {

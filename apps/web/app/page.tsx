@@ -325,6 +325,9 @@ export default function Studio() {
   const [order, setOrder] = useState<SortOrder>("Newest first");
   const [view, setView] = useState<ViewMode>("grid");
   const [dialogOpen, setDialogOpen] = useState(false);
+  // Each opening and dismissal of the New topic dialog is its own session, so
+  // a save that answers late settles into the dialog that asked for it only.
+  const dialogSession = useRef(0);
   const [aiOpen, setAiOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [newStudio, setNewStudio] = useState<TopicInput | null>(null);
@@ -718,6 +721,9 @@ export default function Studio() {
   }
 
   function openDialog() {
+    // Each opening is a distinct dialog session, so a late response from an
+    // earlier preview save cannot reset or navigate over this new draft.
+    dialogSession.current += 1;
     setNewStudio(null);
     draftTitleRef.current = "";
     setDraftTitle("");
@@ -725,6 +731,12 @@ export default function Studio() {
     setDraftStyle("Color");
     setSaveError("");
     setDialogOpen(true);
+  }
+
+  /** Dismiss the dialog and end its session, ignoring any later settlement. */
+  function closeDialog() {
+    dialogSession.current += 1;
+    setDialogOpen(false);
   }
 
   /** Save one new topic and show it in the active collection. */
@@ -762,7 +774,7 @@ export default function Studio() {
         format: draftFormat,
         ...(draftFormat === "Post" ? {} : { style: draftStyle }),
       });
-      setDialogOpen(false);
+      closeDialog();
       setDraftTitle("");
     } catch {
       setSaveError(SAVE_TOPIC_ERROR);
@@ -774,15 +786,20 @@ export default function Studio() {
   /**
    * Save the previewed new topic once, close the dialog and open Research for
    * the returned topic. A failure keeps the preview open with the save error.
+   * The save belongs to the dialog session that asked for it: when the creator
+   * dismissed that dialog while it was in flight, the saved topic still joins
+   * the library, but its late answer resets nothing and navigates nowhere.
    */
   async function savePreviewTopic(input: TopicInput): Promise<void> {
+    const session = dialogSession.current;
     let saved: Topic;
     try {
       saved = await createTopic(input);
     } catch {
       throw Error(SAVE_TOPIC_ERROR);
     }
-    setDialogOpen(false);
+    if (dialogSession.current !== session) return;
+    closeDialog();
     setNewStudio(null);
     setDraftTitle("");
     if (openTopic(saved)) navigate("research");
@@ -1036,10 +1053,10 @@ export default function Studio() {
         aria-labelledby="new-topic-heading"
         onCancel={(event) => {
           event.preventDefault();
-          if (!saving) setDialogOpen(false);
+          if (!saving) closeDialog();
         }}
         onClose={() => {
-          if (!saving) setDialogOpen(false);
+          if (!saving) closeDialog();
         }}
       >
         <form hidden={newStudio !== null}
@@ -1101,7 +1118,7 @@ export default function Studio() {
             <button
               type="button"
               className="secondary"
-              onClick={() => setDialogOpen(false)}
+              onClick={() => closeDialog()}
               disabled={saving}
             >
               Cancel
@@ -1120,7 +1137,7 @@ export default function Studio() {
         </form>
         {dialogOpen && newStudio && <StudioRun input={newStudio} prepareOnOpen onCancel={() => setNewStudio(null)} onSaveNewTopic={savePreviewTopic} onStarted={run => {
           const created: Topic = {...newStudio, id: run.topicId};
-          setDialogOpen(false);
+          closeDialog();
           setNewStudio(null);
           setCollection("active");
           void load("active");
