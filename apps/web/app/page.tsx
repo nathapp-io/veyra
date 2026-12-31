@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { Progress, prerequisite, useProgress } from "./topic-progress";
+import { Progress, nextStep, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
 import { BriefPanel, headSnapshot } from "./brief";
 import { StudioRun } from "./studio-run";
@@ -334,6 +334,9 @@ export default function Studio() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [detail, setDetail] = useState<Topic | null>(null);
+  // Whether the Overview has read an existing run for the open topic. The
+  // header action then labels Generate draft as Open draft run.
+  const [hasRun, setHasRun] = useState(false);
   const [returnTool, setReturnTool] = useState<Destination>();
   const [detailMode, setDetailMode] = useState<DetailMode>("view");
   // Each opening of a topic is a distinct session, so delayed responses from
@@ -575,6 +578,7 @@ export default function Studio() {
     setDetailMode(generate ? "generate" : "view");
     setRenameTitle(topic.title);
     setWriteError("");
+    setHasRun(false);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
@@ -590,6 +594,7 @@ export default function Studio() {
     setDetailMode("view");
     setRenameTitle("");
     setWriteError("");
+    setHasRun(false);
     resetDirection();
     resetBriefView();
     setResearchReturn("view");
@@ -786,6 +791,21 @@ export default function Studio() {
   const current = collections[collection];
   const progress = useProgress(collection==="active" && current.status==="ready" ? current.rows : null, detail ? detailMode : "library");
   const detailProgress = detail ? progress?.get(detail.id) : undefined;
+  // One primary action in the topic header for the sections without an editor
+  // of their own. Editor sections keep their own primary action, the guided
+  // studio offers none, archived topics and the rename and confirmation views
+  // show none, and an archived topic reads no progress.
+  const nextAction = detail === null ? null : nextStep(detail, detailProgress);
+  const headerSection = ["view", "research", "brief", "generate"];
+  const headerAction =
+    detail !== null && collection === "active" &&
+    headerSection.includes(detailMode) && nextAction !== null;
+  const headerLabel =
+    nextAction === null
+      ? ""
+      : hasRun && nextAction[1] === "Generate draft"
+        ? "Open draft run"
+        : nextAction[1];
   const rows = current.status === "ready" ? current.rows : [];
   const needle = query.trim().toLowerCase();
   const visible = ordered(
@@ -1136,20 +1156,27 @@ export default function Studio() {
                 )}
                 <a className="social-link" target="_blank" rel="noopener" href={"/social?topic=" + encodeURIComponent(detail.id)}>Plan social posts ↗</a>
               </details>
-              {collection === "active" && <button className="secondary" type="button" onClick={() => navigate("studio")} disabled={pending !== null}>Create draft</button>}
+              {headerAction && nextAction !== null && (
+                <button className="primary generate-button" type="button"
+                  onClick={() => navigate(nextAction[0])}
+                  disabled={pending !== null || progress === undefined}>
+                  {headerLabel}
+                </button>
+              )}
               {collection === "active" && detailMode !== "generate" && <button className="secondary generate-button" type="button"
                 onClick={() => navigate("generate")} disabled={pending !== null}>
                 Production tools
               </button>}
             </div>
-            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate}/>}
+            {detailMode === "view" && collection==="active" && <Progress topic={detail} row={detailProgress} loading={!progress} go={navigate} action={false}/>}
             {detailMode === "view" && <h2 className="topic-heading">Workspace</h2>}
             {(["view","research","brief","outputs","generate","studio"] as string[]).includes(detailMode) &&
               <TopicSections topic={detail} go={navigate} disabled={pending !== null}
                 current={detailMode === "outputs" ? destination : detailMode as Destination} />}
             {detailMode === "generate" && <Generate key={detail.id} topic={detail} go={navigate}/>}
             {collection === "active" && (detailMode === "view" || detailMode === "studio") && <StudioRun key={`${detail.id}-${detailMode}`} topic={detail}
-              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")} />}
+              prepareOnOpen={detailMode === "studio"} editDetails={() => navigate("outputs")} onDirtyChange={setOutputsDirty} onResearch={() => navigate("research")}
+              onRunChange={detailMode === "view" ? (run) => setHasRun(run !== null) : undefined} />}
             {writeError !== "" && (
               <div className="alert panel" role="alert" data-role="write-recovery">
                 <p>{writeError}</p>

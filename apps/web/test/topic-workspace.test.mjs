@@ -135,7 +135,7 @@ test("Library shows independent output heads and refreshes evidence on return",a
   await page.getByRole("button",{name:"Back to Topics",exact:true}).click();
   await page.getByText("Needs recheck",{exact:true}).waitFor();
   assert.equal(await page.getByText("Approved",{exact:true}).count(),0);
-  assert.ok(await page.getByText("Review evidence →").isVisible());
+  assert.ok(await page.getByText("Recheck evidence →").isVisible());
 });
 
 test("Approved scripts only offer video review after a ready storyboard preview",async t=>{

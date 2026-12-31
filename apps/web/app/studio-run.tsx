@@ -70,7 +70,7 @@ function nextActionLabel(blocker: StudioBlocker): string | null {
   return record(action) && typeof action.label === "string" && action.label.trim() !== "" ? action.label : null;
 }
 
-export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic }: {
+export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCancel, editDetails, onDirtyChange, onResearch, onSaveNewTopic, onRunChange }: {
   topic?: Topic;
   input?: TopicInput;
   prepareOnOpen?: boolean;
@@ -85,6 +85,8 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
    * the message the preview shows when the save fails.
    */
   onSaveNewTopic?: (input: TopicInput) => Promise<void>;
+  /** Report each run the server returns, so the page can label its action. */
+  onRunChange?: (run: RunView | null) => void;
 }) {
   const base = topic ? `/api/topics/${encodeURIComponent(topic.id)}/studio` : "/api/studio";
   const [run, setRun] = useState<RunView | null>(null);
@@ -121,7 +123,9 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     try {
       const value = await json(base + "/current");
       if (!mounted.current || generation !== epoch.current) return;
-      setRun(value === null ? null : runView(value, topic?.id));
+      const observed = value === null ? null : runView(value, topic?.id);
+      setRun(observed);
+      onRunChange?.(observed);
       setLoaded(true);
       setClock(Date.now());
       setError("");
@@ -186,6 +190,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       }), topic?.id);
       if (!mounted.current) return;
       setRun(result); setPreview(null); submission.current = null;
+      onRunChange?.(result);
       onStarted?.(result);
     } catch (failure) {
       // Keep the identical requestId/token for a lost-response retry. Never
@@ -235,7 +240,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "stop", requestId: crypto.randomUUID(), expectedVersion: run.version }),
       }), topic?.id);
-      if (mounted.current) { focusResume.current = true; setRun(result); }
+      if (mounted.current) { focusResume.current = true; setRun(result); onRunChange?.(result); }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not stop. Recheck the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
@@ -255,7 +260,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action),
       }), topic?.id);
       // The buttons disappear with the decision, so focus moves to the progress they started.
-      if (mounted.current) { setRun(result); progress.current?.focus(); }
+      if (mounted.current) { setRun(result); onRunChange?.(result); progress.current?.focus(); }
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not send the decision. Recheck the run.");
     } finally { busy.current = false; if (mounted.current) setPending(false); }
@@ -300,7 +305,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
     {run && (run.candidates.post || run.candidates.video || run.status === "review" || run.status === "approved") && <div hidden={preview !== null}>
       {run.words && <StudioWords words={run.words} />}
       <StudioReview key={run.runId} run={run}
-        onRun={value => { const next = runView(value, run.topicId); if (next.runId !== run.runId) throw Error("Run changed. Recheck before reviewing."); epoch.current++; if (next.version >= run.version) setRun(next); }}
+        onRun={value => { const next = runView(value, run.topicId); if (next.runId !== run.runId) throw Error("Run changed. Recheck before reviewing."); epoch.current++; if (next.version >= run.version) { setRun(next); onRunChange?.(next); } }}
         onBusyChange={value => { busy.current = value; if (value) epoch.current++; setPending(value); }}
         onDirtyChange={onDirtyChange} readPreparation={preparation} />
     </div>}

@@ -165,7 +165,7 @@ async function approve(h) { await save(h); await h.button("Approve selected scri
 
 test("AC-1 healthy Both reaches artifact review after one start and zero intervening clicks", async t => {
   const h = await setup(t, {start: true});
-  await h.button("Create draft").click(); await h.button("Confirm create draft").click();
+  await h.button("Generate draft").click(); await h.button("Confirm create draft").click();
   await h.review.waitFor(); await h.review.getByText(short, {exact: true}).waitFor();
   assert.equal(h.requests.filter(r => r.path.endsWith("/studio/runs")).length, 1);
   assert.equal(h.action("resume").length + h.action("save").length + h.action("approve").length, 0);

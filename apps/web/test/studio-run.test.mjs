@@ -132,7 +132,7 @@ test("AC-1 opening a topic restores observations with zero model requests", asyn
 });
 test("AC-2 provider blocker offers one Set up AI and a host-only recheck", async t => {
   const { page, button, requests } = await setup(t, { provider: null });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await button("Set up AI").waitFor();
   assert.equal(await button("Set up AI").count(), 1);
   await button("Set up AI").click();
@@ -145,7 +145,7 @@ test("AC-2 provider blocker offers one Set up AI and a host-only recheck", async
 });
 test("AC-3 Create draft discloses the actual destination and all allowed inputs", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.waitFor();
   const text = await consent.innerText();
@@ -167,7 +167,7 @@ test("AC-4 confirmed new form starts once even on same-tick double activation", 
 });
 test("AC-5 existing Create draft uses the scoped real rewrite", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await region(page).getByText("queued", { exact: true }).waitFor();
   assert.equal(requests.filter(r => r.path === `/topics/${topic.id}/studio/runs`).length, 1);
   assert.equal(requests.filter(r => r.path === "/studio/runs").length, 0);
@@ -339,15 +339,15 @@ test("AC-11 unsaved editor blocks guided navigation away from the draft", async 
   const draft = page.getByRole("textbox", { name: "Draft", exact: true });
   await draft.fill("Keep my synthetic unsaved text");
   let prompts = 0; page.on("dialog", async d => { prompts++; await d.dismiss(); });
-  await button("Create draft").click();
+  await button("Overview").click();
   assert.equal(prompts, 1); assert.equal(await draft.inputValue(), "Keep my synthetic unsaved text");
   assert.equal(requests.filter(r => r.path.endsWith("/studio/prepare")).length, 0);
 });
 test("AC-12 phone 390px keeps Create draft visible without horizontal scrolling", async t => {
   const { page, button } = await setup(t);
-  await button("Create draft").waitFor();
+  await button("Generate draft").waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await page.getByRole("region", { name: "Run consent" }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 });
@@ -377,7 +377,7 @@ test("AC-15 a heartbeat older than 45s shows offline and its exact last heartbea
 
 test("lost start response retries the identical submission without claiming running", async t => {
   const { page, button, requests } = await setup(t, { failStart: true });
-  await button("Create draft").click(); await button("Confirm create draft").click();
+  await button("Generate draft").click(); await button("Confirm create draft").click();
   await region(page).getByRole("alert").waitFor();
   assert.equal(await region(page).getByRole("status").count(), 0);
   await button("Confirm create draft").click();
@@ -387,14 +387,14 @@ test("lost start response retries the identical submission without claiming runn
 });
 test("malformed preparation stays in an actionable error instead of crashing", async t => {
   const { page, button, requests } = await setup(t, { malformedPrepare: true });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await region(page).getByRole("alert").filter({ hasText: "Invalid preparation" }).waitFor();
   assert.equal(await button("Confirm create draft").count(), 0);
   assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
 });
 test("a malformed optional style never reaches the consent renderer", async t => {
   const { page, button } = await setup(t, { malformedStyle: true });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await region(page).getByRole("alert").filter({hasText: "Invalid preparation"}).waitFor();
   assert.equal(await button("Confirm create draft").count(), 0);
 });
@@ -425,7 +425,7 @@ test("transient polling failure keeps observing the authoritative run", async t 
 });
 test("editing a local preference requires a fresh preview and stores no consent", async t => {
   const { page, button, requests } = await setup(t);
-  await button("Create draft").click();
+  await button("Generate draft").click();
   await page.getByLabel("Local voice preference").selectOption("River");
   await button("Update preview").click();
   await page.getByRole("region", {name: "Run consent"}).getByText("Voice: River · Speed: 95%").waitFor();
@@ -452,7 +452,7 @@ async function newTopicPreview(t, overrides = {}, fields = {}) {
 
 test("AC-1 a saved topic's evidence blocker shows the next action button", async t => {
   const { page, button } = await setup(t, { evidence: "Record a claim" });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.getByText(evidenceMessage, { exact: true }).waitFor();
   assert.equal(await consent.getByRole("button", { name: "Record a claim", exact: true }).count(), 1);
@@ -460,7 +460,7 @@ test("AC-1 a saved topic's evidence blocker shows the next action button", async
 
 test("AC-2 Confirm create draft is disabled by an evidence blocker", async t => {
   const { page, button } = await setup(t, { evidence: "Record a claim" });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.getByRole("button", { name: "Confirm create draft", exact: true }).waitFor();
   assert.equal(await consent.getByRole("button", { name: "Confirm create draft", exact: true }).isDisabled(), true);
@@ -468,7 +468,7 @@ test("AC-2 Confirm create draft is disabled by an evidence blocker", async t => 
 
 test("AC-3 Record a claim opens the topic at section=research", async t => {
   const { page, button, requests } = await setup(t, { evidence: "Record a claim" });
-  await button("Create draft").click();
+  await button("Generate draft").click();
   const consent = page.getByRole("region", { name: "Run consent" });
   await consent.getByRole("button", { name: "Record a claim", exact: true }).click();
   await page.getByRole("region", { name: "Topic research" }).waitFor();

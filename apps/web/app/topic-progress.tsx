@@ -30,12 +30,27 @@ function valid(row: TopicProgress) {
   );
 }
 
-// One metadata read per library visit. Never authorize exports from these hints.
+// One metadata read per library or topic-section visit. Never authorize
+// exports from these hints.
+const progressSections = [
+  "library",
+  "view",
+  "outputs",
+  "research",
+  "brief",
+  "generate",
+];
 export function useProgress(rows: Topic[] | null, section: string) {
-  const [progress, set] = useState<Map<string, TopicProgress>>();
+  // A settled read only answers for the rows and section it was made for, so
+  // a changed section reports loading until its own read settles.
+  const [progress, setProgress] = useState<{
+    rows: Topic[];
+    section: string;
+    map: Map<string, TopicProgress>;
+  }>();
   useEffect(() => {
-    if (!rows?.length || !["library", "view", "outputs"].includes(section))
-      return;
+    if (!rows?.length || !progressSections.includes(section)) return;
+    const source = rows;
     const controller = new AbortController();
     const { signal } = controller;
     let latest = 0;
@@ -50,12 +65,16 @@ export function useProgress(rows: Topic[] | null, section: string) {
         const data: Result<TopicProgress[]> = await res.json();
         if (data.ret !== 0 || !Array.isArray(data.data)) throw Error();
         if (!signal.aborted && latest === attempt)
-          set(new Map(data.data.filter(valid).map((row) => [row.id, row])));
+          setProgress({
+            rows: source,
+            section,
+            map: new Map(data.data.filter(valid).map((row) => [row.id, row])),
+          });
       } catch {
-        if (!signal.aborted && latest === attempt) set(new Map());
+        if (!signal.aborted && latest === attempt)
+          setProgress({ rows: source, section, map: new Map() });
       }
     }
-    set(undefined);
     void read();
     if (section !== "outputs") window.addEventListener("focus", read);
     return () => {
@@ -63,55 +82,88 @@ export function useProgress(rows: Topic[] | null, section: string) {
       window.removeEventListener("focus", read);
     };
   }, [rows, section]);
-  return progress;
+  return progress && progress.rows === rows && progress.section === section
+    ? progress.map
+    : undefined;
 }
 
 export function prerequisite(row?: TopicProgress): [Destination, string] {
   if (!row || row.verified) return ["brief", "Prepare brief"];
   return ["research", row.hasSource ? "Verify a claim" : "Add a source"];
 }
-function nextStep(topic: Topic, row: TopicProgress): [Destination, string] {
-  for (const kind of ["Post", "Video"] as const)
-    if (row[kind]?.needsReview) return ["brief", "Review evidence"];
-  for (const status of ["Changes requested", "In review", "Draft"]) {
-    for (const kind of ["Post", "Video"] as const) {
-      if (row[kind]?.status === status)
-        return [
-          kind === "Post" ? "post" : "video",
-          (status === "In review"
-            ? "Review "
-            : status === "Draft"
-              ? "Continue "
-              : "Revise ") + (kind === "Post" ? "Post" : "script"),
-        ];
+/**
+ * The one next action for a topic. A missing or invalid progress row is
+ * treated as a topic with no output, because opening the guided studio
+ * preview is read only. A topic without an output always offers Generate
+ * draft, whatever its sources, claims or brief say.
+ */
+export function nextStep(
+  topic: Topic,
+  row?: TopicProgress,
+): [Destination, string] {
+  if (row) {
+    for (const kind of ["Post", "Video"] as const)
+      if (row[kind]?.needsReview) return ["brief", "Recheck evidence"];
+    for (const status of ["Changes requested", "In review", "Draft"]) {
+      for (const kind of ["Post", "Video"] as const) {
+        if (row[kind]?.status === status)
+          return [
+            kind === "Post" ? "post" : "video",
+            (status === "In review"
+              ? "Review "
+              : status === "Draft"
+                ? "Continue "
+                : "Revise ") + (kind === "Post" ? "Post" : "script"),
+          ];
+      }
+    }
+    if (row.Post || row.Video) {
+      if (!row.brief) return prerequisite(row);
+      if (topic.format !== "Video" && !row.Post) return ["post", "Write Post"];
+      if (topic.format !== "Post")
+        return row.Video?.storyboard
+          ? [
+              "preview",
+              row.Video.previewReady ? "Review video" : "Prepare preview",
+            ]
+          : ["video", "Start storyboard"];
+      return ["post", "Post downloads"];
     }
   }
-  if (!row.brief) return prerequisite(row);
-  if (topic.format !== "Video" && !row.Post) return ["post", "Write Post"];
-  if (topic.format !== "Post")
-    return row.Video?.storyboard
-      ? ["preview", row.Video.previewReady ? "Review video" : "Prepare preview"]
-      : ["video", "Start storyboard"];
-  return ["post", "Post downloads"];
+  return ["studio", "Generate draft"];
 }
 export function Progress({
   topic,
   row,
   loading,
   go,
+  action = true,
 }: {
   topic: Topic;
   row?: TopicProgress;
   loading: boolean;
   go: Go;
+  /** The topic page header carries the action, so the block omits its button. */
+  action?: boolean;
 }) {
+  const [target, label] = nextStep(topic, row);
   if (!row)
     return (
-      <p className="info">
-        {loading ? "Checking progress…" : "Progress unavailable"}
-      </p>
+      <div className="progress-card">
+        <p className="info">
+          {loading ? "Checking progress…" : "Progress unavailable"}
+        </p>
+        {!loading && action && (
+          <button
+            className="primary"
+            type="button"
+            onClick={() => go(target)}
+          >
+            {label} →
+          </button>
+        )}
+      </div>
     );
-  const [target, label] = nextStep(topic, row);
   function output(kind: OutputKind) {
     const head = row![kind];
     const status = head?.needsReview
@@ -145,9 +197,11 @@ export function Progress({
       </p>
       {topic.format !== "Video" && output("Post")}
       {topic.format !== "Post" && output("Video")}
-      <button className="primary" type="button" onClick={() => go(target)}>
-        {label} →
-      </button>
+      {action && (
+        <button className="primary" type="button" onClick={() => go(target)}>
+          {label} →
+        </button>
+      )}
     </div>
   );
 }
