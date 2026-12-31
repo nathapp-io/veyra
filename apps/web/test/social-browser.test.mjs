@@ -51,11 +51,11 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   const originalTime = await time.inputValue();
   await time.fill("2031-03-01T10:45");
   await malay.uncheck();
-  await click("Calendar");
+  await click("Plan");
   assert.equal(new URL(page.url()).searchParams.get("section"), "Calendar");
   await page.goBack();
   await page.getByLabel("Starting copy").waitFor();
-  await click("Calendar");
+  await click("Plan");
   await click("＋ New post");
   assert.equal(await page.getByLabel("Title").inputValue(), "Demo");
   assert.equal(
@@ -133,7 +133,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   );
   await page.getByLabel("Status filter").selectOption("draft");
   assert.equal(await first.count(), 0);
-  await click("Calendar");
+  await click("Plan");
   await first.getByText("Manage post", { exact: true }).click();
   assert.equal(
     await first.getByLabel("Edited copy").inputValue(),
@@ -162,7 +162,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
     .fill("https://www.instagram.com/p/demo/");
   await first.getByRole("button", { name: "Record manual post" }).click();
   await page.getByText("Reported link", { exact: false }).waitFor();
-  await click("More tools");
+  await click("Learn");
   await click("Analytics");
   await page
     .getByText(/Window ends/)
@@ -211,7 +211,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   assert.equal(snapshot.rows.flatMap((r) => r.groups)[0].median, 10);
   await click("7 days");
   await page.getByLabel("Views", { exact: true }).waitFor();
-  await click("Inbox · 0");
+  await click("Engage");
   await page
     .getByPlaceholder("Paste a redacted comment or message")
     .fill("Question");
@@ -224,7 +224,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
     click("Save privately"),
   ]);
   await page.reload();
-  await click("Inbox · 1");
+  await click("Engage · 1");
   assert.equal(await page.getByLabel("Reply draft").inputValue(), "Response");
 });
 
@@ -311,13 +311,13 @@ test("operator matches an uncertain delivery and closes an unknown reply without
   page.once("dialog", (d) => d.accept());
   await merge.click();
   await page.getByText("Manage post").waitFor({ state: "detached" });
-  await page.getByRole("button", { name: "Inbox · 1" }).click();
+  await page.getByRole("button", { name: "Engage · 1" }).click();
   const close = page.getByRole("button", { name: "Close after manual review" });
   await close.waitFor();
   assert.equal(await page.getByText("Review sending saved reply").count(), 0);
   page.once("dialog", (d) => d.accept());
   await close.click();
-  await page.getByRole("button", { name: "Inbox · 0" }).waitFor();
+  await page.getByRole("button", { name: "Engage", exact: true }).waitFor();
   assert.equal(await close.count(), 0);
   assert.equal(await page.getByText("Review sending saved reply").count(), 0);
   assert.deepEqual(changes, [
@@ -394,7 +394,7 @@ test("refresh with another writer's changes requires a decision before saving a 
   ];
   board.version++;
   await button("Refresh").click();
-  await button("Inbox · 1").click();
+  await button("Engage · 1").click();
   const reply = page.getByLabel("Reply draft");
   await reply.fill("Private draft");
   board.inbox[0].reply = "Saved elsewhere";
@@ -531,7 +531,7 @@ test("weekly brief isolates its review, filters accounts and previews aggregate-
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Learn");
   await click("Weekly brief");
   await page.getByLabel("Brief week").fill("2025-02-03");
   await page.getByText("Test a question opening").waitFor();
@@ -617,7 +617,7 @@ test("ideas preview model input and review five suggestions without scheduling",
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Plan");
   await click("Ideas");
   await page.getByLabel("Subject").fill("Basil");
   await page.getByLabel("Target audience").fill("Beginners");
@@ -655,7 +655,7 @@ test("ideas preview model input and review five suggestions without scheduling",
   await items.nth(1).getByRole("button", { name: "Reject" }).click();
   await page.getByText("rejected", { exact: true }).waitFor();
   await page.reload();
-  await click("More tools");
+  await click("Plan");
   await click("Ideas");
   await page.getByLabel("Idea status").selectOption("edited");
   await page.getByText("Basil without a balcony", { exact: true }).waitFor();
@@ -724,7 +724,7 @@ test("weekly evidence is optional and resets when changing the idea destination"
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Plan");
   await click("Ideas");
   await page.getByLabel("Subject").fill("Gardening");
   await page.getByLabel("Target audience").fill("Students");
@@ -779,7 +779,7 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Learn");
   await click("Experiments");
   await click("New experiment");
   await page.getByLabel("Experiment name").fill("Garden openings");
@@ -814,11 +814,11 @@ test("mobile experiment locks a target, pairs existing reminders and records a c
     new Date(board.posts[0].at),
   );
   await page.reload();
-  await click("More tools");
+  await click("Learn");
   await click("Analytics");
   await page.getByText(/Planned · Garden openings · Pair 1 baseline/).waitFor();
   await page.reload();
-  await click("More tools");
+  await click("Learn");
   await click("Experiments");
   await page.getByText(/Confounder noted/).click();
   await page.getByText(/Holiday traffic/).waitFor();
@@ -873,7 +873,7 @@ test("mobile weekly proposal stays local, respects locks and compares weeks", as
   const click = (name) =>
     page.getByRole("button", { name, exact: true }).click();
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Plan");
   await click("Weekly plan");
   await page.getByText(/Select one brand or account/).waitFor();
   await page.getByLabel("Account filter").selectOption("Garden");
@@ -1145,7 +1145,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.goto(studioBase() + "/social");
   await click("Overview");
   await page.getByText("Organic performance").waitFor();
-  await click("More tools");
+  await click("Create");
   await click("Media");
   await page.getByLabel("Media topic").selectOption(topic);
   await page.locator("input[type=file]").setInputFiles({
@@ -1181,13 +1181,13 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
     .first()
     .waitFor();
   assert.deepEqual(b.posts[0].attachment, { topic, asset });
-  await click("More tools");
+  await click("Plan");
   await click("Campaigns");
   await page.getByLabel("Campaign name").fill("Spring");
   await page.locator('[name="posts"]').check();
   await click("Update selected posts");
   await click("View campaign posts");
-  await click("Calendar");
+  await click("Plan");
   const card = page.locator(".week-day button").first();
   if (!(await card.count())) await click("Next →");
   await card.click();
@@ -1206,7 +1206,7 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.setViewportSize({ width: 1280, height: 900 });
   await card.dragTo(page.locator(".week-day").last());
   await click("Discard move");
-  await click("More tools");
+  await click("Plan");
   await click("Weekly plan");
   await click("Suggest a weekly plan");
   assert.doesNotMatch(
@@ -1291,7 +1291,7 @@ test("owner campaigns batch, compare, export, measure and retry without approvin
       ),
     );
   await page.goto(studioBase() + "/social");
-  await click("More tools");
+  await click("Plan");
   await click("Campaigns");
   await page.getByText(/1 of 2 recorded posts measured · 1 ready/).waitFor();
   await page.getByText("Schedule multiple posts", { exact: true }).click();
@@ -1322,7 +1322,7 @@ test("owner campaigns batch, compare, export, measure and retry without approvin
   );
   await page.getByLabel("Measurement window").selectOption("168");
   await page.getByText(/2 still collecting/).waitFor();
-  await click("Posts");
+  await click("Create");
   await page.getByLabel("Status filter").selectOption("failed");
   await click("Select failures · Herbs");
   await page
@@ -1391,7 +1391,7 @@ test("linked composer protects inputs until topic and approval reads finish", as
   assert.equal(await title.inputValue(), topic.title);
   assert.equal(await copy.inputValue(), "Approved text");
   await copy.fill("Edited copy");
-  await page.getByRole("button", { name: "Calendar", exact: true }).click();
+  await page.getByRole("button", { name: "Plan", exact: true }).click();
   await page.getByRole("button", { name: "Resume unfinished post" }).click();
   assert.equal(await copy.inputValue(), "Edited copy");
 });
@@ -1431,7 +1431,7 @@ test("Brand changes, replacement history and delayed saves keep the current work
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto(studioBase() + "/social");
-  const more = button("More tools");
+  const more = button("Settings");
   await more.waitFor();
   assert.ok(
     await more.evaluate(
@@ -1440,14 +1440,22 @@ test("Brand changes, replacement history and delayed saves keep the current work
         el.parentElement.scrollWidth <= el.parentElement.clientWidth,
     ),
   );
-  await more.press("Enter");
-  await button("Analytics").press("Enter");
-  await page.locator(".section-title:focus").waitFor();
+  await button("Learn").press("Enter");
+  await button("Weekly brief").press("Enter");
+  await page
+    .getByRole("heading", { level: 2, name: "Weekly brief", exact: true })
+    .first()
+    .waitFor();
+  assert.ok(
+    await button("Weekly brief").evaluate(
+      (el) => el === document.activeElement,
+    ),
+  );
   await button("＋ New post").click();
   const title = page.getByLabel("Title", { exact: true });
   await title.fill("North campaign");
   await page.getByLabel(/Instagram · North/).check();
-  await button("Calendar").click();
+  await button("Plan").click();
   await page.getByLabel("Brand filter").selectOption(brands[1]);
   const messages = [];
   page.once("dialog", (d) => {
@@ -1479,12 +1487,12 @@ test("Brand changes, replacement history and delayed saves keep the current work
   assert.equal(await title.inputValue(), "West campaign");
   await button("Save drafts").click();
   await started.promise;
-  await button("Calendar").click();
+  await button("Plan").click();
   gate.resolve();
   await page.getByText(/1 draft saved/).waitFor();
   assert.equal(new URL(page.url()).searchParams.get("section"), "Calendar");
   assert.equal(board.posts[0].account, "a1");
-  await button("Posts").click();
+  await button("Create").click();
   await page.getByLabel("Select West campaign West").check();
   await page.getByText("Manage post").click();
   await page.getByLabel("Edited copy").fill("Do not schedule");

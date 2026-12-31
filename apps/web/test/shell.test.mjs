@@ -237,3 +237,114 @@ for (const path of ["/social", "/social/demo"])
       await page.getByRole("heading", { level: 1 }).waitFor();
       assert.ok(await fits(page));
     });
+
+const jobs = (page) =>
+  page.getByRole("navigation", { name: "Social workspace" });
+const tab = (page, name) => page.getByRole("button", { name, exact: true });
+const section = (page) => new URL(page.url()).searchParams.get("section");
+
+test("Social sections are grouped by job and none is hidden", async (t) => {
+  const page = await social(t);
+  await tab(page, "Plan").waitFor();
+  assert.deepEqual(await jobs(page).getByRole("button").allTextContents(), [
+    "Overview",
+    "Plan",
+    "Create",
+    "Engage",
+    "Learn",
+    "Settings",
+  ]);
+  assert.equal(await tab(page, "More tools").count(), 0);
+  for (const [group, sections] of [
+    ["Overview", ["Overview"]],
+    ["Plan", ["Calendar", "Weekly plan", "Campaigns", "Ideas"]],
+    ["Create", ["Posts", "Media"]],
+    ["Engage", ["Inbox"]],
+    ["Learn", ["Analytics", "Weekly brief", "Experiments"]],
+    ["Settings", ["Accounts"]],
+  ]) {
+    await tab(page, group).click();
+    assert.equal(section(page), sections[0]);
+    assert.equal(await tab(page, group).getAttribute("aria-pressed"), "true");
+    const row = page.getByRole("navigation", { name: group + " sections" });
+    if (sections.length === 1) assert.equal(await row.count(), 0);
+    else
+      assert.deepEqual(
+        await row.getByRole("button").allTextContents(),
+        sections,
+      );
+  }
+});
+
+test("Back restores the section and its group", async (t) => {
+  const page = await social(t);
+  await tab(page, "Learn").click();
+  await tab(page, "Experiments").click();
+  await tab(page, "Plan").click();
+  await page.goBack();
+  assert.equal(section(page), "Experiments");
+  assert.equal(
+    await tab(page, "Experiments").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(await tab(page, "Learn").getAttribute("aria-pressed"), "true");
+  await page.goBack();
+  assert.equal(section(page), "Analytics");
+  assert.equal(await tab(page, "Learn").getAttribute("aria-pressed"), "true");
+});
+
+test("Engage counts open conversations and composing belongs to Create", async (t) => {
+  const message = (id, closed) => ({
+    id,
+    account: "one",
+    kind: "comment",
+    text: "Question",
+    reply: "",
+    closed,
+  });
+  const page = await social(t, {
+    data: board({
+      inbox: [message("a", false), message("b", false), message("c", true)],
+    }),
+  });
+  await tab(page, "Engage · 2").waitFor();
+  await tab(page, "＋ New post").click();
+  await page.getByLabel("Starting copy").waitFor();
+  assert.equal(await tab(page, "Create").getAttribute("aria-pressed"), "true");
+  await tab(page, "Create").click();
+  assert.equal(section(page), "Posts");
+});
+
+test("the groups stay on one line on a small phone", async (t) => {
+  const inbox = Array.from({ length: 12 }, (_, i) => ({
+    id: "m" + i,
+    account: "one",
+    kind: "comment",
+    text: "Question",
+    reply: "",
+    closed: false,
+  }));
+  const page = await social(t, { width: 320, data: board({ inbox }) });
+  await tab(page, "Engage · 12").waitFor();
+  const [tops, clear] = await jobs(page).evaluate((nav) => [
+    Array.from(nav.children, (el) => el.getBoundingClientRect().top),
+    nav.scrollWidth <= nav.clientWidth,
+  ]);
+  assert.equal(new Set(tops).size, 1);
+  assert.ok(clear);
+  assert.ok(await fits(page));
+});
+
+for (const width of [320, 390])
+  test("the Social title reads on one line at " + width + " px", async (t) => {
+    const page = await social(t, { width });
+    const title = await page
+      .getByRole("heading", { level: 1, name: "Social studio" })
+      .boundingBox();
+    const video = await tab(page, "Create AI video").boundingBox();
+    const compose = await tab(page, "＋ New post").boundingBox();
+    assert.ok(title.height < 60, "title height " + title.height);
+    assert.equal(Math.round(video.y), Math.round(compose.y));
+    assert.ok(video.y >= title.y + title.height);
+    assert.ok(await fits(page));
+  });

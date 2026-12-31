@@ -20,25 +20,11 @@ import { Reports } from "./reports";
 import { useDeliveryDrafts } from "./delivery-editor";
 import { Calendar, Campaigns, Overview } from "./workspace";
 import { Library } from "./library";
+import { SocialNav, isSection, type Section } from "./navigation";
 import "./social.css";
 import "./workspace.css";
 
-const tabs = [
-  "Overview",
-  "Posts",
-  "Calendar",
-  "Campaigns",
-  "Media",
-  "Accounts",
-  "Analytics",
-  "Weekly brief",
-  "Weekly plan",
-  "Ideas",
-  "Experiments",
-  "Inbox",
-] as const;
-type Tab = (typeof tabs)[number] | "Compose";
-const primary = ["Overview", "Posts", "Calendar", "Inbox"];
+type Tab = Section | "Compose";
 function PreviewDialog({
   busy,
   close,
@@ -93,12 +79,10 @@ export default function Social() {
   const [prompt, ask] = useState(""),
     [answer, show] = useState(""),
     [now, tick] = useState(0);
-  const [more, expand] = useState(false);
   const [draftId, keepDraft] = useState("");
   const drafts = useDeliveryDrafts(board?.posts);
   const [draftAccounts, setDraftAccounts] = useState<string[]>([]);
   const [draftBrand, setDraftBrand] = useState("");
-  const sectionTitle = useRef<HTMLHeadingElement>(null);
   const [backgroundResult, notify] = useState("");
   const previousEntry = useRef<{ url: string; state: unknown } | null>(null);
   const [dirty, mark] = useState(false);
@@ -122,7 +106,6 @@ export default function Social() {
     warn("");
     notify("");
     window.scrollTo(0, 0);
-    expand(false);
     announce("");
     setTab(next);
     const url = new URL(location.href);
@@ -201,7 +184,6 @@ export default function Social() {
       focusTopic(params.get("production") ?? "");
       announce("");
       warn("");
-      expand(false);
       if (
         next === "Compose" &&
         (!draftId || history.state?.draftId !== draftId)
@@ -214,11 +196,7 @@ export default function Social() {
         setTab("Posts");
         return;
       }
-      setTab(
-        next === "Compose" || tabs.some((t) => t === next)
-          ? (next as Tab)
-          : "Posts",
-      );
+      setTab(next === "Compose" || isSection(next) ? next : "Posts");
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
@@ -255,8 +233,7 @@ export default function Social() {
         focusTopic(params.get("production") ?? "");
       }
       if (!b.brands.length) setTab("Accounts");
-      else if (!board && tabs.some((t) => t === section))
-        setTab(section as Tab);
+      else if (!board && isSection(section)) setTab(section);
       else if (
         !board &&
         new URLSearchParams(location.search).get("production")
@@ -452,25 +429,11 @@ export default function Social() {
     go("Compose");
     return true;
   }
-  function navButton(t: (typeof tabs)[number]) {
-    return (
-      <button
-        key={t}
-        aria-pressed={t === tab}
-        onClick={() => {
-          go(t);
-          if (!primary.includes(t))
-            requestAnimationFrame(() => sectionTitle.current?.focus());
-          focusTopic("");
-          scope("");
-          warn("");
-          limit("");
-        }}
-      >
-        {t}
-        {t === "Inbox" ? " · " + b.inbox.filter((m) => !m.closed).length : ""}
-      </button>
-    );
+  function visit(next: Section) {
+    go(next);
+    focusTopic("");
+    scope("");
+    limit("");
   }
   return (
     <div
@@ -517,40 +480,11 @@ export default function Social() {
         </button>
       )}
       <Health board={board} secret={key} />
-      <div
-        className="line tabs"
-        role="navigation"
-        aria-label="Social workspace"
-      >
-        {tabs.filter((t) => primary.includes(t)).map(navButton)}
-        <button
-          aria-label="More tools"
-          aria-expanded={more}
-          aria-controls="more-tools"
-          onClick={() => expand(!more)}
-        >
-          More {more ? "▴" : "▾"}
-        </button>
-      </div>
-      {!primary.includes(tab) && tab !== "Compose" && (
-        <h2 className="section-title" tabIndex={-1} ref={sectionTitle}>
-          {tab}
-        </h2>
-      )}
-      <div id="more-tools" hidden={!more}>
-        <div className="extra-tools">
-          {[
-            ["Plan", "Campaigns", "Weekly plan", "Ideas"],
-            ["Insights", "Analytics", "Weekly brief", "Experiments"],
-            ["Workspace", "Media", "Accounts"],
-          ].map(([label, ...items]) => (
-            <section key={label}>
-              <h2>{label}</h2>
-              {tabs.filter((t) => items.includes(t)).map(navButton)}
-            </section>
-          ))}
-        </div>
-      </div>
+      <SocialNav
+        tab={tab}
+        open={visit}
+        conversations={b.inbox.filter((m) => !m.closed).length}
+      />
       {backgroundResult && (
         <p role="status" className="save-result">
           {backgroundResult}

@@ -163,8 +163,8 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
     .waitFor();
   await page.goto(studioBase() + "/social?production=" + h.topic.id);
   await page.locator(".production-summary").waitFor();
-  await click("Calendar");
-  await click("Posts");
+  await click("Plan");
+  await click("Create");
   const first = page.locator(".video-project").first();
   const enter = page
     .locator(".production-summary")
@@ -274,8 +274,8 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   await first.getByText("Preview and approve this version").click();
   await first.getByLabel("Aspect ratio").selectOption("9:16");
   await first.getByLabel(/End ·/).fill("1");
-  await click("Calendar");
-  await click("Posts");
+  await click("Plan");
+  await click("Create");
   await first.getByText("Preview and approve this version").click();
   assert.equal(await first.getByLabel("Aspect ratio").inputValue(), "9:16");
   assert.equal(await first.getByLabel(/End ·/).inputValue(), "1");
@@ -353,7 +353,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   assert.equal(scheduled.length, 4);
   assert.ok(scheduled.every((p) => p.state === "scheduled" && !p.dispatch));
   assert.equal(new Set(scheduled.map((p) => p.production.cut.ratio)).size, 4);
-  await click("More tools");
+  await click("Create");
   await click("Media");
   await page.getByLabel("Media topic").selectOption(h.topic.id);
   await click("Open linked videos");
