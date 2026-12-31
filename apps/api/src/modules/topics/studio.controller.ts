@@ -63,6 +63,12 @@ export class StudioController {
     return JsonResponse.Ok(await this.enrich(run, this.runner.receipt(run), false));
   }
 
+  @Get("topics/:id/studio/runs/:runId/evidence")
+  @Header("Cache-Control", "no-store")
+  async evidence(@Param("id") id: string, @Param("runId") runId: string) {
+    return JsonResponse.Ok(await this.review.evidence(pathId(id)!, pathId(runId)!));
+  }
+
   @Get("topics/:id/studio/runs/:runId/files/:file")
   async file(@Param("id") id: string, @Param("runId") runId: string, @Param("file") file: string,
     @Query("render") render: unknown, @Res({ passthrough: true }) reply: FastifyReply) {

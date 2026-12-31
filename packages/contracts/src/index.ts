@@ -1098,13 +1098,44 @@ export interface StudioSaveOutput {
   expectedHeadId: string | null;
 }
 
-/** Save reviewed drafts; only human-confirmed claims are recorded. */
+/** One quote as the creator saw it, named exactly in the confirmation. */
+export interface StudioQuoteRef {
+  /** The topic claim that covers it, null while the topic has none. */
+  claimId: string | null;
+  citation: string;
+  quote: string;
+}
+
+/** One thing the current drafts rest on, against the topic's evidence as it is now. */
+export interface StudioQuote extends StudioQuoteRef {
+  title: string;
+  /** The drafts that cite it. Every draft also rests on the Brief. */
+  usedBy: StudioOutput[];
+  /** Long quotes do not fit a claim and cannot be recorded. */
+  state: "new" | "open" | "verified" | "disputed" | "long";
+  /** Recording it adds its source to the topic. */
+  newSource: boolean;
+}
+
+/** What a creator checks before a run's drafts are saved. */
+export interface StudioEvidence {
+  topicId: string;
+  runId: string;
+  version: number;
+  quotes: StudioQuote[];
+  /** The drafted main answer. A newly confirmed brief takes it as its direction. */
+  direction: string;
+  /** The current brief already holds every verified claim listed here. */
+  briefReady: boolean;
+  /** Why no draft of this run can be saved, whatever is checked. */
+  blocked: "topic" | "saved" | "stopped" | null;
+}
+
+/** Save reviewed drafts. Only quotes the creator checked become verified claims. */
 export interface StudioSaveAction extends StudioActionBase {
   kind: "save";
-  /** Current brief snapshot the drafts attach to. */
-  snapshotId: string;
-  /** Claim ids the creator explicitly confirmed; never inferred. */
-  confirmedClaimIds: string[];
+  /** The quotes checked at their source. Never inferred. */
+  quotes: StudioQuoteRef[];
   outputs: StudioSaveOutput[];
   /** Reviewed render preview attached to its exact Video revision, if any. */
   jobId: string | null;

@@ -12,18 +12,19 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   const topic = { id: randomUUID(), title: 'Synthetic savings', format: 'Both', style: 'Simple' };
   await store.insert(topic);
   const source = { id: randomUUID(), kind: 'citation', value: 'Synthetic lab' };
-  await store.addSource(topic.id, source);
+  const link = 'https://example.com/lab';
+  if (!options.bare) await store.addSource(topic.id, source);
   const claim = { id: randomUUID(), sourceId: source.id, text: 'Saved forty percent.', status: 'verified' };
-  await store.addClaim(topic.id, claim);
+  if (!options.bare) await store.addClaim(topic.id, claim);
   // A second verified claim from the same source with the identical quote.
   const duplicate = options.duplicateQuote ? { id: randomUUID(), sourceId: source.id, text: claim.text, status: 'verified' } : null;
   if (duplicate) await store.addClaim(topic.id, duplicate);
-  const snapshot = await freezeBrief(store, topic.id, 'Explain synthetic savings');
+  const snapshot = options.bare ? null : await freezeBrief(store, topic.id, 'Explain synthetic savings');
   const scope = await store.readStudioScope(topic.id);
   let run = await store.startRun({ requestId: randomUUID(), topicId: topic.id, topic,
     expectedHeads: scope.heads, expectedScopeDigest: scope.digest,
     consent: { inputDigest: 'fixture', expiresAt: Date.now() + 3500000 } });
-  const citation = { id: 'c1', excerptId: 'local-1', claimId: options.unlinked ? null : claim.id, title: 'Lab', citation: source.value, quote: claim.text };
+  const citation = { id: 'c1', excerptId: 'local-1', claimId: options.unlinked || options.bare ? null : claim.id, title: 'Lab', citation: options.bare ? link : source.value, quote: claim.text };
   const block = { kind: 'factual', text: claim.text, citations: ['c1'] };
   const board = { style: 'Simple', scenes: ['One', 'two', 'three', 'four', 'five.'].map(line => ({ line, seconds: 4, caption: line, note: '' })) };
   const steps = [];
@@ -39,7 +40,10 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   await step('brief', null, {}, {}, { output: 'Brief', brief: { audience: 'Readers', question: 'Why?', answer: claim.text, example: 'Lab', evidence: [block] } });
   run = await decideExample(store, topic.id, run.runId);
   await step('post', null, {}, {}, { output: 'Post', shape: 2, blocks: [block], short: 'Reviewed shared short.', shortBlocks: [block] });
-  await step('storyboard', null, {}, {}, { output: 'Video', shape: 2, storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
+  // The script is not written yet, so the run still has an AI request to make.
+  if (options.writing) return { store, topic, claim, link, run, review, read: () => store.readRun(topic.id, run.runId) };
+  const own = options.scriptQuote ? [citation, { ...citation, id: 'c2', quote: options.scriptQuote }] : [citation];
+  await step('storyboard', null, {}, {}, { output: 'Video', citations: own, shape: 2, storyboard: board, short: 'Reviewed shared short.', shortBlocks: [block], shortCitationOwner: 'Video', sceneCitations: [['c1'], ['c1'], ['c1'], ['c1'], ['c1']] });
   // An approved library clip the scenes are drawn from, when the case supplies footage.
   const footage = options.footage ? await store.importMedia(topic.id, { name: 'Synthetic footage.mp4', mime: 'video/mp4',
     base64: syntheticMp4().toString('base64'), approved: true, rights: 'Synthetic footage licence' }) : null;
@@ -54,12 +58,14 @@ export async function reviewFixture(store, competitor = store, options = {}) {
   }
   const timed = { ...board, scenes: board.scenes.map(s => ({ ...s, caption: `[0.00] ${s.line}` })) };
   const artifacts = { mp4: syntheticMp4().toString('base64'), vtt: Buffer.from(syntheticVtt()).toString('base64'),
+    ...(options.brokenRender ? { mp4: Buffer.from('broken').toString('base64') } : {}),
     srt: Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nSynthetic\n').toString('base64'), cover: studioCover() };
   const render = await step('render', null, { payload: { board: timed } }, artifacts);
   run = await store.setStudioState(topic.id, run.runId, run.version, 'review', null);
   const read = () => store.readRun(topic.id, run.runId);
   const action = async (extra, requestId = randomUUID()) => review.action(topic.id, run.runId, { requestId, expectedVersion: (await read()).version, ...extra });
-  const save = (outputs = ['Post', 'Video'], extra = {}) => action({ kind: 'save', snapshotId: snapshot.id, confirmedClaimIds: [claim.id], outputs: outputs.map(output => ({ output, candidateVersion: output === 'Post' ? 2 : 3, expectedHeadId: null })), jobId: outputs.includes('Video') ? render.jobId : null, ...extra });
+  const evidence = () => review.evidence(topic.id, run.runId);
+  const save = (outputs = ['Post', 'Video'], extra = {}, requestId = undefined) => action({ kind: 'save', quotes: [], outputs: outputs.map(output => ({ output, candidateVersion: output === 'Post' ? 2 : 3, expectedHeadId: null })), jobId: outputs.includes('Video') ? render.jobId : null, ...extra }, requestId);
   const head = async kind => (await store.readRevisions(topic.id, kind)).history[0];
   const approve = async (selection = 'Both', job = null) => action({ kind: 'approve', selection,
     ...(selection !== 'Video' ? { postRevisionId: (await head('Post')).revision.id } : {}),
@@ -74,13 +80,19 @@ export async function reviewFixture(store, competitor = store, options = {}) {
     ...(kind !== 'Video' ? { postRevisionId: (await head('Post')).revision.id } : {}),
     ...(kind !== 'Post' ? { videoRevisionId: (await head('Video')).revision.id, jobId: render.jobId } : {}) });
   const download = async (kind = 'Both') => packages.download(topic.id, run.runId, await selection(kind));
-  return { store, competitor, review, packages, topic, claim, duplicate, footage, snapshot, run, render, artifacts, timed, read, action, save, head, approve, approveCut, selection, download };
+  return { link, evidence, store, competitor, review, packages, topic, claim, duplicate, footage, snapshot, run, render, artifacts, timed, read, action, save, head, approve, approveCut, selection, download };
+}
+const named = ({ claimId, citation, quote }) => ({ claimId, citation, quote });
+/** The current brief of a topic whose claims were verified by hand. */
+async function freezeAfter(h) {
+  return { snapshot: (await freezeBrief(h.store, h.topic.id, 'By hand')).id };
 }
 const conflict = p => assert.rejects(p, e => e.getStatus?.() === 409);
 export const sharedReviewCases = [
   [1, 'unconfirmed cited claim cannot freeze a brief', async h => {
+    await h.store.setClaimStatus(h.topic.id, h.claim.id, 'open');
     const before = await h.store.readBrief(h.topic.id);
-    await conflict(h.save(['Post'], { confirmedClaimIds: [] }));
+    await conflict(h.save(['Post']));
     assert.deepEqual(await h.store.readBrief(h.topic.id), before);
     assert.equal((await h.store.readRevisions(h.topic.id, 'Post')).history.length, 0);
   }],
@@ -197,9 +209,10 @@ export const reviewEdgeCases = [
     assert.equal(unzip(await h.download()).size, 7);
   }],
   ['UUID case normalization preserves replay identity and selected ownership', async h => {
-    const id = randomUUID(); const body = { kind: 'save', requestId: id.toUpperCase(), expectedVersion: (await h.read()).version, snapshotId: h.snapshot.id.toUpperCase(), confirmedClaimIds: [h.claim.id.toUpperCase()], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
+    await h.store.setClaimStatus(h.topic.id, h.claim.id, 'open');
+    const id = randomUUID(); const body = { kind: 'save', requestId: id.toUpperCase(), expectedVersion: (await h.read()).version, quotes: [{ claimId: h.claim.id.toUpperCase(), citation: 'Synthetic lab', quote: h.claim.text }], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
     const receipt = await h.review.action(h.topic.id, h.run.runId, body);
-    assert.deepEqual(await h.review.action(h.topic.id, h.run.runId, { ...body, requestId: id, snapshotId: h.snapshot.id, confirmedClaimIds: [h.claim.id] }), receipt);
+    assert.deepEqual(await h.review.action(h.topic.id, h.run.runId, { ...body, requestId: id, quotes: [{ ...body.quotes[0], claimId: h.claim.id }] }), receipt);
     await h.approve('Post'); const selected = await h.selection('Post');
     assert.ok(Buffer.isBuffer(await h.packages.download(h.topic.id, h.run.runId, { ...selected, postRevisionId: selected.postRevisionId.toUpperCase() })));
   }],
@@ -220,16 +233,93 @@ export const reviewEdgeCases = [
     assert.equal(e.post.blockedBy, 'evidence'); assert.equal(e.video.blockedBy, 'evidence');
     await h.store.patchTopic(h.topic.id, { archived: true }); assert.equal((await h.packages.eligibility(await h.read())).both.blockedBy, 'archived');
   }],
-  ['unlinked catalog quotes require an explicitly selected verified matching claim', async h => {
+  ['SPEC-030 an unlinked quote is covered by a verified claim, and an open one needs the creator', async h => {
     const catalog = await reviewFixture(h.store, h.competitor, { unlinked: true });
-    await conflict(catalog.save(['Post'], { confirmedClaimIds: [] }));
     await catalog.save(['Post']); assert.equal((await catalog.head('Post')).revision.text, catalog.claim.text);
     const fresh = await reviewFixture(h.store, h.competitor, { unlinked: true });
     await fresh.store.setClaimStatus(fresh.topic.id, fresh.claim.id, 'open');
     await conflict(fresh.save(['Post'])); assert.equal((await fresh.store.research(fresh.topic.id)).claims[0].status, 'open');
+    await fresh.save(['Post'], { quotes: [named((await fresh.evidence()).quotes[0])] });
+    const { claims, sources } = await fresh.store.research(fresh.topic.id);
+    assert.deepEqual([claims.length, claims[0].status, sources.length], [1, 'verified', 1]);
+  }],
+  ['SPEC-030 a run without any topic evidence is saved from its own checked quotes', async h => {
+    const bare = await reviewFixture(h.store, h.competitor, { bare: true });
+    assert.deepEqual(await bare.store.research(bare.topic.id), { sources: [], claims: [] });
+    const list = await bare.evidence();
+    assert.deepEqual(list.quotes, [{ claimId: null, citation: bare.link, title: 'Lab', quote: bare.claim.text, usedBy: ['Brief', 'Post', 'Video'], state: 'new', newSource: true }]);
+    assert.deepEqual([list.direction, list.briefReady, list.blocked, list.version], [bare.claim.text, false, null, (await bare.read()).version]);
+    await conflict(bare.save()); await conflict(bare.save(['Post'], { quotes: [{ ...named(list.quotes[0]), quote: 'Never cited.' }] }));
+    await conflict(bare.save(['Post'], { quotes: [named(list.quotes[0]), named(list.quotes[0])] }));
+    assert.deepEqual(await bare.store.research(bare.topic.id), { sources: [], claims: [] });
+    assert.equal((await bare.store.readBrief(bare.topic.id)).history.length, 0);
+    const before = await bare.read();
+    const id = randomUUID(); const saved = await bare.save(['Post', 'Video'], { quotes: list.quotes.map(named) }, id);
+    const { claims, sources } = await bare.competitor.research(bare.topic.id);
+    assert.deepEqual(sources.map(({ kind, value }) => [kind, value]), [['url', bare.link]]);
+    assert.deepEqual(claims.map(({ text, status }) => [text, status]), [[bare.claim.text, 'verified']]);
+    const { history } = await bare.store.readBrief(bare.topic.id);
+    assert.deepEqual(history.map(e => [e.snapshot.version, e.snapshot.direction, e.needsReview]), [[1, bare.claim.text, false]]);
+    for (const kind of ['Post', 'Video']) { const head = await bare.head(kind); assert.equal(head.revision.snapshotId, history[0].snapshot.id); assert.equal(head.editorial?.status ?? 'Draft', 'Draft'); }
+    assert.deepEqual(saved.candidates, before.candidates, 'the drafts keep their wording'); assert.deepEqual(saved.steps.map(s => s.key), before.steps.map(s => s.key));
+    const after = await bare.evidence(); assert.deepEqual([after.quotes[0].state, after.briefReady, after.blocked], ['verified', true, null]);
+    await bare.approve(); assert.equal((await bare.head('Post')).editorial.status, 'Approved');
+    const row = (await bare.store.progress()).find(r => r.id === bare.topic.id); assert.equal(row.run.held, undefined);
+  }],
+  ['SPEC-030 claims verified after the run started no longer refuse its save', async h => {
+    const bare = await reviewFixture(h.store, h.competitor, { bare: true });
+    const source = { id: randomUUID(), kind: 'url', value: bare.link }; await h.competitor.addSource(bare.topic.id, source);
+    await h.competitor.addClaim(bare.topic.id, { id: randomUUID(), sourceId: source.id, text: 'Tests show: ' + bare.claim.text, status: 'verified' });
+    const list = await bare.evidence(); assert.deepEqual([list.quotes.length, list.quotes[0].state, list.briefReady], [1, 'verified', false]);
+    await bare.save(['Post']);
+    const { claims, sources } = await bare.store.research(bare.topic.id); assert.deepEqual([claims.length, sources.length], [1, 1], 'nothing is added twice');
+    assert.equal((await bare.store.readBrief(bare.topic.id)).history.length, 1);
+    // The Video of the same run is still saveable, on the same brief.
+    await bare.save(['Video']); assert.equal((await bare.store.readBrief(bare.topic.id)).history.length, 1);
+  }],
+  ['SPEC-030 the Post is saved while a quote only the script uses stays unchecked', async h => {
+    const split = await reviewFixture(h.store, h.competitor, { bare: true, scriptQuote: 'Only the script says so.' });
+    const { quotes } = await split.evidence(); assert.deepEqual(quotes.map(q => q.usedBy.join()), ['Brief,Post,Video', 'Video']);
+    await conflict(split.save(['Post'], { quotes: [named(quotes[1])] }));
+    await conflict(split.save(['Post', 'Video'], { quotes: [named(quotes[0])] }));
+    assert.deepEqual(await split.store.research(split.topic.id), { sources: [], claims: [] });
+    await split.save(['Post'], { quotes: [named(quotes[0])] });
+    await split.save(['Video'], { quotes: [named(quotes[1])] });
+    assert.equal((await split.store.readBrief(split.topic.id)).history.length, 2, 'a new claim needs a new brief');
+  }],
+  ['SPEC-030 a dispute, another title and a newer saved head are refused with a reason', async h => {
+    const bare = await reviewFixture(h.store, h.competitor, { bare: true }); const quotes = (await bare.evidence()).quotes.map(named);
+    const source = { id: randomUUID(), kind: 'url', value: bare.link }; await h.competitor.addSource(bare.topic.id, source);
+    const claim = { id: randomUUID(), sourceId: source.id, text: bare.claim.text, status: 'disputed' }; await h.competitor.addClaim(bare.topic.id, claim);
+    assert.equal((await bare.evidence()).quotes[0].state, 'disputed');
+    await conflict(bare.save(['Post'], { quotes })); await conflict(bare.save(['Post'], { quotes: (await bare.evidence()).quotes.map(named) }));
+    assert.equal((await bare.store.research(bare.topic.id)).claims[0].status, 'disputed');
+    await h.competitor.setClaimStatus(bare.topic.id, claim.id, 'verified');
+    await h.competitor.patchTopic(bare.topic.id, { title: 'Another title' });
+    assert.equal((await bare.evidence()).blocked, 'topic'); await conflict(bare.save(['Post']));
+    await h.competitor.patchTopic(bare.topic.id, { title: bare.topic.title });
+    assert.equal((await bare.evidence()).blocked, null);
+    const { snapshot } = (await freezeAfter(bare)); await h.competitor.saveRevision(bare.topic.id, 'Post', { snapshotId: snapshot, expectedHeadId: null, text: 'By hand' });
+    assert.equal((await bare.evidence()).blocked, 'saved'); await conflict(bare.save(['Video']));
+  }],
+  ['SPEC-030 a Post saved while the script is unwritten never renews the consent for it', async h => {
+    const early = await reviewFixture(h.store, h.competitor, { bare: true, writing: true }); const before = await early.read();
+    const { quotes, version } = await early.review.evidence(early.topic.id, early.run.runId);
+    const saved = await early.review.action(early.topic.id, early.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion: version, quotes: quotes.map(named),
+      outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null });
+    assert.equal((await h.store.readRevisions(early.topic.id, 'Post')).history.length, 1);
+    assert.equal(saved.scopeDigest, before.scopeDigest, 'the runner still sees changed evidence and asks again');
+  }],
+  ['SPEC-030 a failure after the evidence was recorded leaves nothing behind', async h => {
+    const bare = await reviewFixture(h.store, h.competitor, { bare: true, brokenRender: true }); const before = await bare.read();
+    await conflict(bare.save(['Post', 'Video'], { quotes: (await bare.evidence()).quotes.map(named) }));
+    assert.deepEqual(await bare.store.research(bare.topic.id), { sources: [], claims: [] });
+    assert.equal((await bare.store.readBrief(bare.topic.id)).history.length, 0);
+    assert.equal((await bare.store.readRevisions(bare.topic.id, 'Post')).history.length, 0);
+    assert.deepEqual(await bare.read(), before);
   }],
   ['simultaneous identical submissions share one durable receipt', async h => {
-    const body = { kind: 'save', requestId: randomUUID(), expectedVersion: (await h.read()).version, snapshotId: h.snapshot.id, confirmedClaimIds: [h.claim.id], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
+    const body = { kind: 'save', requestId: randomUUID(), expectedVersion: (await h.read()).version, quotes: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
     const { StudioReview } = await import('../dist/modules/topics/studio-review.js');
     const second = new StudioReview(h.competitor);
     const [a, b] = await Promise.all([h.review.action(h.topic.id, h.run.runId, body), second.action(h.topic.id, h.run.runId, body)]);
@@ -269,16 +359,16 @@ export const reviewEdgeCases = [
   ['stale run version, candidate version, snapshot and extra IDs are refused', async h => {
     await assert.rejects(h.review.action(h.topic.id, h.run.runId, { kind: 'approve', requestId: randomUUID(), expectedVersion: h.run.version - 1, selection: 'Post', postRevisionId: randomUUID() }), e => e.getStatus?.() === 409);
     await conflict(h.save(['Post'], { outputs: [{ output: 'Post', candidateVersion: 999, expectedHeadId: null }] }));
-    await conflict(h.save(['Post'], { snapshotId: randomUUID() }));
+    await conflict(h.save(['Post'], { quotes: [{ claimId: randomUUID(), citation: 'Synthetic lab', quote: h.claim.text }] }));
     await h.save(); await h.approve(); await h.approveCut();
     await assert.rejects(h.packages.download(h.topic.id, h.run.runId, { ...await h.selection('Post'), jobId: h.render.jobId }), e => e.getStatus?.() === 400);
     await conflict(h.packages.download(h.topic.id, h.run.runId, { ...await h.selection(), expectedVersion: 1 }));
   }],
   ['request replay returns the original receipt and rejects a different body', async h => {
-    const id = randomUUID(); const body = { kind: 'save', requestId: id, expectedVersion: (await h.read()).version, snapshotId: h.snapshot.id, confirmedClaimIds: [h.claim.id], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
+    const id = randomUUID(); const body = { kind: 'save', requestId: id, expectedVersion: (await h.read()).version, quotes: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null };
     const receipt = await h.review.action(h.topic.id, h.run.runId, body); await h.approve('Post');
     assert.deepEqual(await h.review.action(h.topic.id, h.run.runId, body), receipt);
-    await conflict(h.review.action(h.topic.id, h.run.runId, { ...body, confirmedClaimIds: [] }));
+    await conflict(h.review.action(h.topic.id, h.run.runId, { ...body, quotes: [{ claimId: null, citation: 'Synthetic lab', quote: 'x' }] }));
     assert.equal((await h.store.readRevisions(h.topic.id, 'Post')).history.length, 1);
   }],
   ['save on a non-null expected head remains draft and preserves other history', async h => {
@@ -316,20 +406,22 @@ export const reviewEdgeCases = [
     // The stale-heads fence that protects the in-flight Video work is intact.
     assert.notEqual((await h.store.readStudioScope(h.topic.id)).heads.Video, approved.heads.Video);
   }],
-  ['US-005 AC-15 a changed evidence scope refuses review actions instead of adopting it', async h => {
+  ['US-005 AC-15 a changed evidence scope refuses an approval, and a new save adopts it', async h => {
     await h.save();
     await h.competitor.addSource(h.topic.id, { id: randomUUID(), kind: 'citation', value: 'New synthetic source' });
     await conflict(h.approve('Both', null));
-    await conflict(h.save());
     assert.equal((await h.head('Post')).editorial, undefined);
+    await h.save(['Post'], { outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: (await h.head('Post')).revision.id }] });
+    await h.approve('Post'); assert.equal((await h.head('Post')).editorial.status, 'Approved');
   }],
   ['US-009 AC-1 a citation bound to a topic claim never bridges to another claim with the same quote', async h => {
     const twin = await reviewFixture(h.store, h.competitor, { duplicateQuote: true });
-    // Both claims are frozen in the snapshot with the same quote; the candidate
-    // cites the first, so confirming only the second must not freeze a brief.
-    await conflict(twin.save(['Post'], { confirmedClaimIds: [twin.duplicate.id] }));
+    // The candidate cites the first claim, so its verified twin proves nothing.
+    await twin.store.setClaimStatus(twin.topic.id, twin.claim.id, 'open');
+    const twinRef = { claimId: twin.duplicate.id, citation: 'Synthetic lab', quote: twin.claim.text };
+    await conflict(twin.save(['Post'])); await conflict(twin.save(['Post'], { quotes: [twinRef] }));
     assert.equal((await twin.store.readRevisions(twin.topic.id, 'Post')).history.length, 0);
-    await twin.save(['Post'], { confirmedClaimIds: [twin.claim.id] });
+    await twin.save(['Post'], { quotes: [{ ...twinRef, claimId: twin.claim.id }] });
     assert.equal((await twin.head('Post')).revision.text, twin.claim.text);
   }],
   ['US-006 AC-7 approved footage keeps its recorded provenance through promotion', async h => {
@@ -346,7 +438,7 @@ export const reviewEdgeCases = [
   }],
   ['foreign ownership and malformed action shapes never mutate state', async h => {
     const before = await h.read();
-    await assert.rejects(h.review.action(randomUUID(), h.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion: before.version, snapshotId: h.snapshot.id, confirmedClaimIds: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null }), e => e.getStatus?.() === 404);
+    await assert.rejects(h.review.action(randomUUID(), h.run.runId, { kind: 'save', requestId: randomUUID(), expectedVersion: before.version, quotes: [], outputs: [{ output: 'Post', candidateVersion: 2, expectedHeadId: null }], jobId: null }), e => e.getStatus?.() === 404);
     for (const body of [null, {}, { kind: 'approve', requestId: randomUUID(), expectedVersion: before.version, selection: 'Post', postRevisionId: randomUUID(), jobId: null }]) await assert.rejects(h.review.action(h.topic.id, h.run.runId, body), e => e.getStatus?.() === 400);
     assert.deepEqual(await h.read(), before);
   }],

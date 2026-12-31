@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioSaveAction } from "@veyra/contracts";
+import type { MediaAsset, NarrationVoice, OutputKind, PreviewBoard, PreviewNarrationTakeIds, PreviewVisualIds, StudioApproveAction, StudioCandidate, StudioEvidence, StudioQuote, StudioSaveAction } from "@veyra/contracts";
 import type { TopicStore } from "./topic-store";
-import { studioActiveSteps, studioCanonical, studioDigest, studioLatestCandidate, studioUuid, type StudioPromotion, type StudioRun } from "./studio-store";
+import { studioActiveSteps, studioCanonical, studioDigest, studioLatestCandidate, studioUuid, type StudioPromotion, type StudioRun, type StudioScope } from "./studio-store";
 import { decodeNarrationBoard, NARRATION_BEATS, STORYBOARD_PREFIX } from "./narration-view";
+import { citedQuotes } from "./studio-evidence";
 import { decodePreviewArtifacts } from "./preview-artifacts";
 import { decodeNarrationAudio } from "./narration-audio";
 
@@ -40,8 +41,13 @@ function validate(body: unknown): StudioSaveAction | StudioApproveAction {
   if (!object(body) || !uuid(body.requestId) || !Number.isSafeInteger(body.expectedVersion) || (body.expectedVersion as number) < 1) throw new BadRequestException();
   const base = ["kind", "requestId", "expectedVersion"];
   if (body.kind === "save") {
-    exact(body, [...base, "snapshotId", "confirmedClaimIds", "outputs", "jobId"]);
-    if (!uuid(body.snapshotId) || !Array.isArray(body.confirmedClaimIds) || body.confirmedClaimIds.length > 100 || body.confirmedClaimIds.some(id => !uuid(id)) || new Set(body.confirmedClaimIds).size !== body.confirmedClaimIds.length || !Array.isArray(body.outputs) || body.outputs.length < 1 || body.outputs.length > 2 || (body.jobId !== null && !uuid(body.jobId))) throw new BadRequestException();
+    exact(body, [...base, "quotes", "outputs", "jobId"]);
+    if (!Array.isArray(body.quotes) || body.quotes.length > 100 || !Array.isArray(body.outputs) || body.outputs.length < 1 || body.outputs.length > 2 || (body.jobId !== null && !uuid(body.jobId))) throw new BadRequestException();
+    for (const item of body.quotes) {
+      if (!object(item)) throw new BadRequestException();
+      exact(item, ["claimId", "citation", "quote"]);
+      if ((item.claimId !== null && !uuid(item.claimId)) || typeof item.citation !== "string" || typeof item.quote !== "string") throw new BadRequestException();
+    }
     const kinds = new Set();
     for (const out of body.outputs) {
       if (!object(out)) throw new BadRequestException();
@@ -57,8 +63,7 @@ function validate(body: unknown): StudioSaveAction | StudioApproveAction {
   const action = structuredClone(body) as unknown as StudioSaveAction | StudioApproveAction;
   action.requestId = action.requestId.toLowerCase();
   if (action.kind === "save") {
-    action.snapshotId = action.snapshotId.toLowerCase();
-    action.confirmedClaimIds = action.confirmedClaimIds.map(id => id.toLowerCase());
+    for (const item of action.quotes) item.claimId = item.claimId?.toLowerCase() ?? null;
     for (const out of action.outputs) out.expectedHeadId = out.expectedHeadId?.toLowerCase() ?? null;
     action.jobId = action.jobId?.toLowerCase() ?? null;
   } else {
@@ -83,8 +88,45 @@ export function reviewedRender(run: StudioRun) {
 }
 export const promotionDigest = (p: StudioPromotion) => studioDigest({ revisionId: p.revisionId, candidateDigest: p.candidateDigest, textDigest: p.textDigest, shortDigest: p.shortDigest, jobId: p.jobId, coverDigest: p.coverDigest });
 
+const quoteKey = ({ claimId, citation, quote }: Pick<StudioQuote, "claimId" | "citation" | "quote">) => studioCanonical([claimId?.toLowerCase() ?? null, citation, quote]);
+/** The link forms Research accepts. Anything else is recorded as a citation. */
+function sourceKind(value: string): "url" | "citation" {
+  if (!/^https?:\/\/[^/?#@\\]+(?:[/?#]|$)/i.test(value) || /\s|\\/u.test(value)) return "citation";
+  try { const url = new URL(value); return url.hostname && !url.username && !url.password ? "url" : "citation"; }
+  catch { return "citation"; }
+}
+/**
+ * Why no draft of this run can be saved. Evidence may change after a run
+ * started, because every cited quote is checked again. The topic may not:
+ * the drafts were written for its title, format and style.
+ */
+function saveBlock(run: StudioRun, scope: StudioScope): StudioEvidence["blocked"] {
+  if (run.status === "stopped") return "stopped";
+  const { title, format, style } = scope.topic;
+  if (scope.digest !== run.scopeDigest && (title !== run.topic.title || format !== run.topic.format || (style ?? null) !== (run.topic.style ?? null))) return "topic";
+  return studioCanonical(scope.heads) === studioCanonical(run.heads) ? null : "saved";
+}
+
+const writing = (run: StudioRun) => (run.status === "queued" || run.status === "running") &&
+  (["Post", "Video"] as const).some(kind => (run.topic.format === "Both" || run.topic.format === kind) && !studioLatestCandidate(run, kind));
+
 export class StudioReview {
   constructor(private readonly store: TopicStore) {}
+  /** What the creator checks before saving. A read, consistent under the topic lock. */
+  async evidence(topicId: string, runId: string): Promise<StudioEvidence> {
+    return this.store.studioReviewTransaction(topicId, null, async store => {
+      const run = await store.readRun(topicId, runId);
+      const scope = await store.readStudioScope(topicId);
+      if (!run || !scope) throw new NotFoundException();
+      if (scope.archived) return reviewConflict();
+      const quotes = citedQuotes(run, required(await store.research(topicId)));
+      const snapshot = required(await store.readBrief(topicId)).history[0];
+      const held = new Set(snapshot && !snapshot.needsReview ? snapshot.snapshot.evidence.map(e => e.claimId.toLowerCase()) : []);
+      const brief = studioLatestCandidate(run, "Brief");
+      return { topicId: run.topicId, runId: run.runId, version: run.version, quotes, direction: brief?.output === "Brief" ? brief.brief.answer.trim() : "",
+        briefReady: held.size > 0 && quotes.every(q => q.state !== "verified" || held.has(q.claimId!.toLowerCase())), blocked: saveBlock(run, scope) };
+    });
+  }
   async action(topicId: string, runId: string, body: unknown): Promise<StudioRun> {
     const action = validate(body); const payload = studioCanonical(action);
     return this.store.studioReviewTransaction(topicId, action.requestId, async store => {
@@ -93,14 +135,23 @@ export class StudioReview {
       if (replay) return required(replay);
       const scope = await store.readStudioScope(topicId);
       if (run.version !== action.expectedVersion || !scope || scope.archived || run.status === "stopped") return reviewConflict();
-      // The run's frozen inputs must still be the current ones. Approving one
-      // output never renews the consent of an independent output's work.
-      if (scope.digest !== run.scopeDigest) return reviewConflict();
-      if (action.kind === "save") await this.save(store, run, action);
-      else await this.approve(store, run, action);
+      if (action.kind === "save") {
+        if (saveBlock(run, scope) !== null) return reviewConflict();
+        await this.save(store, run, action);
+      } else {
+        // The run's frozen inputs must still be the current ones. Approving one
+        // output never renews the consent of an independent output's work.
+        if (scope.digest !== run.scopeDigest) return reviewConflict();
+        await this.approve(store, run, action);
+      }
       const current = required(await store.readStudioScope(topicId));
-      // Advance only the heads this promotion created; every other head and the
-      // frozen evidence scope stay as they were, so stale generation fences hold.
+      // Every quote was just checked against the evidence as it is now, so a save
+      // continues from it. An approval checked nothing and keeps the frozen scope,
+      // and so does a run that still has an AI request to make: its consent named
+      // the evidence it started from.
+      if (action.kind === "save" && !writing(run)) run.scopeDigest = current.digest;
+      // Advance only the heads this promotion created; every other head stays as
+      // it was, so stale generation fences hold.
       for (const kind of ["Post", "Video"] as const) {
         const promoted = run.promoted?.[kind];
         if (promoted && current.heads[kind] === promoted.revisionId) run.heads[kind] = promoted.revisionId;
@@ -111,33 +162,14 @@ export class StudioReview {
   }
   private async save(store: TopicStore, run: StudioRun, action: StudioSaveAction) {
     const scope = required(await store.readStudioScope(run.topicId));
-    // Human verification may have changed since generation. Revalidate every cited
-    // claim against the selected current snapshot instead of auto-verifying it.
-    const brief = required(await store.readBrief(run.topicId));
-    const snapshot = brief.history[0];
-    if (!snapshot || snapshot.snapshot.id !== action.snapshotId || snapshot.needsReview) return reviewConflict();
-    if (studioCanonical(scope.heads) !== studioCanonical(run.heads)) return reviewConflict();
     const candidates: StudioCandidate[] = [];
-    const draftBrief = studioLatestCandidate(run, "Brief"); if (!draftBrief) return reviewConflict();
-    candidates.push(draftBrief);
+    const draftBrief = studioLatestCandidate(run, "Brief"); if (draftBrief?.output !== "Brief") return reviewConflict();
     for (const out of action.outputs) {
       const candidate = studioLatestCandidate(run, out.output);
       if (!candidate || candidate.version !== out.candidateVersion || out.expectedHeadId !== scope.heads[out.output]) return reviewConflict();
       candidates.push(candidate);
     }
-    const selected = new Set(action.confirmedClaimIds);
-    const verified = new Set(brief.verified.map(c => c.claimId));
-    const frozen = new Set(snapshot.snapshot.evidence.map(c => c.claimId));
-    if (action.confirmedClaimIds.some(id => !verified.has(id) || !frozen.has(id))) return reviewConflict();
-    for (const candidate of candidates) for (const ref of candidate.citations) {
-      // Catalog citations and older writing receipts can have no claimId. Only
-      // an explicitly selected, already verified snapshot claim with the same
-      // recorded citation and exact quote may bridge that reference. Never
-      // create a claim, infer verification or mutate the immutable candidate.
-      const matching = snapshot.snapshot.evidence.filter(e => selected.has(e.claimId) && verified.has(e.claimId) &&
-        (ref.claimId === null || ref.claimId === e.claimId) && e.value === ref.citation && e.text.includes(ref.quote));
-      if (matching.length !== 1) return reviewConflict();
-    }
+    const snapshotId = await this.recordEvidence(store, run, action, draftBrief.brief.answer.trim());
     for (const out of action.outputs) {
       const candidate = candidates.find(c => c.output === out.output)!;
       if (candidate.output === "Brief") return reviewConflict();
@@ -145,7 +177,7 @@ export class StudioReview {
       if (render && render.step.jobId !== action.jobId) return reviewConflict();
       const text = candidate.output === "Post" ? candidate.blocks.map(b => b.text).join("\n\n") : render!.text;
       if (!text || [...text].length > 4000) return reviewConflict();
-      const view = required(await store.saveRevision(run.topicId, out.output, { snapshotId: action.snapshotId, expectedHeadId: out.expectedHeadId, text }));
+      const view = required(await store.saveRevision(run.topicId, out.output, { snapshotId, expectedHeadId: out.expectedHeadId, text }));
       const revisionId = view.history[0]!.revision.id;
       if (render) {
         await store.attachStudioProduction(run.topicId, revisionId, production(run, render, await store.listMedia(run.topicId) ?? []));
@@ -155,6 +187,39 @@ export class StudioReview {
       run.promoted[out.output] = { revisionId, candidateDigest: studioDigest(candidate), textDigest: studioDigest(text), short: candidate.short, shortDigest: studioDigest(candidate.short), jobId: render?.step.jobId ?? null, coverDigest: render ? studioDigest(render.cover.toString("base64")) : null };
     }
     // Saving never touches either editorial state machine.
+  }
+  /**
+   * Turns the quotes the creator checked into verified claims, and returns the
+   * brief the drafts attach to. The list is resolved again here, so a quote the
+   * page showed counts only while it still means the same thing. Nothing the
+   * creator did not name is ever verified.
+   */
+  private async recordEvidence(store: TopicStore, run: StudioRun, action: StudioSaveAction, direction: string): Promise<string> {
+    const research = async () => required(await store.research(run.topicId));
+    const before = await research();
+    const open = new Map(citedQuotes(run, before).filter(q => q.state === "new" || q.state === "open").map(q => [quoteKey(q), q]));
+    const sources = new Map(before.sources.map(source => [source.value, source.id]));
+    for (const named of action.quotes) {
+      const item = open.get(quoteKey(named));
+      if (!item || !open.delete(quoteKey(named))) return reviewConflict();
+      if (item.claimId !== null) { required(await store.setClaimStatus(run.topicId, item.claimId, "verified")); continue; }
+      let sourceId = sources.get(item.citation);
+      if (sourceId === undefined) {
+        sourceId = required(await store.addSource(run.topicId, { id: randomUUID(), kind: sourceKind(item.citation), value: item.citation })).id;
+        sources.set(item.citation, sourceId);
+      }
+      required(await store.addClaim(run.topicId, { id: randomUUID(), sourceId, text: item.quote, status: "verified" }));
+    }
+    // The brief carries every draft, so its quotes count for each of them.
+    const kinds = new Set<string>(["Brief", ...action.outputs.map(({ output }) => output)]);
+    const needed = citedQuotes(run, await research()).filter(q => q.usedBy.some(kind => kinds.has(kind)));
+    if (needed.length === 0 || needed.some(q => q.state !== "verified")) return reviewConflict();
+    const view = required(await store.readBrief(run.topicId));
+    const latest = view.history[0];
+    const held = new Set(latest && !latest.needsReview ? latest.snapshot.evidence.map(e => e.claimId.toLowerCase()) : []);
+    if (action.quotes.length === 0 && needed.every(q => held.has(q.claimId!.toLowerCase()))) return latest!.snapshot.id;
+    if (!direction || [...direction].length > 4000) return reviewConflict();
+    return required(await store.freezeBrief(run.topicId, { direction, previewToken: view.previewToken })).history[0]!.snapshot.id;
   }
   private async approve(store: TopicStore, run: StudioRun, action: StudioApproveAction) {
     const outputs: OutputKind[] = action.selection === "Both" ? ["Post", "Video"] : [action.selection];

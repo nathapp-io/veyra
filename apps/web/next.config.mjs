@@ -43,6 +43,7 @@ export default {
         "studio/runs",
         "studio/current",
         "studio/runs/:runId/actions",
+        "studio/runs/:runId/evidence",
         "studio/runs/:runId/files/:file",
         "studio/runs/:runId/package",
         "research",
