@@ -6,7 +6,8 @@ import type {
   SocialIdea,
   SocialView,
 } from "@veyra/contracts";
-import { form, label, local, request, value, type Save } from "./shared";
+import { form, label, request, value, type Save } from "./shared";
+import { when } from "./dates";
 
 import { monday, weeklyBrief } from "./performance";
 
@@ -304,7 +305,7 @@ function Review({
       </div>
       <span>
         {idea.origin === "local" ? "Local template" : "Model response"} ·{" "}
-        {local(idea.createdAt).replace("T", " ")} MYT
+        {when(idea.createdAt)}
       </span>
       {editing && idea.status === "pending" ? (
         <form
@@ -480,8 +481,7 @@ function Review({
           )}
           {idea.decidedAt && (
             <span>
-              Reviewed {local(idea.decidedAt).replace("T", " ")} MYT{" "}
-              {idea.style && " · " + idea.style}
+              Reviewed {when(idea.decidedAt)} {idea.style && " · " + idea.style}
             </span>
           )}
           {idea.topic && (

@@ -6,7 +6,8 @@ import type {
   VideoEdit,
   VideoPreview,
 } from "@veyra/contracts";
-import { local, networks, request, type Save } from "./shared";
+import { networks, request, type Save } from "./shared";
+import { when } from "./dates";
 
 import dynamic from "next/dynamic";
 const GuidedStudio = dynamic(
@@ -128,7 +129,11 @@ function ProductionRoom({
               ))}
             </nav>
             {step === "studio" ? (
-              <GuidedStudio topic={topic} onDirtyChange={mark} emptyAction="preview" />
+              <GuidedStudio
+                topic={topic}
+                onDirtyChange={mark}
+                emptyAction="preview"
+              />
             ) : (
               <SceneTools
                 key={step}
@@ -619,7 +624,7 @@ export function VideoResults({
               {p.title} · {networks[a.network]} · {a.name}
             </h3>
             <p>
-              {local(p.at).replace("T", " ")} MYT ·{" "}
+              {when(p.at)} ·{" "}
               {cut
                 ? cut.ratio + " · " + cut.digest.slice(0, 12)
                 : "Topic video"}{" "}

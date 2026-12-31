@@ -595,7 +595,6 @@ export default function Social() {
                 Linked video drafts ×
               </button>
             )}
-            <span>MYT · UTC+8</span>
           </div>
         )}
         {tab === "Overview" && (
@@ -916,6 +915,9 @@ export default function Social() {
           )}
         </PreviewDialog>
       )}
+      <footer className="time-note">
+        All times are Malaysia time (MYT, UTC+8).
+      </footer>
     </div>
   );
 }

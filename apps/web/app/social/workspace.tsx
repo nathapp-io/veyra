@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { label, local, iso, form, value, type Save } from "./shared";
+import { clock, weekRange, when } from "./dates";
 import { BatchPlanner, Compare } from "./campaign-tools";
 import { monday } from "./performance";
 import { Platform } from "./demo/visuals";
@@ -76,7 +77,7 @@ export function Overview({
                 <div>
                   <b>{p.title}</b>
                   <p>
-                    {a.name} · {local(p.at).replace("T", " ")} MYT
+                    {a.name} · {when(p.at)}
                   </p>
                 </div>
                 <small>
@@ -336,7 +337,7 @@ export function Calendar({
     <section className="box week-calendar">
       <div className="line">
         <button onClick={() => set(shift(week, -7))}>← Previous</button>
-        <h2>Week of {week}</h2>
+        <h2>{weekRange(week)}</h2>
         <button onClick={() => set(shift(week, 7))}>Next →</button>
         <button
           onClick={() => set(monday(new Date(now || Date.now()).toISOString()))}
@@ -395,7 +396,7 @@ export function Calendar({
                     >
                       <span>
                         <Platform network={account.network} />
-                        {local(p.at).slice(11)}
+                        {clock(p.at)}
                       </span>
                       {p.title}
                       <small>

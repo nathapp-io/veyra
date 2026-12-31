@@ -18,6 +18,7 @@ import {
   type Ask,
 } from "./shared";
 
+import { weekRange, when } from "./dates";
 import { VideoResults } from "./video";
 import { Coverage } from "./campaign-tools";
 import { monday, performanceReport } from "./performance";
@@ -105,7 +106,7 @@ export function Reports({
             <option value="">All weeks</option>
             {weeks.map((w) => (
               <option key={w} value={w}>
-                From {w} · MYT
+                {weekRange(w)}
               </option>
             ))}
           </select>
@@ -240,7 +241,7 @@ function MeasurementRow({
     <div className="outcome">
       <div className="line">
         <b>{p.title}</b>
-        <span>{local(p.at).replace("T", " ")} MYT</span>
+        <span>{when(p.at)}</span>
         {p.url && (
           <a href={p.url} target="_blank" rel="noreferrer">
             Reported link ↗
@@ -258,9 +259,7 @@ function MeasurementRow({
           <p>
             {m.views} views · {m.interactions} interactions ·{" "}
             {m.capturedAt
-              ? "Saved permanently " +
-                local(m.capturedAt).replace("T", " ") +
-                " MYT"
+              ? "Saved permanently " + when(m.capturedAt)
               : "Legacy measurement"}
           </p>
           {d && (
@@ -282,9 +281,7 @@ function MeasurementRow({
           {excluded && <p>Excluded from comparison · {excluded}</p>}
         </>
       ) : end > Date.now() ? (
-        <p>
-          Window ends {local(new Date(end).toISOString()).replace("T", " ")} MYT
-        </p>
+        <p>Window ends {when(end)}</p>
       ) : (
         <form
           className="line"

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery, SocialView } from "@veyra/contracts";
 import { form, label, local, networks, value, type Save } from "./shared";
+import { dayLabel, when } from "./dates";
 import { ProductionActions, VideoProject } from "./video";
 import { Attachment } from "./library";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
@@ -232,7 +233,7 @@ export function Queue({
             )}
             {calendar &&
               (!i || local(rows[i - 1].at).slice(0, 10) !== date) && (
-                <h2 className="day">{date}</h2>
+                <h2 className="day">{dayLabel(p.at)}</h2>
               )}
             <div className="box">
               <div className="line">
@@ -251,7 +252,7 @@ export function Queue({
                     }
                   />
                 )}
-                <b>{local(p.at).replace("T", " ")}</b>
+                <b>{when(p.at)}</b>
                 <span>
                   {a.brand} / {label(a)}
                 </span>
@@ -353,8 +354,8 @@ export function Queue({
               </div>
               {p.latest && (
                 <p>
-                  Latest · {local(p.latest.at)} · {p.latest.likes ?? "—"} likes
-                  · {p.latest.comments ?? "—"} comments
+                  Latest · {when(p.latest.at)} · {p.latest.likes ?? "—"} likes ·{" "}
+                  {p.latest.comments ?? "—"} comments
                 </p>
               )}
               {b.live &&
@@ -408,7 +409,7 @@ export function Queue({
                 <summary>History</summary>
                 {p.history.map((e, i) => (
                   <p key={i}>
-                    {local(e.at).replace("T", " ")} · {e.action}
+                    {when(e.at)} · {e.action}
                   </p>
                 ))}
               </details>

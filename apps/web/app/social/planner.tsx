@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SocialView, Account } from "@veyra/contracts";
 import { monday, weeklyBrief } from "./performance";
 import { label, local, form, value } from "./shared";
+import { weekRange, when } from "./dates";
 import {
   candidates,
   propose,
@@ -355,7 +356,7 @@ export function Planner({
       )}
       {plan && limits && (
         <div className="box">
-          <h2>Week of {limits.week}</h2>
+          <h2>{weekRange(limits.week)}</h2>
           <p>
             {plan.slots.length} proposed · MYR {(plan.spent / 100).toFixed(2)}{" "}
             of {(limits.budget / 100).toFixed(2)} · {limits.frequency} per
@@ -424,8 +425,7 @@ export function Planner({
             return (
               <div key={row.id} className="box">
                 <b>
-                  {row.existing ? "Existing" : "Proposed"} ·{" "}
-                  {local(row.at).replace("T", " ")} MYT
+                  {row.existing ? "Existing" : "Proposed"} · {when(row.at)}
                 </b>
                 <span>{label(byId.get(posts.get(row.id)!.account)!)}</span>
                 <h3>{posts.get(row.id)!.title}</h3>

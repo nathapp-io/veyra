@@ -9,9 +9,9 @@ import type {
   SocialView,
 } from "@veyra/contracts";
 import { form, label, local, value, type Save } from "./shared";
+import { when } from "./dates";
 
 const hourLabel = (hour: number) => String(hour).padStart(2, "0") + ":00";
-const stamp = (at: string) => local(at).replace("T", " ");
 const number = (n?: number) =>
   n === undefined ? "—" : String(Number(n.toFixed(2)));
 function Hour({
@@ -289,7 +289,7 @@ function Enroll({
               <option value="">Choose a reminder</option>
               {(side === "test" ? test : baseline).map((post) => (
                 <option key={post.id} value={post.id}>
-                  {stamp(post.at)} · {post.title} · {post.text.slice(0, 48)}
+                  {when(post.at)} · {post.title} · {post.text.slice(0, 48)}
                 </option>
               ))}
             </select>
@@ -318,7 +318,7 @@ function Reading({
       <b>
         {name} · {post.title}
       </b>
-      <span>{stamp(post.at)} MYT</span>
+      <span>{when(post.at)}</span>
       {reading.value !== undefined ? (
         <strong>{number(reading.value)}</strong>
       ) : (
@@ -356,8 +356,7 @@ function Progress({
         <span className="pill">{report.state}</span>
       </div>
       <span>
-        {account.brand} · {label(account)} · {p.format} ·{" "}
-        {stamp(item.createdAt)} MYT
+        {account.brand} · {label(account)} · {p.format} · {when(item.createdAt)}
       </span>
       <b>
         {p.outcome}
@@ -409,7 +408,7 @@ function Progress({
             </div>
             {cycle.notes.map((n, j) => (
               <p key={j}>
-                {stamp(n.at)} MYT · {n.text}
+                {when(n.at)} · {n.text}
               </p>
             ))}
             {!item.stopped && (
