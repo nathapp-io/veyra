@@ -22,6 +22,8 @@ export default {
       { source: "/api/social", destination: `${API}/social` },
       { source: "/api/social/suggest", destination: `${API}/social/suggest` },
       { source: "/api/topic-progress", destination: `${API}/topics/progress` },
+      { source: "/api/brands", destination: `${API}/brands` },
+      { source: "/api/brands/:id", destination: `${API}/brands/:id` },
       { source: "/api/topics", destination: `${API}/topics` },
       { source: "/api/ai/motion-plan", destination: `${API}/ai/motion-plan` },
       { source: "/api/ai/options", destination: `${API}/ai/options` },

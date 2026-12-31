@@ -143,6 +143,8 @@ databaseCase("AC-1 0004 preserves the topic and research collections of populate
   ]);
   assert.deepEqual(seen.after, seen.before);
 
+  // Today's store reads the topic columns, so the later brand column comes along.
+  await fixture.query(await migrationSql("0025_brand_profiles"));
   const cleanup = new AsyncDisposableStack();
   t.after(() => cleanup.disposeAsync());
   const store = await openStorage(fixture.url, cleanup);

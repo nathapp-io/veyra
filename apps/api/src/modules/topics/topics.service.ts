@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { randomUUID } from "node:crypto";
-import type { MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, CutDecision, CutReview, DecisionInput, FinishTake, FreezeBriefInput, MotionChoice, MotionClaim, MotionFinish, MotionJob, MotionView, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueueMotion, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
+import { UnknownBrandError, type BrandConflict } from "../brands/brand-profile";
+import type { Brand, BrandInput, BrandUpdate, MediaAsset, MediaImport, MediaSelection, MediaView, BriefView, ClaimInput, ClaimUpdate, CutDecision, CutReview, DecisionInput, FinishTake, FreezeBriefInput, MotionChoice, MotionClaim, MotionFinish, MotionJob, MotionView, NarrationTake, NarrationView, OutputKind, PreviewClaim, PreviewFinish, PreviewJob, PreviewView, QueueMotion, QueuePreview, QueueTake, RenderJob, RenderReport, RenderSlots, RevisionView, SaveRevisionInput, SelectTake, SourceInput, TakeClaim, Topic, TopicInput } from "@veyra/contracts";
 import {
   TOPIC_STORE,
   type PreviewArtifactKind,
@@ -30,6 +31,28 @@ export class TopicsService {
   /** Newest topic first, read from the store selected at startup. */
   progress() {
     return this.callStore(() => this.store.progress());
+  }
+
+  listBrands(): Promise<Brand[]> {
+    return this.callStore(() => this.store.listBrands());
+  }
+
+  createBrand(input: BrandInput): Promise<Brand> {
+    return this.settled(() => this.store.createBrand(input));
+  }
+
+  saveBrand(id: string, update: BrandUpdate): Promise<Brand> {
+    return this.settled(() => this.store.saveBrand(id, update));
+  }
+
+  async deleteBrand(id: string): Promise<void> {
+    if (!await this.callStore(() => this.store.deleteBrand(id))) throw new NotFoundException();
+  }
+
+  private async settled(call: () => Promise<Brand | BrandConflict | null>): Promise<Brand> {
+    const result = await this.existing(call);
+    if ("conflict" in result) throw new ConflictException();
+    return result;
   }
 
   list(archived?: boolean): Promise<Topic[]> {
@@ -404,6 +427,7 @@ export class TopicsService {
       title: input.title.trim(),
       format: input.format,
       ...(input.format === "Post" ? {} : { style: input.style }),
+      ...(input.brandId == null ? {} : { brandId: input.brandId.toLowerCase() }),
     };
     const store = this.store;
     const titleError = store.titleValidationError?.(topic.title);
@@ -424,7 +448,9 @@ export class TopicsService {
   private async callStore<T>(call: () => Promise<T>): Promise<T> {
     try {
       return await call();
-    } catch {
+    } catch (error) {
+      // Not a storage failure: the brand is gone or never existed.
+      if (error instanceof UnknownBrandError) throw new ConflictException();
       throw new TopicStorageUnavailableError();
     }
   }
