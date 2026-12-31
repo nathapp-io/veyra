@@ -120,14 +120,18 @@ async function setup(t, overrides = {}, open = true) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   t.after(() => context.close());
   const page = await context.newPage(); page.setDefaultTimeout(5000);
+  // Registered before the first navigation so a test can await the mount load
+  // instead of racing it against the first rendered text.
+  const currentResponse = page.waitForResponse(r => r.url().endsWith("/studio/current"), { timeout: 30000 }).catch(() => null);
   await page.goto(base + (open ? `/?topic=${topic.id}` : ""));
   await page.getByRole(open ? "heading" : "button", { name: open ? topic.title : "New topic", exact: true }).waitFor();
-  return { page, button: name => page.getByRole("button", { name, exact: true }), requests: state.requests };
+  return { page, button: name => page.getByRole("button", { name, exact: true }), requests: state.requests, currentResponse };
 }
 const region = page => page.getByRole("region", { name: "Guided studio" });
 
 test("AC-1 opening a topic restores observations with zero model requests", async t => {
-  const { page, requests } = await setup(t);
+  const { page, requests, currentResponse } = await setup(t);
+  await currentResponse;
   await page.getByText("Workspace").waitFor();
   // The Overview hides the guided run panel when no run exists (US-005).
   assert.equal(await region(page).count(), 0);
