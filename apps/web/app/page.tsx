@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BrandSelect, TopicBrand } from "./topic-brand";
+import { TopicPick } from "./topic-pick";
+import { savePick } from "./use-automation";
 import { useBrands } from "./use-brands";
 import { Progress, nextStep, prerequisite, useProgress } from "./topic-progress";
 import { Generate, TopicSections, type Destination } from "./topic-workspace";
@@ -141,6 +143,8 @@ export default function Studio() {
   const dialogSession = useRef(0);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftBrand, setDraftBrand] = useState("");
+  const [draftPick, setDraftPick] = useState(false);
+  const [pickNote, setPickNote] = useState("");
   const [newStudio, setNewStudio] = useState<TopicInput | null>(null);
   const draftTitleRef = useRef("");
   const [draftFormat, setDraftFormat] = useState<Format>("Post");
@@ -606,7 +610,7 @@ export default function Studio() {
     setDraftTitle("");
     setDraftFormat("Post");
     setDraftStyle("Color");
-    setDraftBrand("");
+    setDraftBrand(""); setDraftPick(false);
     setSaveError("");
     setDialogOpen(true);
   }
@@ -647,7 +651,7 @@ export default function Studio() {
     setSaving(true);
     setSaveError("");
     try {
-      await createTopic({
+      const created = await createTopic({
         title,
         format: draftFormat,
         ...(draftFormat === "Post" ? {} : { style: draftStyle }),
@@ -655,9 +659,11 @@ export default function Studio() {
       });
       closeDialog();
       setDraftTitle("");
+      // The topic is saved either way. Its Overview offers the same choice.
+      if (draftPick && chosenBrand !== "") await savePick(created.id, true).catch(() => setPickNote(created.title));
     } catch (cause) {
       if (draftBrand !== "" && cause instanceof Error && cause.cause === 409) {
-        setDraftBrand("");
+        setDraftBrand(""); setDraftPick(false);
         setSaveError("That brand was deleted. Choose another one or none.");
         void reloadBrands();
       } else setSaveError(SAVE_TOPIC_ERROR);
@@ -783,6 +789,12 @@ export default function Studio() {
             </button>
           </div>
 
+          {pickNote !== "" && (
+            <div className="alert panel" role="alert">
+              <p>{pickNote} was created, but Veyra will not draft it yet. Choose it again on its Overview.</p>
+              <button type="button" className="secondary" onClick={() => setPickNote("")}>Close</button>
+            </div>
+          )}
           <div className="tools">
             <div className="tabs" role="group" aria-label="Format filter">
               {FORMAT_FILTERS.map((filter) => (
@@ -957,7 +969,13 @@ export default function Studio() {
             </div>
           )}
           {Array.isArray(brands) && brands.length > 0 && (
-            <BrandSelect id="new-topic-brand" brands={brands} value={chosenBrand} disabled={saving} onChange={setDraftBrand} />
+            <BrandSelect id="new-topic-brand" brands={brands} value={chosenBrand} disabled={saving} onChange={(id) => { setDraftBrand(id); setDraftPick(false); }} />
+          )}
+          {chosenBrand !== "" && (
+            <label className="topic-pick-new">
+              <input type="checkbox" checked={draftPick} disabled={saving} onChange={(event) => setDraftPick(event.target.checked)} />
+              Let Veyra draft this once it is created
+            </label>
           )}
           {saveError !== "" && <p role="alert">{saveError}</p>}
           <div className="dialog-actions">
@@ -1034,6 +1052,7 @@ export default function Studio() {
             {detailMode === "view" && <>
               <TopicBrand key={"brand-" + detail.id} topic={detail} brands={brands} archived={collection === "archived"}
                 disabled={pending !== null} onReload={reloadBrands} onSaved={brandSaved} />
+              {collection === "active" && detail.brandId !== undefined && <TopicPick key={"pick-" + detail.id + detail.brandId} topicId={detail.id} disabled={pending !== null} />}
               <h2 className="topic-heading">Workspace</h2>
               <TopicPipeline key={detail.id} topic={detail} progress={detailProgress} loading={!progress}
                 archived={collection === "archived"} disabled={pending !== null} refresh={refresh} run={draftRun}

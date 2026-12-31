@@ -723,3 +723,7 @@ test("SPEC-030 the same quote from two sources has two names", async t => {
   await panel(h).locator("li input").first().waitFor();
   assert.equal(new Set(await panel(h).locator("li input").evaluateAll(els => els.map(e => e.getAttribute("aria-label")))).size, 2);
 });
+test("SPEC-031 a run says when Veyra prepared it", async t => {
+  const h = await setup(t, {current: run({automatic: {confirmedAt: "2026-01-05T00:00:00Z"}})});
+  await h.page.getByText("Prepared by Veyra, as you agreed on Mon 5 Jan", {exact: false}).waitFor();
+});

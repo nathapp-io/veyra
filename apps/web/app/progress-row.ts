@@ -42,7 +42,7 @@ export function validProgress(row: TopicProgress): boolean {
         typeof row.run === "object" &&
         typeof row.run.post === "boolean" &&
         typeof row.run.video === "boolean" &&
-        [row.run.example, row.run.held].every(
+        [row.run.example, row.run.held, row.run.auto].every(
           (flag) => flag === undefined || flag === true,
         ) &&
         (row.run.mark === undefined || typeof row.run.mark === "string") &&

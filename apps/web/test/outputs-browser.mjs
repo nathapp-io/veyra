@@ -409,6 +409,13 @@ export async function studio(
     }
     await route.fulfill(httpError(404));
   });
+  // The last route wins, so this one is not caught by the two above.
+  // Off everywhere unless a case answers itself.
+  await page.route(/\/api\/(?:automation(?:\/terms)?|(?:topics|brands)\/[^/]+\/automation(?:\/continue)?)$/, async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (await intercept?.({ route, request, url, fixture }) === true) return;
+    await route.fulfill(ok(url.pathname.startsWith("/api/topics/") ? { available: false, picked: false, waits: null } : []));
+  });
   await page.goto(`${baseUrl}/`);
 
   const button = (name) => page.getByRole("button", { name, exact: true });

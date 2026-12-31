@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { Result, Topic, TopicProgress } from "@veyra/contracts";
+import { endLabel } from "../brands/automatic-work";
 import { validProgress } from "../progress-row";
+import { stopAll, useAutomation } from "../use-automation";
+import { useBrands } from "../use-brands";
 import { readSkips, writeSkips } from "./skips";
 import { groups, waiting, type Waiting } from "./waiting";
 
@@ -30,6 +33,11 @@ export default function ReviewPage() {
   const [kept, setKept] = useState(true);
   const keeping = useRef(true);
   const [attempt, setAttempt] = useState(0);
+  const { automation, reload: reloadAutomation, apply } = useAutomation();
+  const rowsOn = Array.isArray(automation) ? automation : [];
+  const { brands } = useBrands(rowsOn.length > 0);
+  const [stopping, setStopping] = useState(false);
+  const [stopNote, setStopNote] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const rows = useRef(new Map<string, HTMLAnchorElement>());
   /** The row to focus once a skip or a return was drawn. Null is the heading. */
@@ -91,11 +99,36 @@ export default function ReviewPage() {
     setSkipped(next);
   }
 
+  async function stop() {
+    if (stopping) return;
+    setStopping(true);
+    setStopNote("");
+    try {
+      apply(await stopAll());
+      setStopNote("All automatic work stopped. Finished drafts stay.");
+      heading.current?.focus();
+      setAttempt((n) => n + 1);
+    } catch {
+      setStopNote("Automatic work was not stopped. Try again.");
+      void reloadAutomation();
+    } finally {
+      setStopping(false);
+    }
+  }
+  const nameOf = (id: string) => (Array.isArray(brands) && brands.find((brand) => brand.id === id)?.name) || "a brand";
+  /** Consents that need the creator: paused, or over within three days. */
+  const notices = rowsOn.flatMap(({ brandId, state, until }) => {
+    const left = Date.parse(until + "T16:00:00Z") - Date.now();
+    return state === "paused" ? [{ brandId, text: `Automatic work for ${nameOf(brandId)} is paused.`, action: "Open Brands" }]
+      : state === "on" && left < 3 * 86_400_000 ? [{ brandId, text: `Automatic work for ${nameOf(brandId)} ends on ${endLabel(until)}.`, action: "Renew or let it end" }] : [];
+  });
+
   const row = (item: Waiting, skip: boolean) => (
     <li key={item.key} className="panel">
       <div>
         <h3>{item.title}</h3>
         <p>{item.text}</p>
+        {item.auto && <p className="info">Prepared by Veyra</p>}
       </div>
       <div className="review-actions">
         <a
@@ -134,6 +167,22 @@ export default function ReviewPage() {
           </p>
         )}
       </div>
+      {stopNote !== "" && <p role="status">{stopNote}</p>}
+      {automation === "failed" && (
+        <div className="alert panel" role="alert">
+          <p>Automatic work could not be checked, so it may be on.</p>
+          <button type="button" className="secondary" onClick={() => void reloadAutomation()}>Check again</button>
+        </div>
+      )}
+      {(automation === "failed" || rowsOn.length > 0) && (
+        <button type="button" className="secondary stop-all" onClick={() => void stop()}>Stop all automatic work</button>
+      )}
+      {notices.map((notice) => (
+        <div key={notice.brandId} className="alert panel">
+          <p>{notice.text}</p>
+          <a className="button secondary" href="/brands">{notice.action}</a>
+        </div>
+      ))}
       {!kept && (
         <p role="status" className="info">
           This browser cannot keep skipped rows. They come back when you close this page.

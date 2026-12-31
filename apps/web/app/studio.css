@@ -1599,3 +1599,15 @@ dialog.outputting { width: min(1040px, 94vw); }
 .review-list p { color: var(--soft); font-size: 14px; }
 .review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .review-actions a { display: inline-flex; align-items: center; text-decoration: none; border-radius: 10px; }
+.stop-all { justify-self: start; }
+.automatic-work { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.automatic-work > p { flex: 1 1 100%; }
+.brand-form ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; }
+.brand-form pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.brand-form summary { display: list-item; min-height: 44px; padding: 11px 0; cursor: pointer; }
+.brand-form .dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.topic-pick { display: grid; gap: 4px; }
+.topic-pick label, .topic-pick-new { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.topic-pick input, .topic-pick-new input { width: 20px; height: 20px; flex: 0 0 auto; accent-color: var(--accent); }
+.topic-pick a, .review-page .alert a { color: var(--mist); }
+.review-page .alert a { display: inline-flex; align-items: center; min-height: 44px; padding: 7px 12px; border-radius: 9px; text-decoration: none; }
