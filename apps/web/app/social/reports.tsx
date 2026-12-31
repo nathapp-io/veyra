@@ -18,6 +18,7 @@ import {
   type Ask,
 } from "./shared";
 
+import { weekRange, when } from "./dates";
 import { VideoResults } from "./video";
 import { Coverage } from "./campaign-tools";
 import { monday, performanceReport } from "./performance";
@@ -41,7 +42,11 @@ export function Reports({
   posts,
   save,
   ask,
+  filtered,
+  openPosts,
 }: {
+  filtered: boolean;
+  openPosts: () => void;
   now: number;
   experiments?: Experiment[];
   accounts: Account[];
@@ -56,36 +61,58 @@ export function Reports({
   const report = performanceReport(accounts, posts, hours, week);
   const assignments = assignmentLabels(experiments);
   const lookup = new Map(posts.map((p) => [p.id, p]));
+  const importer = (
+    <details className="box">
+      <summary>Import historical post by URL</summary>
+      <form
+        key={posts.length}
+        onSubmit={form((f) =>
+          save({
+            op: "import",
+            account: value(f, "account"),
+            url: value(f, "url"),
+            at: iso(value(f, "at")),
+            title: value(f, "title"),
+            text: value(f, "text"),
+          }),
+        )}
+      >
+        <Destinations accounts={accounts} />
+        <input required name="title" placeholder="Title" />
+        <input required type="url" name="url" placeholder="Public post URL" />
+        <input
+          required
+          type="datetime-local"
+          name="at"
+          aria-label="Published at"
+        />
+        <textarea name="text" required placeholder="Post text" />
+        <button>Import post</button>
+      </form>
+    </details>
+  );
+  if (!posts.length)
+    return (
+      <>
+        {importer}
+        <div className="box">
+          <h2>
+            {filtered
+              ? "No posted links in this selection"
+              : "No posted links yet"}
+          </h2>
+          <p>
+            After you post, open Manage post on the draft or reminder and record
+            its public link. Return 24 hours later to enter views and
+            interactions.
+          </p>
+          <button onClick={openPosts}>Open Posts</button>
+        </div>
+      </>
+    );
   return (
     <>
-      <details className="box">
-        <summary>Import historical post by URL</summary>
-        <form
-          key={posts.length}
-          onSubmit={form((f) =>
-            save({
-              op: "import",
-              account: value(f, "account"),
-              url: value(f, "url"),
-              at: iso(value(f, "at")),
-              title: value(f, "title"),
-              text: value(f, "text"),
-            }),
-          )}
-        >
-          <Destinations accounts={accounts} />
-          <input required name="title" placeholder="Title" />
-          <input required type="url" name="url" placeholder="Public post URL" />
-          <input
-            required
-            type="datetime-local"
-            name="at"
-            aria-label="Published at"
-          />
-          <textarea name="text" required placeholder="Post text" />
-          <button>Import post</button>
-        </form>
-      </details>
+      {importer}
       <div className="line">
         <h2>Performance</h2>
         {([24, 168] as const).map((h) => (
@@ -105,7 +132,7 @@ export function Reports({
             <option value="">All weeks</option>
             {weeks.map((w) => (
               <option key={w} value={w}>
-                From {w} · MYT
+                {weekRange(w)}
               </option>
             ))}
           </select>
@@ -240,7 +267,7 @@ function MeasurementRow({
     <div className="outcome">
       <div className="line">
         <b>{p.title}</b>
-        <span>{local(p.at).replace("T", " ")} MYT</span>
+        <span>{when(p.at)}</span>
         {p.url && (
           <a href={p.url} target="_blank" rel="noreferrer">
             Reported link ↗
@@ -258,9 +285,7 @@ function MeasurementRow({
           <p>
             {m.views} views · {m.interactions} interactions ·{" "}
             {m.capturedAt
-              ? "Saved permanently " +
-                local(m.capturedAt).replace("T", " ") +
-                " MYT"
+              ? "Saved permanently " + when(m.capturedAt)
               : "Legacy measurement"}
           </p>
           {d && (
@@ -282,9 +307,7 @@ function MeasurementRow({
           {excluded && <p>Excluded from comparison · {excluded}</p>}
         </>
       ) : end > Date.now() ? (
-        <p>
-          Window ends {local(new Date(end).toISOString()).replace("T", " ")} MYT
-        </p>
+        <p>Window ends {when(end)}</p>
       ) : (
         <form
           className="line"

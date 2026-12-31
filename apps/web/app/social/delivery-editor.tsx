@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import type { Delivery } from "@veyra/contracts";
 import { form, iso, local, type Save } from "./shared";
+import { when } from "./dates";
 
 interface Draft {
   rendition?: import("./video").RenditionDraft;
@@ -127,7 +128,7 @@ export function DeliveryEditor({
                   <option value="">Choose a matching post</option>
                   {receipts.map((q) => (
                     <option key={q.id} value={q.id}>
-                      {local(q.at)} MYT · {q.title} · {q.remoteId ?? q.url}
+                      {when(q.at)} · {q.title} · {q.remoteId ?? q.url}
                     </option>
                   ))}
                 </select>
@@ -179,7 +180,7 @@ export function DeliveryEditor({
                 above with the saved version.
               </p>
               <p>
-                {local(p.at)} MYT · {p.state}
+                {when(p.at)} · {p.state}
               </p>
               <p>{p.text}</p>
               <button type="button" onClick={reset}>

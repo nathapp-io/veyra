@@ -271,12 +271,12 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
     .click();
   await room.locator('[data-role="outputs"][data-tool="preview"]').waitFor();
   await click("Return to campaign");
-  await first.getByText("Preview and approve rendition").click();
+  await first.getByText("Preview and approve this version").click();
   await first.getByLabel("Aspect ratio").selectOption("9:16");
   await first.getByLabel(/End ·/).fill("1");
   await click("Calendar");
   await click("Posts");
-  await first.getByText("Preview and approve rendition").click();
+  await first.getByText("Preview and approve this version").click();
   assert.equal(await first.getByLabel("Aspect ratio").inputValue(), "9:16");
   assert.equal(await first.getByLabel(/End ·/).inputValue(), "1");
   await click("Load approved video");
@@ -288,9 +288,9 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   });
   await first.getByLabel("Allocated cost", { exact: false }).fill("1.25");
   page.once("dialog", (d) => d.accept());
-  await click("Approve rendition");
+  await click("Approve this version");
   await first.getByText(/Reviewed video/).waitFor();
-  await first.getByText("Preview and approve rendition").click();
+  await first.getByText("Preview and approve this version").click();
   await click("Load approved video");
   await first.getByText("Download MP4").waitFor();
   await first.getByLabel(/Subtitle position/).selectOption("top");
@@ -321,7 +321,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   );
   for (const [index, ratio] of ["1:1", "16:9", "original"].entries()) {
     const card = page.locator(".video-project").nth(index + 1);
-    await card.getByText("Preview and approve rendition").click();
+    await card.getByText("Preview and approve this version").click();
     await card.getByLabel("Aspect ratio").selectOption(ratio);
     await card.getByLabel(/Subtitle position/).selectOption("top");
     await card.getByRole("button", { name: "Load approved video" }).click();
@@ -332,7 +332,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
       await player.play();
     });
     page.once("dialog", (d) => d.accept());
-    await card.getByRole("button", { name: "Approve rendition" }).click();
+    await card.getByRole("button", { name: "Approve this version" }).click();
     await card.getByText(/Reviewed video/).waitFor();
   }
   for (const network of ["instagram", "facebook", "tiktok", "x"])
@@ -341,9 +341,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   assert.equal(await schedule.isDisabled(), true);
   await page.getByText(/Resolve pending edits/).waitFor();
   page.once("dialog", (d) => d.accept());
-  await first
-    .getByRole("button", { name: "Discard rendition changes" })
-    .click();
+  await first.getByRole("button", { name: "Discard video changes" }).click();
   assert.equal(await schedule.isEnabled(), true);
   await click("Schedule reminders");
   await page

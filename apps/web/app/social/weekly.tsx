@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Account, Delivery } from "@veyra/contracts";
 import { editorialPrompt, monday, weeklyBrief } from "./performance";
-import { label, local, type Ask } from "./shared";
+import { label, type Ask } from "./shared";
+import { dateRange, when } from "./dates";
 
 type Card = ReturnType<typeof weeklyBrief>["cards"][number];
 const day = 86_400_000;
@@ -109,9 +110,8 @@ function Finding({
             <b>Review week</b>
             {review.state === "pending" ? (
               <p>
-                Check back after{" "}
-                {local(new Date(ready).toISOString()).replace("T", " ")} MYT,
-                when all measurement windows have closed.
+                Check back after {when(ready)}, when all measurement windows
+                have closed.
               </p>
             ) : review.state === "insufficient" ? (
               <p>
@@ -208,7 +208,7 @@ export function Weekly({
       </div>
       <p>
         {week > current ? "Preview for next week. " : ""}Based on organic posts
-        published {result.from} through {shift(week, -1)} MYT. Only measurements
+        published {dateRange(result.from, shift(week, -1))}. Only measurements
         saved before the selected Monday count. The review week stays separate.
       </p>
       <p>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SocialHealth, SocialView, WorkerPulse } from "@veyra/contracts";
-import { label, local, request } from "./shared";
+import { label, request } from "./shared";
+import { when } from "./dates";
 
 const reasons = {
   overdue: "Overdue",
@@ -10,8 +11,6 @@ const reasons = {
   stuck: "Delivery stalled",
   disabled: "Live delivery disabled",
 };
-const time = (value: number) =>
-  local(new Date(value).toISOString()).replace("T", " ") + " MYT";
 function Pulse({ name, pulse }: { name: string; pulse: WorkerPulse }) {
   return (
     <p>
@@ -19,7 +18,7 @@ function Pulse({ name, pulse }: { name: string; pulse: WorkerPulse }) {
         {name} · {pulse.state}
       </b>
       {pulse.lastSuccess !== undefined &&
-        " · Last check " + time(pulse.lastSuccess)}
+        " · Last check " + when(pulse.lastSuccess)}
       {pulse.failures > 0 && " · " + pulse.failures + " consecutive failures"}
     </p>
   );
@@ -94,14 +93,13 @@ export function Health({
       <Pulse name="Token renewal" pulse={status.refresh} />
       {status.issues.map((i) => (
         <p key={i.post}>
-          {reasons[i.reason]} · {account(i.account)} · {i.title} ·{" "}
-          {local(i.at).replace("T", " ")} MYT
+          {reasons[i.reason]} · {account(i.account)} · {i.title} · {when(i.at)}
         </p>
       ))}
       {status.connections.map((c) => (
         <p key={c.account}>
           {account(c.account)} · {c.state === "missing" ? "Manual" : c.state}
-          {c.expiresAt !== undefined && " · " + time(c.expiresAt)}
+          {c.expiresAt !== undefined && " · " + when(c.expiresAt)}
           {c.renewable && status.renewal
             ? " · Automatic renewal"
             : c.state === "expired" || c.state === "expiring"

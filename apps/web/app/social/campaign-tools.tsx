@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Account, Delivery } from "@veyra/contracts";
 import { label, local, type Save } from "./shared";
+import { when } from "./dates";
 import { performanceReport } from "./performance";
 import { downloadCsv } from "./csv";
 
@@ -18,9 +19,7 @@ export function coverage(posts: Delivery[], hours: number, now: number) {
     measured: recorded.length - missing.length,
     due: missing.length - upcoming.length,
     waiting: upcoming.length,
-    next: upcoming.length
-      ? local(new Date(Math.min(...upcoming)).toISOString()).replace("T", " ")
-      : "",
+    next: upcoming.length ? when(Math.min(...upcoming)) : "",
   };
 }
 export function Coverage({
@@ -33,17 +32,23 @@ export function Coverage({
   now: number;
 }) {
   const c = coverage(posts, hours, now);
+  if (!c.total)
+    return (
+      <div className="coverage">
+        <p>No recorded posts to measure yet.</p>
+      </div>
+    );
   return (
     <div className="coverage" role="status">
       <progress
         aria-label="Measurement progress"
-        max={c.total || 1}
+        max={c.total}
         value={c.measured}
       />
       <p>
         {c.measured} of {c.total} recorded posts measured · {c.due} ready for
         entry · {c.waiting} still collecting
-        {c.next ? " · Next window closes " + c.next + " MYT" : ""}
+        {c.next ? " · Next window closes " + c.next : ""}
       </p>
     </div>
   );
@@ -381,8 +386,7 @@ export function BatchPlanner({
         rows.map((r, i) => (
           <details key={i}>
             <summary>
-              {local(r.variants[0].at).replace("T", " ")} ·{" "}
-              {lines[i].slice(0, 75)} · Edit variants
+              {when(r.variants[0].at)} · {lines[i].slice(0, 75)} · Edit variants
             </summary>
             {r.variants.map((v, j) => (
               <label key={v.account}>

@@ -176,7 +176,7 @@ Implemented for offline use. See the [operating guide](social-operations.md#soci
 | U4 | Independent account copy, time and approximate platform previews | Variant isolation and edited prompt tests |
 | U5 | Topic media import, preview and manual attachment | PNG upload through the test API, owner access, MP4 read and recovery checks |
 | U6 | Brand-scoped campaigns, reassignment, counts and organic performance | Mixed-brand rejection, filtering and recovery |
-| U7 | Local quick tags, optional model prompts for captions, tags and weekly ideas | Edited prompts, aggregate-only weekly request and disabled sending without a model |
+| U7 | Optional model prompts for captions, tags and weekly ideas. Local quick tags were removed in SPEC-023. | Edited prompts, aggregate-only weekly request and disabled sending without a model |
 | U8 | Browser-local demo replay, reset and stale-tab warning | Full browser restart, separate tab and reset checks |
 | U9 | Responsive controls, focus outlines and keyboard-accessible alternative to dragging | Widths 320, 390 and 1280, browser interaction checks |
 | U10 | Review of persistence, validation, user consent and schedule safeguards | Lint, type checks, production build, 1,019 API and 1,050 web tests. All 13 Social Studio browser tests rerun after preview refinements |

@@ -375,3 +375,17 @@
 .extra-tools section button {text-align:left}
 
 .studio-work .section-title {margin:12px 0;font-size:20px}
+
+.studio-work .time-note {margin-top:24px;color:var(--soft);font-size:13px}
+
+.studio-work .demo-note summary {display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:18px;background:#312d57;color:#d6cfff;font-size:13px;cursor:pointer}
+.studio-work .demo-note p {max-width:320px;margin-top:6px;color:var(--soft);font-size:13px}
+.studio-work .studio-top .demo-note {margin-left:auto}
+@media(max-width:640px){
+ .studio-work .studio-top .demo-note {margin-left:0}
+ .studio-work.composing .studio-top .demo-note {order:3}
+}
+
+.studio-work .count-chips {display:flex;gap:6px;overflow-x:auto;padding:4px;margin:12px 0}
+.studio-work .count-chips button {flex:none;padding:6px 10px;border-radius:22px;font-size:13px;white-space:nowrap}
+.studio-work .count-chips button[aria-pressed=true] {background:#6844ce;border-color:#6844ce;color:white}

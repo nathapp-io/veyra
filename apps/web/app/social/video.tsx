@@ -6,7 +6,8 @@ import type {
   VideoEdit,
   VideoPreview,
 } from "@veyra/contracts";
-import { local, networks, request, type Save } from "./shared";
+import { networks, request, type Save } from "./shared";
+import { when } from "./dates";
 
 import dynamic from "next/dynamic";
 const GuidedStudio = dynamic(
@@ -128,7 +129,11 @@ function ProductionRoom({
               ))}
             </nav>
             {step === "studio" ? (
-              <GuidedStudio topic={topic} onDirtyChange={mark} emptyAction="preview" />
+              <GuidedStudio
+                topic={topic}
+                onDirtyChange={mark}
+                emptyAction="preview"
+              />
             ) : (
               <SceneTools
                 key={step}
@@ -333,7 +338,9 @@ export function VideoProject({
   return (
     <section className="video-project">
       <h3>
-        {pinned ? "Reviewed video · " + pinned.ratio : "Account rendition"}
+        {pinned
+          ? "Reviewed video · " + pinned.ratio
+          : "Version for this account"}
       </h3>
       <p>
         {stale
@@ -347,7 +354,9 @@ export function VideoProject({
       </p>
       <details>
         <summary>
-          {editable ? "Preview and approve rendition" : "Preview saved video"}
+          {editable
+            ? "Preview and approve this version"
+            : "Preview saved video"}
         </summary>
         <p>
           Review the current approved cut from the linked topic. Cropping may
@@ -362,9 +371,7 @@ export function VideoProject({
                 onClick={() => {
                   if (
                     !confirm(
-                      "Discard pending rendition settings for " +
-                        account.name +
-                        "?",
+                      "Discard unsaved video changes for " + account.name + "?",
                     )
                   )
                     return;
@@ -382,7 +389,7 @@ export function VideoProject({
                   length(0);
                 }}
               >
-                Discard rendition changes
+                Discard video changes
               </button>
             )}
             <div className="line">
@@ -529,7 +536,7 @@ export function VideoProject({
                   />
                 </label>
                 <p>
-                  Play through to the end, then confirm this rendition for{" "}
+                  Play through to the end, then confirm this version for{" "}
                   {account.name}. Approval does not publish or schedule.
                 </p>
                 <button
@@ -559,7 +566,7 @@ export function VideoProject({
                       );
                   }}
                 >
-                  Approve rendition
+                  Approve this version
                 </button>
               </>
             )}
@@ -619,7 +626,7 @@ export function VideoResults({
               {p.title} · {networks[a.network]} · {a.name}
             </h3>
             <p>
-              {local(p.at).replace("T", " ")} MYT ·{" "}
+              {when(p.at)} ·{" "}
               {cut
                 ? cut.ratio + " · " + cut.digest.slice(0, 12)
                 : "Topic video"}{" "}
