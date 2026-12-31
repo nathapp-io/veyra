@@ -2,6 +2,9 @@ import type {
   Format,
   OutputProgress,
   PreviewView,
+  StudioRunStatus,
+  StudioStage,
+  StudioStageKey,
   Style,
   TopicProgress,
 } from "@veyra/contracts";
@@ -9,7 +12,13 @@ import type {
 export type StageKey =
   "research" | "brief" | "post" | "video" | "media" | "narration" | "preview";
 /** A null state means nothing is known, so the row claims nothing. */
-export type Stage = { key: StageKey; detail: string; state: string | null };
+export type Stage = {
+  key: StageKey;
+  detail: string;
+  state: string | null;
+  /** The row's work waits in the draft run, so it opens there. */
+  open?: "studio";
+};
 
 export type Production = {
   preview: PreviewView;
@@ -34,6 +43,10 @@ export type VideoFacts = {
   style: Style | null;
   production: Production | null;
 };
+type DraftRun = {
+  status: StudioRunStatus;
+  stages: Pick<StudioStage, "stage" | "state">[];
+};
 export type Facts = {
   /** The shared progress has not settled yet. */
   loading?: boolean;
@@ -41,6 +54,11 @@ export type Facts = {
   progress?: TopicProgress;
   research?: { sources: number; verified: number } | "failed";
   video?: VideoFacts | "failed";
+  /**
+   * The current draft run, its stages in the order it works through them. Null
+   * without a run, undefined until it was read.
+   */
+  run?: DraftRun | null | "failed";
 };
 
 type Row = [detail: string, state: string | null];
@@ -192,6 +210,51 @@ function preview(video: VideoFacts, stale: boolean): Row {
   return [detail, "Not started"];
 }
 
+/** The run stages behind each row. Aligning captions is part of the preview. */
+const runStages: Partial<Record<StageKey, StudioStageKey[]>> = {
+  post: ["post"],
+  video: ["storyboard"],
+  media: ["visuals"],
+  narration: ["narration"],
+  preview: ["alignment", "render"],
+};
+
+/**
+ * What the draft run says about an output with nothing saved. Research and
+ * Brief have no entry: saving a run needs the creator's own confirmed brief.
+ */
+function drafted(
+  key: StageKey,
+  first: StageKey,
+  run: Facts["run"],
+): Row | null {
+  const mine = runStages[key];
+  if (!mine || run === null) return null;
+  // Nothing is saved, but a draft may exist, so do not call it not started.
+  if (run === undefined) return CHECKING;
+  if (run === "failed") return UNKNOWN;
+  // Trouble or work before the first draft has no output row of its own.
+  const owns = (stage: StudioStageKey) =>
+    mine.includes(stage) ||
+    (key === first && (stage === "evidence" || stage === "brief"));
+  const settled = ({ state }: DraftRun["stages"][number]) =>
+    state === "done" || state === "skipped";
+  // The status decides what the first unfinished stage means. A run the creator
+  // stopped keeps saying its last step is running.
+  const live = run.status === "queued" || run.status === "running";
+  const next = run.stages.find((s) => !settled(s));
+  if (next && owns(next.stage))
+    return live
+      ? ["The draft run is on this now", "In progress"]
+      : ["The draft run stopped here", "Needs attention"];
+  const own = run.stages.filter((s) => mine.includes(s.stage));
+  if (!own.length || !own.every(settled)) return null;
+  // Finished but held back: its inputs changed, so it cannot be saved as it is.
+  return !next && run.status === "blocked"
+    ? ["Drafted, but the run needs a check first", "Needs attention"]
+    : ["In the draft run, not saved yet", "Draft ready"];
+}
+
 /** What each stage of a topic holds and where it stands. Hints, not permission. */
 export function stages(format: Format, facts: Facts): Stage[] {
   const { video } = facts;
@@ -216,5 +279,20 @@ export function stages(format: Format, facts: Facts): Stage[] {
         made((v) => preview(v, !!facts.progress?.Video?.needsReview)),
       ],
     );
-  return rows.map(([key, [detail, state]]) => ({ key, detail, state }));
+  const first = format === "Video" ? "video" : "post";
+  return rows.map(([key, [detail, state]]) => {
+    // Saved work wins. Media and voices belong to the run only until a script
+    // is saved, because from then on the saved storyboard has its own.
+    const unsaved =
+      state === "Not started" &&
+      (key === "post" || facts.progress?.Video === null);
+    const draft = unsaved ? drafted(key, first, facts.run) : null;
+    if (!draft) return { key, detail, state };
+    return {
+      key,
+      detail: draft[0],
+      state: draft[1],
+      ...(draft[1] === null ? {} : { open: "studio" as const }),
+    };
+  });
 }

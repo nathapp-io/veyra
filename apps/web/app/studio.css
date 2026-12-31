@@ -1387,7 +1387,7 @@ dialog.outputting { width: min(1040px, 94vw); }
 .pipeline [data-part="detail"] { color: var(--soft); font-weight: 400; overflow-wrap: anywhere; }
 .pipeline [data-part="state"] { padding: 3px 10px; border-radius: 16px; background: #ffffff0d; color: var(--soft); font-size: 13px; white-space: nowrap; }
 .pipeline [data-state="Ready"], .pipeline [data-state="Approved"] { background: #163a3a; color: #8be3cb; }
-.pipeline [data-state="In progress"], .pipeline [data-state="Draft"], .pipeline [data-state="Needs review"] { background: #312858; color: #e3dbff; }
+.pipeline [data-state="Draft ready"], .pipeline [data-state="In progress"], .pipeline [data-state="Draft"], .pipeline [data-state="Needs review"] { background: #312858; color: #e3dbff; }
 .pipeline [data-state="Changes requested"], .pipeline [data-state="Needs recheck"], .pipeline [data-state="Needs attention"] { background: #47302d; color: #ffb9ad; }
 .pipeline .topic-chevron { grid-column: 5; }
 .topic-chevron { margin-left: auto; color: var(--soft); font-size: 22px; }
