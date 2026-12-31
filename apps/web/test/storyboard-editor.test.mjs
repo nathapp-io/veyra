@@ -16,6 +16,7 @@ import {
   revisionEntry,
   revisionView,
   snapshotId,
+  writePlainText,
 } from "./outputs-browser.mjs";
 import { STORYBOARD_PREFIX } from "../app/storyboard.ts";
 
@@ -162,6 +163,7 @@ test("AC-1: Post offers no Start storyboard action", async (t) => {
   const videoLoaded = waitForResponse(h.page, bothTopic.id, "Video");
   await h.outputs().getByRole("button", { name: "Video", exact: true }).click();
   await videoLoaded;
+  await writePlainText(h.page);
   await startStoryboard(h).waitFor();
   assert.equal(
     await startStoryboard(h).count(),
@@ -264,8 +266,6 @@ test("AC-4: starting a storyboard on Video presents Hook, Setup, Change, Result 
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   const tabs = h.outputs().locator('[data-role="storyboard-scene-tab"]');
   assert.deepEqual(
@@ -298,8 +298,6 @@ test("AC-5: starting on Both with a Simple topic initializes Simple as the treat
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id, "Video");
-  await draft(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   assert.equal(await treatment(h).inputValue(), "Simple");
   assert.equal(
@@ -319,8 +317,6 @@ test("AC-6: a Video topic missing its optional style initializes Color", async (
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   assert.equal(await treatment(h).inputValue(), "Color");
 });
@@ -335,8 +331,6 @@ test("AC-7: a new storyboard matches the empty five-scene fixture defined in Fil
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   for (const [index, name] of SCENE_NAMES.entries()) {
     await selectScene(h, name);
@@ -485,7 +479,7 @@ test("AC-11: declining Start storyboard replacement keeps the unsaved plain draf
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
+  await writePlainText(h.page);
   await draft(h).fill("Unsaved plain draft");
   const dialogs = dialogControl(h.page, { accept: false });
   await startStoryboard(h).click();
@@ -519,7 +513,7 @@ test("AC-12: confirming replacement opens the empty storyboard", async (t) => {
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
+  await writePlainText(h.page);
   await draft(h).fill("Unsaved plain draft");
   const dialogs = dialogControl(h.page, { accept: true });
   await startStoryboard(h).click();
@@ -647,8 +641,6 @@ test("AC-15: starting and editing sends no revision write", async (t) => {
     }),
   };
   const h = await openOutputs(t, { active: [topic], views }, topic.id);
-  await draft(h).waitFor();
-  await startStoryboard(h).click();
   await editor(h).waitFor();
   assert.equal(
     await saveRevision(h).isDisabled(),

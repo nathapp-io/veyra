@@ -398,6 +398,7 @@ async function openStudio(t, options = {}) {
     BEATS.map((beat, index) => [beat, SELECTED[index]]),
   );
 
+  let passingOverview = false;
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -417,6 +418,15 @@ async function openStudio(t, options = {}) {
       const request = route.request();
       const url = new URL(request.url());
       const method = request.method();
+      // The topic overview's own stage reads belong to topic-pipeline.test.mjs.
+      if (
+        passingOverview &&
+        method === "GET" &&
+        /^\/api\/topics\/[^/]+\/(research|outputs)(\/|$)/.test(url.pathname)
+      ) {
+        await route.fulfill({ status: 404 });
+        return;
+      }
       const segments = url.pathname.split("/");
       const raw = request.postData() ?? "";
 
@@ -642,11 +652,14 @@ async function openStudio(t, options = {}) {
       await detail.getByRole("button", { name: "Back to Topics", exact: true }).click();
       await detail.waitFor({ state: "hidden" });
     }
+    passingOverview = true;
     await page
       .locator(`[data-topic-id="${topicId}"]`)
       .getByRole("button", { name: /^Open / })
       .click();
     await detail.waitFor();
+    await page.getByText("Some stages could not be read.").waitFor();
+    passingOverview = false;
     await detail.getByRole("button", { name: "Outputs", exact: true }).click();
     await page.locator('[data-role="saved-review"]').waitFor();
     await panel.waitFor();

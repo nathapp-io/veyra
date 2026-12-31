@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   studio, post, both, choice, revisionEntry, revisionView, snapshotId,
-  revisionId, ok, httpError, settled,
-} from "./outputs-browser.mjs";
+  revisionId, ok, httpError, settled, writePlainText } from "./outputs-browser.mjs";
 
 const endpoint = (topic, kind = "Post") => `/api/topics/${topic.id}/outputs/${kind}/revisions`;
 const wait = (page, path, method = "GET") => page.waitForResponse((r) => new URL(r.url()).pathname === path && r.request().method() === method);
@@ -95,7 +94,7 @@ test("AC-10: late Post read cannot alter Video draft", async (t) => {
   const topic = both(7, "Kinds"); const gate=Promise.withResolvers(); const postView=revisionView(topic.id,"Post",{history:[entry(topic,1,"Post")],choices:[choice(1)]});
   const h=await studio(t,{active:[topic],views:{[`${topic.id}:Post`]:postView,[`${topic.id}:Video`]:revisionView(topic.id,"Video",{choices:[choice(1)]})},intercept:async({route,url})=>{if(url.pathname===endpoint(topic)){await gate.promise;await route.fulfill(ok(postView));return true;}return false;}});
   await h.waitForCollection([topic.id]); const req=h.page.waitForRequest(r=>new URL(r.url()).pathname===endpoint(topic)); await h.openOutputs(topic.id); await req;
-  const loaded=wait(h.page,endpoint(topic,"Video")); await h.outputs().getByRole("button",{name:"Video"}).click(); await loaded; const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("Video stays"); gate.resolve(); await h.page.waitForTimeout(100); assert.equal(await draft.inputValue(),"Video stays");
+  const loaded=wait(h.page,endpoint(topic,"Video")); await h.outputs().getByRole("button",{name:"Video"}).click(); await loaded; await writePlainText(h.page); const draft=h.outputs().locator('[data-role="outputs-draft"]'); await draft.fill("Video stays"); gate.resolve(); await h.page.waitForTimeout(100); assert.equal(await draft.inputValue(),"Video stays");
 });
 
 test("AC-11/12: saves Post with exact selected brief and Post head", async (t) => {

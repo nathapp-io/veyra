@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Style } from "@veyra/contracts";
 import {
   STORYBOARD_SCENE_NAMES,
@@ -19,6 +19,8 @@ export type StoryboardEditorProps = {
   storyboard: Storyboard;
   disabled?: boolean;
   onChange: (next: Storyboard) => void;
+  /** Shown instead of the corrections while the scenes are untouched. */
+  pristine?: ReactNode;
 };
 
 /**
@@ -47,12 +49,13 @@ export function StoryboardEditor({
   storyboard,
   disabled = false,
   onChange,
+  pristine,
 }: StoryboardEditorProps) {
   const [selected, setSelected] = useState(0);
   const sceneName = storyboardSceneName(selected);
   const scene = storyboard.scenes[selected];
   const timing = storyboardTiming(storyboard);
-  const issues = storyboardIssues(storyboard);
+  const issues = pristine ? [] : storyboardIssues(storyboard);
 
   /** Whether the draft still needs a correction on the selected beat. */
   function flagged(field: StoryboardIssueField): boolean {
@@ -83,6 +86,11 @@ export function StoryboardEditor({
         data-role="storyboard-editor"
         aria-label="Video storyboard"
       >
+        {pristine && (
+          <div className="storyboard-hint" data-role="storyboard-hint">
+            {pristine}
+          </div>
+        )}
         <div className="field">
           <label htmlFor="storyboard-treatment">Treatment</label>
           <select
@@ -156,7 +164,11 @@ export function StoryboardEditor({
           </div>
           <div className="field">
             <label htmlFor="storyboard-caption">Caption</label>
-            <small>For timed captions, start each line with seconds from the start of this scene. Use [0.00] for the first line, then [2.50] for a change at 2.5 seconds.</small>
+            <small>
+              For timed captions, start each line with seconds from the start of
+              this scene. Use [0.00] for the first line, then [2.50] for a
+              change at 2.5 seconds.
+            </small>
             <textarea
               id="storyboard-caption"
               data-role="scene-caption"
