@@ -5,7 +5,7 @@ import { studio } from "./research-browser.mjs";
 test("Research recovery from archived detail, inert citations and confirmed writes", async (t) => {
   const { page, button, open, control, requests, writes } = await studio(t);
   control.failRead = true;
-  await button("Archive").click();
+  await button("Show archive").click();
   await open();
   await button("Retry").click();
   const input = page.getByLabel("Source URL");

@@ -175,6 +175,15 @@ export const sharedBackupCases = [
       assert.deepEqual(row.Video, {
         version: 1, status: "Draft", needsReview: false, storyboard: true, previewReady: false,
       });
+      assert.equal("openClaims" in row, false, "verified claims do not wait");
+      const [source] = (await store.research(row.id)).sources;
+      const ids = [randomUUID(), randomUUID()];
+      for (const id of ids) await store.addClaim(row.id, { id, sourceId: source.id, text: "Private claim", status: "open" });
+      assert.equal((await store.progress())[0].openClaims, 2);
+      await store.setClaimStatus(row.id, ids[0], "disputed");
+      const after = await store.progress();
+      assert.equal(after[0].openClaims, 1);
+      assert.doesNotMatch(JSON.stringify(after), /Private claim/);
       assert.equal("videoText" in row, false);
     },
   ],

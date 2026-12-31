@@ -20,6 +20,11 @@ precedence over a historical approval. The library gets compact metadata
 from `GET /topics/progress` through `/api/topic-progress`. A missing summary
 leaves the topic accessible. Downloads still check current eligibility.
 
+Open **Review** for one list of what waits for you across active topics, such as
+finished drafts to read, posts to review and stopped runs. Each row opens the
+place where that decision is made. **Skip for now** sets a row aside in this
+browser until something about it changes.
+
 **Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption

@@ -155,6 +155,8 @@ export interface TopicProgress {
   Video: OutputProgress | null;
   /** The topic's current draft run. Absent without one. */
   run?: RunProgress;
+  /** Claims nobody decided on yet. Absent at zero. */
+  openClaims?: number;
 }
 
 /** Where a draft run stands, without its text. The run itself has the details. */
@@ -163,10 +165,18 @@ export interface RunProgress {
   /** The run holds a drafted Post or Video script. It may not be saved yet. */
   post: boolean;
   video: boolean;
+  /** It waits for the creator to accept its example. */
+  example?: true;
+  /** Other work was saved since, so its drafts cannot be saved as they are. */
+  held?: true;
+  /** Opaque. Differs once the run changed. */
+  mark?: string;
 }
 export interface OutputProgress {
   storyboard?: boolean;
   previewReady?: boolean;
+  /** The newest finished render and its decision, for a storyboard only. */
+  cut?: { id: string; status: "Approved" | "Changes requested" | null };
   version: number;
   status: EditorialState["status"] | "Draft";
   needsReview: boolean;

@@ -358,7 +358,7 @@ for (const width of [320, 390, 1000, 1440])
     assert.ok(await fits());
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/brands-${width}.png` });
     if (width < 900) {
-      const boxes = await page.locator("#studio-rail nav > *").evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { y: b.y, h: b.height, over: el.scrollWidth > el.clientWidth }; }));
+      const boxes = await page.locator("#studio-rail nav > :not(.wide-only)").evaluateAll((els) => els.map((el) => { const b = el.getBoundingClientRect(); return { y: b.y, h: b.height, over: el.scrollWidth > el.clientWidth }; }));
       assert.equal(boxes.length, 5);
       assert.equal(new Set(boxes.map((b) => b.y)).size, 1);
       assert.ok(boxes.every((b) => b.h >= 44 && !b.over));

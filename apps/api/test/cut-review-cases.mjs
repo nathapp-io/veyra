@@ -871,6 +871,22 @@ async function decisionLeavesRevisionViewsUnchanged(store) {
   }
 }
 
+/** SPEC-029 R5: the queue reads the newest finished render and its decision. */
+async function progressNamesTheNewestReadyCut(store) {
+  const { seed, job } = await eligibleCut(store, "Progress cut");
+  const cut = async () =>
+    (await store.progress()).find((row) => row.id === seed.subject.id).Video.cut;
+  assert.deepEqual(await cut(), { id: job.id, status: null });
+  await store.decideCut(seed.subject.id, seed.revisionId, job.id, feedback(12_340));
+  assert.deepEqual(await cut(), { id: job.id, status: "Changes requested" });
+  const next = await finishReady(store, seed, { kind: "silent" });
+  assert.deepEqual(await cut(), { id: next.id, status: null }, "a new render starts undecided");
+  await queueCut(store, seed, { kind: "silent" });
+  assert.equal((await cut()).id, next.id, "a render under way is not finished");
+  await store.decideCut(seed.subject.id, seed.revisionId, next.id, approvedDecision);
+  assert.deepEqual(await cut(), { id: next.id, status: "Approved" });
+}
+
 /** Supporting policy: a pending or failed replacement leaves A available. */
 async function pendingOrFailedReplacementPreservesCut(store) {
   const pending = await eligibleCut(store, "Pending replacement");
@@ -957,5 +973,6 @@ export const sharedCutReviewCases = [
   ["AC-13", "a new ready job with identical inputs starts undecided after invalid feedback", newReadyCutStartsUndecided],
   ["AC-14", "a later finish retains the accepted decision on superseded A", acceptedDecisionSurvivesLaterFinish],
   ["AC-15", "decideCut leaves the Post and Video revision views unchanged", decisionLeavesRevisionViewsUnchanged],
+  ["SPEC-029", "library progress names the newest ready cut and its decision", progressNamesTheNewestReadyCut],
   ["US-002", "a pending or failed replacement preserves the last ready cut", pendingOrFailedReplacementPreservesCut],
 ];
