@@ -277,10 +277,12 @@ export default function Studio() {
   const confirmTopicExit = () => confirmOutputsDiscard() &&
     (!pendingNotes || window.confirm("Discard unfinished research or brief direction?"));
   const preventNoteLoss = useEffectEvent((e:BeforeUnloadEvent)=>{
-    if (pendingNotes) e.preventDefault();
+    // Leaving can also cut off a save in progress or lose a typed new name.
+    const renaming = detail !== null && detailMode === "rename" && renameTitle !== detail.title;
+    if (pendingNotes || renaming || pendingRef.current) e.preventDefault();
   });
 
-  const restorePage = useEffectEvent(() => {
+  const restorePage = useEffectEvent((back = false) => {
     const params = new URLSearchParams(location.search);
     const id = params.get("topic");
     const which = params.has("archive") ? "archived" : "active";
@@ -294,7 +296,11 @@ export default function Studio() {
       resetDirection();
       resetBriefView();
     }
-    if (!id) return;
+    if (!id) {
+      // Back and Forward can land on either list, so show the one named.
+      if (back && which !== collection) showCollection(which);
+      return;
+    }
     const list = collections[which];
     if (list.status === "idle") {
       setCollection(which);
@@ -311,7 +317,7 @@ export default function Studio() {
             (match.format !== "Post" && (target === "video" || target === "media" || target === "narration" || target === "preview"))) {
           navigate(target);
         }
-      } else history.replaceState(null, "", location.pathname);
+      } else history.replaceState(null, "", location.pathname + (which === "archived" ? "?archive=1" : ""));
     }
   });
 
@@ -343,7 +349,7 @@ export default function Studio() {
   });
 
   useEffect(() => {
-    const back = () => restorePage();
+    const back = () => restorePage(true);
     const escape = (e: KeyboardEvent) => onEscape(e);
     const preventLoss = (e: BeforeUnloadEvent) => {
       if (outputsDirty.current || motionWarning.current) e.preventDefault();
@@ -534,7 +540,10 @@ export default function Studio() {
       if (pendingRef.current || !confirmTopicExit()) return;
       leaveDetail();
     }
-    if (which === collection) return;
+    if (which !== collection) showCollection(which);
+  }
+
+  function showCollection(which: Collection) {
     recoveryToken.current += 1;
     setCollection(which);
     const state = collections[which];

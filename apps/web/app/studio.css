@@ -604,6 +604,10 @@ footer {
   }
 }
 @media (max-width: 900px) {
+  /* Focused controls scroll clear of the bottom bar. */
+  html {
+    scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
   /* The rail becomes a bottom bar with the same items. */
   aside {
     inset: auto 0 0;

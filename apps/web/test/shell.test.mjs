@@ -348,3 +348,104 @@ for (const width of [320, 390])
     assert.ok(video.y >= title.y + title.height);
     assert.ok(await fits(page));
   });
+
+for (const [from, to, search] of [
+  ["Topics", "Archive", ""],
+  ["Archive", "Topics", "?archive=1"],
+])
+  test(
+    "Back after leaving a topic from " + from + " for " + to + " shows " + from,
+    async (t) => {
+      const { page, waitForCollection, openTopic } = await studio(
+        t,
+        collections,
+      );
+      const [first, second] = from === "Topics" ? [one, old] : [old, one];
+      await waitForCollection([one.id]);
+      if (from === "Archive") await page.goto(studioBase() + "/?archive=1");
+      await waitForCollection([first.id]);
+      await openTopic(first.id);
+      await item(page, to).click();
+      await waitForCollection([second.id]);
+      await page.goBack();
+      await waitForCollection([first.id]);
+      assert.equal(new URL(page.url()).search, search);
+      await page
+        .getByRole("heading", { level: 1, name: from, exact: true })
+        .waitFor();
+    },
+  );
+
+test("a dead link into the archive still names the archive", async (t) => {
+  const { page, waitForCollection } = await studio(t, collections);
+  await page.goto(studioBase() + "/?topic=" + post(9).id + "&archive=1");
+  await waitForCollection([old.id]);
+  await page.waitForFunction(() => !location.search.includes("topic="));
+  assert.equal(new URL(page.url()).search, "?archive=1");
+});
+
+async function leaveWarning(page) {
+  const types = [];
+  page.once("dialog", (dialog) => {
+    types.push(dialog.type());
+    return dialog.dismiss();
+  });
+  await item(page, "Social studio").click();
+  return types;
+}
+
+test("Social studio asks before dropping a typed topic name", async (t) => {
+  const { page, waitForCollection, openTopic, button } = await studio(
+    t,
+    collections,
+  );
+  await waitForCollection([one.id]);
+  await openTopic(one.id);
+  await button("Rename").click();
+  const name = page.locator('[data-role="topic-detail"] input');
+  await name.fill("A better name");
+  assert.deepEqual(await leaveWarning(page), ["beforeunload"]);
+  assert.equal(await name.inputValue(), "A better name");
+});
+
+test("Social studio asks while a topic change is still saving", async (t) => {
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const { page, waitForCollection, openTopic, button } = await studio(t, {
+    ...collections,
+    intercept: async ({ request }) => {
+      if (request.method() === "GET") return false;
+      await gate.promise;
+      return false;
+    },
+  });
+  await waitForCollection([one.id]);
+  await openTopic(one.id);
+  await button("Archive topic").click();
+  await page.locator('[data-role="write-confirm"]').click();
+  await page.getByText("Archiving…").waitFor();
+  assert.deepEqual(await leaveWarning(page), ["beforeunload"]);
+});
+
+test("keyboard focus is never left behind the phone bar", async (t) => {
+  const many = Array.from({ length: 8 }, (_, i) => post(i + 1, "Topic " + i));
+  const { page, waitForCollection } = await studio(t, {
+    active: many,
+    width: 390,
+    height: 700,
+  });
+  await waitForCollection(many.map((topic) => topic.id));
+  await page.getByLabel("Search topics").focus();
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press("Tab");
+    const hidden = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!el.closest("main")) return false;
+      const bar = document.querySelector("#studio-rail");
+      return (
+        el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top
+      );
+    });
+    assert.equal(hidden, false, "hidden after " + (i + 1) + " tabs");
+  }
+});
