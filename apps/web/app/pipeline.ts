@@ -1,0 +1,204 @@
+import type {
+  Format,
+  OutputProgress,
+  PreviewView,
+  Style,
+  TopicProgress,
+} from "@veyra/contracts";
+
+export type StageKey =
+  "research" | "brief" | "post" | "video" | "media" | "narration" | "preview";
+/** A null state means nothing is known, so the row claims nothing. */
+export type Stage = { key: StageKey; detail: string; state: string | null };
+
+export type Production = {
+  preview: PreviewView;
+  /** Finished takes that no scene uses yet. */
+  takes: number;
+  /** The decision on the last finished cut, or null without one. */
+  decision: "Approved" | "Changes requested" | "Pending" | null;
+};
+export type VideoFacts = {
+  version: number | null;
+  /** Null while there is no script or it is plain text. */
+  scenes: { count: number; seconds: number } | null;
+  style: Style | null;
+  production: Production | null;
+};
+export type Facts = {
+  /** The shared progress has not settled yet. */
+  loading?: boolean;
+  /** Shared, coarse and quick. Stands in until the topic's own reads arrive. */
+  progress?: TopicProgress;
+  research?: { sources: number; verified: number };
+  video?: VideoFacts | "failed";
+};
+
+type Row = [detail: string, state: string | null];
+const UNKNOWN: Row = ["Could not check", null];
+const CHECKING: Row = ["Checking…", null];
+const missing = ({ loading }: Facts) => (loading ? CHECKING : UNKNOWN);
+const count = (n: number, one: string) => n + " " + one + (n === 1 ? "" : "s");
+
+function research(facts: Facts): Row {
+  const { research: own, progress } = facts;
+  if (own) {
+    if (!own.sources) return ["No sources yet", "Not started"];
+    return [
+      count(own.sources, "source") +
+        ", " +
+        (own.verified
+          ? count(own.verified, "verified claim")
+          : "no verified claims"),
+      own.verified ? "Ready" : "In progress",
+    ];
+  }
+  if (!progress) return missing(facts);
+  if (progress.verified) return ["Verified evidence", "Ready"];
+  return progress.hasSource
+    ? ["Research started", "In progress"]
+    : ["No sources yet", "Not started"];
+}
+
+function brief(facts: Facts): Row {
+  const { progress } = facts;
+  if (!progress) return missing(facts);
+  if (progress.brief !== null)
+    return ["Brief " + progress.brief + " confirmed", "Ready"];
+  return progress.Post?.needsReview || progress.Video?.needsReview
+    ? ["Evidence changed", "Needs recheck"]
+    : ["Not confirmed yet", "Not started"];
+}
+
+function editorial(head: OutputProgress) {
+  if (head.needsReview) return "Needs recheck";
+  return head.status === "In review" ? "Needs review" : head.status;
+}
+
+function post(facts: Facts): Row {
+  const { progress } = facts;
+  if (!progress) return missing(facts);
+  return progress.Post
+    ? ["Revision " + progress.Post.version, editorial(progress.Post)]
+    : ["No post yet", "Not started"];
+}
+
+function storyboard(facts: Facts): Row {
+  const { progress, video } = facts;
+  if (!progress) return missing(facts);
+  if (!progress.Video) return ["No storyboard yet", "Not started"];
+  const revision = "Revision " + progress.Video.version;
+  // The two reads can straddle a save, so only describe a matching revision.
+  const own =
+    video && video !== "failed" && video.version === progress.Video.version
+      ? video
+      : null;
+  return [
+    revision +
+      (!own
+        ? ""
+        : own.scenes
+          ? ", " +
+            count(own.scenes.count, "scene") +
+            ", " +
+            count(own.scenes.seconds, "second")
+          : ", plain text"),
+    editorial(progress.Video),
+  ];
+}
+
+function visuals({ style, production }: VideoFacts) {
+  const { visuals: ids, visualMimes } = production!.preview;
+  return ids.filter(
+    (id, i) =>
+      id && (style !== "Documentary" || visualMimes?.[i] === "video/mp4"),
+  ).length;
+}
+
+function media(video: VideoFacts): Row {
+  const n = visuals(video);
+  return [
+    n +
+      " of 5 scenes have " +
+      (video.style === "Documentary" ? "a clip" : "media"),
+    n === 5
+      ? "Ready"
+      : n
+        ? "In progress"
+        : video.style === "Simple"
+          ? "Optional"
+          : "Not started",
+  ];
+}
+
+const voices = ({ production }: VideoFacts) =>
+  production!.preview.selected.filter(Boolean).length;
+
+function narration(video: VideoFacts): Row {
+  const { preview, takes } = video.production!;
+  const chosen = voices(video);
+  if (preview.audioId) return ["Audio file chosen", "Ready"];
+  if (chosen)
+    return [
+      chosen + " of 5 scenes have a voice",
+      chosen === 5 ? "Ready" : "In progress",
+    ];
+  return takes
+    ? [count(takes, "take") + " to listen to", "In progress"]
+    : ["No voice yet", "Not started"];
+}
+
+function preview(video: VideoFacts, stale: boolean): Row {
+  const { preview: view, decision } = video.production!;
+  const latest = view.latest?.state;
+  if (latest === "queued" || latest === "running")
+    return ["Rendering", "In progress"];
+  if (view.lastReady) {
+    if (stale) return ["Evidence changed", "Needs recheck"];
+    if (decision === "Approved") return ["Cut approved", "Approved"];
+    if (decision === "Changes requested")
+      return ["Changes requested on the cut", "Changes requested"];
+    return ["Cut ready to watch", "Needs review"];
+  }
+  if (latest === "failed" || latest === "interrupted")
+    return ["Last render did not finish", "Needs attention"];
+  const looks = video.style === "Simple" || visuals(video) === 5;
+  const sounds = !!view.audioId || voices(video) === 5;
+  return [
+    looks && sounds
+      ? "Ready to render"
+      : looks
+        ? "Waiting for narration"
+        : sounds
+          ? "Waiting for media"
+          : "Waiting for media and narration",
+    "Not started",
+  ];
+}
+
+/** What each stage of a topic holds and where it stands. Hints, not permission. */
+export function stages(format: Format, facts: Facts): Stage[] {
+  const { video } = facts;
+  const made = (describe: (video: VideoFacts) => Row): Row => {
+    if (!video) return CHECKING;
+    if (video === "failed") return UNKNOWN;
+    if (!video.scenes) return ["Needs a saved storyboard", "Not started"];
+    return video.production ? describe(video) : UNKNOWN;
+  };
+  const rows: [StageKey, Row][] = [
+    ["research", research(facts)],
+    ["brief", brief(facts)],
+  ];
+  if (format !== "Video") rows.push(["post", post(facts)]);
+  if (format !== "Post")
+    rows.push(
+      ["video", storyboard(facts)],
+      ["media", made(media)],
+      ["narration", made(narration)],
+      [
+        "preview",
+        made((v) => preview(v, !!facts.progress?.Video?.needsReview)),
+      ],
+    );
+  return rows.map(([key, [detail, state]]) => ({ key, detail, state }));
+}
