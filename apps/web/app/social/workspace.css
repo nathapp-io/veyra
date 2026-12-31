@@ -328,8 +328,10 @@
 .studio-work .studio-top h1 {flex:none;margin-right:auto;white-space:nowrap}
 .studio-work .studio-top .pill {margin-left:0}
 .studio-work .studio-top {margin-bottom:22px}
+.studio-work .studio-actions {display:flex;gap:inherit}
 @media(max-width:640px){
- .studio-work .studio-top > .primary,.studio-work .studio-top > .refresh ~ button {flex:1 1 45%}
+ .studio-work .studio-actions {flex:1 1 100%}
+ .studio-work .studio-actions button {flex:1 1 0;min-width:0;padding:8px}
  .studio-work.composing .studio-top .demo-note {order:3}
 }
 

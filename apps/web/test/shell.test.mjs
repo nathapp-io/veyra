@@ -335,19 +335,35 @@ test("the groups stay on one line on a small phone", async (t) => {
   assert.ok(await fits(page));
 });
 
-for (const width of [320, 390])
-  test("the Social title reads on one line at " + width + " px", async (t) => {
-    const page = await social(t, { width });
-    const title = await page
-      .getByRole("heading", { level: 1, name: "Social studio" })
-      .boundingBox();
-    const video = await tab(page, "Create AI video").boundingBox();
-    const compose = await tab(page, "＋ New post").boundingBox();
-    assert.ok(title.height < 60, "title height " + title.height);
-    assert.equal(Math.round(video.y), Math.round(compose.y));
-    assert.ok(video.y >= title.y + title.height);
-    assert.ok(await fits(page));
-  });
+// Linux and Android fonts run wider than macOS, so cover a wide face as well.
+for (const [width, font] of [
+  [320, ""],
+  [390, ""],
+  [320, "Verdana, 'DejaVu Sans', sans-serif"],
+])
+  test(
+    "the Social title reads on one line at " +
+      width +
+      " px" +
+      (font && " in a wide font"),
+    async (t) => {
+      const page = await social(t, { width });
+      await tab(page, "＋ New post").waitFor();
+      if (font)
+        await page.addStyleTag({
+          content: "* { font-family: " + font + " !important; }",
+        });
+      const title = await page
+        .getByRole("heading", { level: 1, name: "Social studio" })
+        .boundingBox();
+      const video = await tab(page, "Create AI video").boundingBox();
+      const compose = await tab(page, "＋ New post").boundingBox();
+      assert.ok(title.height < 60, "title height " + title.height);
+      assert.equal(Math.round(video.y), Math.round(compose.y));
+      assert.ok(video.y >= title.y + title.height);
+      assert.ok(await fits(page));
+    },
+  );
 
 for (const [from, to, search] of [
   ["Topics", "Archive", ""],

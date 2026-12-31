@@ -451,28 +451,24 @@ export default function Social() {
           </details>
         )}
         {b.live && <span className="pill">Live controls enabled</span>}
-        <button
-          className="refresh"
-          onClick={() => refresh(key)}
-          disabled={busy}
-        >
+        <button onClick={() => refresh(key)} disabled={busy}>
           Refresh
         </button>
-        <button
-          hidden={tab === "Compose"}
-          disabled={!b.accounts.length || busy}
-          onClick={() => compose(undefined, undefined, true)}
-        >
-          Create AI video
-        </button>
-        <button
-          className="primary"
-          hidden={tab === "Compose"}
-          onClick={() => compose()}
-          disabled={!b.accounts.length || busy}
-        >
-          ＋ New post
-        </button>
+        <div className="studio-actions" hidden={tab === "Compose"}>
+          <button
+            disabled={!b.accounts.length || busy}
+            onClick={() => compose(undefined, undefined, true)}
+          >
+            Create AI video
+          </button>
+          <button
+            className="primary"
+            onClick={() => compose()}
+            disabled={!b.accounts.length || busy}
+          >
+            ＋ New post
+          </button>
+        </div>
       </div>
       {dirty && tab !== "Compose" && (
         <button disabled={busy} onClick={() => go("Compose")}>
