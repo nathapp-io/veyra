@@ -11,7 +11,9 @@ delete process.env.VEYRA_DATABASE_URL;
 delete process.env.VEYRA_SOCIAL_OWNER_KEY;
 delete process.env.VEYRA_SOCIAL_LIVE;
 test("concurrent and repeated planner shutdown drains the pool once", async () => {
-  const store = new PlannerStorage("postgresql://test:test@127.0.0.1:5432/test");
+  const store = new PlannerStorage(
+    "postgresql://test:test@127.0.0.1:5432/test",
+  );
   await Promise.all([store.close(), store.close()]);
   await store.close();
   assert.equal(store.durable, true);
@@ -45,6 +47,32 @@ function plan(b, accounts = b.accounts.slice(0, 2)) {
     })),
   };
 }
+test("changing an account's language changes nothing else", () => {
+  let b = fixture();
+  b = changeBoard(b, plan(b));
+  const [first] = b.accounts;
+  const next = changeBoard(b, {
+    op: "language",
+    id: first.id,
+    language: "  Chinese (Simplified) ",
+  });
+  assert.deepEqual(next, {
+    ...b,
+    version: b.version + 1,
+    accounts: b.accounts.map((a) =>
+      a.id === first.id ? { ...a, language: "Chinese (Simplified)" } : a,
+    ),
+  });
+  for (const language of ["", "   ", "x".repeat(51), "Mal\0ay", 7, undefined])
+    assert.throws(
+      () => changeBoard(b, { op: "language", id: first.id, language }),
+      /required fields/,
+    );
+  assert.throws(
+    () => changeBoard(b, { op: "language", id: "missing", language: "Malay" }),
+    /Choose an account/,
+  );
+});
 test("account isolation, schedule changes and stale evidence", () => {
   let b = fixture();
   assert.throws(() => changeBoard(b, plan(b, b.accounts)));
@@ -104,6 +132,41 @@ test("receipt normalization, metrics zero, independent inbox", () => {
     closed: true,
   });
   assert.equal(b.inbox[0].closed, true);
+});
+test("a stale language change is refused only for the changed account", async (t) => {
+  const app = await createApp();
+  t.after(() => app.close());
+  await app.init();
+  const api = app.getHttpAdapter().getInstance();
+  const send = (version, change) =>
+    api.inject({
+      method: "POST",
+      url: "/social",
+      payload: { version, change },
+    });
+  let b = (await api.inject("/social")).json().data;
+  b = (await send(b.version, { op: "brand", name: "Tongues" })).json().data;
+  for (const name of ["One", "Two"])
+    b = (
+      await send(b.version, {
+        op: "account",
+        brand: "Tongues",
+        network: "x",
+        name,
+        language: "English",
+      })
+    ).json().data;
+  const [one, two] = b.accounts.slice(-2).map((a) => a.id);
+  const language = (id, to) =>
+    send(b.version, { op: "language", id, language: to });
+  assert.equal((await language(one, "Malay")).statusCode, 200);
+  assert.equal((await language(one, "English")).statusCode, 409);
+  const last = (await language(two, "Malay")).json();
+  assert.equal(last.ret, 0);
+  assert.deepEqual(
+    last.data.accounts.slice(-2).map((a) => a.language),
+    ["Malay", "Malay"],
+  );
 });
 test("owner and API version conflicts", async (t) => {
   const secret = "a".repeat(32);

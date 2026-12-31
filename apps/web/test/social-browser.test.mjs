@@ -45,7 +45,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByLabel("Starting copy").fill("First variant");
   await page.getByLabel("Instagram · English · English").check();
   await page.getByLabel("Instagram · Malay · English").check();
-  await page.getByLabel("Copy for Malay").fill("Second variant");
+  await page.getByLabel("Caption for Malay").fill("Second variant");
   const malay = page.getByLabel("Instagram · Malay · English");
   const time = page.getByLabel("Time for Malay");
   const originalTime = await time.inputValue();
@@ -79,11 +79,13 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await malay.check();
   assert.equal(await time.inputValue(), "2031-03-01T10:45");
   assert.equal(
-    await page.getByLabel("Copy for Malay").inputValue(),
+    await page.getByLabel("Caption for Malay").inputValue(),
     "Second variant",
   );
-  const suggest = page.getByRole("button", { name: "Suggest variant" }).nth(1);
+  const suggest = page.getByRole("button", { name: "Improve Malay" });
+  const adapt = page.getByRole("button", { name: "Adapt for this account" });
   await suggest.click();
+  await adapt.click();
   await page.locator("dialog textarea:focus").waitFor();
   await page.keyboard.press("Tab");
   assert.ok(await page.locator("dialog :focus").count());
@@ -91,6 +93,7 @@ test("mobile social planner, calendar, manual receipt, measurement, private repl
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   assert.ok(await suggest.evaluate((el) => el === document.activeElement));
   await suggest.click();
+  await adapt.click();
   const prompt = await page
     .getByRole("dialog")
     .getByRole("textbox")
@@ -444,7 +447,7 @@ test("two brands, five destinations, scheduler warnings and isolated variants", 
   await page.getByLabel("Title", { exact: true }).fill("Launch");
   await page.getByLabel("Starting copy").fill("Group copy");
   await click("All five");
-  await page.getByLabel("Copy for Channel1").fill("Second Instagram");
+  await page.getByLabel("Caption for Channel1").fill("Second Instagram");
   await click("Schedule 5 reminders");
   await page
     .locator("p")
@@ -1165,11 +1168,13 @@ test("workspace media to campaign, preview, calendar and weekly consent", async 
   await page.getByLabel("Title", { exact: true }).fill("Launch");
   await page.getByLabel("Starting copy").fill("Growing herbs");
   await page.getByLabel("Instagram · Mint · English").check();
-  await page.getByLabel("Copy for Mint").fill("Growing herbs #growing");
+  await page.getByLabel("Caption for Mint").fill("Growing herbs #growing");
+  await click("Show preview");
   await page
     .locator(".variant.instagram")
     .getByText("Growing herbs #growing")
     .waitFor();
+  await click("Improve Mint");
   await click("Suggest hashtags");
   assert.ok(
     await page.getByRole("button", { name: "Send to model" }).isDisabled(),

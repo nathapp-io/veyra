@@ -231,6 +231,7 @@ export type SocialChange =
     }
   | { op: "group"; brand: string; name: string; ids: string[] }
   | { op: "toggle"; id: string }
+  | { op: "language"; id: string; language: string }
   | {
       op: "plan";
       video?: { topic: string } | { style: "Color" | "Simple" | "Documentary" };
