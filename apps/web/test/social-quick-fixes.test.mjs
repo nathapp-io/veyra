@@ -103,3 +103,61 @@ for (const [state, text] of [
     await page.getByText(text, { exact: true }).first().waitFor();
     assert.equal(await page.getByText(text, { exact: true }).count(), 2);
   });
+
+const chips = (page) =>
+  page.getByRole("group", { name: "Post counts" }).getByRole("button");
+
+test("count chips hide zeros, stay on one line and toggle the filter", async (t) => {
+  const posts = [
+    delivery(),
+    delivery({ id: "p2", plan: "b", title: "Basil", state: "recorded" }),
+    delivery({ id: "p3", plan: "c", title: "Thyme", state: "scheduled" }),
+  ];
+  const page = await open(t, board({ posts }), "/social?section=Posts");
+  await chips(page).first().waitFor();
+  assert.deepEqual(await chips(page).allTextContents(), [
+    "Drafts · 1",
+    "Scheduled · 1",
+    "Due now · 1",
+    "Recorded · 1",
+  ]);
+  const tops = await chips(page).evaluateAll((all) =>
+    all.map((el) => el.getBoundingClientRect().top),
+  );
+  assert.equal(new Set(tops).size, 1);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  const drafts = page.getByRole("button", { name: "Drafts · 1", exact: true });
+  await drafts.click();
+  assert.equal(await drafts.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByLabel("Status filter").inputValue(), "draft");
+  await page
+    .getByRole("heading", { name: "Basil" })
+    .waitFor({ state: "detached" });
+  await drafts.click();
+  assert.equal(await page.getByLabel("Status filter").inputValue(), "");
+  await page.getByRole("heading", { name: "Basil" }).waitFor();
+});
+test("an active chip stays when its count is zero", async (t) => {
+  const page = await open(
+    t,
+    board({ posts: [delivery()] }),
+    "/social?section=Posts&status=recorded",
+  );
+  await page.getByText("No matching posts").waitFor();
+  assert.deepEqual(await chips(page).allTextContents(), [
+    "Drafts · 1",
+    "Recorded · 0",
+  ]);
+});
+test("a board without posts shows no counts", async (t) => {
+  const page = await open(t, board(), "/social?section=Posts");
+  await page.getByText("No matching posts").waitFor();
+  assert.equal(
+    await page.getByRole("group", { name: "Post counts" }).count(),
+    0,
+  );
+});

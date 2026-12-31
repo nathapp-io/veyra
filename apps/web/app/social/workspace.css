@@ -385,3 +385,7 @@
  .studio-work .studio-top .demo-note {margin-left:0}
  .studio-work.composing .studio-top .demo-note {order:3}
 }
+
+.studio-work .count-chips {display:flex;gap:6px;overflow-x:auto;padding:4px;margin:12px 0}
+.studio-work .count-chips button {flex:none;padding:6px 10px;border-radius:22px;font-size:13px;white-space:nowrap}
+.studio-work .count-chips button[aria-pressed=true] {background:#6844ce;border-color:#6844ce;color:white}

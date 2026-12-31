@@ -367,6 +367,29 @@ export default function Social() {
         p.state === status ||
         (status === "due" && due(p))),
   );
+  // A zero count is hidden unless its filter is on, so it can be turned off.
+  const counts = (
+    [
+      ["Drafts", "draft"],
+      ["Scheduled", "scheduled"],
+      ["Due now", "due"],
+      ["Recorded", "recorded"],
+    ] as const
+  )
+    .map(
+      ([name, s]) =>
+        [
+          name,
+          s,
+          posts.filter(
+            (p) =>
+              (!production || p.production?.topic === production) &&
+              (!campaign || p.campaign === campaign) &&
+              (s === "due" ? due(p) : p.state === s),
+          ).length,
+        ] as const,
+    )
+    .filter(([, s, count]) => count > 0 || status === s);
   const accountOf = (p: Delivery) =>
     b.accounts.find((a) => a.id === p.account)!;
   function changeBrand(s: string) {
@@ -726,30 +749,23 @@ export default function Social() {
         )}
         {(tab === "Posts" || tab === "Calendar") && (
           <>
-            <div className="grid stats">
-              {[
-                ["Drafts", "draft"],
-                ["Scheduled", "scheduled"],
-                ["Due now", "due"],
-                ["Recorded", "recorded"],
-              ].map(([name, s]) => (
-                <button key={s} onClick={() => limit(s)}>
-                  {name}
-                  <strong>
-                    {
-                      posts
-                        .filter(
-                          (p) =>
-                            !production || p.production?.topic === production,
-                        )
-                        .filter((p) => !campaign || p.campaign === campaign)
-                        .filter((p) => (s === "due" ? due(p) : p.state === s))
-                        .length
-                    }
-                  </strong>
-                </button>
-              ))}
-            </div>
+            {counts.length > 0 && (
+              <div
+                className="count-chips"
+                role="group"
+                aria-label="Post counts"
+              >
+                {counts.map(([name, s, count]) => (
+                  <button
+                    key={s}
+                    aria-pressed={status === s}
+                    onClick={() => limit(status === s ? "" : s)}
+                  >
+                    {name + " · " + count}
+                  </button>
+                ))}
+              </div>
+            )}
             {!filtered.length && (
               <div className="box">
                 <h2>No matching posts</h2>
