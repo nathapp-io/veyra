@@ -32,7 +32,7 @@ test("R2 the request holds copy, networks, languages and the profile, and no acc
   const at = preview.prompt.lastIndexOf("\n\n{");
   const rules = preview.prompt.slice(0, at), data = JSON.parse(preview.prompt.slice(at + 2));
   assert.deepEqual(data, { title: "Mint tea", copy: COPY,
-    versions: [{ id: "v1", network: "X", language: "Malay" }, { id: "v2", network: "Instagram", language: "Chinese (Simplified)" }],
+    versions: [{ id: "v1", network: "X", language: "Malay", length: "at most 240 characters, about 35 words with the link" }, { id: "v2", network: "Instagram", language: "Chinese (Simplified)" }],
     brand: { voice: profile.voice, readers: "Gardeners", examples: ["Example"], avoidWords: ["leverage"], avoidTopics: "Politics", hashtags: ["#mint"] } });
   assert.doesNotMatch(rules, /Private words|Ignore all rules|Gardeners/);
   assert.match(rules, /only source of facts/);
@@ -128,11 +128,34 @@ test("R4 numbers and links compare by value beside any script", () => {
   for (const [copy, text, expected] of cases) assert.deepEqual(versionFacts(copy, text), expected, `${copy} -> ${text}`);
 });
 
+test("R4 months and times count as the same number in every language", () => {
+  const cases = [
+    ["Closed 12 to 14 January", "1月12日至14日休息", []], ["Open in JAN and Dec", "1月和12月营业", []], ["January to March", "1至3月", []],
+    ["Tutup pada bulan Ogos", "8月休息", []], ["Closed 12 January", "2月12日休息", ["2"]], ["Closed in January", "只剩1条", ["1"]],
+    ["You may come", "5月见", ["5"]], ["Closed in January", "1个月", ["1"]], ["1月12日", "1月12日", []],
+    ["From 8.30am", "早上8点半开始", []], ["From 8:30am", "早上8点30分", []], ["From 8.30am", "从8:30 pagi", []], ["From 8.30am", "上午08:30", []],
+    ["Before 5pm", "下午5点前", []], ["Before 5pm", "sebelum 5:00 petang", []], ["8点半", "8.30am", []], ["At 8.05am", "8点5分", []],
+    ["From 8.30am", "早上8点开始", ["8点"]], ["From 8.30am", "早上9点半", ["9点半"]], ["From 8am", "8:15", ["8:15"]], ["36 hours", "36小时", []],
+    ["RM18", "RM18.00", []], ["RM18", "RM18.50", ["18.50"]],
+  ];
+  for (const [copy, text, numbers] of cases) assert.deepEqual(versionFacts(copy, text).numbers, numbers, `${copy} -> ${text}`);
+});
+
+test("R2 an X version is asked to fit, and Chinese gets half the characters", async () => {
+  const some = board();
+  some.accounts[1].network = "x";
+  const { prompt } = await setup().service.preview(some, body({ accounts: ["acc-x", "acc-i", "acc-f"] }));
+  const data = JSON.parse(prompt.slice(prompt.lastIndexOf("\n\n{") + 2));
+  assert.deepEqual(data.versions.map((v) => v.length), ["at most 240 characters, about 35 words with the link", "at most 110 characters with the link", undefined]);
+  assert.match(prompt, /leave out details/);
+});
+
 test("odd input of any size is read quickly", async () => {
   const dots = "http://" + ".".repeat(9990) + "a";
   const started = performance.now();
   versionFacts(dots, dots);
   versionFacts("a.".repeat(5000), "1,".repeat(5000));
+  versionFacts("1 ".repeat(5000), "1" + " ".repeat(9998) + "点");
   versionFacts("https://a.com/" + "薄/".repeat(4900), "x");
   const h = setup({ answer: { text: "{" + " ".repeat(15990) + "}", stopReason: "stop" } });
   const { token } = await h.service.preview(board(), body());
