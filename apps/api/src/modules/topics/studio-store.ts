@@ -15,6 +15,8 @@ export interface StudioStartInput {
   topicId: string | null;
   topic: TopicInput;
   expectedHeads: StudioHeads;
+  /** The brand of a new topic, dropped when it was deleted meanwhile. */
+  brandId?: string;
   /** Preparation's guard; null only when atomically creating a new topic. */
   expectedScopeDigest: string | null;
   consent: { inputDigest: string; expiresAt: number };
@@ -634,7 +636,8 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
             state.summaries.some(run => run.status !== "stopped") ||
             studioCanonical(normalized.expectedHeads) !== studioCanonical(state.scope?.heads ?? { Post: null, Video: null }) ||
             (state.scope && studioCanonical(topicInput(state.scope.topic)) !== studioCanonical(topicInput(normalized.topic)))) return conflict;
-        const topic = state.scope?.topic ?? { ...topicInput(normalized.topic), id: randomUUID() };
+        const topic = state.scope?.topic ?? { ...topicInput(normalized.topic), id: randomUUID(),
+          ...(normalized.brandId === undefined ? {} : { brandId: normalized.brandId }) };
         if (!state.scope) state.newTopic = topic;
         const run: StudioRun = {
           topicId: topic.id, runId: randomUUID(), version: 1,

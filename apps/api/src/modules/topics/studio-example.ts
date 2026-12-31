@@ -1,3 +1,4 @@
+import { usedWords } from "../brands/avoided-words";
 import type { StudioCandidate, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
 import { missingWords, nearMiss, repeatedStretches, stem, terms } from "./studio-terms";
 import { studioLatestCandidate, type StudioRun } from "./studio-store";
@@ -40,5 +41,6 @@ export function studioWordCheck(post: StudioCandidate | null, video: StudioCandi
     if (meant === null) unfamiliar.push(word); else typos.push({ word, meant });
   }
   const brief = studioLatestCandidate(run, "Brief");
-  return { typos, unfamiliar, ...(brief?.output === "Brief" ? { answer: brief.brief.answer } : {}), repeats: post?.output === "Post" ? repeatedStretches(post.blocks.map(block => block.text)) : [] };
+  const avoid = run.preparation?.brand?.avoidWords;
+  return { typos, unfamiliar, ...(avoid ? { avoided: usedWords(avoid, texts) } : {}), ...(brief?.output === "Brief" ? { answer: brief.brief.answer } : {}), repeats: post?.output === "Post" ? repeatedStretches(post.blocks.map(block => block.text)) : [] };
 }
