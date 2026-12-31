@@ -45,6 +45,32 @@ function plan(b, accounts = b.accounts.slice(0, 2)) {
     })),
   };
 }
+test("changing an account's language changes nothing else", () => {
+  let b = fixture();
+  b = changeBoard(b, plan(b));
+  const [first] = b.accounts;
+  const next = changeBoard(b, {
+    op: "language",
+    id: first.id,
+    language: "  Chinese (Simplified) ",
+  });
+  assert.deepEqual(next, {
+    ...b,
+    version: b.version + 1,
+    accounts: b.accounts.map((a) =>
+      a.id === first.id ? { ...a, language: "Chinese (Simplified)" } : a,
+    ),
+  });
+  for (const language of ["", "   ", "x".repeat(51), "Mal\0ay", 7, undefined])
+    assert.throws(
+      () => changeBoard(b, { op: "language", id: first.id, language }),
+      /required fields/,
+    );
+  assert.throws(
+    () => changeBoard(b, { op: "language", id: "missing", language: "Malay" }),
+    /Choose an account/,
+  );
+});
 test("account isolation, schedule changes and stale evidence", () => {
   let b = fixture();
   assert.throws(() => changeBoard(b, plan(b, b.accounts)));
@@ -126,6 +152,10 @@ test("owner and API version conflicts", async (t) => {
     1,
   );
   assert.equal((await send({ op: "brand", name: "Old" })).statusCode, 409);
+  assert.equal(
+    (await send({ op: "language", id: "any", language: "Malay" })).statusCode,
+    409,
+  );
   assert.equal(
     (
       await api.inject({

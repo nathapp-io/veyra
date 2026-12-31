@@ -6,7 +6,15 @@ import type {
   SocialAsset,
   SocialView,
 } from "@veyra/contracts";
-import { form, label, local, request, value, type Save } from "./shared";
+import {
+  form,
+  label,
+  local,
+  request,
+  value,
+  type Save,
+  type Use,
+} from "./shared";
 import { Health } from "./health";
 import { Accounts } from "./accounts";
 import { Composer } from "./composer";
@@ -20,6 +28,7 @@ import { Reports } from "./reports";
 import { useDeliveryDrafts } from "./delivery-editor";
 import { Calendar, Campaigns, Overview } from "./workspace";
 import { Library } from "./library";
+import { withHashtags } from "./suggestion";
 import { SocialNav, isSection, type Section } from "./navigation";
 import "./social.css";
 import "./workspace.css";
@@ -89,7 +98,11 @@ export default function Social() {
   const [receipt, announce] = useState("");
   const message = useRef<HTMLParagraphElement>(null);
   const [promptOpen, openPrompt] = useState(false);
-  function preview(text: string) {
+  const [use, offer] = useState<Use>();
+  // The review is modal, so the caption cannot change while it is open.
+  const improved = use && answer ? use.merge(use.caption, answer) : null;
+  function preview(text: string, target?: Use) {
+    offer(target);
     warn("");
     ask(text);
     show("");
@@ -97,6 +110,7 @@ export default function Social() {
   }
   function closePreview() {
     openPrompt(false);
+    offer(undefined);
     ask("");
     show("");
     warn("");
@@ -858,6 +872,29 @@ export default function Social() {
           {answer && (
             <>
               <p>{answer}</p>
+              {improved !== null && (
+                <>
+                  <h3>Caption after this change</h3>
+                  <p className="improved">{improved}</p>
+                  <button
+                    className="primary"
+                    onClick={(e) => {
+                      e.currentTarget.closest("dialog")?.close();
+                      closePreview();
+                      use!.apply(improved);
+                    }}
+                  >
+                    Use this
+                  </button>
+                </>
+              )}
+              {use && improved === null && (
+                <p>
+                  {use.merge === withHashtags
+                    ? "This answer has no new hashtags."
+                    : "This answer has no caption to use."}
+                </p>
+              )}
               <button
                 onClick={() =>
                   void run(() => navigator.clipboard.writeText(answer))

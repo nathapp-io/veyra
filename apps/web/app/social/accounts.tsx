@@ -9,6 +9,7 @@ import {
   type Save,
   type Sync,
 } from "./shared";
+import { languageChoices } from "./languages";
 
 export function Accounts({
   b,
@@ -90,7 +91,11 @@ export function Accounts({
               </label>
               <label>
                 Language
-                <input required name="language" defaultValue="English" />
+                <select name="language" aria-label="Language">
+                  {languageChoices().map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
               </label>
             </div>
             <button>Add account</button>
@@ -101,6 +106,17 @@ export function Accounts({
         <div className="box line" key={a.id}>
           <b>{label(a)}</b>
           <span>{a.brand}</span>
+          <select
+            aria-label={"Language for " + a.name}
+            value={a.language}
+            onChange={(e) =>
+              save({ op: "language", id: a.id, language: e.target.value })
+            }
+          >
+            {languageChoices(a.language).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
           <button onClick={() => save({ op: "toggle", id: a.id })}>
             {a.paused ? "Resume account" : "Pause account"}
           </button>

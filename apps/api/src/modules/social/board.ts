@@ -287,6 +287,11 @@ export function changeBoard(
       groups.push({ brand: c.brand, name, ids: [...c.ids] });
       break;
     }
+    case "language": {
+      // Saved captions, schedules and connections keep their own state.
+      account(c.id).language = field(c.language, 50);
+      break;
+    }
     case "toggle": {
       const a = account(c.id);
       a.paused = !a.paused;

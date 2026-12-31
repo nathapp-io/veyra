@@ -323,7 +323,8 @@ export class SocialController {
       targets.push("Conversation:" + c.id);
     if (c?.op === "reconcile")
       targets.push("Post:" + c.id, "Post:" + c.receiptId);
-    if (c?.op === "toggle") targets.push("Account:" + c.id);
+    if (c?.op === "toggle" || c?.op === "language")
+      targets.push("Account:" + c.id);
     if (
       (c?.op === "schedule" || c?.op === "pause" || c?.op === "cancel") &&
       Array.isArray(c.ids)

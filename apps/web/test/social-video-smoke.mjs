@@ -145,7 +145,7 @@ test("AI review to campaign with FFmpeg, manual scheduling and approved export",
   for (const network of ["instagram", "facebook", "tiktok", "x"])
     await page.getByLabel(new RegExp("Test " + network + " · English")).check();
   await page
-    .getByLabel("Copy for Test x")
+    .getByLabel("Caption for Test x")
     .fill("Synthetic account-specific tour");
   await click("Save video drafts");
   await page.locator(".video-project").first().waitFor();

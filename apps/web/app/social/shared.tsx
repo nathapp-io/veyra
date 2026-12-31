@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import type { Merge } from "./suggestion";
 import type { Account, SocialChange, Result } from "@veyra/contracts";
 export const networks = {
   instagram: "Instagram",
@@ -45,7 +46,13 @@ export async function request<T>(
   return result.data;
 }
 export type Save = (change: SocialChange, after?: () => void) => void;
-export type Ask = (prompt: string) => void;
+/** How the review may turn an answer into the caption it was asked for. */
+export type Use = {
+  caption: string;
+  merge: Merge;
+  apply: (caption: string) => void;
+};
+export type Ask = (prompt: string, use?: Use) => void;
 export function Destinations({ accounts }: { accounts: Account[] }) {
   return (
     <select required aria-label="Account" name="account">

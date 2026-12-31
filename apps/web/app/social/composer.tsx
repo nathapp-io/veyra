@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type {
   Delivery,
   SocialAsset,
-  Account,
   SocialView,
   Topic,
   RevisionView,
@@ -13,7 +12,6 @@ import {
   label,
   local,
   iso,
-  networks,
   request,
   value,
   type Save,
@@ -21,7 +19,7 @@ import {
 } from "./shared";
 
 import { AssetContent, useAsset } from "./library";
-import { Platform } from "./demo/visuals";
+import { AccountCard } from "./account-card";
 export function Composer({
   b,
   initial,
@@ -453,17 +451,23 @@ export function Composer({
           )}
         </div>
       </div>
-      <div className="grid">
+      <div className="account-cards">
         {chosen.map((k) => {
           const a = b.accounts.find((a) => a.id === k);
           if (!a) return null;
           return (
-            <Variant
+            <AccountCard
               key={k}
               a={a}
               draft={variants[k]!}
               update={(draft) =>
                 setVariants((prev) => ({ ...prev, [k]: draft }))
+              }
+              setCaption={(caption) =>
+                setVariants((prev) => ({
+                  ...prev,
+                  [k]: { ...prev[k]!, caption },
+                }))
               }
               reset={() =>
                 setVariants((prev) => ({
@@ -526,121 +530,5 @@ export function Composer({
         <span>Nothing posts automatically.</span>
       </div>
     </form>
-  );
-}
-function Variant({
-  a,
-  draft,
-  update,
-  reset,
-  ask,
-  attached,
-}: {
-  a: Account;
-  draft: { caption: string; at: string };
-  update: (draft: { caption: string; at: string }) => void;
-  reset: () => void;
-  ask: Ask;
-  attached?: ReturnType<typeof useAsset>;
-}) {
-  const k = a.id,
-    caption = draft.caption,
-    edit = (caption: string) => update({ ...draft, caption });
-  return (
-    <div className="box">
-      <h3>
-        <Platform network={a.network} /> {label(a)}
-      </h3>
-      <button
-        type="button"
-        onClick={() => {
-          if (
-            confirm("Replace this caption and time with the starting values?")
-          )
-            reset();
-        }}
-      >
-        Reset to starting values
-      </button>
-      <textarea
-        name={k}
-        required
-        value={caption}
-        onChange={(e) => edit(e.target.value)}
-        aria-label={"Copy for " + a.name}
-      />
-      <input
-        name={"at" + k}
-        type="datetime-local"
-        required
-        value={draft.at}
-        onChange={(e) => update({ ...draft, at: e.target.value })}
-        aria-label={"Time for " + a.name}
-      />
-      <button
-        type="button"
-        onClick={(event) =>
-          ask(
-            "Adapt the following copy for " +
-              networks[a.network] +
-              " in " +
-              a.language +
-              ". Preserve factual claims. Return only the caption.\n" +
-              value(new FormData(event.currentTarget.form!), k),
-          )
-        }
-      >
-        Suggest variant
-      </button>
-      <button
-        type="button"
-        onClick={() =>
-          ask(
-            "Suggest three relevant hashtags for " +
-              networks[a.network] +
-              " in " +
-              a.language +
-              ". Return only hashtags.\n" +
-              caption,
-          )
-        }
-      >
-        Suggest hashtags
-      </button>
-      <p>
-        {Array.from(caption).length} characters · Approximate{" "}
-        {networks[a.network]} preview
-      </p>
-      <article className={"variant " + a.network}>
-        <b>{a.name}</b>
-        {["facebook", "x"].includes(a.network) && <p>{caption}</p>}
-        {(attached || ["instagram", "tiktok"].includes(a.network)) && (
-          <div>
-            {attached ? (
-              attached.src ? (
-                attached.movie ? (
-                  <video
-                    aria-label="Video preview"
-                    src={attached.src}
-                    controls
-                    playsInline
-                    preload="none"
-                  />
-                ) : (
-                  <img src={attached.src} alt="Media in post" />
-                )
-              ) : attached.error ? (
-                "Media unavailable"
-              ) : (
-                "Loading…"
-              )
-            ) : (
-              "Add media when posting"
-            )}
-          </div>
-        )}
-        {!["facebook", "x"].includes(a.network) && <p>{caption}</p>}
-      </article>
-    </div>
   );
 }
