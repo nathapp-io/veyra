@@ -101,6 +101,21 @@ test("AC-4 conflicting evidence yields a source decision with exact source links
   assert.match(result.nextAction.label, /Choose sources/);
   assert.deepEqual(result.citations.map(c => c.quote), [quote, "Aster stores 99 units."]);
 });
+test("a source decision shows only the quotes that clash", async () => {
+  const f = await fixture("evidence");
+  f.input.preparation.excerpts.push({ id: "source-2", title: "Contradiction", citation: "Fixture 2", text: "Aster stores 99 units. Birch is older." });
+  f.value.citations.push({ id: "c2", excerptId: "source-2", quote: "Aster stores 99 units." }, { id: "c3", excerptId: "source-2", quote: "Birch is older." });
+  f.value.conflicts = [{ citations: ["c2", "c1"], reason: "Incompatible Aster outcomes" }];
+  const result = await blocked(f, "source-decision");
+  assert.deepEqual(result.citations.map(c => c.id), ["c1", "c2"]);
+});
+test("every stage is told that a rule and its exception do not conflict", () => {
+  for (const stage of ["evidence", "brief", "post", "storyboard"]) {
+    const shape = studioWritingShape(stage, { format: "Both", title: "Synthetic topic" });
+    assert.match(shape, /cannot both be true/);
+    assert.match(shape, /general rule and its exception/);
+  }
+});
 test("AC-5 writeStage without a cited premise blocks a factual paragraph", async () => {
   for (const block of [{ kind: "factual", text: "An unsupported fact", citations: [] }, { kind: "plain", text: "A fact disguised as plain copy" }]) {
     const f = await fixture("post"); f.value.blocks = [block]; await blocked(f, "ungrounded");
