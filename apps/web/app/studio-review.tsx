@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioPackageSelection, StudioPrepare, StudioSceneGraphic } from "@veyra/contracts";
+import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioEvidence, StudioPackageSelection, StudioPrepare, StudioSceneGraphic } from "@veyra/contracts";
 import { correctionBody, correctionChanged, StudioCorrection, StudioDrawingCorrection, UnsavedCorrection, type Correction } from "./studio-correction";
+import { canTick, CheckEvidence, quoteKey, validEvidence } from "./studio-evidence";
 import { decodeStoryboard, storyboardSceneName } from "./storyboard";
 
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -77,22 +78,11 @@ async function request(url: string, body?: unknown): Promise<unknown> {
 }
 
 type Head = {id: string; version: number; text: string; status: string};
-type Snapshot = {id: string; claims: {id: string; text: string; citation: string}[]};
-type Metadata = {heads: Partial<Record<OutputKind, Head | null>>; snapshot: Snapshot | null};
+type Metadata = {heads: Partial<Record<OutputKind, Head | null>>; evidence: StudioEvidence};
 
-async function metadata(base: string, kinds: OutputKind[], topicId: string): Promise<Metadata> {
-  const brief = await request(base + "/brief");
-  if (!object(brief) || !Array.isArray(brief.history) || !Array.isArray(brief.verified)) throw Error("Could not confirm the current evidence snapshot.");
-  const latest: unknown = brief.history[0]; let snapshot: Snapshot | null = null;
-  if (latest !== undefined) {
-    if (!object(latest) || typeof latest.needsReview !== "boolean" || !object(latest.snapshot) || !uuid(latest.snapshot.id) || latest.snapshot.topicId !== topicId || !Array.isArray(latest.snapshot.evidence)) throw Error("Invalid evidence snapshot.");
-    const claims: Snapshot["claims"] = [];
-    for (const e of latest.snapshot.evidence) {
-      if (!object(e) || !uuid(e.claimId) || typeof e.text !== "string" || typeof e.value !== "string") throw Error("Invalid evidence reference.");
-      if (brief.verified.some(c => object(c) && c.claimId === e.claimId)) claims.push({id: e.claimId, text: e.text, citation: e.value});
-    }
-    if (!latest.needsReview) snapshot = {id: latest.snapshot.id, claims};
-  }
+async function metadata(base: string, route: string, kinds: OutputKind[], topicId: string, runId: string): Promise<Metadata> {
+  const evidence = await request(route + "/evidence");
+  if (!validEvidence(evidence, topicId, runId)) throw Error("Could not confirm what these drafts cite.");
   const heads: Metadata["heads"] = {};
   await Promise.all(kinds.map(async kind => {
     const view = await request(`${base}/outputs/${kind}/revisions`);
@@ -103,7 +93,7 @@ async function metadata(base: string, kinds: OutputKind[], topicId: string): Pro
       !(h.editorial === undefined || (object(h.editorial) && ["In review", "Approved", "Changes requested"].includes(String(h.editorial.status))))) throw Error("Invalid saved head.");
     heads[kind] = {id: h.revision.id, version: Number(h.revision.version), text: h.revision.text, status: h.needsReview ? "Recheck evidence" : object(h.editorial) ? String(h.editorial.status) : "Draft"};
   }));
-  return {heads, snapshot};
+  return {heads, evidence};
 }
 
 export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPreparation}: {
@@ -118,7 +108,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const brief = run.candidates.brief?.output === "Brief" ? run.candidates.brief : null;
   const [selected, setSelected] = useState<OutputKind[]>(() => kinds.filter(k => k === "Post" ? post !== null : video !== null && !!run.renderJobId));
   const [data, setData] = useState<Metadata | null>(null);
-  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const [checked, setChecked] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [correction, setCorrection] = useState<Correction | null>(null);
   // A run blocked for missing footage recovers through a style change first.
@@ -138,11 +128,17 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const identity = `${run.runId}:${run.version}`;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
-  const dirty = text.length > 0 || (correction !== null && correctionChanged(correction));
+  const dirty = text.length > 0 || checked.length > 0 || (correction !== null && correctionChanged(correction));
   useEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   useEffect(() => {
-    const seq = ++generation.current; setData(null); setConfirmed([]); setPreview(null); setCutChecked(false); setCutReady(false);
-    void metadata(base, kinds, run.topicId).then(value => { if (mounted.current && seq === generation.current) setData(value); })
+    const seq = ++generation.current; setData(null); setPreview(null); setCutChecked(false); setCutReady(false);
+    void metadata(base, route, kinds, run.topicId, run.runId).then(value => {
+      if (!mounted.current || seq !== generation.current) return;
+      setData(value);
+      // A tick holds only while the same quote still waits for one.
+      const open = value.evidence.quotes.filter(canTick).map(quoteKey);
+      setChecked(keys => keys.filter(key => open.includes(key)));
+    })
       .catch(failure => { if (mounted.current && seq === generation.current) { setLocked(true); setError(failure instanceof Error ? failure.message : "Could not read review inputs."); } });
   }, [identity, reload]);
   useEffect(() => { if (preview) consentHeading.current?.focus(); }, [preview]);
@@ -204,9 +200,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
   const picked = kinds.filter(k => selected.includes(k));
   const selection = picked.length === 2 ? "Both" : picked[0];
   const headPost = data?.heads.Post, headVideo = data?.heads.Video;
-  const snapshot = data?.snapshot;
   const disabled = pending || locked || uncertain !== null;
-  const canSave = snapshot && picked.length > 0 && picked.every(k => k === "Post" ? post : video && run.renderJobId);
   const canApprove = picked.length > 0 && picked.every(k => data?.heads[k] && !["Changes requested", "Recheck evidence"].includes(data.heads[k]!.status));
   const file = (name: string) => run.files.find(f => f.name === name)?.href;
   const candidateKey = (candidate: { output: OutputKind | "Brief"; version: number }) => `${candidate.output}:${candidate.version}`;
@@ -330,13 +324,8 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
         <button className="primary" type="button" disabled={disabled || !preview.value.provider || !preview.value.change || preview.value.blockers.some(b => b.code === "clarification" || b.code === "setup-required") || Date.parse(preview.value.expiresAt) <= Date.now()} onClick={() => void action({kind: "revise", requestId: preview.requestId, expectedVersion: preview.version, token: preview.value.token, change: preview.value.change!.change})}>Confirm change</button>
       </section>}
     </section>
-    <section aria-label="Save reviewed drafts"><h3>Confirm evidence, then save drafts</h3>
-      <p>Only already verified claims in the current confirmed snapshot can be confirmed here. To verify claims or confirm the brief, use Research and Brief in Edit details.</p>
-      {!data && <p>Checking current snapshots and saved heads…</p>}
-      {data && !snapshot && <p>No current eligible snapshot. Review evidence and confirm the brief before saving.</p>}
-      {snapshot?.claims.map(c => <label key={c.id}><input type="checkbox" disabled={pending} aria-label={`Confirm claim: ${c.text}`} checked={confirmed.includes(c.id)} onChange={e => setConfirmed(s => e.target.checked ? [...s, c.id] : s.filter(id => id !== c.id))}/>{c.text} · {c.citation}</label>)}
-      <button className="primary" type="button" disabled={disabled || !canSave} onClick={() => snapshot && void action({kind: "save", requestId: crypto.randomUUID(), expectedVersion: run.version, snapshotId: snapshot.id, confirmedClaimIds: confirmed, outputs: picked.map(output => ({output, candidateVersion: output === "Post" ? post!.version : video!.version, expectedHeadId: data?.heads[output]?.id ?? null})), jobId: picked.includes("Video") ? run.renderJobId ?? null : null})}>Save selected drafts</button>
-    </section>
+    <CheckEvidence evidence={data?.evidence ?? null} checked={checked} onCheck={setChecked} picked={picked} available={kinds.filter(k => k === "Post" ? post !== null : video !== null && !!run.renderJobId)} failed={locked && data === null} disabled={disabled}
+      onSave={quotes => void action({kind: "save", requestId: crypto.randomUUID(), expectedVersion: run.version, quotes: quotes.map(({claimId, citation, quote}) => ({claimId, citation, quote})), outputs: picked.map(output => ({output, candidateVersion: output === "Post" ? post!.version : video!.version, expectedHeadId: data?.heads[output]?.id ?? null})), jobId: picked.includes("Video") ? run.renderJobId ?? null : null})} />
     <section aria-label="Final approval"><h3>Approve precise saved heads</h3>
       {kinds.map(k => data?.heads[k] && <div key={k}><p>Saved {k} revision {data.heads[k]!.version}</p><p>{data.heads[k]!.id} · {data.heads[k]!.status}</p><details><summary>Review saved {k} text</summary><pre>{data.heads[k]!.text}</pre></details></div>)}
       <button className="primary" type="button" disabled={disabled || !canApprove || !selection} onClick={() => selection && void action({kind: "approve", requestId: crypto.randomUUID(), expectedVersion: run.version, ...(selection === "Post" ? {selection, postRevisionId: headPost!.id} : selection === "Video" ? {selection, videoRevisionId: headVideo!.id, jobId: null} : {selection, postRevisionId: headPost!.id, videoRevisionId: headVideo!.id, jobId: null})})}>Approve selected scripts</button>
