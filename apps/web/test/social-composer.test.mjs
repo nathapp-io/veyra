@@ -89,6 +89,44 @@ test("an account's language can be corrected and an unlisted one is kept", async
   assert.equal(await basil.inputValue(), "Tamil");
 });
 
+/** Change Mint's language by keyboard and stop while the save is held. */
+async function heldLanguageChange(t) {
+  const { page } = await open(t, { path: "/social?section=Accounts" });
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/api/social", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.fallback();
+  });
+  const mint = page.getByLabel("Language for Mint");
+  await mint.focus();
+  await mint.selectOption("English");
+  // The page is disabled while it saves, which is what drops the focus.
+  await page.waitForFunction(() => document.activeElement === document.body);
+  return { page, mint, release };
+}
+
+test("changing a language by keyboard keeps the focus on it", async (t) => {
+  const { page, release } = await heldLanguageChange(t);
+  release();
+  await page.getByText("Instagram · Mint · English").waitFor();
+  await page.waitForFunction(() =>
+    document.activeElement.ariaLabel?.startsWith("Language for Mint"),
+  );
+});
+
+test("a press on plain text while saving keeps the focus away", async (t) => {
+  const { page, mint, release } = await heldLanguageChange(t);
+  await page.getByRole("heading", { name: "Social studio", level: 1 }).click();
+  release();
+  await page.getByText("Instagram · Mint · English").waitFor();
+  assert.equal(await mint.isEnabled(), true);
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.body),
+    true,
+  );
+});
+
 test("a refused language change shows the saved language again", async (t) => {
   const { page } = await open(t, {
     path: "/social?section=Accounts",

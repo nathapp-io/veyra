@@ -21,11 +21,14 @@ export function Rail({
   current,
   exact = true,
   onCollection,
+  disabled = false,
 }: {
   current: "review" | "topics" | "archive" | "brands" | "social";
   /** False when a page inside the area is open, such as one topic. */
   exact?: boolean;
   onCollection?: (which: "active" | "archived") => void;
+  /** True while a save would make switching in place do nothing. */
+  disabled?: boolean;
 }) {
   const [ai, setAi] = useState(false);
   const state = (area: typeof current, extra = "") =>
@@ -50,7 +53,7 @@ export function Rail({
           <img src="/icon.svg" width={36} height={36} alt="" />
           <span>Veyra</span>
         </div>
-        <nav aria-label="Collections">
+        <nav aria-label="Main">
           <a href="/review" {...state("review")}>
             {face("Review")}
           </a>
@@ -59,6 +62,7 @@ export function Rail({
               <button
                 type="button"
                 {...state("topics")}
+                disabled={disabled}
                 onClick={() => onCollection("active")}
               >
                 {face("Topics")}
@@ -66,6 +70,7 @@ export function Rail({
               <button
                 type="button"
                 {...state("archive", "wide-only")}
+                disabled={disabled}
                 onClick={() => onCollection("archived")}
               >
                 {face("Archive")}

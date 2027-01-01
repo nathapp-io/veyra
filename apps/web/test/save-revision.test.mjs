@@ -1234,7 +1234,7 @@ test("Topics leaves an open topic only after the dirty-draft guard and keeps it 
   // The rail stays beside an open topic, so Topics leads back to the library
   // and must ask before dropping the draft.
   await page
-    .getByRole("navigation", { name: "Collections" })
+    .getByRole("navigation", { name: "Main" })
     .getByRole("button", { name: "Topics", exact: true })
     .click();
   await page.waitForTimeout(200);

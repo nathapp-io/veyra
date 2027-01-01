@@ -425,6 +425,41 @@ test("AC-3: a successful edit replaces only A's visible title with the server-re
   }
 });
 
+test("the rail's Topics and Archive wait for a pending save", async () => {
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const { context, page } = await openStudio({
+    active: [A, B],
+    intercept: async ({ request }) => {
+      if (request.method() === "PATCH") await held;
+      return false;
+    },
+  });
+  try {
+    await waitForCollection(page, [A.id, B.id]);
+    await openTopicCard(page, A.id);
+    const rail = page.getByRole("navigation", { name: "Main" });
+    const states = () =>
+      Promise.all(
+        ["Topics", "Archive"].map((name) =>
+          rail.getByRole("button", { name, exact: true }).isDisabled(),
+        ),
+      );
+    assert.deepEqual(await states(), [false, false]);
+    await confirmRename(page, "Sunset");
+    await detail(page).getByText("Saving…").waitFor();
+    assert.deepEqual(await states(), [true, true]);
+    release();
+    await detail(page)
+      .getByRole("button", { name: "Rename", exact: true })
+      .waitFor();
+    assert.deepEqual(await states(), [false, false]);
+  } finally {
+    release();
+    await context.close();
+  }
+});
+
 // --- AC-4: cancelling Rename sends nothing --------------------------------
 
 test("AC-4: cancelling Rename leaves the browser PATCH count at zero", async () => {
