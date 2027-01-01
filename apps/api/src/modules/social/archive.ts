@@ -1,3 +1,4 @@
+import { description, mediaId } from "./board";
 import { validateCut } from "./video";
 import { createHash, randomUUID } from "node:crypto";
 import { validateExperiments } from "./experiments";
@@ -124,7 +125,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
   for (const p of b.posts) {
     shape(
       p,
-      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable production",
+      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable production label alt",
     );
     const a = accounts.get(p.account);
     check(
@@ -163,6 +164,18 @@ function validate(b: SocialBoard, uncertain: string[]) {
       shape(p.attachment, "topic asset");
       id(p.attachment.topic);
       id(p.attachment.asset);
+    }
+    if (p.label !== undefined) {
+      shape(p.label, "of on reason");
+      mediaId(p.label.of);
+      check(typeof p.label.on === "boolean");
+      if (p.label.reason !== undefined)
+        check(!p.label.on && str(p.label.reason).trim() && p.label.reason.length <= 200);
+    }
+    if (p.alt !== undefined) {
+      shape(p.alt, "of text");
+      mediaId(p.alt.of);
+      if (p.alt.text !== null) description(p.alt.text);
     }
     str(p.title);
     str(p.text);

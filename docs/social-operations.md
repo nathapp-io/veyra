@@ -40,6 +40,25 @@ is already scheduled, you can still pause it while editing the post.
 3. Schedule reminders. In Calendar, check the date, pause one account, edit a row and reschedule. Pausing clears queued authorizations. Resuming the account leaves paused posts on hold. A submission already in progress may still finish.
 4. Use Manage post to record an existing permalink. The receipt is self-reported. Analytics accepts historical links and optional 24-hour and seven-day measurements. Inbox accepts a redacted example and a private reply draft. No model is available in the demo.
 
+## Ready to post
+
+Each open post has a **Ready to post** line. Open it for the checks: length,
+hashtags and mentions, leftover Markdown and placeholders, numbers and links
+that the approved source does not have, avoided words, similar posts within 90
+days, the source itself, the AI label, image descriptions and captions. The
+list describes the saved post, not open edits.
+
+Only **To fix** keeps Veyra from publishing live, and the same checks run again
+right before sending. Reminders and posting by hand are never blocked. **Could
+not check** is never the same as fine.
+
+A video with Veyra's narration or a generated scene starts with the AI label
+on. Switching it off needs a short reason, which stays in the post's history.
+For imported media Veyra cannot know, so it asks. When you post by hand, switch
+on the setting for AI-made content in the app yourself. Instagram receives the
+label with the Reel. If Instagram refuses it, the post is paused and is never
+sent without the label. Meta does not say whether this field covers Reels.
+
 ## Weekly measurement and content experiments
 
 In **Analytics**, choose a brand or account, a publication week and the 24-hour or seven-day window. Weeks begin Monday at midnight MYT. Each variant uses its recorded publication time. A manually reported link uses the time it was recorded, so import older posts using the actual publication time.

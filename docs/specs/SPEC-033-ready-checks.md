@@ -45,9 +45,10 @@ A post passes through an approval of its source, but nothing looks at the post i
 | Image description | An attached image has none | |
 | Captions | The video has no captions, or words of the approved script are missing from them | |
 
-- Length, hashtag, number, link and avoided-word rules are the ones of SPEC-028, not a second copy. X posts keep their stricter rule about similar text.
+- Length, hashtag, number, link and avoided-word rules are the ones of SPEC-028. X posts keep their stricter rule about similar text.
 - Facts compares a caption with the text of its linked Post or script. A caption in another language follows the same allowances as a post version.
-- A video that was shortened in Social is compared only with the script lines that are still in it. When that cannot be decided, the result is `Could not check`.
+- A video that was shortened in Social keeps the captions inside it, so complete captions stay complete. When words are missing from the full captions, the result for the shorter cut is `Could not check`. An imported clip reads `Could not check` too, because Veyra cannot see its captions.
+- The composer counts while the creator types and the server counts again. One set of captions tests both.
 
 ### R3 What blocks
 

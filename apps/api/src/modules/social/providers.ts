@@ -7,6 +7,8 @@ export interface ProviderInput {
   token?: string;
   mediaUrl?: string;
   uploadId?: string;
+  /** Tells the network that the media was made with AI. */
+  aiLabel?: boolean;
   graphVersion?: string;
   x?: { remainingMilliUsd: number; otherTexts: string[] };
 }
@@ -133,6 +135,9 @@ export async function deliver(
     return failed("Invalid account or credential.");
   if (platform !== "instagram" && (!text.trim() || mediaUrl || uploadId))
     return failed("Text only.");
+  // Only the Reel request below has a place for it.
+  if (platform !== "instagram" && input.aiLabel)
+    return failed("This network cannot receive the AI label.");
   const headers = { Authorization: `Bearer ${token}` };
   const get = (url: string) => transport({ method: "GET", url, headers });
   const post = (url: string, values: Record<string, string>) =>
@@ -207,6 +212,7 @@ export async function deliver(
         media_type: "REELS",
         video_url: mediaUrl,
         caption: text,
+        ...(input.aiLabel ? { is_ai_generated: "true" } : {}),
       });
       const error = problem(response);
       if (error) return error;

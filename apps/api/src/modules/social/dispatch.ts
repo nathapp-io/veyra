@@ -1,3 +1,5 @@
+import { JsonResponse } from "@nathapp/nestjs-common";
+import { sendGate, type SendGate } from "./ready";
 import {
   Body,
   Controller,
@@ -121,6 +123,10 @@ export async function dispatchDue(
   send: ProviderTransport,
   budget: number,
   reserve: (id: string, step: number) => boolean,
+  gate: (p: Delivery, a: Account) => Promise<SendGate> = async () => ({
+    problem: null,
+    label: false,
+  }),
 ) {
   const b = await store.read();
   const p = b.posts.find(
@@ -165,6 +171,7 @@ export async function dispatchDue(
       .filter((c) => c.month === month)
       .reduce((n, c) => n + c.amount, 0);
   const cost = a?.network === "x" ? xCostMilliUsd(p.text) : 0;
+  let ready: SendGate | undefined;
   if (
     !a ||
     !g ||
@@ -175,6 +182,8 @@ export async function dispatchDue(
     !(await check(p))
   ) {
     hold(p, "Check account, grant and source approval.");
+  } else if ((ready = await gate(p, a)).problem !== null) {
+    hold(p, "Not ready to post: " + ready.problem);
   } else if (d.tries >= 20 || expired()) {
     hold(p, missedWindow);
   } else if (
@@ -241,6 +250,7 @@ export async function dispatchDue(
               text: p.text,
               mediaUrl: d.media,
               uploadId: d.upload,
+              aiLabel: ready.label,
               x: { remainingMilliUsd: remaining, otherTexts: others },
             },
             guarded,
@@ -328,6 +338,7 @@ export class DispatchController {
           transport,
           Number(process.env.VEYRA_X_MONTHLY_MILLIUSD ?? 0),
           reserveStep,
+          (p, a) => sendGate(this.topics, p, a.network),
         ),
       );
     if (enabled(process.env.VEYRA_SOCIAL_RENEW === "1")) {
@@ -435,6 +446,9 @@ export class DispatchController {
       attempt: "",
     };
     if (!(await eligible(this.topics, p))) throw new BadRequestException();
+    const { problem } = await sendGate(this.topics, p, a.network);
+    if (problem !== null)
+      return JsonResponse.Error(422, "Not ready to post: " + problem);
     event(
       p,
       "Owner approved live delivery to " +

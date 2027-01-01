@@ -37,6 +37,7 @@ import { createStudioCompletion } from "../ai/studio-writing";
 
 import { changeBoard, InvalidPlan } from "./board";
 import { PostVersions } from "./versions";
+import { mediaOf, readyPosts } from "./ready";
 
 export function authorize(
   header: string | undefined,
@@ -308,6 +309,21 @@ export class SocialController {
     authorize(auth);
     return JsonResponse.Ok(await this.view(await this.storage.read()));
   }
+  /** What is fine, to look at or to fix in every open post. */
+  @Get("ready")
+  @Header("Cache-Control", "no-store")
+  async ready(@Headers("authorization") auth?: string) {
+    authorize(auth);
+    const b = await this.storage.read();
+    return JsonResponse.Ok(
+      await readyPosts(
+        this.topics,
+        b,
+        // A source that cannot be read must not hide every other check.
+        await this.stale(b.posts).catch(() => null),
+      ),
+    );
+  }
   @Post()
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
@@ -319,7 +335,13 @@ export class SocialController {
     const b = await this.storage.read();
     const c = body?.change;
     const targets: string[] = [];
-    if (c?.op === "edit" || c?.op === "measure" || c?.op === "record")
+    if (
+      c?.op === "edit" ||
+      c?.op === "measure" ||
+      c?.op === "record" ||
+      c?.op === "label" ||
+      c?.op === "describe"
+    )
       targets.push("Post:" + c.id);
     if (c?.op === "reply" || c?.op === "resolveReply")
       targets.push("Conversation:" + c.id);
@@ -358,6 +380,21 @@ export class SocialController {
           throw new InvalidPlan(
             "Choose an image or video from the same topic.",
           );
+      }
+      if (c.op === "label" || c.op === "describe") {
+        const p = b.posts.find((p) => p.id === c.id)!;
+        const media = await mediaOf(this.topics, p);
+        if (!media || media.of !== c.of)
+          throw new InvalidPlan("The media changed. Refresh first.");
+        if (c.op === "describe" && media.kind !== "image")
+          throw new InvalidPlan("Only an image takes a description.");
+        if (
+          c.op === "label" &&
+          !c.on &&
+          media.origin === "made" &&
+          c.reason === undefined
+        )
+          throw new InvalidPlan("Say briefly why this needs no AI label.");
       }
       let draft: Topic | undefined =
         c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;

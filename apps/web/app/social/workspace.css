@@ -391,3 +391,14 @@
 .studio-work .versions-dialog {overflow:auto;overflow-wrap:anywhere}
 .studio-work .versions-dialog pre {max-height:240px;overflow:auto;padding:12px;border-radius:10px;background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 .studio-work .versions-dialog section {white-space:pre-wrap}
+
+.studio-work .ready summary {display:flex;flex-wrap:wrap;align-items:center;gap:0 6px;min-height:44px;cursor:pointer}
+.studio-work .ready ul {display:grid;gap:8px;margin:4px 0 12px;padding:0;list-style:none}
+.studio-work .ready li {overflow-wrap:anywhere;font-size:14px}
+.studio-work .ready-fix strong {color:#ffb4a8}
+.studio-work .ready-look strong,.studio-work .ready-unknown strong {color:#ffd98a}
+.studio-work .ready-fine {color:var(--soft)}
+.studio-work .ready form {display:grid;gap:8px;margin-top:8px}
+.studio-work .ready .line {flex-wrap:wrap}
+.studio-work .ready button,.studio-work .ready-wait button {min-height:44px}
+.studio-work .ready-step,.studio-work .ready-wait {font-size:14px;color:var(--soft)}
