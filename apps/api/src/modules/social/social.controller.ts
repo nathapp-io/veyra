@@ -14,7 +14,7 @@ import {
 } from "@nestjs/common";
 import { JsonResponse } from "@nathapp/nestjs-common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import { approved, produce, validateCut } from "./video";
+import { produce, validateCut } from "./video";
 import { experimentResults } from "./experiments";
 import { draftFor, findMatches } from "./ideas";
 import { mediaImport } from "../topics/topics.controller";
@@ -37,6 +37,7 @@ import { createStudioCompletion } from "../ai/studio-writing";
 
 import { changeBoard, InvalidPlan } from "./board";
 import { PostVersions } from "./versions";
+import { isCurrent } from "./sources";
 import { mediaOf, readyPosts } from "./ready";
 
 export function authorize(
@@ -66,28 +67,8 @@ export class SocialController {
   async onModuleDestroy() {
     await this.storage.close();
   }
-  private async current(s: Source, job?: string, active?: ReadonlySet<string>) {
-    if (
-      s.captionRevision &&
-      !(await this.current({
-        topic: s.topic,
-        kind: "Post",
-        revision: s.captionRevision,
-      }))
-    )
-      return false;
-    if (job) {
-      const cut = await approved(this.topics, s.topic, active);
-      return cut?.job === job && cut.revision === s.revision;
-    }
-    const view = await this.topics.readRevisions(s.topic, s.kind);
-    const head = view && "history" in view ? view.history[0] : undefined;
-    return (
-      !!head &&
-      head.revision.id === s.revision &&
-      head.editorial?.status === "Approved" &&
-      !head.needsReview
-    );
+  private current(s: Source, job?: string, active?: ReadonlySet<string>) {
+    return isCurrent(this.topics, s, job, active);
   }
   private async matches(b: SocialBoard) {
     if (!b.ideas?.some((i) => i.status === "pending")) return [];
@@ -355,7 +336,8 @@ export class SocialController {
       c?.op === "measure" ||
       c?.op === "record" ||
       c?.op === "label" ||
-      c?.op === "describe"
+      c?.op === "describe" ||
+      c?.op === "read"
     )
       targets.push("Post:" + c.id);
     if (c?.op === "reply" || c?.op === "resolveReply")

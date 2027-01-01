@@ -294,6 +294,11 @@ export function Queue({
                 </span>
               </div>
               <h3>{p.title}</h3>
+              {p.auto && (
+                <span className="prepared">
+                  Prepared by Veyra{!p.auto.read && " · Not read yet"}
+                </span>
+              )}
               {drafts.get(p.id).baseline && (
                 <p>
                   Save or discard edits in Manage post before changing delivery.
@@ -323,6 +328,21 @@ export function Queue({
               )}
               {posted && <span>{posted}</span>}
               <p>{p.text}</p>
+              {p.auto && !p.auto.read && open && (
+                <>
+                  {a.language !== "English" && (
+                    <p>
+                      Someone who reads {a.language} should check the wording.
+                    </p>
+                  )}
+                  <button
+                    aria-label={"Mark as read: " + p.title + " for " + label(a)}
+                    onClick={() => save({ op: "read", id: p.id })}
+                  >
+                    Mark as read
+                  </button>
+                </>
+              )}
               {open && (
                 <ReadyLine
                   post={p}

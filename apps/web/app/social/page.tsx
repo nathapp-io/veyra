@@ -17,6 +17,7 @@ import {
 } from "./shared";
 import { Health } from "./health";
 import { Accounts } from "./accounts";
+import { AutoReminders } from "./auto-reminders";
 import { Composer } from "./composer";
 import { Inbox } from "./inbox";
 import { Queue } from "./queue";
@@ -377,6 +378,7 @@ export default function Social() {
       (!campaign || p.campaign === campaign) &&
       (!status ||
         (status === "failed" && p.retryable) ||
+        (status === "unread" && !!p.auto && !p.auto.read) ||
         p.state === status ||
         (status === "due" && due(p))),
   );
@@ -569,6 +571,7 @@ export default function Social() {
               >
                 <option value="">All states</option>
                 <option value="failed">Failed · retry available</option>
+                <option value="unread">Not read yet</option>
                 {[
                   "draft",
                   "scheduled",
@@ -649,6 +652,21 @@ export default function Social() {
           <Accounts
             {...{ b, brand, accounts, save, sync, changeBrand }}
             secret={key}
+          />
+        )}
+        {tab === "Automatic reminders" && (
+          <AutoReminders
+            b={b}
+            secret={key}
+            save={save}
+            write={(id, name) => {
+              // The profile and the Social brand may differ in case.
+              const own = b.brands.find(
+                (n) => n.toLowerCase() === name.toLowerCase(),
+              );
+              if (!compose(undefined, undefined, false, true, own)) return;
+              pick(id);
+            }}
           />
         )}
         {(tab === "Compose" || (dirty && !!draftId)) && (

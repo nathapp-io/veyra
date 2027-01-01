@@ -279,6 +279,8 @@ export class PrismaTopicRepository
   private readonly automation = new PrismaAutomation(this.tx, name => this.table(name), input => this.startRun(input));
   readonly listStanding: AutomationStore["listStanding"] = () => this.automation.listStanding();
   readonly changeStanding: AutomationStore["changeStanding"] = (id, change) => this.automation.changeStanding(id, change);
+  readonly listTopicPosts: AutomationStore["listTopicPosts"] = () => this.automation.listTopicPosts();
+  readonly changeTopicPosts: AutomationStore["changeTopicPosts"] = (id, change) => this.automation.changeTopicPosts(id, change);
   readonly listPicks: AutomationStore["listPicks"] = () => this.automation.listPicks();
   readonly setPick: AutomationStore["setPick"] = (id, brandId) => this.automation.setPick(id, brandId);
   readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
@@ -860,6 +862,7 @@ export class PrismaTopicRepository
         });
         if (count !== 1) return { conflict: true };
       }
+      if (kind === "Post" && decision.status === "Approved") await this.automation.approved(topicId, decision.revisionId, (this.clock?.() ?? new Date()).getTime());
       const others = (projection.decisions ?? []).filter(
         (row) => row.revisionId.toLowerCase() !== decision.revisionId.toLowerCase(),
       );

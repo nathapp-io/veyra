@@ -9,7 +9,7 @@ const LONGEST_RETRY = 60 * MINUTE;
 /** A claim this old belongs to a process that is gone. */
 const STALE_CLAIM = 2 * MINUTE;
 
-export type NoticeKind = "example" | "draft" | "stopped" | "cut" | "paused" | "ending";
+export type NoticeKind = "example" | "draft" | "stopped" | "cut" | "paused" | "ending" | "due" | "unread" | "unwritten";
 /** One thing that waits. The key holds ids and versions, never a title. */
 export interface NoticeItem {
   key: string;
@@ -77,10 +77,13 @@ export function quiet(now: number): boolean {
 }
 
 const names: [NoticeKind, one: string, many: string | null][] = [
+  ["due", "post to put out", "posts to put out"],
   ["example", "example to check", "examples to check"],
   ["draft", "draft to read", "drafts to read"],
   ["stopped", "stopped draft", "stopped drafts"],
   ["cut", "cut to review", "cuts to review"],
+  ["unread", "post draft to check", "post drafts to check"],
+  ["unwritten", "Post without versions", "Posts without versions"],
   ["paused", "Automatic work is paused", null],
   ["ending", "Automatic work ends soon", null],
 ];
@@ -110,7 +113,7 @@ export function planNotice(state: NoticeState, items: NoticeItem[], now: number,
   const settled = state.problem === "unreachable" && Object.values(known).every(({ told }) => told);
   const next = { ...state, items: known, claim, ...(settled ? { problem: null, retry: null } : {}) };
   if (claim || state.problem === "refused" || quiet(now) || (state.retry && state.retry.at > now) || (state.sentAt !== null && now - state.sentAt < APART)) return next;
-  const keys = Object.entries(known).filter(([, { seen, told }]) => !told && now - seen >= SETTLE).map(([key]) => key);
+  const keys = Object.entries(known).filter(([key, { seen, told }]) => !told && (key.startsWith("due|") || now - seen >= SETTLE)).map(([key]) => key);
   return keys.length ? { ...next, claim: { id, at: now, keys } } : next;
 }
 

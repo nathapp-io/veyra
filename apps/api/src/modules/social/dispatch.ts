@@ -452,6 +452,7 @@ export class DispatchController {
     if (problem !== null)
       return JsonResponse.Error(422, "Not ready to post: " + problem);
     p.dispatch.label = label;
+    if (p.auto && !p.auto.read) p.auto.read = new Date().toISOString();
     event(
       p,
       "Owner approved live delivery to " +

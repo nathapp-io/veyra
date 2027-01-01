@@ -19,7 +19,7 @@ const pair = (value: AutomationTerms["provider"]) => !!value && typeof value.pro
 function rows(value: unknown): BrandAutomation[] {
   if (!Array.isArray(value) || !(value as BrandAutomation[]).every((row) => !!row && typeof row.brandId === "string" && ["on", "paused", "ended"].includes(row.state) &&
       [null, "unanswered", "changed"].includes(row.pause) && /^\d{4}-\d{2}-\d{2}$/.test(row.until) && pair(row.provider) &&
-      [row.perDay, row.today, row.requestsToday, row.requestsMonth].every(count))) throw new AutomationError(0);
+      (row.reminders === undefined || row.reminders === true) && [row.perDay, row.today, row.requestsToday, row.requestsMonth].every(count))) throw new AutomationError(0);
   return value as BrandAutomation[];
 }
 const brand = (id: string) => "brands/" + encodeURIComponent(id) + "/automation";

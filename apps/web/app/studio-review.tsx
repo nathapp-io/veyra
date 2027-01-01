@@ -1,5 +1,6 @@
 "use client";
 
+import { TopicPosts } from "./topic-posts";
 import { useEffect, useRef, useState } from "react";
 import type { OutputKind, RunView, StudioAction, StudioBlock, StudioCandidate, StudioChangeTarget, StudioCitation, StudioEvidence, StudioPackageSelection, StudioPrepare, StudioSceneGraphic } from "@veyra/contracts";
 import { correctionBody, correctionChanged, StudioCorrection, StudioDrawingCorrection, UnsavedCorrection, type Correction } from "./studio-correction";
@@ -327,6 +328,7 @@ export function StudioReview({run, onRun, onBusyChange, onDirtyChange, readPrepa
     <CheckEvidence evidence={data?.evidence ?? null} checked={checked} onCheck={setChecked} picked={picked} available={kinds.filter(k => k === "Post" ? post !== null : video !== null && !!run.renderJobId)} failed={locked && data === null} disabled={disabled}
       onSave={quotes => void action({kind: "save", requestId: crypto.randomUUID(), expectedVersion: run.version, quotes: quotes.map(({claimId, citation, quote}) => ({claimId, citation, quote})), outputs: picked.map(output => ({output, candidateVersion: output === "Post" ? post!.version : video!.version, expectedHeadId: data?.heads[output]?.id ?? null})), jobId: picked.includes("Video") ? run.renderJobId ?? null : null})} />
     <section aria-label="Final approval"><h3>Approve precise saved heads</h3>
+      {headPost && <TopicPosts key={run.topicId} topicId={run.topicId} status={headPost.id + headPost.status} approved={headPost.status === "Approved"} />}
       {kinds.map(k => data?.heads[k] && <div key={k}><p>Saved {k} revision {data.heads[k]!.version}</p><p>{data.heads[k]!.id} · {data.heads[k]!.status}</p><details><summary>Review saved {k} text</summary><pre>{data.heads[k]!.text}</pre></details></div>)}
       <button className="primary" type="button" disabled={disabled || !canApprove || !selection} onClick={() => selection && void action({kind: "approve", requestId: crypto.randomUUID(), expectedVersion: run.version, ...(selection === "Post" ? {selection, postRevisionId: headPost!.id} : selection === "Video" ? {selection, videoRevisionId: headVideo!.id, jobId: null} : {selection, postRevisionId: headPost!.id, videoRevisionId: headVideo!.id, jobId: null})})}>Approve selected scripts</button>
       {kinds.includes("Video") && <><p>Script approval does not approve the cut. Review playback separately.</p><label><input type="checkbox" checked={cutChecked} disabled={pending || !cutReady} onChange={e => setCutChecked(e.target.checked)}/>I reviewed the cut separately</label><button className="primary" type="button" disabled={disabled || !cutReady || !cutChecked} onClick={() => void approveCut()}>Approve reviewed cut</button></>}

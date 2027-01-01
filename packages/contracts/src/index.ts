@@ -79,6 +79,22 @@ export interface BrandAutomation {
   today: number;
   requestsToday: number;
   requestsMonth: number;
+  /** Present while approved Posts of this brand are prepared for Social. */
+  reminders?: true;
+}
+/** Where the prepared posts of one topic stand, as its Post page shows it. */
+export interface TopicReminders {
+  /** Whether an approval now leads to prepared posts, and for how many accounts. */
+  accounts: number;
+  skipped: boolean;
+  /** Null before an approval. "waiting" can still be skipped. */
+  state: "waiting" | "sent" | null;
+}
+/** Numbers only. This is read without the social owner key. */
+export interface RemindersWaiting {
+  due: number;
+  drafts: number;
+  failed: number;
 }
 /** What a picked topic waits for. */
 export type PickWait = "off" | "paused" | "ended" | "source" | "limit" | "full" | "turn";

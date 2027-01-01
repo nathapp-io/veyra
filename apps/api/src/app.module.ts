@@ -20,6 +20,9 @@ import { AutomationController } from "./modules/automation/automation.controller
 import { AutomationService, standingOf } from "./modules/automation/automation.service";
 import { NoticesController } from "./modules/notices/notices.controller";
 import { NoticesService } from "./modules/notices/notices.service";
+import { RemindersController } from "./modules/reminders/reminders.controller";
+import { RemindersService } from "./modules/reminders/reminders.service";
+import { PlannerStorage } from "./modules/social/storage";
 import { malformed, telegramClient } from "./modules/notices/telegram-client";
 import { StudioReview } from "./modules/topics/studio-review";
 import { StudioPackageService } from "./modules/topics/studio-package";
@@ -45,7 +48,7 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [AutomationController, NoticesController, ArchiveController, SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
+  controllers: [AutomationController, NoticesController, RemindersController, ArchiveController, SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
     provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
   }, {
@@ -68,11 +71,18 @@ class StatusController {
     inject: [AiService, TOPIC_STORE, StudioPrepareService],
     useFactory: (ai: AiService, store: TopicStore, prepare: StudioPrepareService) => new AutomationService(store, ai, prepare),
   }, {
-    provide: NoticesService,
+    provide: RemindersService,
     inject: [AiService, TOPIC_STORE],
     useFactory: (ai: AiService, store: TopicStore) => {
+      const board = new PlannerStorage(process.env.VEYRA_DATABASE_URL);
+      return new RemindersService(store, board, ai, { complete: createStudioCompletion(ai), enabled: board.durable && !!process.env.VEYRA_SOCIAL_OWNER_KEY });
+    },
+  }, {
+    provide: NoticesService,
+    inject: [AiService, TOPIC_STORE, RemindersService],
+    useFactory: (ai: AiService, store: TopicStore, reminders: RemindersService) => {
       for (const name of malformed(process.env)) new Logger(NoticesService.name).warn(`${name} is not usable; Telegram notices stay off`);
-      return new NoticesService(store, ai, telegramClient(process.env));
+      return new NoticesService(store, ai, telegramClient(process.env), { social: () => reminders.notices() });
     },
   }],
 })

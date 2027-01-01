@@ -1,4 +1,5 @@
 import type { Topic } from "@veyra/contracts";
+import { approvedRecord, type ReminderStore, type TopicPosts } from "../reminders/reminder-rules";
 import type { StudioResult, StudioRun, StudioStartInput } from "../topics/studio-store";
 import { automaticRun, type AutomaticOrigin, type AutomaticRun, type AutomationStore, type Pick, type StandingConsent } from "./standing";
 
@@ -13,6 +14,7 @@ interface Host {
 export class MemoryAutomation implements AutomationStore {
   private readonly standing = new Map<string, StandingConsent>();
   private readonly picks = new Map<string, string>();
+  private readonly posts = new Map<string, TopicPosts>();
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private readonly host: Host) {}
 
@@ -34,6 +36,28 @@ export class MemoryAutomation implements AutomationStore {
       if (next) this.standing.set(id, structuredClone({ ...next, brandId: id })); else this.standing.delete(id);
       return true;
     });
+  }
+  private records() {
+    for (const id of this.posts.keys()) if (!this.host.topic(id)) this.posts.delete(id);
+    return [...this.posts.values()];
+  }
+  async listTopicPosts() {
+    return structuredClone(this.records());
+  }
+  changeTopicPosts(topicId: string, change: Parameters<ReminderStore["changeTopicPosts"]>[1]) {
+    return this.locked(async () => {
+      const id = topicId.toLowerCase(), standing = await this.listStanding(), all = structuredClone(this.records());
+      if (!this.host.topic(id)) return null;
+      const row = all.find(item => item.topicId === id) ?? null, next = change(row && structuredClone(row), { standing, all });
+      if (next === null) this.posts.delete(id); else if (next) this.posts.set(id, structuredClone({ ...next, topicId: id }));
+      return structuredClone(this.posts.get(id) ?? null);
+    });
+  }
+  /** Part of the approval itself, so it never yields. */
+  approved(topicId: string, revisionId: string, now: number) {
+    const id = topicId.toLowerCase(), next = approvedRecord(this.posts.get(id) ?? null, id, this.host.topic(id)?.topic.brandId, revisionId,
+      [...this.standing.values()].filter(row => this.host.hasBrand(row.brandId)), now);
+    if (next) this.posts.set(id, next);
   }
   async listPicks(): Promise<Pick[]> {
     return [...this.picks].filter(([topicId, brandId]) => this.host.topic(topicId)?.topic.brandId === brandId)

@@ -11,6 +11,8 @@ const TEST_GAP = 10_000;
 export interface NoticesOptions {
   now?: () => number;
   intervalMs?: number;
+  /** What waits in Social. */
+  social?: () => Promise<NoticeItem[]>;
 }
 
 /** Tells the creator in numbers what began to wait. It sends and never listens. */
@@ -49,6 +51,7 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
     return [
       ...rows.flatMap(row => formats.has(row.id) ? topicItems(formats.get(row.id)!, row) : []),
       ...consentItems(standing, this.now(), this.ai.options().pairs[0], AUTOMATIC_INPUTS),
+      ...await this.options.social?.() ?? [],
     ];
   }
 

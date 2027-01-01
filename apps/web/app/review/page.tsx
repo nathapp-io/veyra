@@ -6,6 +6,7 @@ import { validProgress } from "../progress-row";
 import { stopAll, useAutomation } from "../use-automation";
 import { useNotices } from "../use-notices";
 import { useBrands } from "../use-brands";
+import { SocialLine } from "./social-line";
 import { readSkips, writeSkips } from "./skips";
 import { TelegramLine } from "./telegram-line";
 import { groups, waiting, type Waiting } from "./waiting";
@@ -186,6 +187,7 @@ export default function ReviewPage() {
           <a className="button secondary" href="/brands">{notice.action}</a>
         </div>
       ))}
+      <SocialLine />
       {!kept && (
         <p role="status" className="info">
           This browser cannot keep skipped rows. They come back when you close this page.

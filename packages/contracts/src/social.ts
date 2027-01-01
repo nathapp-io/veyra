@@ -68,6 +68,8 @@ export interface Delivery extends Variant {
   label?: MediaNote & { on: boolean; reason?: string };
   /** What an attached image shows. Null when it only decorates. */
   alt?: MediaNote & { text: string | null };
+  /** Written and planned by Veyra. `read` is when the creator first dealt with it. */
+  auto?: { at: string; read?: string };
   production?: { topic: string; cut?: VideoCut };
   retryable?: true;
   campaign?: string;
@@ -269,6 +271,7 @@ export type SocialChange =
   /** An empty text removes the description. */
   | { op: "describe"; id: string; of: string; text: string | null }
   | { op: "schedule" | "pause" | "cancel"; ids: string[] }
+  | { op: "read"; id: string }
   | { op: "reconcile"; id: string; receiptId: string }
   | { op: "resolveReply"; id: string }
   | { op: "record"; id: string; url: string }
@@ -288,6 +291,46 @@ export type SocialChange =
       text: string;
     }
   | { op: "reply"; id: string; reply: string; closed: boolean };
+
+/** What the creator agrees to for the approved Posts of one brand. */
+export interface RemindersInput {
+  op: "agree";
+  confirmed: true;
+  brand: string;
+  accounts: string[];
+  /** A full hour in Malaysia, 8 to 21. */
+  hour: number;
+  /** For each account, 1 to 7. */
+  perWeek: number;
+  provider: AiPair;
+}
+export type RemindersChange =
+  | RemindersInput
+  | { op: "off"; brand: string }
+  | { op: "dismiss"; topic: string };
+export interface BrandReminders {
+  brand: string;
+  /** What has to be done first. Null when nothing stands in the way. */
+  missing: "profile" | "draft-only" | null;
+  /** The level is on. Work may still be paused with the brand. */
+  on: boolean;
+  paused: boolean;
+  /** The last day of the brand's consent. */
+  until?: string;
+  accounts: string[];
+  hour: number;
+  perWeek: number;
+  today: number;
+}
+export interface RemindersView {
+  provider: AiPair | null;
+  /** The instructions of one request, without the Post. */
+  prompt: string;
+  perDay: number;
+  brands: BrandReminders[];
+  /** Posts whose request had no usable answer. */
+  failed: { topic: string; title: string; brand: string }[];
+}
 
 export interface SocialHealth {
   version: number;

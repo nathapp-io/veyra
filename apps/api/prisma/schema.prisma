@@ -27,6 +27,7 @@ model Topic {
   motionJobs          MotionJob[]
   studioRuns          StudioRun[]
   pick                TopicPick?
+  posts               TopicPosts?
   id                  String           @id @db.Uuid
   title               String
   format              String
@@ -64,6 +65,15 @@ model BrandAutomation {
   data    Json
 
   @@map("brand_automation")
+}
+
+/// What became of a topic's approved Post while automatic reminders were on. Never in a backup.
+model TopicPosts {
+  topicId String @id @db.Uuid
+  topic   Topic  @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  data    Json
+
+  @@map("topic_posts")
 }
 
 /// A topic the creator picked for automatic drafting, used up when it starts.

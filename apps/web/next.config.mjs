@@ -31,6 +31,8 @@ export default {
       { source: "/api/brands/:id/automation/continue", destination: `${API}/brands/:id/automation/continue` },
       { source: "/api/automation", destination: `${API}/automation` },
       { source: "/api/automation/terms", destination: `${API}/automation/terms` },
+      { source: "/api/social/reminders", destination: `${API}/social/reminders` },
+      { source: "/api/reminders/waiting", destination: `${API}/reminders/waiting` },
       { source: "/api/notices", destination: `${API}/notices` },
       { source: "/api/notices/test", destination: `${API}/notices/test` },
       { source: "/api/topics", destination: `${API}/topics` },
@@ -47,6 +49,7 @@ export default {
       },
       ...[
         "automation",
+        "reminders",
         "studio/prepare",
         "studio/runs",
         "studio/current",

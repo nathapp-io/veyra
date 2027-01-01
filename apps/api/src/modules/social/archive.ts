@@ -125,7 +125,7 @@ function validate(b: SocialBoard, uncertain: string[]) {
   for (const p of b.posts) {
     shape(
       p,
-      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable production label alt",
+      "id account title plan at state text source remoteId latest url imported metrics history campaign attachment retryable production label alt auto",
     );
     const a = accounts.get(p.account);
     check(
@@ -171,6 +171,11 @@ function validate(b: SocialBoard, uncertain: string[]) {
       check(typeof p.label.on === "boolean");
       if (p.label.reason !== undefined)
         check(!p.label.on && str(p.label.reason).trim() && p.label.reason.length <= 200);
+    }
+    if (p.auto !== undefined) {
+      shape(p.auto, "at read");
+      date(p.auto.at);
+      if (p.auto.read !== undefined) date(p.auto.read);
     }
     if (p.alt !== undefined) {
       shape(p.alt, "of text");

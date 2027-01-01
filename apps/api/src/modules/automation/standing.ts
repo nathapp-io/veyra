@@ -1,5 +1,6 @@
 import type { AiPair, AutomationPause, StudioOutgoingInput } from "@veyra/contracts";
 import type { StudioResult, StudioRun, StudioRunOutline, StudioStartInput } from "../topics/studio-store";
+import type { ReminderChoice, ReminderStore } from "../reminders/reminder-rules";
 import { studioActiveSteps, studioPendingExample } from "../topics/studio-store";
 
 export const DAY = 86_400_000;
@@ -25,6 +26,8 @@ export interface StandingConsent {
   paused: boolean;
   /** Runs started before this no longer count towards a pause. */
   resumedAt: number;
+  /** What happens to approved Posts. Absent in a consent for drafts only. */
+  reminders?: ReminderChoice;
 }
 export interface Pick {
   topicId: string;
@@ -111,14 +114,14 @@ export function holdOf(brandId: string, standing: StandingConsent[], runs: Autom
   // A run of a paused brand writes nothing, so it holds nobody back.
   return runs.some(run => run.writing && !run.archived && stateOf(run.brandId) === "on") ? "turn" : null;
 }
-/** Two runs in a row without an answer, counted since the creator last continued. */
-export function unansweredTwice(row: StandingConsent, runs: AutomaticRun[]): boolean {
+/** Two requests of any kind in a row without an answer, counted since the creator last continued. */
+export function unansweredTwice(row: StandingConsent, runs: Only<AutomaticRun, "brandId" | "startedAt" | "unanswered">[]): boolean {
   const last = runs.filter(run => run.brandId === row.brandId && run.startedAt > row.resumedAt)
     .sort((a, b) => b.startedAt - a.startedAt).slice(0, 2);
   return last.length === 2 && last.every(run => run.unanswered);
 }
 
-export interface AutomationStore {
+export interface AutomationStore extends ReminderStore {
   listStanding(): Promise<StandingConsent[]>;
   /** Replaces one consent in one step. Null removes it. False when the brand is gone. */
   changeStanding(brandId: string, change: (row: StandingConsent | null) => StandingConsent | null): Promise<boolean>;

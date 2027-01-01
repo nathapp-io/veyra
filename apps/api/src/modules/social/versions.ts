@@ -95,6 +95,21 @@ function need(valid: unknown, message: string): asserts valid {
 const CHANGED = "Something changed since this preview. Preview again.";
 
 type Target = VersionsPreview["accounts"][number];
+/** The one request for a set of accounts. It names networks and languages, never an account. */
+export function versionsPrompt(title: string, copy: string, accounts: readonly Pick<Target, "network" | "language">[], brand?: BrandProfile): string {
+  const data = { title: title.trim(), copy: copy.trim(),
+    versions: accounts.map(({ network, language }, i) => ({ id: "v" + (i + 1), network: names[network], language, ...fit(network, language) })),
+    ...(brand ? { brand: guideOf(brand) } : {}) };
+  return versionsRules(!!brand) + "\n\n" + JSON.stringify(data);
+}
+/** The same instructions without any text of the creator. */
+export const versionsRules = (branded: boolean): string => RULES + (branded ? BRAND : "") + SHAPE;
+/** The usable text of each account in the order asked, or null for an answer without any. */
+export function versionTexts(answer: unknown, count: number): (string | null)[] | null {
+  const texts = readVersions(answer);
+  const found = Array.from({ length: count }, (_, i) => texts?.get("v" + (i + 1)) ?? null);
+  return found.some(text => text !== null) ? found : null;
+}
 interface Binding {
   preview: VersionsPreview;
   copy: string;
@@ -135,14 +150,11 @@ export class PostVersions {
     need(model, "No model configured.");
     const name = brandNameKey(chosen.brand);
     const brand = (await this.options.brands()).find(profile => brandNameKey(profile.name) === name);
-    const data = { title: title.trim(), copy: text.trim(),
-      versions: chosen.accounts.map(({ network, language }, i) => ({ id: "v" + (i + 1), network: names[network], language, ...fit(network, language) })),
-      ...(brand ? { brand: guideOf(brand) } : {}) };
     const now = this.now();
     for (const [token, binding] of this.bindings) if (binding.until <= now) this.bindings.delete(token);
     need(this.bindings.size < MAX_PREVIEWS, "Too many open previews. Try again in a few minutes.");
     const preview: VersionsPreview = { token: randomUUID(), expiresAt: new Date(now + PREVIEW_MS).toISOString(), model: { ...model },
-      prompt: RULES + (brand ? BRAND : "") + SHAPE + "\n\n" + JSON.stringify(data), accounts: chosen.accounts,
+      prompt: versionsPrompt(title, text, chosen.accounts, brand), accounts: chosen.accounts,
       ...(brand ? { brand: { id: brand.id, name: brand.name, revision: brand.revision, ...guideOf(brand) } } : {}) };
     this.bindings.set(preview.token, { preview, copy: text, until: now + PREVIEW_MS });
     return structuredClone(preview);
@@ -173,10 +185,10 @@ export class PostVersions {
       // It may have been billed, so it is never sent again on its own.
       throw new InvalidPlan("The model did not answer. Nothing changed. Preview again to retry.");
     }
-    const texts = readVersions(answer);
-    need(texts && preview.accounts.some((_, i) => texts.has("v" + (i + 1))), "The answer could not be read. Nothing changed. Preview again to retry.");
+    const texts = versionTexts(answer, preview.accounts.length);
+    need(texts, "The answer could not be read. Nothing changed. Preview again to retry.");
     return preview.accounts.map(({ account }, i) => {
-      const text = texts.get("v" + (i + 1)) ?? null;
+      const text = texts[i] ?? null;
       return { account, text, ...(text === null ? { numbers: [], links: [], lost: [], avoided: [] } :
         { ...versionFacts(copy, text), avoided: usedWords(preview.brand?.avoidWords ?? [], [text]) }) };
     });
