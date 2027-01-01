@@ -1,5 +1,6 @@
 "use client";
 
+import { dayLabel } from "./social/dates";
 import { useEffect, useRef, useState } from "react";
 import { StudioReview, validReviewArtifacts } from "./studio-review";
 import { StudioExample, StudioWords, validExample, validWords } from "./studio-example";
@@ -34,7 +35,7 @@ function runView(value: unknown, topicId?: string): RunView {
   if (!record(value) || typeof value.topicId !== "string" || (topicId && value.topicId !== topicId) || typeof value.runId !== "string" ||
     !Number.isSafeInteger(value.version) || Number(value.version) < 1 || !statuses.includes(String(value.status)) ||
     !["Post", "Video", "Both"].includes(String(value.format)) || !Array.isArray(value.stages) ||
-    !validReviewArtifacts(value) || !validExample(value.example) || !validWords(value.words) ||
+    !validReviewArtifacts(value) || !validExample(value.example) || !(value.automatic === undefined || (record(value.automatic) && Number.isFinite(Date.parse(String(value.automatic.confirmedAt))))) || !validWords(value.words) ||
     !value.stages.every(s => record(s) && typeof s.label === "string" && typeof s.state === "string" && Number.isSafeInteger(s.completed) && Number.isSafeInteger(s.total)) ||
     !(value.reason === null || typeof value.reason === "string") || !record(value.usage) || typeof value.usage.completions !== "number" || typeof value.usage.remaining !== "number" ||
     !(value.nextAction === null || (record(value.nextAction) && typeof value.nextAction.label === "string")) ||
@@ -303,6 +304,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
       </button></div>}
     {run && <>
       <p className="run-id">Run {run.runId}</p>
+      {run.automatic && <p>Prepared by Veyra, as you agreed on {dayLabel(run.automatic.confirmedAt)}.</p>}
       <div ref={progress} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true">
         <strong>{run.status}</strong>
         {run.reason && <p>{run.reason}</p>}

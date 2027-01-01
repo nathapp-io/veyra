@@ -26,6 +26,10 @@ export default {
       { source: "/api/topic-progress", destination: `${API}/topics/progress` },
       { source: "/api/brands", destination: `${API}/brands` },
       { source: "/api/brands/:id", destination: `${API}/brands/:id` },
+      { source: "/api/brands/:id/automation", destination: `${API}/brands/:id/automation` },
+      { source: "/api/brands/:id/automation/continue", destination: `${API}/brands/:id/automation/continue` },
+      { source: "/api/automation", destination: `${API}/automation` },
+      { source: "/api/automation/terms", destination: `${API}/automation/terms` },
       { source: "/api/topics", destination: `${API}/topics` },
       { source: "/api/ai/motion-plan", destination: `${API}/ai/motion-plan` },
       { source: "/api/ai/options", destination: `${API}/ai/options` },
@@ -39,6 +43,7 @@ export default {
         destination: `${API}/topics/:id`,
       },
       ...[
+        "automation",
         "studio/prepare",
         "studio/runs",
         "studio/current",

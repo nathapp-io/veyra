@@ -261,3 +261,29 @@ for (const width of [320, 390, 1000, 1440])
     if (width < 900) assert.equal(new Set(bar.map(({ y }) => y)).size, 1);
     assert.ok(bar.every(({ over }) => !over));
   });
+
+test("SPEC-031 rows say what Veyra prepared, and notices name what ends or paused", async (t) => {
+  const soon = new Date(Date.now() + 8 * 3_600_000 + 86_400_000).toISOString().slice(0, 10), base = { pause: null, perDay: 3, confirmedAt: "2026-01-05T00:00:00Z", provider: { provider: "p", modelId: "m" }, today: 1, requestsToday: 2, requestsMonth: 9 };
+  let rows = [{ ...base, brandId: "b1", state: "on", until: soon }, { ...base, brandId: "b2", state: "paused", pause: "unanswered", until: "2099-01-01" }], fail = true;
+  const state = api([row({ run: run({ auto: true }), openClaims: 1 }), row({}, second.id)]), inner = state.intercept, calls = [];
+  const names = [["b1", "Bakery"], ["b2", "Cafe"]].map(([id, name]) => ({ id, name, revision: 1, voice: "", readers: "", examples: [], avoidWords: [], avoidTopics: "", topics: 1 }));
+  state.intercept = async (c) => {
+    if (c.url.pathname === "/api/brands") { await c.route.fulfill(ok(names)); return true; }
+    if (c.url.pathname !== "/api/automation") return inner(c);
+    if (c.request.method() === "DELETE") { calls.push("stop"); if (fail) { fail = false; await c.route.fulfill(httpError(503)); return true; } rows = []; }
+    await c.route.fulfill(ok(rows)); return true;
+  };
+  const { page } = await reviewPage(t, state);
+  await page.getByText("Automatic work for Bakery ends on", { exact: false }).waitFor(); await page.getByText("Automatic work for Cafe is paused.").waitFor();
+  assert.equal(await page.getByText("Prepared by Veyra").count(), 1, "the claims row is not Veyra's");
+  assert.equal(await page.getByRole("link", { name: "Renew or let it end" }).getAttribute("href"), "/brands");
+  await page.getByRole("button", { name: "Stop all automatic work" }).click(); await page.getByText("Automatic work was not stopped. Try again.").waitFor();
+  await page.getByRole("button", { name: "Stop all automatic work" }).click(); await page.getByText("All automatic work stopped. Finished drafts stay.").waitFor();
+  await page.getByRole("button", { name: "Stop all automatic work" }).waitFor({ state: "detached" }); await focused(page, "Review"); assert.deepEqual(calls, ["stop", "stop"]);
+});
+test("SPEC-031 an unknown state keeps the stop button", async (t) => {
+  const state = api(mixed()), inner = state.intercept;
+  state.intercept = async (c) => { if (c.url.pathname !== "/api/automation") return inner(c); await c.route.fulfill(httpError(503)); return true; };
+  const { page } = await reviewPage(t, state);
+  await page.getByText("so it may be on.", { exact: false }).waitFor(); await page.getByRole("button", { name: "Stop all automatic work" }).waitFor(); await waitingCount(page, 3);
+});

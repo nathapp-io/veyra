@@ -30,6 +30,15 @@ every quote the drafts cite. Open each source, tick the quotes you found there,
 then choose **Save checked drafts**. Veyra records them as verified claims,
 confirms the brief and saves the drafts together, without another AI request.
 
+Veyra can also start drafts by itself. On **Brands**, choose **Set up** under
+automatic work, read what is sent and agree to a daily limit and a last day.
+Then choose **Let Veyra draft this** on a topic of that brand. Veyra prepares
+the evidence and an example, and waits for you on **Review**. It never checks a
+source, saves, approves or publishes. **Stop all automatic work** turns every
+brand off. Set a cost limit in your AI gateway or at the provider first, because
+Veyra limits drafts and requests, not money. Apply migration `0026_draft_only`
+on an existing PostgreSQL installation.
+
 **Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption

@@ -23,6 +23,8 @@ export interface Waiting {
   /** The link's own words. */
   action: string;
   href: string;
+  /** The row is about a run that Veyra started. */
+  auto: boolean;
 }
 
 type Ask = [group: Group, state: string, text: string, action: string, section: string];
@@ -102,6 +104,7 @@ export function waiting(topics: Topic[], rows: Map<string, TopicProgress>): Wait
       text,
       action,
       href: "/?topic=" + encodeURIComponent(topic.id) + "&section=" + section,
+      auto: section === "studio" && row?.run?.auto === true,
     }));
   });
   return groups.flatMap((group) => all.filter((item) => item.group === group));

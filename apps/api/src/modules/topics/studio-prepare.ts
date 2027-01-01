@@ -220,6 +220,16 @@ export class StudioPrepareService {
     return structuredClone(binding.receipt);
   }
 
+  /** Drops a preparation nobody will confirm any more. */
+  discard(token: string): void {
+    this.previews.delete(token);
+  }
+  /** What every branded run sends, shown before a creator lets Veyra start them. */
+  terms() {
+    const topic: TopicInput = { title: "(the topic's title)", format: "Both", style: "Simple" };
+    return { provider: structuredClone(this.ai.options().pairs[0] ?? null), prompts: promptTemplates(topic, { ...this.defaults, style: "Simple" }, true), completions: 8 };
+  }
+
   private async brandOf(id: unknown): Promise<BrandProfile | undefined> {
     if (id === undefined || id === null) return undefined;
     if (typeof id !== "string" || !studioUuid(id)) throw new BadRequestException();
@@ -298,7 +308,7 @@ function preferences(value: unknown): Partial<StudioPreferences> {
     ...(value.speed === undefined ? {} : { speed: value.speed as number }) };
 }
 function normalizeTopic(value: TopicInput, prefs: Partial<StudioPreferences>): TopicInput {
-  if (!record(value) || !text(value.title, 160) || !["Post", "Video", "Both"].includes(value.format) ||
+  if (!record(value) || typeof value.title !== "string" || !text(value.title, 320) || [...value.title].length > 160 || !["Post", "Video", "Both"].includes(value.format) ||
       (value.format !== "Post" && value.style !== undefined && !["Color", "Simple", "Documentary"].includes(value.style))) throw new BadRequestException();
   return value.format === "Post" ? { title: value.title.trim(), format: "Post" } :
     { title: value.title.trim(), format: value.format, style: value.style ?? prefs.style ?? "Simple" };
