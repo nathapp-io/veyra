@@ -89,10 +89,20 @@ Open [the studio](http://127.0.0.1:3000). Both servers bind to loopback. The web
 
 There is no authentication yet. Keep both services local and use synthetic content. Both answer only requests addressed to `127.0.0.1`, `localhost` or `[::1]`, on any port, and refuse any other host name with 403. The default demo needs no account, model key, database or Redis instance. Without `VEYRA_DATABASE_URL`, the API keeps topics in memory and clears them on restart.
 
+[docker-compose.yml](docker-compose.yml) defines both local databases. Their names and ports are fixed, so every checkout uses the same two containers.
+
+| Container | Purpose | Start | Stop |
+| --- | --- | --- | --- |
+| `veyra-dev`, port 55432 | The studio's topics, kept in the volume `veyra-dev-data` | `bun run db:up` | `bun run db:down` |
+| `veyra-test`, port 55499 | Throwaway data for `test:db`, in memory | `bun run test:db:up` | `bun run test:db:down` |
+
+Neither starts by itself. Stopping the tests never touches the studio, and no Compose command removes the data volume. Set `VEYRA_DEV_DB_PASSWORD` before the first start to choose another password. An existing database keeps the password it has.
+
 For durable topics, provide a synthetic PostgreSQL URL and apply the versioned migration explicitly before starting the API. For example:
 
 ```sh
-export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
+bun run db:up
+export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:55432/veyra_dev'
 cd apps/api
 bun run db:migrate
 ```
@@ -101,7 +111,7 @@ The root Turbo tasks filter shell-provided environment variables, so run the API
 
 ```sh
 cd apps/api
-export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:5432/veyra_dev'
+export VEYRA_DATABASE_URL='postgresql://veyra:synthetic-password@127.0.0.1:55432/veyra_dev'
 bun run dev
 ```
 
@@ -178,6 +188,16 @@ bun run build
 The API tests use Fastify injection. They cover validation, style selection, list order and event delivery without external services. The ordinary `bun run test` suite remains database-free.
 
 The API's dedicated `test:db` suite requires a disposable PostgreSQL database supplied through `VEYRA_TEST_DATABASE_URL`. It runs after the API build; CI applies `db:migrate` first. Keep this test-only URL separate from the application's `VEYRA_DATABASE_URL`.
+
+```sh
+bun run test:db:up
+cd apps/api
+bun run build
+export VEYRA_TEST_DATABASE_URL='postgresql://veyra:veyra_test@127.0.0.1:55499/veyra_test'
+VEYRA_DATABASE_URL="$VEYRA_TEST_DATABASE_URL" bun run db:migrate
+bun run test:db
+cd ../.. && bun run test:db:down
+```
 
 ## License
 
