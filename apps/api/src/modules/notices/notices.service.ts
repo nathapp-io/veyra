@@ -61,7 +61,7 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
   private async look(client: TelegramClient) {
     if (!await this.store.readNotices()) return;
     const items = await this.items(), id = randomUUID(), now = this.now(), { fresh } = this;
-    const state = await this.store.changeNotices(state => state && planNotice(fresh ? { ...state, problem: null, retry: null } : state, items, now, id));
+    const state = await this.store.changeNotices(state => state && planNotice(fresh && state.problem === "refused" ? { ...state, problem: null, retry: null } : state, items, now, id));
     this.fresh = false;
     if (state?.claim?.id !== id) return;
     const keys = new Set(state.claim.keys);
@@ -91,6 +91,8 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
     const now = this.now();
     if (now - this.testedAt < TEST_GAP) throw new HttpException("Too many tests", HttpStatus.TOO_MANY_REQUESTS);
     this.testedAt = now;
+    // Storage that is down fails here, before anything was sent.
+    await this.store.readNotices();
     const sent = await this.client.send(TEST_TEXT);
     const state = await this.store.changeNotices(state => state && (sent.ok ? { ...state, problem: null, retry: null } : sent.problem === "refused" ? { ...state, problem: sent.problem } : state));
     return { sent: sent.ok, problem: sent.ok ? null : sent.problem, notices: this.view(state) };

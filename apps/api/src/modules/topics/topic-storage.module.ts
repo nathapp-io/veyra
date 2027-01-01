@@ -2038,7 +2038,10 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   }
 
   async restoreBackup(records: AsyncIterable<BackupRecord>): Promise<RestoreResult> {
-    return restoreMemoryBackup(records, this.backupState());
+    const result = await restoreMemoryBackup(records, this.backupState());
+    // Restored work is no news, so notices start off.
+    if (!("conflict" in result)) await this.changeNotices(() => null);
+    return result;
   }
 
   /**

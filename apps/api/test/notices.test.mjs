@@ -47,7 +47,7 @@ test("R5 and R6 the client sends one request and turns every outcome into an ans
   const server = createServer((request, response) => { let body = ""; request.on("data", (part) => body += part).on("end", () => { seen.push({ url: request.url, method: request.method, body: JSON.parse(body) }); reply(response); }); });
   await new Promise((done) => server.listen(0, "127.0.0.1", done)); t.after(() => { server.closeAllConnections(); server.close(); });
   const asked = [], local = (url, init) => { asked.push([String(url), init.redirect]); return fetch(String(url).replace("https://api.telegram.org", "http://127.0.0.1:" + server.address().port), init); };
-  const client = telegramClient(env, local, 300), answer = (status, body, headers = {}) => { reply = (r) => { r.writeHead(status, headers); r.end(typeof body === "string" ? body : JSON.stringify(body)); }; return client.send("Hello"); };
+  const client = telegramClient(env, local), answer = (status, body, headers = {}) => { reply = (r) => { r.writeHead(status, headers); r.end(typeof body === "string" ? body : JSON.stringify(body)); }; return client.send("Hello"); };
   assert.deepEqual(await answer(200, { ok: true }), { ok: true });
   assert.deepEqual(seen, [{ url: `/bot${TOKEN}/sendMessage`, method: "POST", body: { chat_id: "4242", text: "Hello" } }]);
   assert.deepEqual(asked[0], [`https://api.telegram.org/bot${TOKEN}/sendMessage`, "error"]);
@@ -56,7 +56,7 @@ test("R5 and R6 the client sends one request and turns every outcome into an ans
   for (const [status, body] of [[500, "<html>"], [200, "<html>"], [200, { ok: false }], [429, "x"], [429, { parameters: { retry_after: -5 } }], [429, { parameters: { retry_after: "soon" } }]]) assert.deepEqual(await answer(status, body), unreachable, status + String(body));
   assert.deepEqual(await answer(429, { parameters: { retry_after: 30 } }), { ...unreachable, after: 30_000 });
   const count = seen.length; assert.deepEqual(await answer(302, "", { location: "/elsewhere" }), unreachable); assert.equal(seen.length, count + 1);
-  reply = () => {}; assert.deepEqual(await client.send("Hello"), unreachable);
+  reply = () => {}; assert.deepEqual(await telegramClient(env, local, 300).send("Hello"), unreachable);
 });
 test("the routes hold no secret, and nothing is asked without them", async (t) => {
   delete process.env.VEYRA_DATABASE_URL; const real = globalThis.fetch; let app, status = 200;

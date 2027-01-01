@@ -41,6 +41,10 @@ export function TelegramLine({ notices, reload, apply }: { notices: TelegramNoti
       setBusy(false);
     }
   }
+  async function again() {
+    await reload();
+    heading.current?.focus();
+  }
   const turn = (on: boolean) => run(async () => {
     const next = await turnNotices(on);
     moved.current = true;
@@ -64,7 +68,7 @@ export function TelegramLine({ notices, reload, apply }: { notices: TelegramNoti
       {state === "failed" && (
         <>
           <p>It could not be checked whether Telegram messages are on.</p>
-          <button type="button" className="secondary" onClick={() => void reload()}>Check again</button>
+          <button type="button" className="secondary" onClick={() => void again()}>Check again</button>
         </>
       )}
       {state === "unset" && (
@@ -96,15 +100,15 @@ export function TelegramLine({ notices, reload, apply }: { notices: TelegramNoti
       )}
       {(state === "on" || state === "off") && (
         <div className="review-actions">
-          {state === "on" && <button type="button" className="secondary" disabled={busy} onClick={() => void turn(false)}>Turn off</button>}
+          {state === "on" && <button type="button" className="secondary" aria-disabled={busy} onClick={() => void turn(false)}>Turn off</button>}
           {state === "off" && !asking && <button type="button" className="secondary" onClick={() => ask(true)}>Turn on…</button>}
           {state === "off" && asking && (
             <>
-              <button type="button" className="primary" disabled={busy} onClick={() => void turn(true)}>Turn on</button>
-              <button type="button" className="secondary" disabled={busy} onClick={() => ask(false)}>Cancel</button>
+              <button type="button" className="primary" aria-disabled={busy} onClick={() => void turn(true)}>Turn on</button>
+              <button type="button" className="secondary" aria-disabled={busy} onClick={() => { if (!busy) ask(false); }}>Cancel</button>
             </>
           )}
-          <button type="button" className="secondary" disabled={busy} onClick={() => void test()}>Send a test message</button>
+          <button type="button" className="secondary" aria-disabled={busy} onClick={() => void test()}>Send a test message</button>
         </div>
       )}
       <p role="status">{note}</p>

@@ -82,6 +82,7 @@ A draft that Veyra started by itself stops at its example until the creator acce
 
 - Telegram can read these messages. They are not end-to-end encrypted, which is why they hold only numbers and kinds.
 - The computer has to be awake and the studio running.
+- Correcting a script or drawing before its drafts are saved counts as redone work, so an unsaved draft may be told once more. So may the end of a consent, when its brand was paused and continued in its last three days.
 - If Telegram took a message but its answer was lost, the message may come twice.
 - The rules for what waits exist on the page and on the server. One shared set of cases tests both, so they cannot drift apart.
 

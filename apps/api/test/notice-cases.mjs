@@ -6,6 +6,7 @@ import { studio } from "./automation-cases.mjs";
 
 export const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const refused = (promise, status) => assert.rejects(promise, (error) => error.getStatus?.() === status);
+const stream = async function* (records) { yield* records; };
 const one = (line) => `Veyra is waiting for you\n${line}\n\nOpen Review in Veyra`;
 
 /** A studio whose Telegram is a list. `reply` decides what the next message meets. */
@@ -90,6 +91,21 @@ export const sharedNoticeCases = [
     h.box.reply = { ok: true }; await h.after(90 * MINUTE - 1); assert.equal(h.sent.length, 3);
     await h.after(1); assert.equal(h.sent.length, 4); assert.equal((await h.notices.read()).problem, null);
     await h.after(HOUR); assert.equal(h.sent.length, 4);
+  }],
+  ["R6", "a restart keeps the time Telegram asked for", async (h) => {
+    const brand = await h.brand(); await h.agree(brand); await h.on(); await h.example(brand); await h.after(0);
+    h.box.reply = { ok: false, problem: "unreachable", after: HOUR }; await h.after(5 * MINUTE); h.restart(); h.box.reply = { ok: true };
+    await h.after(HOUR - 1); assert.equal(h.sent.length, 1); await h.after(1); assert.equal(h.sent.length, 2);
+  }],
+  ["R7", "a restore starts with notices off, and a refused one changes nothing", async (h) => {
+    await h.on(); const records = []; for await (const record of h.store.exportBackup()) records.push(record);
+    assert.ok(!JSON.stringify(records, (key, value) => typeof value === "bigint" ? String(value) : value).includes("notice"));
+    const topic = await h.topic(); assert.ok("conflict" in await h.store.restoreBackup(stream(records))); assert.equal((await h.notices.read()).state, "on");
+    assert.ok(topic);
+  }],
+  ["R7", "a restore into an empty studio turns notices off", async (h) => {
+    await h.on(); const records = []; for await (const record of h.store.exportBackup()) records.push(record);
+    assert.ok(!("conflict" in await h.store.restoreBackup(stream(records)))); assert.equal((await h.notices.read()).state, "off");
   }],
   ["R6", "a failure that no longer matters is forgotten", async (h) => {
     const brand = await h.brand(); await h.agree(brand); await h.on(); const topic = await h.example(brand); await h.after(0);

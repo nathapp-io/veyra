@@ -33,19 +33,19 @@ test("R2 turning on shows what is sent first, and turning off is one click", asy
   const state = api(), { page, line, press, says } = await open(t, state);
   await press("Turn on…"); await focused(page, "What Veyra sends"); await says("Never a title"); await says("api.telegram.org"); assert.equal(await line.locator("pre").textContent(), example); assert.deepEqual(state.calls, []);
   await press("Cancel"); await focused(page, "Telegram"); await press("Turn on…");
-  state.fail = 503; await press("Turn on"); await says("were not turned on"); await press("Turn on"); await says("What already waits is not sent"); await focused(page, "Telegram on");
+  state.fail = 503; await press("Turn on"); await says("were not turned on"); await focused(page, "Turn on"); await press("Turn on"); await says("What already waits is not sent"); await focused(page, "Telegram on");
   assert.deepEqual(state.calls.map(([, , body]) => body), [{ on: true, confirmed: true }, { on: true, confirmed: true }]);
   await press("Turn off"); await says("Telegram messages are off."); assert.deepEqual(state.calls.at(-1), ["PUT", "/api/notices", { on: false }]);
 });
 test("R2 and R6 a test says what became of it, and a problem stays visible", async (t) => {
-  const state = api(), { press, says, line } = await open(t, state);
-  await press("Send a test message"); await says("Telegram took the test message."); state.fail = 429; await press("Send a test message"); await says("Wait ten seconds");
+  const state = api(), { page, press, says, line } = await open(t, state);
+  await press("Send a test message"); await says("Telegram took the test message."); await focused(page, "Send a test message"); state.fail = 429; await press("Send a test message"); await says("Wait ten seconds");
   state.now = { ...state.now, state: "on" }; state.test = { sent: false, problem: "refused" }; await press("Send a test message"); await says("Telegram refused the message");
   assert.ok(await line.locator("p.alert").count()); state.test = { sent: true, problem: null }; await press("Send a test message"); await line.locator("p.alert").waitFor({ state: "detached" });
 });
 test("R2 an unreadable state is never shown as off", async (t) => {
-  const state = api("on"); state.fail = "read"; const { press, says, line } = await open(t, state);
-  await says("could not be checked"); assert.equal(await line.getByRole("button", { name: "Turn on…" }).count(), 0); state.fail = null; await press("Check again"); await says("Veyra writes when");
+  const state = api("on"); state.fail = "read"; const { page, press, says, line } = await open(t, state);
+  await says("could not be checked"); assert.equal(await line.getByRole("button", { name: "Turn on…" }).count(), 0); state.fail = null; await press("Check again"); await says("Veyra writes when"); await focused(page, "Telegram on");
 });
 for (const width of [320, 390, 1000, 1440])
   test(`the terms and the setup fit at ${width} px`, async (t) => {

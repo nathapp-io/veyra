@@ -1607,7 +1607,8 @@ dialog.outputting { width: min(1040px, 94vw); }
 .telegram-line pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .telegram-terms { display: grid; gap: 10px; }
 .telegram-terms h3 { font-size: 15px; }
-.telegram-line p[role="status"]:empty { display: none; }
+.telegram-line p[role="status"]:empty { margin-top: -12px; }
+.telegram-line [aria-disabled="true"] { opacity: .6; }
 .automatic-work { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 14px; border-top: 1px solid var(--border); padding-top: 14px; }
 .automatic-work > p { flex: 1 1 100%; }
 .brand-form ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; }
