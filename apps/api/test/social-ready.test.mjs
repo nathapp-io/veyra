@@ -37,11 +37,14 @@ test("R2 only Instagram's documented limits are a fix", () => {
   assert.deepEqual([of("x", "a".repeat(281), "length"), of("tiktok", "a".repeat(2201), "length"), of("facebook", "a".repeat(9000), "length")], ["look", "look", "fine"]);
   assert.deepEqual([5, 6, 30, 31].map((n) => of("instagram", tags(n), "hashtags")), ["fine", "look", "look", "fix"]); assert.equal(of("x", tags(31), "hashtags"), undefined);
   assert.deepEqual([20, 21].map((n) => of("instagram", names(n), "mentions")), ["fine", "fix"]);
-  assert.equal(mentions("mail me@example.com or @a.b, @c. and https://x.com/@d"), 2); assert.equal(hashtags("#1 #2026年 C# #薄荷"), 2);
+  assert.equal(mentions("mail me@example.com or @a.b, @c. and https://x.com/@d"), 2); assert.equal(mentions("感谢@mint和@basil"), 2); assert.equal(hashtags("#1 #2026年 C# #薄荷"), 2);
 });
 test("R2 leftovers are found and ordinary captions are not", () => {
-  for (const text of ["**Bold** words", "Line\n## Heading", "See [the guide](https://a.co)", "Use `code` here", "__Strong__ tea", "TODO add price", "Ask [link] today", "At {{time}}", "See [insert photo here]", "Lorem ipsum"]) assert.equal(leftoverCheck(text).result, "look", text);
+  for (const text of ["**Bold** words", "Line\n## Heading", "See [the guide](https://a.co)", "Use `code` here", "__Strong__ tea", "TODO add price", "Ask [link] today", "At {{time}}", "See [insert photo here]", "Lorem ipsum", "**a*b**"]) assert.equal(leftoverCheck(text).result, "look", text);
   for (const text of ["5 * 4 * 3", "#mint tea", "Mint * tea", "Todo el mundo", "todo listo", "snake_case__name", "[Update] New hours", "- One\n- Two", "I ♥ C#", "薄荷茶 #薄荷", "**", "a ** b ** c"]) assert.equal(leftoverCheck(text).result, "fine", text);
+});
+test("R2 long and odd captions are judged quickly", () => {
+  for (const part of ["{", "[", "*", "_", "`", "#", "@a", "** a", "**a*", "[a](", "@a.", "# ", "{{ a"]) { const text = part.repeat(Math.floor(10_000 / part.length)), began = performance.now(); leftoverCheck(text); mentions(text); hashtags(text); assert.ok(performance.now() - began < 150, part); }
 });
 test("R2 facts use the version rules", () => {
   assert.equal(factCheck("RM18.00 from 8.30am, January", "RM18 dari 8:30, 1月").result, "fine");
@@ -95,12 +98,13 @@ test("R1 a clean post is ready, and a closed one has no list", async (t) => {
 });
 test("R2 a caption edited after approval is compared with its source and brand", async (t) => {
   const { plan, one, store, change } = await setup(t), h = await reviewFixture(store); await h.save(); await h.approve();
+  const titled = await plan("tiktok", "Save 47%", { title: "Save 47%", source: { topic: h.topic.id, kind: "Post", revision: (await store.readRevisions(h.topic.id, "Post")).history[0].revision.id } }); assert.match(texts((await one(titled.id)).checks, "facts"), /47/);
   await store.createBrand({ ...newBrand("garden"), avoidWords: ["cheap"] });
   const view = await store.readRevisions(h.topic.id, "Post"), { id: revision, text } = view.history[0].revision;
   const p = await plan("facebook", text, { source: { topic: h.topic.id, kind: "Post", revision } });
   const clean = (await one(p.id)).checks; assert.ok(clean.every(({ result }) => result === "fine"), JSON.stringify(clean));
   await change({ op: "edit", id: p.id, text: text + "\nA cheap 47% **deal** TODO", at: soon() });
-  const { checks } = await one(p.id); assert.match(texts(checks, "facts"), /47/); assert.match(texts(checks, "avoided"), /cheap/); assert.match(texts(checks, "leftovers"), /\*\*.*TODO/); assert.equal(checks.filter(({ result }) => result !== "fine").length, 3);
+  const { checks } = await one(p.id); assert.match(texts(checks, "facts"), /47/, "the title is not a source"); assert.match(texts(checks, "avoided"), /cheap/); assert.match(texts(checks, "leftovers"), /\*\*.*TODO/); assert.equal(checks.filter(({ result }) => result !== "fine").length, 3);
   await store.updateTopic?.(h.topic.id, { archived: true }); const again = (await one(p.id)).checks; assert.ok(["fix", "fine"].includes(result(again, "source")));
 });
 test("R2 repeats count one account, and every account of X", async (t) => {
@@ -123,13 +127,23 @@ test("R4 a video with Veyra's voice starts labeled, and switching it off needs a
   assert.equal((await sendGate(store, saved, "instagram")).label, false); assert.equal((await change({ op: "label", id, of: media.of, on: true })).ret, 0); assert.equal((await one(id)).media.reason, undefined);
 });
 test("R4 another cut starts the setting again, and a stale one is unknown", async (t) => {
-  const { one, change, read, id, cut, h, store, topic } = await video(t);
+  const { one, change, read, id, cut, h, store, topic, plan } = await video(t);
   await change({ op: "label", id, of: "cut:" + cut.digest, on: false, reason: "Drawing" });
   assert.equal((await change({ op: "approveVideo", id, confirmed: true, cut: { ...cut, cover: 1 } })).ret, 0);
   const again = (await read()).posts.find((p) => p.id === id); assert.equal(again.label, undefined); assert.equal((await one(id)).media.label, "on");
   const moved = { ...again, label: { of: "cut:" + "0".repeat(64), on: false, reason: "Old" } }; assert.equal((await mediaOf(store, moved)).label, "on");
+  const other = await plan("facebook", "Basil tea", { source: { topic: topic, kind: "Post", revision: (await store.readRevisions(topic, "Post")).history[0].revision.id } });
   store.readPreview = async () => { throw Error("synthetic"); };
-  const broken = await one(id); assert.equal(broken.media, null); assert.deepEqual([result(broken.checks, "label"), result(broken.checks, "source"), result(broken.checks, "length")], ["unknown", "unknown", "fine"]); assert.match((await sendGate(store, again, "instagram")).problem, /not known/); assert.ok(h && topic);
+  const broken = await one(id); assert.equal(broken.media, null); assert.deepEqual([result(broken.checks, "label"), result(broken.checks, "source"), result(broken.checks, "length")], ["unknown", "unknown", "fine"]); assert.match((await sendGate(store, again, "instagram")).problem, /not known/);
+  assert.equal(result((await one(other.id)).checks, "source"), "fine", "one unreadable source stays on its own post"); assert.ok(h && topic);
+});
+test("R4 the same video rendered again keeps its choice, and another one does not", async (t) => {
+  const { store, topic, cut } = await video(t); let job = "j1", bytes = "one"; const head = { revision: cut.revision };
+  const fake = { readRevisions: store.readRevisions.bind(store), list: () => store.list(), listMedia: async () => [], listBrands: async () => [], readCutReview: async () => ({ canExport: true }),
+    readPreview: async () => ({ lastReady: { id: job, soundtrack: { kind: "silent" }, visuals: [] } }), exportCut: async () => Buffer.from(bytes) };
+  const p = { id: "p", account: "a", text: "Tea", at: soon(), state: "scheduled", source: { topic, kind: "Video", revision: head.revision }, metrics: [], history: [] };
+  const first = await mediaOf(fake, p); assert.equal(first.label, "undecided"); p.label = { of: first.of, on: true };
+  job = "j2"; assert.deepEqual(await sendGate(fake, p, "instagram"), { problem: null, label: true }); job = "j3"; bytes = "two"; assert.equal((await mediaOf(fake, p)).label, "undecided");
 });
 test("R3 and R4 the gate passes only what it can label", async (t) => {
   const { read, id, store } = await video(t), p = (await read()).posts.find((p) => p.id === id);
@@ -160,20 +174,29 @@ test("R4 a new label choice withdraws a queued approval and keeps the reminder",
 test("R3 a queued post that stopped passing is held before anything is sent", async () => {
   const at = new Date(Date.now() - 1000).toISOString(), make = () => ({ version: 1, brands: ["A"], inbox: [], accounts: [{ id: "a", brand: "A", network: "instagram", name: "a", language: "English", paused: false }],
     posts: [{ id: "p", plan: "p", title: "T", account: "a", text: "T", at, state: "scheduled", metrics: [], history: [], dispatch: { approval: "x", generation: "g", identity: "12", state: "queued", media: "https://m.example/a.mp4", next: at, attempt: "", tries: 0 } }] });
-  const run = async (gate) => { let b = make(); const sent = []; const store = { read: async () => structuredClone(b), save: async (next) => { b = structuredClone(next); } };
+  const run = async (gate, label) => { let b = make(); b.posts[0].dispatch.label = label; const sent = []; const store = { read: async () => structuredClone(b), save: async (next) => { b = structuredClone(next); } };
     await dispatchDue(store, async () => ({ nativeId: "12", token: "t", generation: "g", expiresAt: Date.now() + 1e6 }), async () => true, async (r) => { sent.push(r.body); return { status: 400, body: {} }; }, 0, () => true, gate); return { post: b.posts[0], sent }; };
   const held = await run(async () => ({ problem: "Too long.", label: false })); assert.deepEqual(held.sent, []); assert.equal(held.post.state, "paused"); assert.equal(held.post.dispatch, undefined); assert.match(held.post.history.at(-1).action, /Not ready to post: Too long/);
   const refused = await run(async () => ({ problem: null, label: true })); assert.equal(refused.sent.length, 1); assert.match(refused.sent[0], /is_ai_generated=true/); assert.equal(refused.post.state, "paused");
+  for (const [approved, now] of [[true, false], [false, true]]) { const moved = await run(async () => ({ problem: null, label: now }), approved); assert.deepEqual(moved.sent, []); assert.match(moved.post.history.at(-1).action, /AI label changed/); }
+  assert.equal((await run(async () => ({ problem: null, label: true }), true)).sent.length, 1);
 });
 test("R7 one unreadable post hides no other, and the log holds no text", async (t) => {
   const { store, read, plan, h } = { ...(await video(t)) }, { Logger } = await import("@nestjs/common"), lines = []; t.mock.method(Logger.prototype, "warn", (line) => lines.push(line));
   await plan("facebook", "MARKED words"); const board = await read(), calls = []; const { readRevisions } = store;
   store.readRevisions = async (...args) => { calls.push(args[1]); if (args[1] === "Video") throw Error("MARKED"); return readRevisions.apply(store, args); }; store.listBrands = async () => { throw Error("MARKED"); };
-  const rows = await readyPosts(store, board, []); assert.equal(rows.length, 2); assert.ok(rows.every(({ checks }) => result(checks, "avoided") === "unknown")); assert.equal(result(rows.find((r) => r.media).checks, "facts"), "unknown");
+  const rows = await readyPosts(store, board, { stale: [], unread: [] }); assert.equal(rows.length, 2); assert.ok(rows.every(({ checks }) => result(checks, "avoided") === "unknown")); assert.equal(result(rows.find((r) => r.media).checks, "facts"), "unknown");
   assert.equal(lines.length, 1); assert.doesNotMatch(lines[0], /MARKED/); assert.ok(h);
 });
 test("R7 many posts of one source read it once", async (t) => {
   const { store, read, id } = await video(t), board = await read(), p = board.posts.find((q) => q.id === id); let reads = 0; const { exportCut } = store; store.exportCut = (...args) => { reads++; return exportCut.apply(store, args); };
-  const began = Date.now(), rows = await readyPosts(store, { ...board, posts: Array.from({ length: 500 }, (_, i) => ({ ...p, id: "p" + i, text: "Synthetic caption number " + i + " about " + "tea ".repeat(100) + i * 7 })) }, []);
-  assert.equal(rows.length, 500); assert.equal(reads, 1); assert.ok(Date.now() - began < 15_000);
+  let late = 0, last = performance.now(); const beat = setInterval(() => { const now = performance.now(); late = Math.max(late, now - last); last = now; }, 5); t.after(() => clearInterval(beat));
+  const began = Date.now(), rows = await readyPosts(store, { ...board, posts: Array.from({ length: 500 }, (_, i) => ({ ...p, id: "p" + i, text: "Synthetic caption number " + i + " about " + "tea ".repeat(100) + i * 7 })) }, { stale: [], unread: [] });
+  assert.equal(rows.length, 500); assert.equal(reads, 1); assert.ok(Date.now() - began < 10_000, "took " + (Date.now() - began)); assert.ok(late < 500, "held up the server for " + late);
+});
+test("R2 hundreds of long posts are compared without holding up the server", async () => {
+  const words = Array.from({ length: 400 }, (_, i) => "w" + (i * 7919 % 997).toString(36)), caption = (seed, length) => Array.from({ length: length / 5 }, (_, i) => words[(seed * 31 + i * (seed % 13 + 1)) % words.length]).join(" ");
+  const store = { listBrands: async () => [] }, board = (length) => ({ accounts: [{ id: "a", network: "x", brand: "A" }], posts: Array.from({ length: 500 }, (_, i) => ({ id: "p" + i, account: "a", at: soon(1 + i / 10), state: "draft", text: caption(i, length) })) });
+  for (const length of [600, 9000]) { let late = 0, last = performance.now(); const beat = setInterval(() => { const now = performance.now(); late = Math.max(late, now - last); last = now; }, 5);
+    const began = performance.now(), rows = await readyPosts(store, board(length), { stale: [], unread: [] }); clearInterval(beat); console.log(`# ${length} characters: ${Math.round(performance.now() - began)} ms, longest wait ${Math.round(late)} ms`); assert.equal(rows.length, 500); assert.ok(performance.now() - began < 20_000); assert.ok(late < 800, "held up for " + late); }
 });

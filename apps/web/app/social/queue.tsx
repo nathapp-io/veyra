@@ -330,6 +330,7 @@ export function Queue({
                   before={before}
                   again={again}
                   pending={drafts.pending(p.id)}
+                  drafts={drafts}
                   save={save}
                 />
               )}
@@ -417,10 +418,20 @@ export function Queue({
                       />
                     )}
                     <button
+                      aria-describedby={"held-" + p.id}
                       disabled={drafts.pending(p.id) || blocked(checks, p.id)}
                     >
                       Review live publishing
                     </button>
+                    {blocked(checks, p.id) && (
+                      <span id={"held-" + p.id}>
+                        {checks === null
+                          ? "Waiting for the checks."
+                          : checks === "failed"
+                            ? "The checks could not be read."
+                            : "First fix what Ready to post lists."}
+                      </span>
+                    )}
                   </form>
                 )}
               {(editable || p.dispatch?.state === "uncertain") && (

@@ -98,6 +98,12 @@ export class SocialController {
     return findMatches(b, active, archived);
   }
   private async stale(posts: SocialBoard["posts"], activeIds?: Set<string>) {
+    const { stale, failure } = await this.sources(posts, activeIds);
+    if (failure) throw failure.error;
+    return stale;
+  }
+  /** One source that cannot be read is named on its own posts only. */
+  private async sources(posts: SocialBoard["posts"], activeIds?: Set<string>) {
     const sources = new Map<
       string,
       { source: Source; job?: string; ids: string[] }
@@ -119,18 +125,28 @@ export class SocialController {
     const active = activeIds ?? (groups.some((g) => g.job)
       ? new Set((await this.topics.list()).map((t) => t.id))
       : undefined);
-    const stale = new Set<string>();
+    const stale = new Set<string>(),
+      unread = new Set<string>();
+    let failure: { error: unknown } | undefined;
     // Bound concurrent revision projections to leave pool capacity for other requests.
     const queue = groups.values();
     await Promise.all(
       Array.from({ length: Math.min(4, groups.length) }, async () => {
         for (const { source, job, ids } of queue) {
-          if (!(await this.current(source, job, active)))
-            for (const id of ids) stale.add(id);
+          const known = await this.current(source, job, active).catch(
+            (error: unknown) => {
+              failure ??= { error };
+              return null;
+            },
+          );
+          if (!known)
+            for (const id of ids) (known === null ? unread : stale).add(id);
         }
       }),
     );
-    return posts.filter((p) => stale.has(p.id)).map((p) => p.id);
+    const ids = (found: Set<string>) =>
+      posts.filter((p) => found.has(p.id)).map((p) => p.id);
+    return { stale: ids(stale), unread: ids(unread), failure };
   }
   private async view(b: SocialBoard): Promise<SocialView> {
     const linked = new Set(b.posts.flatMap(p => p.production ? [p.production.topic] : []));
@@ -319,8 +335,7 @@ export class SocialController {
       await readyPosts(
         this.topics,
         b,
-        // A source that cannot be read must not hide every other check.
-        await this.stale(b.posts).catch(() => null),
+        await this.sources(b.posts),
       ),
     );
   }

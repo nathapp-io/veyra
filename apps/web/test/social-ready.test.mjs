@@ -36,7 +36,7 @@ test("R1 the line counts what needs attention and lists the worst first", async 
 test("R1 a clean post is ready, and a failed or slow read never says so", async (t) => {
   let free; const { page, state, show, press } = await open(t); await show("Ready");
   state.fail = true; await press("↻ Refresh").catch(() => page.reload()); await page.getByText("Ready to post · Could not check").waitFor(); assert.equal(await page.locator("details.ready").count(), 0);
-  state.fail = false; state.hold = new Promise((done) => { free = done; }); await press("Check again"); free(); await show("Ready");
+  state.fail = false; state.hold = new Promise((done) => { free = done; }); await press("Check again"); await page.getByText("Ready to post · Checking…").waitFor(); free(); await show("Ready"); await onSummary(page);
   state.rows = []; await page.reload(); await page.getByText("Ready to post · Could not check").waitFor();
 });
 test("R1 closed posts have no line and ask for nothing", async (t) => {
@@ -59,12 +59,13 @@ test("R4 and R6 an imported image asks about AI and takes a description", async 
   await field.fill("茶".repeat(1001)); assert.ok(await page.getByRole("button", { name: "Save description" }).isDisabled()); await field.fill("A cup <b>of</b> tea");
   let free; state.hold = new Promise((done) => { free = done; }); await press("Save description"); await page.locator("details.ready[open] summary strong", { hasText: "Checking…" }).waitFor(); state.hold = null; free();
   await onSummary(page); await page.getByRole("button", { name: "Copy", exact: true }).waitFor(); assert.equal(await field.inputValue(), "A cup <b>of</b> tea");
+  await field.fill("Half written"); await page.getByRole("button", { name: "Media", exact: true }).click(); await page.getByRole("button", { name: "Posts", exact: true }).click(); await show("2 to look at"); assert.equal(await field.inputValue(), "Half written"); await field.fill("A cup <b>of</b> tea");
   await press("No description needed"); await page.getByRole("button", { name: "No description needed" }).waitFor({ state: "detached" });
   assert.deepEqual(state.changes.map(({ on, text }) => on ?? text), [false, "A cup <b>of</b> tea", null]);
 });
 test("R3 a fix holds back live publishing, and the confirmation repeats the hints", async (t) => {
   const source = { topic: "t", kind: "Post", revision: "r" }, options = { live: true, network: "facebook", post: { source } };
-  const { page, state, show } = await open(t, { ...options, rows: [{ id: "p", media: null, checks: [check("source", "fix", "Changed.")] }] }); await show("1 to fix"); const live = page.getByRole("button", { name: "Review live publishing" }); assert.ok(await live.isDisabled());
+  const { page, state, show } = await open(t, { ...options, rows: [{ id: "p", media: null, checks: [check("source", "fix", "Changed.")] }] }); await show("1 to fix"); const live = page.getByRole("button", { name: "Review live publishing" }); assert.ok(await live.isDisabled()); await page.getByText("First fix what Ready to post lists.").waitFor();
   state.rows = [{ id: "p", media: null, checks: [check("facts", "look", "Not in the approved source: 9.")] }]; await page.reload(); await show("1 to look at"); await live.click();
   await page.waitForFunction(() => true); while (!state.dialogs.length) await new Promise((r) => setTimeout(r, 20)); assert.match(state.dialogs[0], /Look at this first:\nNot in the approved source: 9\./); assert.equal(state.sent.length, 0);
 });

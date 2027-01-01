@@ -21,10 +21,10 @@ export function limitChecks(network: Network, text: string): ReadyCheck[] {
 }
 
 const MARKDOWN: [RegExp, string][] = [
-  [/\*\*(?=\S)[^*\n]+\*\*/u, "**"], [/(?<![\p{L}\p{N}_])__(?=\S)[^_\n]+__(?![\p{L}\p{N}_])/u, "__"], [/^#{1,6}[ \t]+\S/mu, "#"],
-  [/\[[^\]\n]+\]\([^)\n]+\)/u, "[text](link)"], [/`[^`\n]+`/u, "`"],
+  [/\*\*(?=\S)(?:[^*\n]|\*(?!\*))+\*\*/u, "**"], [/(?<![\p{L}\p{N}_])__(?=\S)[^_\n]+__(?![\p{L}\p{N}_])/u, "__"], [/^#{1,6}[ \t]+\S/mu, "#"],
+  [/\[[^[\]\n]+\]\([^()\n]+\)/u, "[text](link)"], [/`[^`\n]+`/u, "`"],
 ];
-const PLACEHOLDER = /(?<![\p{L}\p{N}_#@])(?:TODO|TBD|FIXME)(?![\p{L}\p{N}_])|lorem ipsum|\{\{[^}\n]*\}\}|\[(?:your |insert |add )?(?:link|url|name|date|price|time|place|photo|text|handle)(?: here)?\](?!\()/giu;
+const PLACEHOLDER = /(?<![\p{L}\p{N}_#@])(?:TODO|TBD|FIXME)(?![\p{L}\p{N}_])|lorem ipsum|\{\{[^{}\n]*\}\}|\[(?:your |insert |add )?(?:link|url|name|date|price|time|place|photo|text|handle)(?: here)?\](?!\()/giu;
 /** Signs of an unfinished caption. TODO counts in capitals only, because todo is a word in other languages. */
 export function leftoverCheck(text: string): ReadyCheck {
   const signs = MARKDOWN.flatMap(([form, sign]) => form.test(text) ? [sign] : []);
@@ -43,23 +43,34 @@ export function avoidedCheck(used: readonly string[]): ReadyCheck {
 
 const comparable = (text: string) => text.normalize("NFKC").toLowerCase().replace(/https?:\/\/\S+|www\.\S+/gu, "").replace(/[^\p{L}\p{N}]/gu, "");
 /** One text, prepared once and compared often, by the measure that guards X posts. */
-export interface Comparable { plain: string; grams: Set<string> }
+export interface Comparable { plain: string; grams: Set<number>; bits: Uint32Array }
+const WORDS = 512;
 export function prepare(text: string): Comparable {
-  const plain = comparable(text), chars = [...plain];
-  return { plain, grams: new Set(chars.slice(2).map((_, i) => chars.slice(i, i + 3).join(""))) };
+  const plain = comparable(text), chars = Array.from(plain, char => char.codePointAt(0)!);
+  const grams = new Set<number>(), bits = new Uint32Array(WORDS);
+  for (let i = 2; i < chars.length; i++) {
+    // A hash of three characters. Two that meet by chance cannot move a hint.
+    let gram = Math.imul(Math.imul(chars[i - 2]!, 0x9e3779b1) ^ chars[i - 1]!, 0x85ebca6b) ^ chars[i]!;
+    gram = Math.imul(gram ^ (gram >>> 15), 0xc2b2ae35) >>> 0;
+    grams.add(gram);
+    bits[(gram >>> 5) % WORDS]! |= 1 << (gram & 31);
+  }
+  return { plain, grams, bits };
+}
+function count(bits: number) {
+  bits -= (bits >>> 1) & 0x55555555;
+  bits = (bits & 0x33333333) + ((bits >>> 2) & 0x33333333);
+  return Math.imul((bits + (bits >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 export function alike(a: Comparable, b: Comparable): boolean {
   if (a.plain === b.plain) return a.plain !== "";
-  const [small, large] = a.grams.size < b.grams.size ? [a.grams, b.grams] : [b.grams, a.grams];
-  if (small.size === 0) return false;
-  const need = 0.8 * small.size;
-  let shared = 0, left = small.size;
-  for (const gram of small) {
-    if (large.has(gram)) shared++;
-    if (shared >= need) return true;
-    if (shared + --left < need) return false;
-  }
-  return false;
+  const [small, large] = a.grams.size < b.grams.size ? [a, b] : [b, a], { size } = small.grams;
+  if (size === 0) return false;
+  let spare = size - 0.8 * size;
+  // Every bit that only the smaller text has is at least one part the other lacks.
+  for (let i = 0, missing = 0; i < WORDS; i++) if ((missing += count(small.bits[i]! & ~large.bits[i]!)) > spare) return false;
+  for (const gram of small.grams) if (!large.grams.has(gram) && --spare < 0) return false;
+  return true;
 }
 export function repeatCheck(count: number): ReadyCheck {
   return count ? check("repeats", "look", count === 1 ? "Another post within 90 days says nearly the same." : `${count} other posts within 90 days say nearly the same.`)

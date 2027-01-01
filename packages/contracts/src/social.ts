@@ -87,6 +87,8 @@ export interface Delivery extends Variant {
     state: "queued" | "sending" | "uncertain" | "published";
     identity: string;
     media?: string;
+    /** Whether the approved media carries the AI label. */
+    label?: boolean;
     upload?: string;
     next: string;
     attempt: string;

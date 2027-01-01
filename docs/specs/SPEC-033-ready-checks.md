@@ -54,6 +54,7 @@ A post passes through an approval of its source, but nothing looks at the post i
 
 - `Fix` blocks `Review live publishing`, and the API refuses the same approval. Nothing else is blocked: saving, reminders, pausing and recording a post by hand work as before.
 - The API runs the blocking checks again just before it sends. A post that no longer passes is paused with the reason, and nothing is sent.
+- The approval records whether the media carries the label. If that differs when the post is due, it is paused and nothing is sent.
 - `Look at` never blocks. The live confirmation repeats those lines, so they are read once more.
 
 ### R4 AI disclosure

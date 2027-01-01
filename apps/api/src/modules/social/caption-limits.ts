@@ -4,7 +4,7 @@ import { LINK } from "./versions";
 // The composer counts while the creator types, in web/app/social/caption-length.ts.
 // One set of captions tests both.
 const TAG = /#(?=[\p{N}_]*\p{L})[\p{L}\p{M}\p{N}_]+/gu;
-const MENTION = /(?<![\p{L}\p{N}._@/])@[A-Za-z0-9_](?:[A-Za-z0-9._]*[A-Za-z0-9_])?/gu;
+const MENTION = /(?<![A-Za-z0-9._@/])@[A-Za-z0-9_](?:[A-Za-z0-9._]*[A-Za-z0-9_])?/gu;
 const EMOJI = /\p{Emoji_Presentation}|\p{Regional_Indicator}|[\uFE0F\u20E3]/u;
 const parts = new Intl.Segmenter("en", { granularity: "grapheme" });
 

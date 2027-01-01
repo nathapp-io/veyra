@@ -184,6 +184,8 @@ export async function dispatchDue(
     hold(p, "Check account, grant and source approval.");
   } else if ((ready = await gate(p, a)).problem !== null) {
     hold(p, "Not ready to post: " + ready.problem);
+  } else if (d.label !== undefined && d.label !== ready.label) {
+    hold(p, "The AI label changed since the approval. Review it again.");
   } else if (d.tries >= 20 || expired()) {
     hold(p, missedWindow);
   } else if (
@@ -446,9 +448,10 @@ export class DispatchController {
       attempt: "",
     };
     if (!(await eligible(this.topics, p))) throw new BadRequestException();
-    const { problem } = await sendGate(this.topics, p, a.network);
+    const { problem, label } = await sendGate(this.topics, p, a.network);
     if (problem !== null)
       return JsonResponse.Error(422, "Not ready to post: " + problem);
+    p.dispatch.label = label;
     event(
       p,
       "Owner approved live delivery to " +

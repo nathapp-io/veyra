@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { setImmediate as breathe } from "node:timers/promises";
 import { Logger } from "@nestjs/common";
 import type { Delivery, Network, ReadyCheck, ReadyMedia, ReadyPost, RevisionView, SocialBoard } from "@veyra/contracts";
 import { usedWords } from "../brands/avoided-words";
@@ -19,6 +21,18 @@ function once<T>() {
     if (!known.has(key)) known.set(key, read());
     return known.get(key)!;
   };
+}
+/** A finished render never changes, so its digest is worked out once. */
+const digests = new Map<string, string>();
+async function digestOf(topics: Topics, topic: string, revision: string, job: string): Promise<string> {
+  const known = digests.get(job);
+  if (known) return known;
+  const bytes = await topics.exportCut(topic, revision, job, "video");
+  if (!Buffer.isBuffer(bytes)) throw new Error("The cut cannot be read");
+  if (digests.size >= 500) digests.delete(digests.keys().next().value!);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  digests.set(job, digest);
+  return digest;
 }
 function reader(topics: Topics) {
   const media = once<Made | null>(), texts = once<string | null>(), captions = once<string | null>(), cuts = once<Awaited<ReturnType<typeof approved>>>();
@@ -47,7 +61,8 @@ function reader(topics: Topics) {
       return media("video:" + source.topic + source.revision, async () => {
         const current = await cuts(source.topic, () => approved(topics as TopicStore, source.topic));
         if (current?.revision !== source.revision) throw new Error("The video is not approved");
-        return { of: "job:" + current.job, kind: "video", origin: await cutOrigin(source.topic, current.revision, current.job), cut: { topic: source.topic, ...current } };
+        // Named by its content, as a cut made in Social is, so the same video rendered again keeps its choice.
+        return { of: "cut:" + await digestOf(topics, source.topic, current.revision, current.job), kind: "video", origin: await cutOrigin(source.topic, current.revision, current.job), cut: { topic: source.topic, ...current } };
       });
     },
     /** The exact approved text, whichever revision is current now. */
@@ -77,7 +92,7 @@ export async function mediaOf(topics: Topics, p: Delivery): Promise<ReadyMedia |
 
 const spoken = (script: string) => { const lines = narrationLinesFrom(script); return lines && Object.values(lines); };
 
-async function readyPost(read: Reader, p: Delivery, network: Network, stale: boolean | null, avoid: readonly string[] | null, repeats: number): Promise<ReadyPost> {
+async function readyPost(read: Reader, p: Delivery, network: Network, stale: "stale" | "unread" | undefined, avoid: readonly string[] | null, repeats: number): Promise<ReadyPost> {
   const checks: ReadyCheck[] = [...limitChecks(network, p.text), leftoverCheck(p.text)];
   /** A check that cannot run says so. It never hides the others. */
   const attempt = async <T>(name: ReadyCheck["check"], text: string, work: () => Promise<T>): Promise<T | undefined> => {
@@ -92,12 +107,12 @@ async function readyPost(read: Reader, p: Delivery, network: Network, stale: boo
   if (p.production && !p.production.cut) checks.push(readyCheck("source", "fix", "No video is approved for this post yet."));
   else if (!source) checks.push(readyCheck("source", "look", "No source is linked, so numbers and links were not compared."));
   else {
-    checks.push(stale === null ? readyCheck("source", "unknown", "Whether the source is still approved could not be checked.") : stale ? readyCheck("source", "fix", "The source changed or is no longer approved.") : readyCheck("source", "fine", "The source is approved."));
+    checks.push(stale === "unread" ? readyCheck("source", "unknown", "Whether the source is still approved could not be checked.") : stale ? readyCheck("source", "fix", "The source changed or is no longer approved.") : readyCheck("source", "fine", "The source is approved."));
     await attempt("facts", "The approved source could not be read.", async () => {
       const own = await read.text(source.topic, source.kind, source.revision);
       const caption = source.captionRevision ? await read.text(source.topic, "Post", source.captionRevision) : "";
       if (own === null || caption === null) throw new Error("A revision is gone");
-      checks.push(factCheck([source.kind === "Video" ? spoken(own)?.join("\n") ?? own : own, caption, p.title].join("\n"), p.text));
+      checks.push(factCheck([source.kind === "Video" ? spoken(own)?.join("\n") ?? own : own, caption].join("\n"), p.text));
     });
   }
   if (avoid) checks.push(avoidedCheck(usedWords(avoid, [p.text])));
@@ -116,31 +131,50 @@ async function readyPost(read: Reader, p: Delivery, network: Network, stale: boo
   return { id: p.id, checks, media };
 }
 
-/** Every open post as it is saved. Reads only. Null for `stale` means it could not be read. */
-export async function readyPosts(topics: Topics, board: SocialBoard, stale: readonly string[] | null): Promise<ReadyPost[]> {
-  const read = reader(topics), old = stale && new Set(stale);
-  const accounts = new Map(board.accounts.map(account => [account.id, account]));
-  const profiles = await topics.listBrands().catch(() => null);
-  const avoid = (name: string) => profiles?.find(brand => brandNameKey(brand.name) === brandNameKey(name))?.avoidWords ?? null;
-  const texts = new Map<string, Comparable>();
-  const text = (p: Delivery) => texts.get(p.id) ?? texts.set(p.id, prepare(p.text)).get(p.id)!;
-  // X compares all of its accounts, as its own rule about similar posts does.
-  const group = (p: Delivery) => accounts.get(p.account)?.network === "x" ? "x" : p.account;
-  const groups = new Map<string, Delivery[]>();
-  for (const p of board.posts) {
-    if (p.state === "cancelled") continue;
+/** Counts, for each open post, the others within 90 days that say nearly the same. */
+async function repeats(posts: readonly Delivery[], group: (p: Delivery) => string): Promise<Map<string, number>> {
+  const found = new Map<string, number>(), groups = new Map<string, Delivery[]>();
+  for (const p of posts) {
     const key = group(p), others = groups.get(key);
     if (others) others.push(p); else groups.set(key, [p]);
   }
-  const open = board.posts.filter(p => accounts.has(p.account) && (p.state === "draft" || p.state === "scheduled" || p.state === "paused"));
+  let rested = Date.now();
+  // Long lists must not hold up deliveries or other requests.
+  const rest = async () => { if (Date.now() - rested > 15) { await breathe(); rested = Date.now(); } };
+  for (const others of groups.values()) {
+    const rows: { id: string; at: number; open: boolean; text: Comparable }[] = [];
+    for (const p of others) { rows.push({ id: p.id, at: Date.parse(p.at), open: isOpen(p), text: prepare(p.text) }); await rest(); }
+    rows.sort((a, b) => a.at - b.at);
+    for (const [i, a] of rows.entries()) {
+      for (let j = i + 1; j < rows.length && rows[j]!.at - a.at <= NEAR; j++) {
+        const b = rows[j]!;
+        if (!(a.open || b.open) || !alike(a.text, b.text)) continue;
+        for (const { id } of [a, b]) found.set(id, (found.get(id) ?? 0) + 1);
+      }
+      await rest();
+    }
+  }
+  return found;
+}
+const isOpen = (p: Delivery) => p.state === "draft" || p.state === "scheduled" || p.state === "paused";
+
+/** Every open post as it is saved. Reads only. `unread` names the posts whose source could not be read. */
+export async function readyPosts(topics: Topics, board: SocialBoard, { stale, unread }: { stale: readonly string[]; unread: readonly string[] }): Promise<ReadyPost[]> {
+  const read = reader(topics), sources = new Map<string, "stale" | "unread">([...stale.map(id => [id, "stale"] as const), ...unread.map(id => [id, "unread"] as const)]);
+  const accounts = new Map(board.accounts.map(account => [account.id, account]));
+  const profiles = await topics.listBrands().catch(() => null);
+  const avoid = (name: string) => profiles?.find(brand => brandNameKey(brand.name) === brandNameKey(name))?.avoidWords ?? null;
+  const open = board.posts.filter(p => accounts.has(p.account) && isOpen(p));
+  // X compares all of its accounts, as its own rule about similar posts does.
+  const similar = await repeats(board.posts.filter(p => p.state !== "cancelled"), p => accounts.get(p.account)?.network === "x" ? "x" : p.account);
   const result = new Map<string, ReadyPost>(), queue = open.values();
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (const p of queue) {
       const account = accounts.get(p.account)!;
-      const repeats = groups.get(group(p))!.filter(other => other.id !== p.id && Math.abs(Date.parse(other.at) - Date.parse(p.at)) <= NEAR && alike(text(p), text(other))).length;
-      const ready = await readyPost(read, p, account.network, old && old.has(p.id), avoid(account.brand), repeats);
+      const ready = await readyPost(read, p, account.network, sources.get(p.id), avoid(account.brand), similar.get(p.id) ?? 0);
       if (!profiles) ready.checks.push(readyCheck("avoided", "unknown", "The brand profile could not be read."));
       result.set(p.id, ready);
+      await breathe();
     }
   }));
   const failed = open.filter(p => result.get(p.id)!.checks.some(({ result }) => result === "unknown")).length;

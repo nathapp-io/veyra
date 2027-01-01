@@ -11,6 +11,8 @@ interface Draft {
   url?: string;
   media?: string;
   receiptId?: string;
+  /** A typed image description that is not saved yet. */
+  alt?: string;
 }
 
 // Keep local edits across filters and tab changes. Only a successful save
@@ -41,7 +43,9 @@ export function useDeliveryDrafts(posts?: Delivery[]) {
     !!(drafts[id]?.baseline || drafts[id]?.rendition);
   return {
     pending,
-    dirty: Object.keys(drafts).some(pending),
+    dirty: Object.keys(drafts).some(
+      (id) => pending(id) || drafts[id]?.alt !== undefined,
+    ),
     get: (id: string): Draft => drafts[id] ?? {},
     update: (id: string, patch: Draft) =>
       setDrafts((previous) => ({
