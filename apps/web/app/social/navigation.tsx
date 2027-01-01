@@ -5,7 +5,7 @@ export const groups = [
   ["Create", ["Posts", "Media"]],
   ["Engage", ["Inbox"]],
   ["Learn", ["Analytics", "Weekly brief", "Experiments"]],
-  ["Settings", ["Accounts"]],
+  ["Settings", ["Accounts", "Automatic reminders"]],
 ] as const;
 export type Section = (typeof groups)[number][1][number];
 

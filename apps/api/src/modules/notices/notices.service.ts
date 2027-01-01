@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Logg
 import type { AiOptions, TelegramNotices, TelegramTest } from "@veyra/contracts";
 import { AUTOMATIC_INPUTS } from "../automation/automation.service";
 import type { TopicStore } from "../topics/topic-store";
-import { consentItems, EXAMPLE_TEXT, noticeText, planNotice, settleNotice, TEST_TEXT, topicItems, turnedOn, type NoticeItem, type NoticeState } from "./notice-rules";
+import { consentItems, EXAMPLE_TEXT, noticeText, planNotice, settleNotice, SOCIAL_KINDS, TEST_TEXT, topicItems, turnedOn, type NoticeItem, type NoticeState } from "./notice-rules";
 import type { TelegramClient } from "./telegram-client";
 
 const TEST_GAP = 10_000;
@@ -11,6 +11,8 @@ const TEST_GAP = 10_000;
 export interface NoticesOptions {
   now?: () => number;
   intervalMs?: number;
+  /** What waits in Social. */
+  social?: () => Promise<{ items: NoticeItem[]; unsure: NoticeItem[] }>;
 }
 
 /** Tells the creator in numbers what began to wait. It sends and never listens. */
@@ -52,6 +54,16 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
     ];
   }
 
+  /** Social apart from the rest, so trouble there never silences the studio's own notices. */
+  private async social(): Promise<{ items: NoticeItem[]; unsure: NoticeItem[] } | null> {
+    try {
+      return await this.options.social?.() ?? { items: [], unsure: [] };
+    } catch {
+      this.logger.warn("What waits in Social could not be read");
+      return null;
+    }
+  }
+
   /** One look. Ticks never overlap in one process. */
   async tick(): Promise<void> {
     if (!this.client || this.stopping || this.active) return;
@@ -60,8 +72,10 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
   }
   private async look(client: TelegramClient) {
     if (!await this.store.readNotices()) return;
-    const items = await this.items(), id = randomUUID(), now = this.now(), { fresh } = this;
-    const state = await this.store.changeNotices(state => state && planNotice(fresh && state.problem === "refused" ? { ...state, problem: null, retry: null } : state, items, now, id));
+    const social = await this.social(), items = [...await this.items(), ...social?.items ?? []], id = randomUUID(), now = this.now(), { fresh } = this;
+    const open = new Set(social?.unsure.map(({ key }) => key));
+    const unsure = (key: string) => social ? open.has(key) : SOCIAL_KINDS.some(kind => key.startsWith(kind + "|"));
+    const state = await this.store.changeNotices(state => state && planNotice(fresh && state.problem === "refused" ? { ...state, problem: null, retry: null } : state, items, now, id, unsure));
     this.fresh = false;
     if (state?.claim?.id !== id) return;
     const keys = new Set(state.claim.keys);
@@ -82,7 +96,7 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
     if (shape === '[["on",false]]') return this.view(await this.store.changeNotices(() => null));
     if (shape !== '[["confirmed",true],["on",true]]') throw new BadRequestException();
     if (!this.client) throw new ConflictException();
-    const items = await this.items();
+    const social = await this.options.social?.(), items = [...await this.items(), ...social?.items ?? [], ...social?.unsure ?? []];
     return this.view(await this.store.changeNotices(state => state ?? turnedOn(items, this.now())));
   }
   /** Sends one fixed text. It also lifts a refusal once the settings work again. */

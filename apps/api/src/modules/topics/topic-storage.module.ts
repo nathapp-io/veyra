@@ -345,6 +345,8 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   });
   readonly listStanding: AutomationStore["listStanding"] = () => this.automation.listStanding();
   readonly changeStanding: AutomationStore["changeStanding"] = (id, change) => this.automation.changeStanding(id, change);
+  readonly listTopicPosts: AutomationStore["listTopicPosts"] = () => this.automation.listTopicPosts();
+  readonly changeTopicPosts: AutomationStore["changeTopicPosts"] = (id, change) => this.automation.changeTopicPosts(id, change);
   readonly listPicks: AutomationStore["listPicks"] = () => this.automation.listPicks();
   readonly setPick: AutomationStore["setPick"] = async (id, brandId) => this.automation.setPick(id, brandId);
   readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
@@ -747,6 +749,7 @@ class MemoryTopicStore implements TopicStore, BackupStore {
     const others = record.decisions.filter((row) => row.revisionId !== stored.revisionId);
     const view = projectRevisionView({ ...projection, decisions: [...others, stored] });
     record.decisions = [...others, stored];
+    if (kind === "Post" && stored.status === "Approved") this.automation.approved(topicId, stored.revisionId, this.clock().getTime());
     return view;
   }
 

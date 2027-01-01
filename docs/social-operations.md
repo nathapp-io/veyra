@@ -40,6 +40,18 @@ is already scheduled, you can still pause it while editing the post.
 3. Schedule reminders. In Calendar, check the date, pause one account, edit a row and reschedule. Pausing clears queued authorizations. Resuming the account leaves paused posts on hold. A submission already in progress may still finish.
 4. Use Manage post to record an existing permalink. The receipt is self-reported. Analytics accepts historical links and optional 24-hour and seven-day measurements. Inbox accepts a redacted example and a private reply draft. No model is available in the demo.
 
+## Automatic reminders
+
+Settings → Automatic reminders prepares approved Posts. Each brand has its own agreement: 1 to 6 accounts on X or Facebook, one hour between 8:00 and 21:00 MYT, and 1 to 7 posts a week for each account. It needs PostgreSQL, the social owner key, and a brand profile of the same name at `Draft only`. It ends with that consent.
+
+- Five minutes after a Post is approved, Veyra sends one model request for all chosen accounts. `Not this one` beside the Post stops that. Posts approved before the agreement are never used, and each topic is used once.
+- A version whose checks are all fine gets a reminder on the first free day. Every other version is a draft, and its history says why.
+- Posts made this way say `Not read yet` until they are marked as read, edited, scheduled by hand, approved for live publishing or recorded as posted.
+- A request without a usable answer is listed under `Posts without versions`. It may have been billed, so it is never repeated by itself.
+- Review and Telegram tell in numbers what is due, which drafts wait and which Posts have no versions. Telegram tells of a due reminder for 24 hours.
+- A reminder never publishes. Live publishing keeps its own approval for each post.
+- Apply migration 0028 first. It adds the table `topic_posts`, which backups leave out.
+
 ## Ready to post
 
 Each open post has a **Ready to post** line. Open it for the checks: length,

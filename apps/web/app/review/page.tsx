@@ -6,6 +6,7 @@ import { validProgress } from "../progress-row";
 import { stopAll, useAutomation } from "../use-automation";
 import { useNotices } from "../use-notices";
 import { useBrands } from "../use-brands";
+import { SocialLine } from "./social-line";
 import { readSkips, writeSkips } from "./skips";
 import { TelegramLine } from "./telegram-line";
 import { groups, waiting, type Waiting } from "./waiting";
@@ -39,6 +40,7 @@ export default function ReviewPage() {
   const rowsOn = Array.isArray(automation) ? automation : [];
   const telegram = useNotices();
   const { brands } = useBrands(rowsOn.length > 0);
+  const [social, setSocial] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopNote, setStopNote] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -186,6 +188,7 @@ export default function ReviewPage() {
           <a className="button secondary" href="/brands">{notice.action}</a>
         </div>
       ))}
+      <SocialLine onWaiting={setSocial} />
       {!kept && (
         <p role="status" className="info">
           This browser cannot keep skipped rows. They come back when you close this page.
@@ -212,7 +215,7 @@ export default function ReviewPage() {
           )}
           {open.length === 0 && list.unread === 0 && (
             <p className="empty panel">
-              {aside.length ? "Nothing else is waiting for you." : "Nothing is waiting for you."} <a href="/">Go to Topics</a>
+              {aside.length || social ? "Nothing else is waiting for you." : "Nothing is waiting for you."} <a href="/">Go to Topics</a>
             </p>
           )}
           {groups.map((group) => {

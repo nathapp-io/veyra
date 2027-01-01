@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { TopicPosts } from "./topic-posts";
 import { ProductionGuide } from "./production-guide";
 import type { Destination, Go } from "./topic-workspace";
 import { MediaLibrary } from "./media-library";
@@ -1831,6 +1832,14 @@ export function OutputsPanel({
                                 </button>
                               ))}
                             </div>
+                          )}
+                          {kind === "Post" && !archived && (
+                            <TopicPosts
+                              key={topicId}
+                              topicId={topicId}
+                              status={entry.revision.id + (entry.editorial?.status ?? "")}
+                              approved={entry.editorial?.status === "Approved"}
+                            />
                           )}
                         </section>
                       ) : savedBoard === null ? (

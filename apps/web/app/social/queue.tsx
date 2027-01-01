@@ -293,7 +293,14 @@ export function Queue({
                           : p.state}
                 </span>
               </div>
-              <h3>{p.title}</h3>
+              <h3 id={"post-" + p.id} tabIndex={-1}>
+                {p.title}
+              </h3>
+              {p.auto && (
+                <span className="prepared">
+                  Prepared by Veyra{!p.auto.read && " · Not read yet"}
+                </span>
+              )}
               {drafts.get(p.id).baseline && (
                 <p>
                   Save or discard edits in Manage post before changing delivery.
@@ -323,6 +330,37 @@ export function Queue({
               )}
               {posted && <span>{posted}</span>}
               <p>{p.text}</p>
+              {p.auto && !p.auto.read && open && (
+                <>
+                  {a.language !== "English" && (
+                    <p>
+                      Someone who reads {a.language} should check the wording.
+                    </p>
+                  )}
+                  <div className="line">
+                    <button
+                      aria-label={
+                        "Mark as read: " + p.title + " for " + label(a)
+                      }
+                      onClick={() =>
+                        save({ op: "read", id: p.id }, () =>
+                          // The button goes, and with a filter the whole post.
+                          requestAnimationFrame(() =>
+                            (
+                              document.getElementById("post-" + p.id) ??
+                              document.querySelector<HTMLElement>(
+                                '[aria-label="Status filter"]',
+                              )
+                            )?.focus(),
+                          ),
+                        )
+                      }
+                    >
+                      Mark as read
+                    </button>
+                  </div>
+                </>
+              )}
               {open && (
                 <ReadyLine
                   post={p}

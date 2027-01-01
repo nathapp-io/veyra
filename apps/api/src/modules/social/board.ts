@@ -110,6 +110,10 @@ export function changeBoard(
   };
   const event = (p: Delivery, action: string) =>
     p.history.push({ at: now.toISOString(), action });
+  /** The creator has dealt with a post that Veyra wrote. */
+  const read = (p: Delivery) => {
+    if (p.auto && !p.auto.read) p.auto.read = now.toISOString();
+  };
   const editable = (p: Delivery) => {
     check(
       !p.dispatch || p.dispatch.state === "queued",
@@ -416,6 +420,7 @@ export function changeBoard(
         p.at = date(c.at);
         delete p.retryable;
         schedule(p);
+        read(p);
         event(
           p,
           "Retry scheduled as a manual reminder. Live delivery requires fresh approval.",
@@ -461,7 +466,9 @@ export function changeBoard(
     case "edit": {
       const p = post(c.id);
       editable(p);
-      p.text = field(c.text, 10000);
+      const text = field(c.text, 10000);
+      if (text !== p.text) read(p);
+      p.text = text;
       p.at = date(c.at);
       p.state = "draft";
       event(p, "Edited • schedule cleared");
@@ -511,12 +518,21 @@ export function changeBoard(
           "Review the failed delivery and confirm a new retry time.",
         );
         editable(p);
-        if (c.op === "schedule") schedule(p);
+        if (c.op === "schedule") {
+          schedule(p);
+          read(p);
+        }
         else {
           p.state = c.op === "pause" ? "paused" : "cancelled";
           event(p, p.state);
         }
       }
+      break;
+    }
+    case "read": {
+      const p = post(c.id);
+      check(p.auto, "Only posts prepared by Veyra are marked as read.");
+      read(p);
       break;
     }
     case "reconcile": {
@@ -562,6 +578,7 @@ export function changeBoard(
       p.url = receipt(c.url, account(p.account), b);
       p.state = "recorded";
       p.at = now.toISOString();
+      read(p);
       event(p, "Manually reported");
       break;
     }

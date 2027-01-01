@@ -17,6 +17,7 @@ import {
 } from "./shared";
 import { Health } from "./health";
 import { Accounts } from "./accounts";
+import { AutoReminders } from "./auto-reminders";
 import { Composer } from "./composer";
 import { Inbox } from "./inbox";
 import { Queue } from "./queue";
@@ -377,6 +378,7 @@ export default function Social() {
       (!campaign || p.campaign === campaign) &&
       (!status ||
         (status === "failed" && p.retryable) ||
+        (status === "unread" && !!p.auto && !p.auto.read) ||
         p.state === status ||
         (status === "due" && due(p))),
   );
@@ -534,63 +536,68 @@ export default function Social() {
         </p>
       )}
       <fieldset disabled={busy}>
-        {tab !== "Compose" && tab !== "Media" && (
-          <div className="line filters">
-            <select
-              aria-label="Brand filter"
-              value={brand}
-              onChange={(e) => changeBrand(e.target.value)}
-            >
-              <option value="">All brands</option>
-              {b.brands.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-            {tab !== "Accounts" && (
+        {tab !== "Compose" &&
+          tab !== "Media" &&
+          tab !== "Automatic reminders" && (
+            <div className="line filters">
               <select
-                aria-label="Account filter"
-                value={account}
-                onChange={(e) => choose(e.target.value)}
+                aria-label="Brand filter"
+                value={brand}
+                onChange={(e) => changeBrand(e.target.value)}
               >
-                <option value="">All accounts</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {label(a)}
-                  </option>
+                <option value="">All brands</option>
+                {b.brands.map((n) => (
+                  <option key={n}>{n}</option>
                 ))}
               </select>
-            )}
-            {(tab === "Posts" || tab === "Calendar") && (
-              <select
-                aria-label="Status filter"
-                ref={statusFilter}
-                value={status}
-                onChange={(e) => limit(e.target.value)}
-              >
-                <option value="">All states</option>
-                <option value="failed">Failed · retry available</option>
-                {[
-                  "draft",
-                  "scheduled",
-                  "due",
-                  "paused",
-                  "recorded",
-                  "cancelled",
-                ].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            )}
-            {!!campaign && (
-              <button onClick={() => scope("")}>Campaign · {campaign} ×</button>
-            )}
-            {production && (
-              <button onClick={() => focusTopic("")}>
-                Linked video drafts ×
-              </button>
-            )}
-          </div>
-        )}
+              {tab !== "Accounts" && (
+                <select
+                  aria-label="Account filter"
+                  value={account}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">All accounts</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {label(a)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(tab === "Posts" || tab === "Calendar") && (
+                <select
+                  aria-label="Status filter"
+                  ref={statusFilter}
+                  value={status}
+                  onChange={(e) => limit(e.target.value)}
+                >
+                  <option value="">All states</option>
+                  <option value="failed">Failed · retry available</option>
+                  <option value="unread">Not read yet</option>
+                  {[
+                    "draft",
+                    "scheduled",
+                    "due",
+                    "paused",
+                    "recorded",
+                    "cancelled",
+                  ].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              )}
+              {!!campaign && (
+                <button onClick={() => scope("")}>
+                  Campaign · {campaign} ×
+                </button>
+              )}
+              {production && (
+                <button onClick={() => focusTopic("")}>
+                  Linked video drafts ×
+                </button>
+              )}
+            </div>
+          )}
         {tab === "Overview" && (
           <Overview
             b={b}
@@ -649,6 +656,21 @@ export default function Social() {
           <Accounts
             {...{ b, brand, accounts, save, sync, changeBrand }}
             secret={key}
+          />
+        )}
+        {tab === "Automatic reminders" && (
+          <AutoReminders
+            b={b}
+            secret={key}
+            save={save}
+            write={(id, name) => {
+              // The profile and the Social brand may differ in case.
+              const own = b.brands.find(
+                (n) => n.toLowerCase() === name.toLowerCase(),
+              );
+              if (!compose(undefined, undefined, false, true, own)) return;
+              pick(id);
+            }}
           />
         )}
         {(tab === "Compose" || (dirty && !!draftId)) && (

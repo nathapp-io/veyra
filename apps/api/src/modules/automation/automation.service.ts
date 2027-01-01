@@ -4,6 +4,7 @@ import type { AiOptions, AiPair, AutomationInput, AutomationTerms, BrandAutomati
 import { studioCanonical, type StudioRun } from "../topics/studio-store";
 import type { StudioPrepareService } from "../topics/studio-prepare";
 import type { TopicStore } from "../topics/topic-store";
+import { choiceOf } from "../reminders/reminder-rules";
 import { DAY, dayStart, endOf, holdOf, MAX_DAYS, MAX_PER_DAY, standingState, underStanding, unansweredTwice, writingLeft, type AutomaticRun, type Pick, type StandingConsent } from "./standing";
 
 type Ai = { options(): AiOptions };
@@ -71,10 +72,13 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     let standing = await this.store.listStanding();
     if (standing.length === 0) return;
     const runs = await this.store.listAutomaticRuns(this.month());
+    // Requests for post versions count too. One under way says nothing yet.
+    const asked = [...runs, ...(await this.store.listTopicPosts()).filter(({ state, sentAt }) => sentAt !== null && state !== "sending")
+      .map(({ brandId, sentAt, unanswered }) => ({ brandId, startedAt: sentAt!, unanswered }))];
     for (const row of standing) {
-      if (row.paused || !unansweredTwice(row, runs)) continue;
+      if (row.paused || !unansweredTwice(row, asked)) continue;
       await this.store.changeStanding(row.brandId, now => now && now.consentId === row.consentId && now.resumedAt === row.resumedAt ? { ...now, paused: true } : now);
-      this.logger.warn(`Automatic work paused for brand ${row.brandId}: two runs without an answer`);
+      this.logger.warn(`Automatic work paused for brand ${row.brandId}: two requests without an answer`);
     }
     standing = await this.store.listStanding();
     for (const pick of await this.store.listPicks()) {
@@ -137,7 +141,7 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
       const state = standingState(row, this.now(), this.provider, AUTOMATIC_INPUTS);
       return { brandId: row.brandId, state: state.state as BrandAutomation["state"], pause: "pause" in state ? state.pause : null, perDay: row.perDay, until: row.until,
         confirmedAt: new Date(row.confirmedAt).toISOString(), provider: { ...row.provider }, today: started.length, requestsToday: requests(started),
-        requestsMonth: requests(own.filter(run => run.startedAt >= this.month())) };
+        requestsMonth: requests(own.filter(run => run.startedAt >= this.month())), ...(choiceOf(row, this.now()) ? { reminders: true as const } : {}) };
     });
   }
   /** Records the agreement exactly as it was shown, or refuses. */
@@ -149,7 +153,9 @@ export class AutomationService implements OnModuleInit, OnModuleDestroy {
     const now = this.now();
     // A change keeps the consent that waiting drafts belong to. After an end or a turn-off it is a new one.
     if (!await this.store.changeStanding(brandId, row => ({ brandId, consentId: row && row.endsAt > now ? row.consentId : randomUUID(), confirmedAt: now, perDay: input.perDay, until: input.until, endsAt,
-      provider: { provider: input.provider.provider, modelId: input.provider.modelId }, inputs: [...AUTOMATIC_INPUTS], paused: false, resumedAt: now }))) throw new NotFoundException();
+      provider: { provider: input.provider.provider, modelId: input.provider.modelId }, inputs: [...AUTOMATIC_INPUTS], paused: false, resumedAt: now,
+      // Another model needs its own review for reminders.
+      ...(row?.reminders && row.endsAt > now && same(row.provider, input.provider) ? { reminders: row.reminders } : {}) }))) throw new NotFoundException();
     return this.list();
   }
   async resume(brandId: string): Promise<BrandAutomation[]> {

@@ -1,5 +1,6 @@
 import type { ITransactionManager } from "@nathapp/nestjs-data";
 import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import { approvedRecord, type ReminderStore, type TopicPosts } from "../reminders/reminder-rules";
 import type { StudioResult, StudioStartInput } from "../topics/studio-store";
 import { automaticRun, type AutomaticOrigin, type AutomaticOutline, type AutomaticRun, type AutomationStore, type StandingConsent } from "./standing";
 
@@ -35,6 +36,36 @@ export class PrismaAutomation implements AutomationStore {
       await this.db.brandAutomation.upsert({ where: { brandId }, create: { brandId, data }, update: { data } });
       return true;
     });
+  }
+  async listTopicPosts() {
+    const rows = await this.db.topicPosts.findMany({ orderBy: { topicId: "asc" } });
+    return rows.map(row => ({ ...(row.data as unknown as TopicPosts), topicId: row.topicId }));
+  }
+  private async writeTopicPosts(topicId: string, next: TopicPosts) {
+    const data = next as unknown as Prisma.InputJsonObject;
+    await this.db.topicPosts.upsert({ where: { topicId }, create: { topicId, data }, update: { data } });
+  }
+  changeTopicPosts(topicId: string, change: Parameters<ReminderStore["changeTopicPosts"]>[1]) {
+    return this.locked(async () => {
+      // The topic comes second, as in an automatic start. An approval holds only the topic.
+      const topic = await this.db.$queryRawUnsafe<unknown[]>(`SELECT 1 FROM ${this.table("topics")} WHERE id = $1::uuid FOR UPDATE`, topicId);
+      if (topic.length === 0) return null;
+      const all = await this.listTopicPosts(), row = all.find(item => item.topicId === topicId.toLowerCase()) ?? null;
+      const next = change(row, { standing: await this.listStanding(), all });
+      if (next === undefined) return row;
+      if (next === null) { await this.db.topicPosts.deleteMany({ where: { topicId } }); return null; }
+      await this.writeTopicPosts(topicId, next);
+      return next;
+    });
+  }
+  /** Runs inside the approval's transaction, which already holds the topic. */
+  async approved(topicId: string, revisionId: string, now: number) {
+    const standing = await this.listStanding();
+    if (!standing.some(row => row.reminders)) return;
+    const topic = await this.db.topic.findUnique({ where: { id: topicId }, select: { brandId: true } });
+    const row = await this.db.topicPosts.findUnique({ where: { topicId } });
+    const next = approvedRecord(row ? { ...(row.data as unknown as TopicPosts), topicId: row.topicId } : null, topicId.toLowerCase(), topic?.brandId ?? undefined, revisionId, standing, now);
+    if (next) await this.writeTopicPosts(topicId, next);
   }
   async listPicks() {
     return this.db.$queryRawUnsafe<{ topicId: string; brandId: string }[]>(
