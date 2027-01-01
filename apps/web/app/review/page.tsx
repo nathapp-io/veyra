@@ -40,6 +40,7 @@ export default function ReviewPage() {
   const rowsOn = Array.isArray(automation) ? automation : [];
   const telegram = useNotices();
   const { brands } = useBrands(rowsOn.length > 0);
+  const [social, setSocial] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopNote, setStopNote] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -187,7 +188,7 @@ export default function ReviewPage() {
           <a className="button secondary" href="/brands">{notice.action}</a>
         </div>
       ))}
-      <SocialLine />
+      <SocialLine onWaiting={setSocial} />
       {!kept && (
         <p role="status" className="info">
           This browser cannot keep skipped rows. They come back when you close this page.
@@ -214,7 +215,7 @@ export default function ReviewPage() {
           )}
           {open.length === 0 && list.unread === 0 && (
             <p className="empty panel">
-              {aside.length ? "Nothing else is waiting for you." : "Nothing is waiting for you."} <a href="/">Go to Topics</a>
+              {aside.length || social ? "Nothing else is waiting for you." : "Nothing is waiting for you."} <a href="/">Go to Topics</a>
             </p>
           )}
           {groups.map((group) => {

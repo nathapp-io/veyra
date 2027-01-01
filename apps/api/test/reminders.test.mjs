@@ -53,3 +53,13 @@ test("R9 the social backup keeps the marks, and reminders return paused", () => 
   for (const auto of [undefined, { at }, { at, read: at }]) { const post = back(auto); assert.deepEqual(post.auto, auto); assert.equal(post.state, "paused"); }
   for (const bad of [{}, { at: "x" }, { at, read: 1 }, { at, more: 1 }]) assert.throws(() => back(bad));
 });
+test("R7 trouble in Social neither silences the studio nor tells a reminder twice", async (t) => {
+  const { notified } = await import("./notice-cases.mjs"), { NoticesService } = await import("../dist/modules/notices/notices.service.js");
+  const clock = clockAt(MORNING + 3_600_000), store = await openStorage(null, { defer: (fn) => t.after(fn) }, { now: clock.now }), h = notified(store, clock), sent = []; let social = { items: [], unsure: [] };
+  const notices = new NoticesService(store, { options: () => ({ pairs: [h.pair] }) }, { send: async (text) => { sent.push(text); return { ok: true }; } }, { now: () => clock.now().getTime(), social: async () => { if (social instanceof Error) throw social; return social; } });
+  const after = async (minutes) => { clock.advance(minutes * 60_000); await notices.tick(); }, due = { key: "due|a|1", kind: "due", subject: "a" };
+  await notices.change({ on: true, confirmed: true }); social = { items: [due], unsure: [] }; await after(1); assert.equal(sent.length, 1); assert.match(sent[0], /1 post to put out/);
+  const brand = await h.brand(); await h.agree(brand); await h.example(brand); social = new Error("MARKED"); await after(1); await after(40); assert.equal(sent.length, 2); assert.match(sent[1], /1 example to check/); assert.doesNotMatch(sent[1], /put out/);
+  social = { items: [], unsure: [due] }; await after(40); social = { items: [due], unsure: [] }; await after(40); assert.equal(sent.length, 2, "it was told once");
+  social = { items: [], unsure: [] }; await after(40); assert.ok(!Object.keys((await store.readNotices()).items).includes(due.key));
+});

@@ -1,6 +1,8 @@
 // SPEC-034: what Veyra plans after an approval. Runs against both stores. Nothing leaves this process.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Logger } from "@nestjs/common";
+import { noticeText } from "../dist/modules/notices/notice-rules.js";
 import { RemindersService } from "../dist/modules/reminders/reminders.service.js";
 import { changeBoard } from "../dist/modules/social/board.js";
 import { studio } from "./automation-cases.mjs";
@@ -113,7 +115,7 @@ export const sharedReminderCases = [
   }],
   ["R3", "a crash after the answer plans the posts, a crash before it is listed and never repeated", async (h, other) => {
     await h.ready(); const topic = await h.approved(); h.box.save = async () => { throw new Error("crash"); };
-    await assert.rejects(h.after(5 * MINUTE)); assert.equal((await h.record(topic)).state, "answered"); assert.equal((await h.posts()).length, 0);
+    await h.after(5 * MINUTE); assert.equal((await h.record(topic)).state, "answered"); assert.equal((await h.posts()).length, 0);
     h.box.save = undefined; await Promise.all([h.reminders.tick(), other.reminders.tick()]); assert.equal((await h.posts()).length, 2); assert.equal(h.box.asked.length, 1);
     // The board was saved, and the process died before the record was closed.
     await h.store.changeTopicPosts(topic, (row) => ({ ...row, state: "answered", answer: { copy: COPY, title: "T", texts: [{ account: h.x, text: "Again" }] } })); await h.after(0);
@@ -182,17 +184,52 @@ export const sharedReminderCases = [
     const mine = (await h.change({ op: "plan", title: "Mine", variants: [{ account: h.fb, text: "Mine", at: "2026-01-20T12:00:00.000Z" }], schedule: false })).posts[0]; await assert.rejects(h.change({ op: "read", id: mine.id }), plan);
   }],
   ["R7", "what is due is counted until it is dealt with, and told for a day", async (h) => {
-    await h.ready(); const kinds = async () => (await h.reminders.notices()).map(({ kind }) => kind).sort();
+    await h.ready(); const kinds = async () => (await h.reminders.notices()).items.map(({ kind }) => kind).sort();
     await h.change({ op: "plan", title: "Mine", variants: [{ account: h.fb, text: "Mine alone", at: "2026-01-06T02:00:00.000Z" }], schedule: true }); await h.approved(); await h.after(5 * MINUTE);
     assert.deepEqual(await kinds(), []); h.clock.advance(26 * HOUR); assert.deepEqual(await kinds(), ["due"]); assert.equal((await h.reminders.waiting()).due, 1);
-    h.clock.advance(17 * HOUR); assert.deepEqual(await kinds(), ["due", "due"]); const x = (await h.posts()).find((p) => p.account === h.x), key = (await h.reminders.notices()).find(({ subject }) => subject === x.id).key;
-    await h.change({ op: "move", id: x.id, at: "2026-01-07T02:00:00.000Z" }); assert.deepEqual(await kinds(), ["due"]); h.clock.advance(DAY); const moved = (await h.reminders.notices()).find(({ subject }) => subject === x.id); assert.notEqual(moved.key, key);
+    h.clock.advance(17 * HOUR); assert.deepEqual(await kinds(), ["due", "due"]); const x = (await h.posts()).find((p) => p.account === h.x), key = (await h.reminders.notices()).items.find(({ subject }) => subject === x.id).key;
+    await h.change({ op: "move", id: x.id, at: "2026-01-07T02:00:00.000Z" }); assert.deepEqual(await kinds(), ["due"]); h.clock.advance(DAY); const moved = (await h.reminders.notices()).items.find(({ subject }) => subject === x.id); assert.notEqual(moved.key, key);
     await h.revise(x.source.topic, "Newer"); assert.deepEqual(await kinds(), ["unread", "unread"]); assert.deepEqual(await h.reminders.waiting(), { due: 1, drafts: 2, failed: 0 });
     h.clock.advance(5 * DAY); assert.deepEqual(await kinds(), []); assert.equal((await h.reminders.waiting()).due, 1, "Review still lists it");
     await h.reminders.change({ op: "off", brand: "Herbs" }); assert.deepEqual(await h.reminders.waiting(), { due: 0, drafts: 2, failed: 0 }, "Veyra's own posts stay counted");
   }],
   ["R7", "turning the level on tells nothing of old reminders", async (h) => {
     await h.ready({ level: false }); await h.change({ op: "plan", title: "Old", variants: [{ account: h.fb, text: "Old one", at: "2026-01-05T03:00:00.000Z" }], schedule: true }); h.clock.advance(5 * HOUR);
-    assert.deepEqual(await h.reminders.waiting(), { due: 0, drafts: 0, failed: 0 }); await h.level(); assert.deepEqual(await h.reminders.notices(), []); assert.equal((await h.reminders.waiting()).due, 1);
+    assert.deepEqual(await h.reminders.waiting(), { due: 0, drafts: 0, failed: 0 }); await h.level(); assert.deepEqual((await h.reminders.notices()).items, []); assert.equal((await h.reminders.waiting()).due, 1);
+  }],
+  ["R3", "a record that cannot be handled holds nobody back", async (h) => {
+    await h.ready(); const bad = await h.approved(COPY, "Bad"); h.clock.advance(1000); const good = await h.approved(COPY, "Good"), read = h.store.readRevisions;
+    h.store.readRevisions = async (id, kind) => { if (id === bad) throw new Error("MARKED"); return read.call(h.store, id, kind); };
+    await h.after(5 * MINUTE); assert.equal((await h.record(good)).state, "done"); assert.equal((await h.record(bad)).state, "waiting"); h.store.readRevisions = read;
+    await h.after(MINUTE); assert.equal((await h.record(bad)).state, "done");
+    // A text the board refuses is listed instead of tried forever.
+    const refusedText = await h.approved(COPY, "Refused"); await h.store.changeTopicPosts(refusedText, (row) => ({ ...row, state: "answered", sentAt: 1, answer: { copy: COPY, title: "T", texts: [{ account: h.x, text: "a".repeat(10_001) }] } }));
+    await h.after(0); assert.equal((await h.record(refusedText)).state, "failed");
+  }],
+  ["R3", "an approval without a usable account is not sent by surprise later", async (h) => {
+    await h.ready(); for (const id of [h.x, h.fb]) await h.change({ op: "toggle", id }); const topic = await h.approved(); await h.after(5 * MINUTE); assert.equal(await h.record(topic), null);
+    for (const id of [h.x, h.fb]) await h.change({ op: "toggle", id }); await h.after(DAY); assert.equal(h.box.asked.length, 0);
+    const moved = await h.approved(); h.box.during = () => h.change({ op: "toggle", id: h.x }); await h.after(5 * MINUTE); assert.deepEqual((await h.posts()).filter((p) => p.source.topic === moved).map((p) => p.account), [h.fb]);
+  }],
+  ["R7", "a source that cannot be read is neither told nor forgotten", async (h) => {
+    await h.ready(); await h.approved(); await h.after(5 * MINUTE); h.clock.advance(37 * HOUR); const before = await h.reminders.notices(), read = h.store.readRevisions; assert.equal(before.items.length, 2);
+    h.store.readRevisions = async () => { throw new Error("MARKED"); }; const during = await h.reminders.notices(); assert.deepEqual(during.items, []);
+    for (const { key } of before.items) assert.ok(during.unsure.some((item) => item.key === key)); assert.deepEqual(await h.reminders.waiting(), { due: 0, drafts: 2, failed: 0 });
+    h.store.readRevisions = read; assert.deepEqual(await h.reminders.notices(), before);
+  }],
+  ["R7", "an old reminder whose source changed is no news when the level is turned on", async (h) => {
+    await h.ready({ level: false }); const topic = await h.approved(), { history: [{ revision }] } = await h.store.readRevisions(topic, "Post");
+    await h.change({ op: "plan", title: "Old", source: { topic, kind: "Post", revision: revision.id }, variants: [{ account: h.fb, text: "Old one", at: "2026-01-05T03:00:00.000Z" }], schedule: true }); h.clock.advance(5 * HOUR); await h.revise(topic, "Newer");
+    await h.level(); assert.deepEqual((await h.reminders.notices()).items, []); assert.equal((await h.reminders.waiting()).drafts, 1);
+  }],
+  ["R9", "no name, title, text or id leaves through a log, a message or a keyless answer", async (h) => {
+    const lines = [], keep = (...args) => lines.push(args.map(String).join(" ")); Logger.overrideLogger({ log: keep, warn: keep, error: keep, debug: keep, verbose: keep, fatal: keep });
+    try {
+      await h.ready(); await h.approved("MARKED copy RM20 https://example.com/mint"); h.box.reply = () => ["MARKED RM30", "MARKED two RM20 https://example.com/mint"]; await h.after(5 * MINUTE);
+      h.box.reply = () => new Error("MARKED"); const failed = await h.approved(); await h.after(5 * MINUTE); h.box.save = async () => { throw new Error("MARKED"); }; h.box.reply = () => ["MARKED three RM20 https://example.com/mint", null]; await h.approved(); await h.after(5 * MINUTE); h.clock.advance(37 * HOUR);
+      const counts = await h.reminders.waiting(); assert.deepEqual(counts, { due: 1, drafts: 1, failed: 1 }); const message = noticeText((await h.reminders.notices()).items); assert.match(message, /1 post to put out\n1 post draft to check\n1 Post without versions/);
+      const open = JSON.stringify([counts, await h.reminders.topic(failed), message]); assert.ok(lines.length >= 3);
+      for (const text of [open, lines.join("\n")]) assert.doesNotMatch(text, /MARKED|Herbs|herbs/); for (const id of [h.x, h.fb, h.brandId]) assert.ok(!open.includes(id));
+    } finally { Logger.overrideLogger(undefined); }
   }],
 ];

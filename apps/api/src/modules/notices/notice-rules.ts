@@ -10,6 +10,8 @@ const LONGEST_RETRY = 60 * MINUTE;
 const STALE_CLAIM = 2 * MINUTE;
 
 export type NoticeKind = "example" | "draft" | "stopped" | "cut" | "paused" | "ending" | "due" | "unread" | "unwritten";
+/** The kinds that come from Social. */
+export const SOCIAL_KINDS: readonly NoticeKind[] = ["due", "unread", "unwritten"];
 /** One thing that waits. The key holds ids and versions, never a title. */
 export interface NoticeItem {
   key: string;
@@ -106,14 +108,17 @@ export const turnedOn = (items: NoticeItem[], now: number): NoticeState => ({
  * Brings the record up to date with a complete list of what waits, and claims
  * a message under `id` when one is due.
  */
-export function planNotice(state: NoticeState, items: NoticeItem[], now: number, id: string): NoticeState {
-  const known = Object.fromEntries(items.map(({ key }) => [key, state.items[key] ?? { seen: now, told: false }]));
+export function planNotice(state: NoticeState, items: NoticeItem[], now: number, id: string, unsure: (key: string) => boolean = () => false): NoticeState {
+  const listed = new Set(items.map(({ key }) => key));
+  // What could not be read is neither told nor forgotten, or it would be told twice.
+  const held = Object.entries(state.items).filter(([key]) => !listed.has(key) && unsure(key));
+  const known = Object.fromEntries([...held, ...items.map(({ key }) => [key, state.items[key] ?? { seen: now, told: false }] as const)]);
   const claim = state.claim && state.claim.at > now - STALE_CLAIM ? state.claim : null;
   // Nothing is left to tell, so a message that could not be sent no longer matters.
   const settled = state.problem === "unreachable" && Object.values(known).every(({ told }) => told);
   const next = { ...state, items: known, claim, ...(settled ? { problem: null, retry: null } : {}) };
   if (claim || state.problem === "refused" || quiet(now) || (state.retry && state.retry.at > now) || (state.sentAt !== null && now - state.sentAt < APART)) return next;
-  const keys = Object.entries(known).filter(([key, { seen, told }]) => !told && (key.startsWith("due|") || now - seen >= SETTLE)).map(([key]) => key);
+  const keys = Object.entries(known).filter(([key, { seen, told }]) => !told && listed.has(key) && (key.startsWith("due|") || now - seen >= SETTLE)).map(([key]) => key);
   return keys.length ? { ...next, claim: { id, at: now, keys } } : next;
 }
 

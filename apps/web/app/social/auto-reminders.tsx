@@ -188,11 +188,17 @@ export function AutoReminders({
             {many(unread.length, "reminder")} that Veyra set{" "}
             {unread.length === 1 ? "is" : "are"} not read yet.
           </p>
-          <button
-            onClick={() => save({ op: "pause", ids: unread.map((p) => p.id) })}
-          >
-            Pause unread reminders
-          </button>
+          <div className="line">
+            <button
+              onClick={() =>
+                save({ op: "pause", ids: unread.map((p) => p.id) }, () =>
+                  heading.current?.focus(),
+                )
+              }
+            >
+              Pause unread reminders
+            </button>
+          </div>
         </div>
       )}
       {!!ready?.failed.length && (

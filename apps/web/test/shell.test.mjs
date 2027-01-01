@@ -276,7 +276,7 @@ test("Social sections are grouped by job and none is hidden", async (t) => {
     ["Create", ["Posts", "Media"]],
     ["Engage", ["Inbox"]],
     ["Learn", ["Analytics", "Weekly brief", "Experiments"]],
-    ["Settings", ["Accounts"]],
+    ["Settings", ["Accounts", "Automatic reminders"]],
   ]) {
     await tab(page, group).click();
     await section(page, sections[0]);

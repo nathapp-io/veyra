@@ -60,7 +60,7 @@ test("R3 and R8 failed Posts and unread reminders can be dealt with", async (t) 
   const posts = [delivery("a", { auto: { at: "2030-01-01T00:00:00.000Z" } }), delivery("b", { auto: { at: "2030-01-01T00:00:00.000Z", read: "2030-01-01T00:00:00.000Z" } }), delivery("c")];
   const { page, sent, changes } = await social(t, { posts, failed: [{ topic: "t1", title: "Basil", brand: "herbs" }] });
   await page.getByText("1 reminder that Veyra set is not read yet.").waitFor(); await page.getByRole("button", { name: "Pause unread reminders" }).click();
-  await page.waitForFunction(() => !document.querySelector("fieldset")?.disabled); assert.deepEqual(changes, [{ op: "pause", ids: ["a"] }]);
+  await page.waitForFunction(() => !document.querySelector("fieldset")?.disabled); assert.deepEqual(changes, [{ op: "pause", ids: ["a"] }]); await page.waitForFunction(() => document.activeElement.id === "auto-reminders-title");
   await page.getByRole("button", { name: "Dismiss: Basil" }).click(); await page.getByRole("button", { name: "Dismiss: Basil" }).waitFor({ state: "detached" }); assert.deepEqual(sent, [{ op: "dismiss", topic: "t1" }]);
 });
 test("R3 Write versions opens the composer for that topic", async (t) => {
@@ -71,14 +71,14 @@ test("R6 an unread post says so until it is marked", async (t) => {
   const at = "2030-01-01T00:00:00.000Z", { page, changes } = await social(t, { section: "Posts", posts: [delivery("a", { account: "f", auto: { at } }), delivery("c", { title: "Mine" })] });
   await page.getByText("Prepared by Veyra · Not read yet").waitFor(); await page.getByText("Someone who reads Malay should check the wording.").first().waitFor();
   await page.getByLabel("Status filter").selectOption("unread"); await page.getByRole("heading", { name: "Mine" }).waitFor({ state: "detached" });
-  await page.getByRole("button", { name: /^Mark as read: Mint tea/ }).click(); await page.getByText("No matching posts").waitFor(); assert.deepEqual(changes, [{ op: "read", id: "a" }]);
+  await page.getByRole("button", { name: /^Mark as read: Mint tea/ }).click(); await page.getByText("No matching posts").waitFor(); await page.waitForFunction(() => document.activeElement.ariaLabel === "Status filter"); assert.deepEqual(changes, [{ op: "read", id: "a" }]);
   await page.getByLabel("Status filter").selectOption(""); assert.equal(await page.getByText("Prepared by Veyra", { exact: true }).count(), 1);
 });
 for (const [counts, expected] of [[{ due: 1, drafts: 2, failed: 1 }, "Social: 1 post to put out · 2 post drafts to check · 1 Post without versions"], [{ due: 0, drafts: 0, failed: 0 }, null], [null, "could not be read"]])
   test("R7 Review shows " + (expected ?? "nothing when nothing waits"), async (t) => {
     const { page } = await studio(t, { width: 390, height: 844 });
     await page.route("**/api/**", (route) => new URL(route.request().url()).pathname === "/api/reminders/waiting" ? route.fulfill(counts ? { json: { ret: 0, data: counts } } : { status: 503, json: {} }) : route.fulfill({ json: { ret: 0, data: [] } }));
-    await page.goto(studioBase() + "/review"); await page.getByText("Nothing is waiting for you.").waitFor();
+    await page.goto(studioBase() + "/review"); await page.getByText(counts && expected ? "Nothing else is waiting for you." : "Nothing is waiting for you.").waitFor();
     if (expected) await page.getByText(expected).waitFor(); else assert.equal(await page.getByRole("link", { name: "Open Social studio" }).count(), 0); assert.ok(await fits(page));
   });
 test("R2 the Post says what an approval leads to, and can be left out", async (t) => {

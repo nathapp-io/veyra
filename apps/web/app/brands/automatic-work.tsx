@@ -37,7 +37,7 @@ export function AutomaticWork({ brand, row, disabled, onAgree, onOff, onContinue
             {row.state === "on" ? `Draft only until ${endLabel(row.until)}` : row.state === "ended" ? `Ended on ${endLabel(row.until)}` : "Paused"}
           </p>
           {row.reminders && <p>Approved Posts are also prepared for Social. <a href="/social?section=Automatic+reminders">Automatic reminders</a></p>}
-          {row.pause === "unanswered" && <p>The AI did not answer two requests in a row. Your gateway&apos;s cost limit may be reached.</p>}
+          {row.pause === "unanswered" && <p>The AI did not answer two {row.reminders ? "requests" : "drafts"} in a row. Your gateway&apos;s cost limit may be reached.</p>}
           {row.pause === "changed" && <p>The AI model or what it is sent is no longer what you agreed to.</p>}
           <p className="info">
             Today {row.today} of {times(row.perDay, "draft")}, {times(row.requestsToday, "AI request")}. {times(row.requestsMonth, "AI request")} in 30 days.

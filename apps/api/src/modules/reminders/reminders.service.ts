@@ -81,7 +81,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
   private async look() {
     const rows = await this.store.listTopicPosts(), now = this.now();
     for (const { topicId, state, sentAt } of rows) {
-      if (state === "answered") await this.place(topicId);
+      if (state === "answered") await this.apart(topicId, () => this.place(topicId));
       // Whether it was billed is unknown, so it is never sent again.
       if (state === "sending" && sentAt! <= now - LOST_REQUEST)
         await this.store.changeTopicPosts(topicId, row => row?.state === "sending" && row.sentAt === sentAt ? { ...row, state: "failed" } : undefined);
@@ -90,7 +90,17 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       .sort((a, b) => a.approvedAt! - b.approvedAt! || a.topicId.localeCompare(b.topicId));
     if (due.length === 0) return;
     const standing = await this.store.listStanding();
-    for (const row of due) if (!this.stopping && this.mayAsk(standing, row) && await this.prepare(row)) return;
+    for (const row of due) if (!this.stopping && this.mayAsk(standing, row) && await this.apart(row.topicId, () => this.prepare(row))) return;
+  }
+  /** A record that cannot be handled now must not hold back the others. */
+  private async apart<T>(topicId: string, work: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await work();
+    } catch (error) {
+      // The kind only: a message could repeat a title or an answer.
+      this.logger.warn(`Topic ${topicId} could not be prepared for Social: ${error instanceof Error ? error.constructor.name : typeof error}`);
+      return undefined;
+    }
   }
 
   /** Sends the one request for a topic. False when this topic cannot use its turn. */
@@ -105,9 +115,12 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     }
     const profile = (await this.store.listBrands()).find(({ id }) => id === brandId);
     const accounts = this.accountsOf(board, profile, this.choice(await this.store.listStanding(), brandId));
-    if (!profile || accounts.length === 0) return false;
     const copy = await this.textOf(topicId, revisionId), at = this.now();
-    if (copy === null) return false;
+    // Nobody to write for. Kept, it would be sent by surprise once an account comes back.
+    if (!profile || accounts.length === 0 || copy === null) {
+      await this.store.changeTopicPosts(topicId, now => now?.state === "waiting" && now.revisionId === revisionId ? null : undefined);
+      return false;
+    }
     // Two processes may look in the same millisecond, so only the change itself says who won.
     let claimed = false;
     await this.store.changeTopicPosts(topicId, (now, { standing, all }) => {
@@ -143,13 +156,21 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     for (let attempt = 0; attempt < 5; attempt++) {
       const row = (await this.store.listTopicPosts()).find(item => item.topicId === topicId);
       if (row?.state !== "answered") return;
-      const close = (state: "done" | "dropped") => this.store.changeTopicPosts(topicId, now => now?.state === "answered" && now.sentAt === row.sentAt ? { ...now, state, answer: null } : undefined);
+      const close = (state: "done" | "dropped" | "failed") => this.store.changeTopicPosts(topicId, now => now?.state === "answered" && now.sentAt === row.sentAt ? { ...now, state, answer: null } : undefined);
       const board = await this.board.read();
       // Saved before a crash, or planned by hand meanwhile.
       if (board.posts.some(p => fromTopic(p, topicId))) { await close("done"); return; }
       const choice = this.choice(await this.store.listStanding(), row.brandId);
       if (choice?.id !== row.choiceId || !await isCurrent(this.store, { topic: topicId, kind: "Post", revision: row.revisionId! })) { await close("dropped"); return; }
-      const planned = await this.plan(board, row, choice!);
+      const profile = (await this.store.listBrands()).find(({ id }) => id === row.brandId);
+      let planned: SocialBoard | null;
+      try {
+        planned = await this.plan(board, row, choice!, new Set(this.accountsOf(board, profile, choice!).map(({ id }) => id)));
+      } catch (error) {
+        if (!(error instanceof InvalidPlan)) throw error;
+        // The board refuses these texts, and trying again would not change that.
+        await close("failed"); return;
+      }
       if (!planned) { await close("dropped"); return; }
       try {
         await this.board.save(planned, board);
@@ -164,10 +185,9 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     }
   }
   /** The board with one post for each text. Each is checked against those before it. */
-  private async plan(board: SocialBoard, row: TopicPosts, choice: ReminderChoice): Promise<SocialBoard | null> {
+  private async plan(board: SocialBoard, row: TopicPosts, choice: ReminderChoice, open: ReadonlySet<string>): Promise<SocialBoard | null> {
     const now = this.now(), at = new Date(now).toISOString(), { copy, title, texts } = row.answer!;
-    const known = new Map(board.accounts.map(account => [account.id, account]));
-    const variants = texts.flatMap(({ account, text }) => text !== null && known.has(account) && !known.get(account)!.paused ? [{ account, text, at: tomorrow(choice.hour, now) }] : []);
+    const variants = texts.flatMap(({ account, text }) => text !== null && open.has(account) ? [{ account, text, at: tomorrow(choice.hour, now) }] : []);
     if (variants.length === 0) return null;
     const source = { topic: row.topicId, kind: "Post" as const, revision: row.revisionId! };
     const made = changeBoard(board, { op: "plan", title, source, variants, schedule: false }, [], new Date(now));
@@ -279,7 +299,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
 
   /** What waits in Social. Empty until the level was turned on once. */
   private async open() {
-    const empty = { due: [] as { post: Delivery; since: number }[], drafts: [] as Delivery[], changed: [] as Delivery[], failed: [] as TopicPosts[] };
+    const empty = { due: [] as { post: Delivery; since: number }[], drafts: [] as Delivery[], changed: [] as { post: Delivery; since: number }[], unsure: [] as { post: Delivery; since: number }[], failed: [] as TopicPosts[] };
     if (!this.options.enabled) return empty;
     const standing = await this.store.listStanding(), rows = await this.store.listTopicPosts(), now = this.now();
     if (rows.length === 0 && !standing.some(row => choiceOf(row, now))) return empty;
@@ -290,24 +310,26 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     for (const post of board.posts) {
       const on = since.get(brands.get(post.account) ?? "");
       if (post.state !== "scheduled" || post.dispatch || Date.parse(post.at) > now || (on === undefined && !post.auto)) continue;
-      if (post.source && !await isCurrent(this.store, post.source, post.production?.cut?.job)) result.changed.push(post);
-      else result.due.push({ post, since: post.auto ? 0 : on! });
+      const item = { post, since: post.auto ? 0 : on! };
+      const current = post.source ? await isCurrent(this.store, post.source, post.production?.cut?.job).catch(() => null) : true;
+      (current === null ? result.unsure : current ? result.due : result.changed).push(item);
     }
     return result;
   }
   async waiting(): Promise<RemindersWaiting> {
-    const { due, drafts, changed, failed } = await this.open();
-    return { due: due.length, drafts: drafts.length + changed.length, failed: failed.length };
+    const { due, drafts, changed, unsure, failed } = await this.open();
+    return { due: due.length, drafts: drafts.length + changed.length + unsure.length, failed: failed.length };
   }
-  async notices(): Promise<NoticeItem[]> {
-    const { due, drafts, changed, failed } = await this.open(), oldest = this.now() - TELL_DUE;
+  /** What Telegram may tell. `unsure` holds what a post would be once its source can be read again. */
+  async notices(): Promise<{ items: NoticeItem[]; unsure: NoticeItem[] }> {
+    const { due, drafts, changed, unsure, failed } = await this.open(), oldest = this.now() - TELL_DUE;
     const item = (kind: NoticeItem["kind"], subject: string, mark = ""): NoticeItem => ({ key: [kind, subject, mark].join("|"), kind, subject });
-    return [
-      ...due.filter(({ post, since }) => Date.parse(post.at) >= Math.max(oldest, since)).map(({ post }) => item("due", post.id, post.at)),
-      ...drafts.map(({ id }) => item("unread", id)),
-      ...changed.filter(({ at }) => Date.parse(at) >= oldest).map(({ id, at }) => item("unread", id, at)),
-      ...failed.map(({ topicId }) => item("unwritten", topicId)),
-    ];
+    const told = (kind: NoticeItem["kind"], list: { post: Delivery; since: number }[]) =>
+      list.filter(({ post, since }) => Date.parse(post.at) >= Math.max(oldest, since)).map(({ post }) => item(kind, post.id, post.at));
+    return {
+      items: [...told("due", due), ...drafts.map(({ id }) => item("unread", id)), ...told("unread", changed), ...failed.map(({ topicId }) => item("unwritten", topicId))],
+      unsure: [...told("due", unsure), ...told("unread", unsure)],
+    };
   }
 }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);

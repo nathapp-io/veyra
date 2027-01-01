@@ -4,7 +4,7 @@ import type { RemindersWaiting, Result } from "@veyra/contracts";
 const count = (n: number, one: string, many: string) => (n ? [n + " " + (n === 1 ? one : many)] : []);
 
 /** What waits in Social studio, in numbers. Names need the owner key, which this page does not have. */
-export function SocialLine() {
+export function SocialLine({ onWaiting }: { onWaiting: (waiting: boolean) => void }) {
   const [state, setState] = useState<RemindersWaiting | "failed" | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -14,6 +14,7 @@ export function SocialLine() {
         const { ret, data }: Result<RemindersWaiting> = await res.json();
         if (!res.ok || ret !== 0 || ![data?.due, data?.drafts, data?.failed].every((n) => Number.isSafeInteger(n) && n >= 0)) throw Error();
         setState(data);
+        onWaiting(data.due + data.drafts + data.failed > 0);
       } catch {
         if (!controller.signal.aborted) setState("failed");
       }
@@ -24,7 +25,7 @@ export function SocialLine() {
       controller.abort();
       window.removeEventListener("focus", load);
     };
-  }, []);
+  }, [onWaiting]);
   if (state === null) return null;
   if (state === "failed") return <p className="info">Social: what waits there could not be read. <a href="/social">Open Social studio</a></p>;
   const parts = [

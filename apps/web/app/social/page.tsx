@@ -536,64 +536,68 @@ export default function Social() {
         </p>
       )}
       <fieldset disabled={busy}>
-        {tab !== "Compose" && tab !== "Media" && (
-          <div className="line filters">
-            <select
-              aria-label="Brand filter"
-              value={brand}
-              onChange={(e) => changeBrand(e.target.value)}
-            >
-              <option value="">All brands</option>
-              {b.brands.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-            {tab !== "Accounts" && (
+        {tab !== "Compose" &&
+          tab !== "Media" &&
+          tab !== "Automatic reminders" && (
+            <div className="line filters">
               <select
-                aria-label="Account filter"
-                value={account}
-                onChange={(e) => choose(e.target.value)}
+                aria-label="Brand filter"
+                value={brand}
+                onChange={(e) => changeBrand(e.target.value)}
               >
-                <option value="">All accounts</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {label(a)}
-                  </option>
+                <option value="">All brands</option>
+                {b.brands.map((n) => (
+                  <option key={n}>{n}</option>
                 ))}
               </select>
-            )}
-            {(tab === "Posts" || tab === "Calendar") && (
-              <select
-                aria-label="Status filter"
-                ref={statusFilter}
-                value={status}
-                onChange={(e) => limit(e.target.value)}
-              >
-                <option value="">All states</option>
-                <option value="failed">Failed · retry available</option>
-                <option value="unread">Not read yet</option>
-                {[
-                  "draft",
-                  "scheduled",
-                  "due",
-                  "paused",
-                  "recorded",
-                  "cancelled",
-                ].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            )}
-            {!!campaign && (
-              <button onClick={() => scope("")}>Campaign · {campaign} ×</button>
-            )}
-            {production && (
-              <button onClick={() => focusTopic("")}>
-                Linked video drafts ×
-              </button>
-            )}
-          </div>
-        )}
+              {tab !== "Accounts" && (
+                <select
+                  aria-label="Account filter"
+                  value={account}
+                  onChange={(e) => choose(e.target.value)}
+                >
+                  <option value="">All accounts</option>
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {label(a)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(tab === "Posts" || tab === "Calendar") && (
+                <select
+                  aria-label="Status filter"
+                  ref={statusFilter}
+                  value={status}
+                  onChange={(e) => limit(e.target.value)}
+                >
+                  <option value="">All states</option>
+                  <option value="failed">Failed · retry available</option>
+                  <option value="unread">Not read yet</option>
+                  {[
+                    "draft",
+                    "scheduled",
+                    "due",
+                    "paused",
+                    "recorded",
+                    "cancelled",
+                  ].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              )}
+              {!!campaign && (
+                <button onClick={() => scope("")}>
+                  Campaign · {campaign} ×
+                </button>
+              )}
+              {production && (
+                <button onClick={() => focusTopic("")}>
+                  Linked video drafts ×
+                </button>
+              )}
+            </div>
+          )}
         {tab === "Overview" && (
           <Overview
             b={b}
