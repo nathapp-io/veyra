@@ -1600,6 +1600,15 @@ dialog.outputting { width: min(1040px, 94vw); }
 .review-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .review-actions a { display: inline-flex; align-items: center; text-decoration: none; border-radius: 10px; }
 .stop-all { justify-self: start; }
+.telegram-line { padding: 14px 18px; }
+.telegram-line p, .telegram-line li { font-size: 14px; }
+.telegram-line ul, .telegram-line ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; }
+.telegram-line code { overflow-wrap: anywhere; }
+.telegram-line pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.telegram-terms { display: grid; gap: 10px; }
+.telegram-terms h3 { font-size: 15px; }
+.telegram-line p[role="status"]:empty { margin-top: -12px; }
+.telegram-line [aria-disabled="true"] { opacity: .6; }
 .automatic-work { flex: 1 1 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 14px; border-top: 1px solid var(--border); padding-top: 14px; }
 .automatic-work > p { flex: 1 1 100%; }
 .brand-form ul { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 20px; }

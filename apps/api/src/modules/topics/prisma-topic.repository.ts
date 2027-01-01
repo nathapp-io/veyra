@@ -180,6 +180,8 @@ import {
 } from "./render-view";
 import type { BrandInput, BrandUpdate } from "@veyra/contracts";
 import type { AutomationStore } from "../automation/standing";
+import type { NoticeStore } from "../notices/notice-rules";
+import { PrismaNotices } from "../notices/prisma-notices";
 import { PrismaAutomation } from "../automation/prisma-automation";
 import { UnknownBrandError } from "../brands/brand-profile";
 import { PrismaBrands } from "../brands/prisma-brands";
@@ -281,6 +283,9 @@ export class PrismaTopicRepository
   readonly setPick: AutomationStore["setPick"] = (id, brandId) => this.automation.setPick(id, brandId);
   readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
   readonly startAutomatic: AutomationStore["startAutomatic"] = (input, since, allowed) => this.automation.startAutomatic(input, since, allowed);
+  private readonly notices = new PrismaNotices(this.tx);
+  readonly readNotices: NoticeStore["readNotices"] = () => this.notices.readNotices();
+  readonly changeNotices: NoticeStore["changeNotices"] = change => this.notices.changeNotices(change);
   readonly listBrands = () => this.brands.listBrands();
   readonly readBrand = (id: string) => this.brands.readBrand(id);
   readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);

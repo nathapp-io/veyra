@@ -30,6 +30,8 @@ export default {
       { source: "/api/brands/:id/automation/continue", destination: `${API}/brands/:id/automation/continue` },
       { source: "/api/automation", destination: `${API}/automation` },
       { source: "/api/automation/terms", destination: `${API}/automation/terms` },
+      { source: "/api/notices", destination: `${API}/notices` },
+      { source: "/api/notices/test", destination: `${API}/notices/test` },
       { source: "/api/topics", destination: `${API}/topics` },
       { source: "/api/ai/motion-plan", destination: `${API}/ai/motion-plan` },
       { source: "/api/ai/options", destination: `${API}/ai/options` },

@@ -2,6 +2,7 @@
 // studio runs on a free loopback port with every API request intercepted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { waiting } from "../app/review/waiting.ts";
 import { both, httpError, ok, post, studio, studioBase, video } from "./outputs-browser.mjs";
 
@@ -37,7 +38,7 @@ test("R1 each state asks for one decision in the right place", () => {
 
 test("R1 work that needs nobody is not listed", () => {
   for (const extra of [
-    {}, { run: run({ status: "queued" }) }, { run: run({ status: "running" }) }, { run: run({ status: "stopped" }) }, { run: run({ status: "approved" }) },
+    {}, { run: run({ status: "queued", post: false, video: false }) }, { run: run({ status: "running", video: false }) }, { run: run({ status: "stopped" }) }, { run: run({ status: "approved" }) },
     { Post: head({ status: "Approved" }), Video: board({ cut: { id: "c", status: "Approved" } }) },
     { Post: head({ status: "Approved" }), Video: head({ status: "Approved" }), run: run({ status: "blocked", held: true }) },
     { Post: head({ status: "Approved" }), Video: head({ status: "Approved" }), run: run() },
@@ -48,6 +49,19 @@ test("R1 work that needs nobody is not listed", () => {
     assert.ok(!list({ Video: board({ status }) }).some((item) => item.group === "Review a cut" || /cut/.test(item.text)));
   // A run stopped for its own reasons still counts beside saved work.
   assert.equal(list({ Post: head({ status: "Approved" }), Video: head({ status: "Approved" }), run: run({ status: "blocked" }) }).length, 1);
+});
+
+test("SPEC-032 the page and the server agree on every shared row", () => {
+  const rows = JSON.parse(readFileSync(new URL("../../../packages/contracts/test/waiting-rows.json", import.meta.url), "utf8"));
+  assert.ok(rows.length > 15);
+  for (const { name, format, row: extra, groups } of rows) assert.deepEqual(list(extra, { ...topic, format }).map(({ group }) => group), groups, name);
+});
+test("SPEC-032 a written Post is listed while narration waits, and stays skipped while it moves", () => {
+  const written = (mark, status = "running") => list({ run: run({ status, mark }) })[0];
+  assert.equal(written("3.9").text, "A Post is drafted, not saved yet");
+  assert.equal(written("3.9").key, written("3.20").key);
+  assert.notEqual(written("3.9").key, written("4.1").key);
+  assert.notEqual(written("3.9").key, written("3.30", "review").key);
 });
 
 test("R1 only the outputs of the format count", () => {
@@ -116,7 +130,7 @@ test("R2 the page lists each group and links to where the decision is made", asy
   assert.equal(await page.title(), "Review · Veyra");
   assert.equal(await page.locator('#studio-rail [aria-current="page"]').innerText(), "Review");
   assert.deepEqual(await page.locator("#studio-rail nav > *").allInnerTexts(), ["Review", "Topics", "Archive", "Brands", "Social studio", "Nax-AI"]);
-  assert.deepEqual(await page.locator("main h2").allInnerTexts(), ["Verify claims 1", "Read a draft 1", "Review a post or script 1"]);
+  assert.deepEqual(await page.locator("main h2").allInnerTexts(), ["Verify claims 1", "Read a draft 1", "Review a post or script 1", "Telegram not set up"]);
   await page.getByText("Post r2 waits for your decision").waitFor();
   assert.deepEqual(state.writes, []);
   await page.getByRole("link", { name: "Check claims: Synthetic topic" }).click();

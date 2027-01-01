@@ -416,6 +416,11 @@ export async function studio(
     if (await intercept?.({ route, request, url, fixture }) === true) return;
     await route.fulfill(ok(url.pathname.startsWith("/api/topics/") ? { available: false, picked: false, waits: null } : []));
   });
+  await page.route(/\/api\/notices(?:\/test)?$/, async (route) => {
+    const request = route.request(), url = new URL(request.url());
+    if (await intercept?.({ route, request, url, fixture }) === true) return;
+    await route.fulfill(ok({ state: "unset", problem: null, example: "Example" }));
+  });
   await page.goto(`${baseUrl}/`);
 
   const button = (name) => page.getByRole("button", { name, exact: true });

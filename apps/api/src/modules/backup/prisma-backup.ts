@@ -192,6 +192,8 @@ export async function restorePrismaBackup(
       // their run, so they go first.
       await db.studioRequest.deleteMany();
       await db.studioRun.deleteMany();
+      // Restored work is no news, so notices start off.
+      await db.telegramNotice.deleteMany();
 
       const seen = emptySeenRecords();
       const counts = emptyBackupCounts();

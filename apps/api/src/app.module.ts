@@ -3,7 +3,7 @@ import { ArchiveController } from "./modules/social/archive.controller";
 import { DispatchController } from "./modules/social/dispatch";
 import { GrantsController } from "./modules/social/grants";
 import { SocialController } from "./modules/social/social.controller";
-import { Controller, Get, Module } from "@nestjs/common";
+import { Controller, Get, Logger, Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { LoggingModule } from "@nathapp/nestjs-logging";
 import { EventBusModule } from "@nathapp/nestjs-event-bus";
@@ -18,6 +18,9 @@ import { StudioRunner } from "./modules/topics/studio-runner";
 import { StudioChanges } from "./modules/topics/studio-changes";
 import { AutomationController } from "./modules/automation/automation.controller";
 import { AutomationService, standingOf } from "./modules/automation/automation.service";
+import { NoticesController } from "./modules/notices/notices.controller";
+import { NoticesService } from "./modules/notices/notices.service";
+import { malformed, telegramClient } from "./modules/notices/telegram-client";
 import { StudioReview } from "./modules/topics/studio-review";
 import { StudioPackageService } from "./modules/topics/studio-package";
 import { StudioController } from "./modules/topics/studio.controller";
@@ -42,7 +45,7 @@ class StatusController {
     }),
     EventBusModule.register({ enableBridge: false }),
   ],
-  controllers: [AutomationController, ArchiveController, SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
+  controllers: [AutomationController, NoticesController, ArchiveController, SyncController, DispatchController, GrantsController, SocialController, StatusController, AiController, StudioController, StudioJobsController],
   providers: [AiService, {
     provide: StudioReview, inject: [TOPIC_STORE], useFactory: (store: TopicStore) => new StudioReview(store),
   }, {
@@ -64,6 +67,13 @@ class StatusController {
     provide: AutomationService,
     inject: [AiService, TOPIC_STORE, StudioPrepareService],
     useFactory: (ai: AiService, store: TopicStore, prepare: StudioPrepareService) => new AutomationService(store, ai, prepare),
+  }, {
+    provide: NoticesService,
+    inject: [AiService, TOPIC_STORE],
+    useFactory: (ai: AiService, store: TopicStore) => {
+      for (const name of malformed(process.env)) new Logger(NoticesService.name).warn(`${name} is not usable; Telegram notices stay off`);
+      return new NoticesService(store, ai, telegramClient(process.env));
+    },
   }],
 })
 export class AppModule {
