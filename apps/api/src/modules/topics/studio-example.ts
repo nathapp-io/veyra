@@ -47,7 +47,8 @@ function readStyle(post: StudioCandidate | null, video: StudioCandidate | null, 
   const wider = [...new Set(widerThanSources([...own, ...short, ...spoken], settled))], copied = copiedFromSources(own);
   const texts = own.map(({ text }) => text), limit = sentenceLimit(run.preparation?.brand?.examples), of = texts.flatMap(sentences).length, { length: count } = longSentences(texts, limit);
   const told = brief?.output !== "Brief" ? undefined : brief.brief;
-  const untold = own.length > 0 && told?.subject !== undefined && told.comparedOn === undefined && !tellsExample(own.map(({ text }) => text), told.subject, run.topic.title) ? told.subject : undefined;
+  const passages = own.length > 0 ? own.map(({ text }) => text) : spoken.length > 0 ? [spoken.map(({ text }) => text).join(" ")] : null;
+  const untold = passages !== null && told?.subject !== undefined && told.comparedOn === undefined && !tellsExample(passages, told.subject, run.topic.title) ? told.subject : undefined;
   return { ...(untold ? { untold } : {}), ...(wider.length ? { wider } : {}), ...(copied.length ? { copied } : {}), ...(count > 1 && count > of * LONG_SHARE ? { long: { count, of, limit } } : {}) };
 }
 

@@ -17,21 +17,24 @@ test("the example's own words have to stand together in one paragraph", () => {
   assert.equal(tellsExample(["Shops often run many programmes, and each program counts."], SUBJECT, title), true, "other forms of the words"); assert.equal(tellsExample(["Anything"], "a computer out of memory", title), true, "only words of the title"); assert.equal(tellsExample(["别的"], "一台商店电脑", "内存"), true, "cannot be judged");
 });
 
+const SECOND = "Close what you do not use.";
 const quote = "The more memory you have, the more programs can run.", tabs = "A browser sets an inactive tab aside. An inactive tab reloads when you click it.";
-const catalog = [{ id: "memory", title: "Computer memory", citation: "https://example.com/m", text: quote }, { id: "tabs", title: "Memory and tabs", citation: "https://example.com/t", text: tabs }];
+const catalog = [{ id: "memory", title: "Computer memory", citation: "https://example.com/m", text: quote }, { id: "tabs", title: "Memory and browser tabs", citation: "https://example.com/t", text: tabs }];
 const fact = (text, citations = ["c1"]) => ({ kind: "factual", text, citations }), cite = (id, excerptId, q) => ({ id, excerptId, claimId: null, title: "T", citation: "C", quote: q });
 const brief = (subject = SUBJECT) => ({ id: "b", output: "Brief", shape: 2, citations: [cite("c1", "memory", quote)], brief: { audience: "A", question: "Q", answer: "It slows down.", example: "Too many programs are open at once.", ...(subject ? { subject } : {}), evidence: [fact("It slows down.")] } });
-function writing(blocks, { format = "Post", intermediate = {}, ...extra } = {}) {
+function writing(blocks, { format = "Post", intermediate = {}, old = false, ...extra } = {}) {
   const topic = { title, format, ...(format === "Post" ? {} : { style: "Simple" }) }, sent = [];
   const input = { stage: "post", metadata: { id: "x", runId: "r", version: 2, inputDigest: "d", dependencies: [] }, claimExcerptIds: [], intermediate: { brief: brief(), ...intermediate }, ...extra,
-    preparation: { topic, provider: { provider: "p", modelId: "m" }, prompts: promptTemplates(topic, {}, false), excerpts: catalog, preferences: {}, disclosure: { inputs: [] }, change: null } };
+    preparation: { topic, provider: { provider: "p", modelId: "m" }, prompts: promptTemplates(topic, {}, false).map((x) => old ? { ...x, template: x.template.replaceAll("intermediate.exampleMissed", "") } : x), excerpts: extra.excerpts ?? catalog, preferences: {}, disclosure: { inputs: [] }, change: null } };
   const answer = { citations: [{ id: "c1", excerptId: "memory", quote }], conflicts: [], comparison: null, blocks: blocks.map((t) => fact(t)), short: [fact("It slows down.")] };
   return writeStage(input, async ({ prompt }) => { sent.push(JSON.parse(prompt.slice(prompt.lastIndexOf('\n\n{') + 2))); return { stopReason: "stop", text: JSON.stringify(answer) }; }).then((result) => ({ result, sent: sent[0] }));
 }
-test("copy without the approved example is refused only when that is asked for", async () => {
-  const missed = await writing([untold], { requireExample: true }); assert.deepEqual([missed.result.state, missed.result.reason], ["blocked", "example-missing"]);
-  assert.equal((await writing([untold])).result.state, "done"); assert.equal((await writing([untold, told], { requireExample: true })).result.state, "done");
-  assert.equal((await writing([untold], { requireExample: true, intermediate: { brief: brief(null) } })).result.state, "done", "an unnamed example cannot be judged");
+test("valid copy without the approved example is marked, never thrown away", async () => {
+  const missed = (await writing([untold])).result; assert.deepEqual([missed.state, missed.untold, missed.candidate.blocks.length], ["done", true, 1]);
+  assert.equal("untold" in (await writing([untold, told])).result, false); assert.equal("untold" in (await writing([untold], { intermediate: { brief: brief(null) } })).result, false, "an unnamed example cannot be judged");
+});
+test("a run prepared before this existed sends and is judged as before", async () => {
+  const { result, sent } = await writing([untold], { old: true, intermediate: { exampleMissed: true } }); assert.equal("untold" in result, false); assert.equal("subject" in sent.intermediate.brief.brief, false); assert.equal("exampleMissed" in sent.intermediate, false);
 });
 test("the writer learns what the example is about, and why its answer came back", async () => {
   const first = (await writing([told])).sent.intermediate; assert.equal(first.brief.brief.subject, SUBJECT); assert.equal("exampleMissed" in first, false);
@@ -42,6 +45,8 @@ test("facts that rest only on a turned down example's source are not sent, howev
   const evidence = { citations: [cite("e1", "memory", quote), cite("e2", "tabs", "A browser sets an inactive tab aside.")], assertions: [fact("More memory helps.", ["e1"]), fact("Software sets aside what you do not use.", ["e2"]), fact("Both matter.", ["e1", "e2"])] };
   const { sent } = await writing([told], { intermediate: { evidence, rejectedExamples: ["an inactive browser tab"] } });
   assert.deepEqual(sent.excerpts.map(({ id }) => id), ["memory"]); assert.deepEqual(sent.intermediate.evidence.assertions.map(({ text }) => text), ["More memory helps.", "Both matter."]);
+  const mixed = [{ id: "tabs", title: "How memory works", citation: "https://example.com/t", text: tabs }, catalog[0]], kept = await writing([told], { excerpts: mixed, intermediate: { evidence, rejectedExamples: ["an inactive browser tab"] } }); assert.equal(kept.sent.intermediate.evidence.assertions.length, 3, "a source that merely mentions it keeps its facts");
+  const only = { ...evidence, assertions: [evidence.assertions[1]] }, last = await writing([told], { intermediate: { evidence: only, rejectedExamples: ["an inactive browser tab"] } }); assert.equal(last.sent.intermediate.evidence.assertions.length, 1, "never nothing at all");
 });
 
 async function run(t, { format = "Post", used = 0, answers }) {
@@ -51,21 +56,28 @@ async function run(t, { format = "Post", used = 0, answers }) {
   const start = async () => { const p = await preview(), c = await prepare.consumeConsent({ token: p.token, requestId: randomUUID(), consent: true }, { topicId: id }); return store.startRun({ ...c.start, preparation: c.preparation }); };
   const first = await start();
   for (let i = 0; i < used; i++) { const s = await store.claimStep(id, first.runId, { stage: "evidence", scene: "prior-" + i, inputDigest: String(i), dependencies: [], inputs: {}, billable: true, generation: 1, consentDigest: first.consent.inputDigest }); await store.finishStep(id, first.runId, s.key, { leaseId: s.leaseId, generation: 1, inputDigest: String(i), outputDigest: "o", result: {} }); }
-  const runner = new StudioRunner(store, { now, writeStage: async (input) => { calls.push([input.stage, input.requireExample, input.intermediate.exampleMissed]); const base = { ...input.metadata, citations: [], shape: 2 }, evidence = { assertions: [fact("F")], citations: [] };
+  const runner = new StudioRunner(store, { now, writeStage: async (input) => { calls.push([input.stage, input.intermediate.exampleMissed]); const base = { ...input.metadata, citations: [], shape: 2 }, evidence = { assertions: [fact("F")], citations: [] };
     if (input.stage === "evidence") return { state: "done", evidence, candidate: null }; if (input.stage === "brief") return { state: "done", evidence, candidate: { ...base, output: "Brief", brief: brief().brief } };
-    const answer = answers.shift(); if (answer === "missing") return { state: "blocked", reason: "example-missing", citations: [], nextAction: { kind: "revise", label: "Prepare" } };
-    return { state: "done", evidence, candidate: { ...base, output: "Post", blocks: [fact(answer)], short: "S", shortBlocks: [fact("S")] } }; } });
+    const answer = answers.shift(); if (answer === "throws") throw Error("synthetic"); if (["malformed-output", "completion-unavailable", "source-decision"].includes(answer)) return { state: "blocked", reason: answer, citations: [], nextAction: { kind: "revise", label: "Prepare" } };
+    return { state: "done", evidence, candidate: { ...base, output: "Post", blocks: [fact(answer)], short: "S", shortBlocks: [fact("S")] }, ...(answer === untold || answer === SECOND ? { untold: true } : {}) }; } });
   const act = async (action) => { const r = await store.readRun(id); const full = { kind: "example", requestId: randomUUID(), expectedVersion: r.version, candidateId: r.candidates.findLast((c) => c.output === "Brief").id, ...action }; return store.applyStudioAction({ topicId: id, runId: r.runId, action: full, payload: JSON.stringify(full) }); };
   const drive = async (n = 4) => { for (let i = 0; i < n; i++) await runner.tick(); };
   return { store, id, calls, drive, act, start, preview, read: () => store.readRun(id), runner };
 }
+const posts = async (h) => (await h.read()).candidates.filter((c) => c.output === "Post").map((c) => c.blocks[0].text);
 test("a first answer without the example is asked again once, and the second one counts", async (t) => {
-  const h = await run(t, { answers: ["missing", untold] }); await h.drive(); await h.act({ decision: "use" }); await h.drive();
-  assert.deepEqual(h.calls.slice(2), [["post", true, undefined], ["post", false, true]]); const done = await h.read(); assert.equal(done.status, "review"); assert.equal(done.steps.reduce((n, s) => n + s.attempts, 0), 4);
-  assert.equal((await h.runner.current(h.id)).words.untold, SUBJECT);
+  for (const second of [told, SECOND]) { const h = await run(t, { answers: [untold, second, "never asked"] }); await h.drive(); await h.act({ decision: "use" }); await h.drive();
+    assert.deepEqual(h.calls.slice(2), [["post", undefined], ["post", true]]); const done = await h.read(); assert.equal(done.status, "review"); assert.equal(done.steps.reduce((n, s) => n + s.attempts, 0), 4); assert.deepEqual(await posts(h), [second]);
+    assert.equal((await h.runner.current(h.id)).words.untold, second === told ? undefined : SUBJECT); assert.equal(JSON.stringify(done.steps.map((s) => s.result)).includes("untold"), false); }
 });
-test("nothing is refused when the consent leaves no room for another answer", async (t) => {
-  for (const [used, format, expected] of [[4, "Post", true], [5, "Post", false], [3, "Both", true], [4, "Both", false]]) { const h = await run(t, { format, used, answers: [told] }); await h.drive(); await h.act({ decision: "use" }); await h.drive(1); assert.equal(h.calls.at(-1)[1], expected, used + format); }
+test("whatever the second answer is, the first draft is still there", async (t) => {
+  for (const second of ["malformed-output", "completion-unavailable", "source-decision", "throws"]) { const h = await run(t, { answers: [untold, second] }); await h.drive(); await h.act({ decision: "use" }); await h.drive(); assert.equal((await h.read()).status, "review", second); assert.deepEqual(await posts(h), [untold], second); assert.equal(h.calls.length, 4); }
+});
+test("a malformed first answer does not use up the second chance", async (t) => {
+  const h = await run(t, { answers: ["malformed-output", untold, told] }); await h.drive(); await h.act({ decision: "use" }); await h.drive(); assert.deepEqual(await posts(h), [told]);
+});
+test("no other answer is asked for when the consent leaves no room", async (t) => {
+  for (const [used, format, asked] of [[4, "Post", 2], [5, "Post", 1], [3, "Both", 2], [4, "Both", 1]]) { const h = await run(t, { format, used, answers: [untold, told] }); await h.drive(); await h.act({ decision: "use" }); await h.drive(asked); assert.equal(h.calls.filter(([stage]) => stage === "post").length, asked, used + format); assert.deepEqual(await posts(h), [asked === 2 ? told : untold]); }
 });
 test("a new run on a topic leaves out what was turned down before, and says so first", async (t) => {
   const h = await run(t, { answers: [told] }); assert.equal("turnedDown" in (await h.preview()), false); await h.drive(); await h.act({ decision: "another" }); await h.drive(); const before = await h.read(); assert.deepEqual(before.rejectedExamples, [SUBJECT]);
@@ -75,4 +87,5 @@ test("a new run on a topic leaves out what was turned down before, and says so f
 test("the hint names the example only when the finished post leaves it out", () => {
   const post = (text) => ({ output: "Post", shape: 2, version: 2, blocks: [fact(text)], short: "", shortBlocks: [], citations: [] }), b = { ...brief(), version: 1, dependencies: [] }, r = { runId: randomUUID(), topic: { title }, steps: [], candidates: [b], preparation: { excerpts: [] } };
   assert.equal(studioWordCheck({ ...post(untold), id: "1" }, null, r).untold, SUBJECT); assert.equal("untold" in studioWordCheck({ ...post(told), id: "2" }, null, r), false);
+  const video = { output: "Video", shape: 2, id: "3", version: 2, citations: [], sceneCitations: [[]], sceneGraphics: [], storyboard: { scenes: [{ line: untold, caption: "C" }] } }; assert.equal(studioWordCheck(null, video, r).untold, SUBJECT, "a script without a post is judged too");
 });

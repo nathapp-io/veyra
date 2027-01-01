@@ -119,11 +119,15 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     return this.capabilities[required] ? null : `Waiting for local worker ${required} readiness`;
   }
 
-  /** Steps whose last answer did not tell the approved example. A restart forgets them, which only loses the reminder. */
-  private readonly missed = new Set<string>();
-  /** Only the first answer is refused for it, and only while a second one and the script still fit the consent. */
-  private mayRefuse(run: StudioRun, step: StudioStep) {
-    return step.attempts === 1 && studioCompletions(run) + (run.topic.format === "Both" ? 3 : 2) <= 8;
+  /**
+   * Usable copy that does not tell the approved example, kept while one more
+   * answer is asked for. Whatever comes back, the run never ends with less. A
+   * restart forgets it, which costs one more request at most.
+   */
+  private readonly kept = new Map<string, Extract<StudioWritingResult, { state: "done" }>>();
+  /** Another answer is asked for once, and only while it and the script still fit the consent. */
+  private mayAskAgain(run: StudioRun, step: StudioStep) {
+    return !this.kept.has(step.key) && step.attempts < 3 && studioCompletions(run) + (run.topic.format === "Both" ? 3 : 2) <= 8;
   }
 
   async tick(): Promise<void> {
@@ -194,27 +198,38 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     const renewal = setInterval(() => { void this.store.renewStep(run.topicId, run.runId, step.key, step.leaseId)
       .catch(() => { if (!this.stopping) this.logger.error("Studio lease renewal unavailable"); }); }, 10_000);
     renewal.unref();
+    const finish = async (result: Extract<StudioWritingResult, { state: "done" }>) => {
+      this.kept.delete(step.key);
+      const { untold: _untold, ...stored } = result;
+      await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: step.leaseId, generation: step.generation,
+        inputDigest, outputDigest: studioDigest(stored), result: json(stored), ...(stored.candidate ? { candidate: stored.candidate } : {}) });
+    };
+    const earlier = this.kept.get(step.key);
     try {
-      const again = this.missed.delete(step.key);
-      const result = await this.writer({ preparation: run.preparation, stage, intermediate: again ? { ...intermediate, exampleMissed: true } : intermediate,
-        ...(stage === "post" || stage === "storyboard" ? { requireExample: this.mayRefuse(run, step) } : {}),
+      const result = await this.writer({ preparation: run.preparation, stage, intermediate: earlier ? { ...intermediate, exampleMissed: true } : intermediate,
         claimExcerptIds: run.preparation.claimExcerptIds,
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
       if (result.state === "blocked") {
+        if (earlier) { await finish(earlier); return; }
         const reason = result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" :
           result.detail ? `${result.reason}: ${result.detail}` : result.reason;
         const blocker = { nextAction: result.nextAction, citations: result.citations };
-        if (result.reason === "example-missing") this.missed.add(step.key);
         // Asking again often fixes a badly formed answer; the consent already allows it.
         if (!NEEDS_CREATOR.has(result.reason) && await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId, { reason, blocker })) return;
         await this.blockWriting(run, step, reason, blocker);
         return;
       }
-      await this.store.finishStep(run.topicId, run.runId, step.key, { leaseId: step.leaseId, generation: step.generation,
-        inputDigest, outputDigest: studioDigest(result), result: json(result), ...(result.candidate ? { candidate: result.candidate } : {}) });
+      if (result.untold && this.mayAskAgain(run, step) && await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId)) {
+        // A stopped run never comes back for its copy, so the oldest makes room.
+        if (this.kept.size >= 20) this.kept.delete(this.kept.keys().next().value!);
+        this.kept.set(step.key, result);
+        return;
+      }
+      await finish(result);
     } catch (error) {
       if (error instanceof StudioSafeTransientError) await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId);
+      else if (earlier) await finish(earlier);
       else await this.blockWriting(run, step, "Uncertain billable result; renew consent");
     } finally { clearInterval(renewal); }
   }

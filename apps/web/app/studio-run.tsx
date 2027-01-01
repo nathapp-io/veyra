@@ -353,7 +353,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         <p>Change targets: {preview.change.change.targets.join(", ")}</p>
         {preview.change.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
       </section>}
-      {preview.turnedDown && preview.turnedDown.length > 0 && <p>Examples you turned down before, which this run leaves out: {preview.turnedDown.join("; ")}</p>}
+      {preview.turnedDown && preview.turnedDown.length > 0 && <p>Examples you turned down before. They are sent, so that this draft leaves them out: {preview.turnedDown.join("; ")}</p>}
       {preview.brand && <section aria-label="Brand being sent">
         <h4>Brand: {preview.brand.name}, version {preview.brand.revision}</h4>
         <p>Sent with the brief, post and script requests. This run keeps this version.</p>

@@ -31,13 +31,11 @@ export interface StudioWritingInput {
     corrections?: readonly string[];
     /** Examples the creator turned down; no later text may tell them again. */
     rejectedExamples?: readonly string[];
-    /** The last answer was refused because it did not tell the approved example. */
+    /** The last answer was set aside because it did not tell the approved example. */
     exampleMissed?: true;
     brief?: Extract<StudioCandidate, { output: "Brief" }>;
     post?: Extract<StudioCandidate, { output: "Post" }>;
   };
-  /** Refuse copy that does not tell the approved example. The runner asks for this once, so a wrong verdict costs one request. */
-  requireExample?: boolean;
   /** Trusted topic claim IDs, supplied locally by the runner, never by the model. */
   claimExcerptIds?: readonly string[];
 }
@@ -47,15 +45,15 @@ export type StudioCompletion = (request: StudioCompletionRequest) => Promise<unk
 export type StudioWritingReason =
   | "invalid-input" | "completion-unavailable" | "tool-request" | "response-limit" | "malformed-output"
   | "unknown-citation" | "quote-not-found" | "source-decision" | "ungrounded"
-  | "comparison-definitions" | "comparison-example" | "rejected-example" | "example-missing" | "storyboard-invalid" | "storyboard-limit" | "storyboard-ending" | "post-limit";
+  | "comparison-definitions" | "comparison-example" | "rejected-example" | "storyboard-invalid" | "storyboard-limit" | "storyboard-ending" | "post-limit";
 export type StudioWritingResult =
-  | { state: "done"; evidence: StudioEvidence; candidate: StudioCandidate | null }
+  | { state: "done"; evidence: StudioEvidence; candidate: StudioCandidate | null; /** The copy is usable, but nothing in it tells the approved example. */ untold?: true }
   | { state: "blocked"; reason: StudioWritingReason; /** Which rule failed, in fixed words that never repeat model text. */ detail?: string; nextAction: StudioNextAction; citations: StudioCitation[] };
 
 /** Grounding is checked through citations, so the prose never needs to talk about its sources. */
 /** Followed in silence: a correction is guidance for the writer, not news for the reader. */
 const CORRECTED = "When corrections is present, the creator wrote each one as a true statement: nothing you write may contradict them, a later one wins over an earlier one, and you never state or hint at a correction itself.";
-const READER_VOICE = " The brief's answer is the main point, and the creator approved it: the post gives it early and completely, in fresh words of your own, and the video script gives the same answer with its reason in one scene and closes on it. Never leave it out or water it down. Apart from that answer, never say how common something is, such as \"most problems\", unless a source says it, and never contrast two things, such as \"this rather than that\", unless a source does. " + CORRECTED + " The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. brief.subject names what it is about: one paragraph tells the example as a concrete story and names that subject. When intermediate.exampleMissed is true, your last answer was refused because it did not. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
+const READER_VOICE = " The brief's answer is the main point, and the creator approved it: the post gives it early and completely, in fresh words of your own, and the video script gives the same answer with its reason in one scene and closes on it. Never leave it out or water it down. Apart from that answer, never say how common something is, such as \"most problems\", unless a source says it, and never contrast two things, such as \"this rather than that\", unless a source does. " + CORRECTED + " The creator approved the brief's example: use that one and never add another situation, object or kind of file, not even as an aside. brief.subject names what it is about: one paragraph tells the example as a concrete story and names that subject. When intermediate.exampleMissed is true, your last answer did not do that. The creator turned down every one of rejectedExamples: leave them out completely, also as an exception or special case. Readers never see the sources, so never mention them: no phrases such as the cited paper, the source says, as defined here or in this scenario. When a meaning is used only by some people, say that plainly, such as some researchers use it for. If the sources do not cover something, leave it out instead of saying so.";
 
 /**
  * Last in the template of every stage that writes copy, because a model follows
@@ -205,7 +203,9 @@ function lifted(answer: unknown, stage: WritingStage): unknown {
 }
 
 /** Whitelist every outgoing field, including nested intermediate text. */
-function outgoing(input: StudioWritingInput): object {
+/** Runs prepared before the template explained these fields keep sending and being judged as they were. */
+const knowsSubject = (template: string) => template.includes("intermediate.exampleMissed");
+function outgoing(input: StudioWritingInput, aware: boolean): object {
   const { preparation: p, intermediate: i } = input;
   const projectCitation = ({ id, excerptId, claimId, title, citation, quote }: StudioCitation) => ({ id, excerptId, claimId, title, citation, quote });
   const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), i.brief?.brief.example ?? "", i.brief?.brief.comparedOn ?? "", i.wantedExample ?? ""];
@@ -216,11 +216,17 @@ function outgoing(input: StudioWritingInput): object {
     const left = text.split("\n\n").filter(part => !refused(part)).join("\n\n");
     return left.trim() ? [{ id, title, citation, text: left }] : [];
   });
-  // A source that is only about a refused thing supports nothing else, however its facts are worded.
-  const gone = new Set(readable.length > 0 ? p.excerpts.filter(({ id }) => !readable.some(item => item.id === id)).map(({ id }) => id) : []);
+  // A source that is about a refused thing as a whole supports nothing else, however
+  // its facts are worded. One that merely mentions it keeps the facts that rest on it.
+  const gone = new Set(p.excerpts.filter(({ id, title }) => refused(title) && !readable.some(item => item.id === id)).map(({ id }) => id));
   const keeps = (citations: readonly StudioCitation[]) => {
     const lost = new Set(citations.filter(({ excerptId }) => gone.has(excerptId)).map(({ id }) => id));
     return (block: StudioBlock) => !refused(block.text) && !(block.kind === "factual" && block.citations.length > 0 && block.citations.every(id => lost.has(id)));
+  };
+  /** Something has to be left to write from. */
+  const facts = ({ assertions, citations }: StudioEvidence) => {
+    const left = assertions.filter(keeps(citations));
+    return left.length > 0 ? left : assertions.filter(block => !refused(block.text));
   };
   /** Quotes about a refused thing go too, unless kept text still rests on them. */
   const quotes = (citations: StudioCitation[], blocks: StudioBlock[]) => {
@@ -228,7 +234,7 @@ function outgoing(input: StudioWritingInput): object {
     return citations.filter(item => used.has(item.id) || !(gone.has(item.excerptId) || refused(item.quote))).map(projectCitation);
   };
   const projectBlock = (b: StudioBlock) => b.kind === "factual" ? { kind: b.kind, text: b.text, citations: b.citations } : { kind: b.kind, text: b.text };
-  const brief = (b: StudioBrief, citations: readonly StudioCitation[]) => ({ audience: b.audience, question: b.question, answer: b.answer, example: b.example, ...(b.subject === undefined ? {} : { subject: b.subject }), ...(b.comparedOn === undefined ? {} : { comparedOn: b.comparedOn }), evidence: b.evidence.filter(keeps(citations)).map(projectBlock) });
+  const brief = (b: StudioBrief, citations: readonly StudioCitation[]) => ({ audience: b.audience, question: b.question, answer: b.answer, example: b.example, ...(!aware || b.subject === undefined ? {} : { subject: b.subject }), ...(b.comparedOn === undefined ? {} : { comparedOn: b.comparedOn }), evidence: b.evidence.filter(keeps(citations)).map(projectBlock) });
   const { title, format, style } = p.topic;
   const { voice, speed, style: preferenceStyle } = p.preferences;
   // Collecting facts needs no voice, and the brand must not colour them.
@@ -239,12 +245,12 @@ function outgoing(input: StudioWritingInput): object {
     ...(brand ? { brand } : {}),
     excerpts: readable.length > 0 ? readable : p.excerpts.map(({ id, title, citation, text }) => ({ id, title, citation, text })),
     intermediate: {
-      ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: i.evidence.assertions.filter(keeps(i.evidence.citations)).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
+      ...(input.stage !== "evidence" && i.evidence ? { evidence: { assertions: facts(i.evidence).map(projectBlock), citations: quotes(i.evidence.citations, i.evidence.assertions) } } : {}),
       ...(input.stage !== "evidence" && i.corrections?.length ? { corrections: [...i.corrections] } : {}),
       ...(input.stage === "brief" && i.wantedAnswer ? { wantedAnswer: i.wantedAnswer } : {}),
       ...(input.stage === "brief" && i.wantedExample ? { wantedExample: i.wantedExample } : {}),
       ...(input.stage !== "evidence" && i.rejectedExamples?.length ? { rejectedExamples: [...i.rejectedExamples] } : {}),
-      ...((input.stage === "post" || input.stage === "storyboard") && i.exampleMissed ? { exampleMissed: true } : {}),
+      ...((input.stage === "post" || input.stage === "storyboard") && aware && i.exampleMissed ? { exampleMissed: true } : {}),
       ...((input.stage === "post" || input.stage === "storyboard") && i.brief ? { brief: { brief: brief(i.brief.brief, i.brief.citations), citations: quotes(i.brief.citations, i.brief.brief.evidence) } } : {}),
       ...(input.stage === "storyboard" && p.topic.format === "Both" && i.post ? { post: { blocks: i.post.blocks.map(projectBlock), short: i.post.short,
         ...(i.post.shape === 2 && i.post.shortBlocks.length === 5 ? { sceneLines: i.post.shortBlocks.map(b => b.text) } : {}), citations: i.post.citations.map(projectCitation) } } : {}),
@@ -276,7 +282,7 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       (stage === "storyboard" && (p.topic.format === "Post" || (p.topic.format === "Both" && !frozen.intermediate.post)))) return blocked("invalid-input");
   let response: unknown;
   try {
-    response = await complete({ provider: p.provider.provider, modelId: p.provider.modelId, prompt: prompt.template + "\n\n" + JSON.stringify(outgoing(frozen)) });
+    response = await complete({ provider: p.provider.provider, modelId: p.provider.modelId, prompt: prompt.template + "\n\n" + JSON.stringify(outgoing(frozen, knowsSubject(prompt.template))) });
   } catch {
     // May have been billed. Never retry here or leak SDK diagnostics.
     return blocked("completion-unavailable");
@@ -319,8 +325,6 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
     // Copy has to repeat its definitions and outcomes word for word, so their words are never held against it.
     const shared = [p.topic.title, topicWords(p.excerpts.map(item => item.text)), frozen.intermediate.wantedExample ?? "", ...comparison.map(b => b.text), ...(settled ? [settled.example, settled.comparedOn ?? "", ...(settled.comparedOn === undefined ? [] : settled.evidence.map(item => item.text))] : [])];
     const retold = (value: string) => rejected.length > 0 && mentionsRejected(value, rejected, shared);
-    // A comparison is told on its own shared example, which has its own checks.
-    const untold = (passages: readonly string[]) => frozen.requireExample === true && settled?.subject !== undefined && settled.comparedOn === undefined && !tellsExample(passages, settled.subject, p.topic.title);
     let candidate: StudioCandidate | null = null;
     let assertions: FactualBlock[];
     if (stage === "evidence") {
@@ -352,7 +356,6 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       // them; the exact serialization must fit the 4000-code-point revision limit.
       if (Array.from(standalone.map(b => b.text).join("\n\n")).length > 4000) invalid("post-limit", "the post is over 4000 characters");
       if ([...standalone, ...short].some(item => retold(item.text))) invalid("rejected-example", "the copy tells an example that was turned down");
-      if (untold(standalone.map(item => item.text))) invalid("example-missing", "no paragraph tells the approved example");
       assertions = [...standalone, ...short, ...comparison];
       candidate = { ...metadata, shape: 2, output: "Post", citations, blocks: standalone, short: copy(short), shortBlocks: short };
       const missing = unmentioned(namedItems(p.topic.title), standalone.map(b => b.text).join("\n"));
@@ -366,7 +369,6 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
       assertions = board.scenes.map((scene, index) => ({ kind: "factual", text: scene.line, citations: sceneCitations[index]! }));
       // Both reuses lines that already passed with the post; its captions are new.
       if (board.scenes.some(scene => retold(scene.caption) || (p.topic.format !== "Both" && retold(scene.line)))) invalid("rejected-example", "the script tells an example that was turned down");
-      if (p.topic.format !== "Both" && untold([board.scenes.map(scene => scene.line).join(" ")])) invalid("example-missing", "the script does not tell the approved example");
       const shortCopy = p.topic.format === "Both" ? [] : blocks(parsed.short, citations, "short copy block");
       const short = p.topic.format === "Both" ? frozen.intermediate.post!.short : copy(shortCopy);
       // Both shares the Post short copy, so its typed references stay Post-local:
@@ -385,7 +387,10 @@ export async function writeStage(input: StudioWritingInput, complete: StudioComp
         sceneGraphics: studioSceneGraphics(parsed.sceneGraphics, board.scenes.map((scene, index) => [p.topic.title, scene.line,
           ...citations.filter(c => sceneCitations[index]!.includes(c.id)).map(c => c.quote)].join("\n")), board.scenes.map(scene => scene.line), namedItems(p.topic.title), p.topic.title).map(item => item !== null && retold([item.title, item.subtitle, ...item.items.flatMap(entry => [entry.name, entry.text])].join(" ")) ? null : item) };
     }
-    return { state: "done", evidence: { assertions, citations }, candidate };
+    // A comparison is told on its own shared example, which has its own checks.
+    const passages = candidate?.output === "Post" ? candidate.blocks.map(item => item.text) : candidate?.output === "Video" && p.topic.format !== "Both" ? [candidate.storyboard.scenes.map(scene => scene.line).join(" ")] : null;
+    const untold = passages !== null && knowsSubject(prompt.template) && settled?.subject !== undefined && settled.comparedOn === undefined && !tellsExample(passages, settled.subject, p.topic.title);
+    return { state: "done", evidence: { assertions, citations }, candidate, ...(untold ? { untold } : {}) };
   } catch (error) {
     if (error instanceof InvalidWriting) return blocked(error.reason, citations, error.detail);
     throw error;

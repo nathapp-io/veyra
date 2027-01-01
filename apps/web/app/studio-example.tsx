@@ -33,7 +33,7 @@ export function StudioWords({ words }: { words: StudioWordCheck }) {
   return <section aria-label="Words to check">
     {words.answer !== undefined && <><h3>The answer you approved</h3><blockquote>{words.answer}</blockquote><p>Check that both the post and the video really say this.</p></>}
     {found && <h3>Words to check</h3>}
-    {words.untold !== undefined && <p><strong>Your example is missing:</strong> no paragraph of the post tells “{words.untold}”.</p>}
+    {words.untold !== undefined && <p><strong>Your example is missing:</strong> nothing in the draft clearly tells “{words.untold}”. It may use other words.</p>}
     {wider.length > 0 && <><p><strong>Stronger than its source?</strong> None of the quotes behind these says it this broadly:</p><ul>{wider.map(text => <li key={text}>“{text}”</li>)}</ul></>}
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}

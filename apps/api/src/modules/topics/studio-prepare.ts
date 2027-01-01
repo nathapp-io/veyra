@@ -94,7 +94,7 @@ export class StudioPrepareService {
     // and only a topic that is not saved yet may name its brand here.
     const brand = run ? run.preparation?.brand : await this.brandOf(scope ? scope.topic.brandId : input.topic.brandId);
     // A new run would otherwise forget what the creator already turned down.
-    const turnedDown = run || topicId === null ? [] : (await this.store.readRunMeta(topicId))?.rejectedExamples ?? [];
+    const turnedDown = run || topicId === null ? [] : (await this.store.readRunMeta(topicId))?.rejectedExamples?.slice(-5) ?? [];
     const evidence: StudioExcerpt[] = [];
     let hasSource = false;
     if (topicId !== null) {

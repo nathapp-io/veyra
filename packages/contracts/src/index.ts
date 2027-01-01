@@ -1062,7 +1062,7 @@ export interface StudioWordCheck {
   answer?: string;
   /** Sentences with words such as "never" or "most" that none of their quotes supports. Absent without any. */
   wider?: string[];
-  /** The approved example that no paragraph of the post tells. Absent when one does. */
+  /** The approved example that the draft does not tell. Absent when it does. */
   untold?: string;
   /** Stretches taken over from a source word for word. Absent without any. */
   copied?: string[];
