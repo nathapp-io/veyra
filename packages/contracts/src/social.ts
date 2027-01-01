@@ -59,7 +59,15 @@ export interface VideoPreview {
   base64: string;
   captions?: string;
 }
+/** What a setting was made for. Another cut or file starts again. */
+interface MediaNote {
+  of: string;
+}
 export interface Delivery extends Variant {
+  /** The creator's own choice about the AI label. Absent while Veyra's default holds. */
+  label?: MediaNote & { on: boolean; reason?: string };
+  /** What an attached image shows. Null when it only decorates. */
+  alt?: MediaNote & { text: string | null };
   production?: { topic: string; cut?: VideoCut };
   retryable?: true;
   campaign?: string;
@@ -79,6 +87,8 @@ export interface Delivery extends Variant {
     state: "queued" | "sending" | "uncertain" | "published";
     identity: string;
     media?: string;
+    /** Whether the approved media carries the AI label. */
+    label?: boolean;
     upload?: string;
     next: string;
     attempt: string;
@@ -237,6 +247,8 @@ export type SocialChange =
       video?: { topic: string } | { style: "Color" | "Simple" | "Documentary" };
       campaign?: string;
       attachment?: SocialAsset;
+      /** The description of the attached image. */
+      alt?: string | null;
       title: string;
       source?: Source;
       variants: Variant[];
@@ -253,6 +265,9 @@ export type SocialChange =
   | { op: "move"; id: string; at: string }
   | { op: "campaign"; ids: string[]; name: string | null }
   | { op: "edit"; id: string; text: string; at: string }
+  | { op: "label"; id: string; of: string; on: boolean; reason?: string }
+  /** An empty text removes the description. */
+  | { op: "describe"; id: string; of: string; text: string | null }
   | { op: "schedule" | "pause" | "cancel"; ids: string[] }
   | { op: "reconcile"; id: string; receiptId: string }
   | { op: "resolveReply"; id: string }
@@ -326,4 +341,39 @@ export interface PostVersion {
   /** Links of the starting copy that the version lost. */
   lost: string[];
   avoided: string[];
+}
+
+/** "look" is a hint. Only "fix" keeps Veyra from publishing. "unknown" could not run. */
+export type ReadyResult = "fine" | "look" | "fix" | "unknown";
+export interface ReadyCheck {
+  check:
+    | "length"
+    | "hashtags"
+    | "mentions"
+    | "leftovers"
+    | "facts"
+    | "avoided"
+    | "repeats"
+    | "source"
+    | "label"
+    | "description"
+    | "captions";
+  result: ReadyResult;
+  text: string;
+}
+export interface ReadyMedia {
+  of: string;
+  kind: "image" | "video";
+  /** "made" when Veyra's own records show a synthetic voice or a generated scene. */
+  origin: "made" | "unknown";
+  label: "on" | "off" | "undecided";
+  reason?: string;
+  /** Absent without a description, null when none is needed. */
+  alt?: string | null;
+}
+/** One open post as it is saved. */
+export interface ReadyPost {
+  id: string;
+  checks: ReadyCheck[];
+  media: ReadyMedia | null;
 }

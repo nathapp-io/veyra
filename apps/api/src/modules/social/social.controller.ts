@@ -37,6 +37,7 @@ import { createStudioCompletion } from "../ai/studio-writing";
 
 import { changeBoard, InvalidPlan } from "./board";
 import { PostVersions } from "./versions";
+import { mediaOf, readyPosts } from "./ready";
 
 export function authorize(
   header: string | undefined,
@@ -97,6 +98,12 @@ export class SocialController {
     return findMatches(b, active, archived);
   }
   private async stale(posts: SocialBoard["posts"], activeIds?: Set<string>) {
+    const { stale, failure } = await this.sources(posts, activeIds);
+    if (failure) throw failure.error;
+    return stale;
+  }
+  /** One source that cannot be read is named on its own posts only. */
+  private async sources(posts: SocialBoard["posts"], activeIds?: Set<string>) {
     const sources = new Map<
       string,
       { source: Source; job?: string; ids: string[] }
@@ -118,18 +125,28 @@ export class SocialController {
     const active = activeIds ?? (groups.some((g) => g.job)
       ? new Set((await this.topics.list()).map((t) => t.id))
       : undefined);
-    const stale = new Set<string>();
+    const stale = new Set<string>(),
+      unread = new Set<string>();
+    let failure: { error: unknown } | undefined;
     // Bound concurrent revision projections to leave pool capacity for other requests.
     const queue = groups.values();
     await Promise.all(
       Array.from({ length: Math.min(4, groups.length) }, async () => {
         for (const { source, job, ids } of queue) {
-          if (!(await this.current(source, job, active)))
-            for (const id of ids) stale.add(id);
+          const known = await this.current(source, job, active).catch(
+            (error: unknown) => {
+              failure ??= { error };
+              return null;
+            },
+          );
+          if (!known)
+            for (const id of ids) (known === null ? unread : stale).add(id);
         }
       }),
     );
-    return posts.filter((p) => stale.has(p.id)).map((p) => p.id);
+    const ids = (found: Set<string>) =>
+      posts.filter((p) => found.has(p.id)).map((p) => p.id);
+    return { stale: ids(stale), unread: ids(unread), failure };
   }
   private async view(b: SocialBoard): Promise<SocialView> {
     const linked = new Set(b.posts.flatMap(p => p.production ? [p.production.topic] : []));
@@ -308,6 +325,20 @@ export class SocialController {
     authorize(auth);
     return JsonResponse.Ok(await this.view(await this.storage.read()));
   }
+  /** What is fine, to look at or to fix in every open post. */
+  @Get("ready")
+  @Header("Cache-Control", "no-store")
+  async ready(@Headers("authorization") auth?: string) {
+    authorize(auth);
+    const b = await this.storage.read();
+    return JsonResponse.Ok(
+      await readyPosts(
+        this.topics,
+        b,
+        await this.sources(b.posts),
+      ),
+    );
+  }
   @Post()
   @HttpCode(200)
   @Header("Cache-Control", "no-store")
@@ -319,7 +350,13 @@ export class SocialController {
     const b = await this.storage.read();
     const c = body?.change;
     const targets: string[] = [];
-    if (c?.op === "edit" || c?.op === "measure" || c?.op === "record")
+    if (
+      c?.op === "edit" ||
+      c?.op === "measure" ||
+      c?.op === "record" ||
+      c?.op === "label" ||
+      c?.op === "describe"
+    )
       targets.push("Post:" + c.id);
     if (c?.op === "reply" || c?.op === "resolveReply")
       targets.push("Conversation:" + c.id);
@@ -358,6 +395,21 @@ export class SocialController {
           throw new InvalidPlan(
             "Choose an image or video from the same topic.",
           );
+      }
+      if (c.op === "label" || c.op === "describe") {
+        const p = b.posts.find((p) => p.id === c.id)!;
+        const media = await mediaOf(this.topics, p);
+        if (!media || media.of !== c.of)
+          throw new InvalidPlan("The media changed. Refresh first.");
+        if (c.op === "describe" && media.kind !== "image")
+          throw new InvalidPlan("Only an image takes a description.");
+        if (
+          c.op === "label" &&
+          !c.on &&
+          media.origin === "made" &&
+          c.reason === undefined
+        )
+          throw new InvalidPlan("Say briefly why this needs no AI label.");
       }
       let draft: Topic | undefined =
         c.op === "acceptIdea" ? draftFor(next, c.id) : undefined;

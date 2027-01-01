@@ -4,6 +4,7 @@ import type {
   Account,
   Delivery,
   Network,
+  SocialAsset,
   SocialBoard,
   SocialChange,
   Source,
@@ -33,6 +34,21 @@ function date(s: string) {
     "Choose a valid time.",
   );
   return s;
+}
+export const fileKey = (file: SocialAsset) =>
+  "file:" + file.topic + ":" + file.asset;
+export function mediaId(value: unknown): string {
+  check(typeof value === "string" && /^[\w:-]{1,600}$/.test(value));
+  return value;
+}
+/** Instagram documents 1,000 characters for an image. */
+export function description(value: unknown): string {
+  const text = field(value, 4000);
+  check(
+    [...text].length <= 1000 && text.isWellFormed(),
+    "Use at most 1,000 characters for the description.",
+  );
+  return text;
 }
 const hosts: Record<Network, string> = {
   facebook: "facebook.com",
@@ -208,6 +224,15 @@ export function changeBoard(
                 topic: field(c.attachment?.topic),
                 asset: field(c.attachment?.asset),
               },
+              // A description is written for the file it came with.
+              ...(c.alt !== undefined
+                ? {
+                    alt: {
+                      of: fileKey(c.attachment),
+                      text: c.alt === null ? null : description(c.alt),
+                    },
+                  }
+                : {}),
             }
           : {}),
       };
@@ -325,6 +350,8 @@ export function changeBoard(
       );
       const cut = validateCut(c.cut);
       p.production.cut = cut;
+      delete p.label;
+      delete p.alt;
       p.source = {
         topic: p.production.topic,
         kind: "Video",
@@ -438,6 +465,35 @@ export function changeBoard(
       p.at = date(c.at);
       p.state = "draft";
       event(p, "Edited • schedule cleared");
+      break;
+    }
+    // The controller compares `of` with the media the post has now.
+    case "label": {
+      const p = post(c.id);
+      editable(p);
+      check(typeof c.on === "boolean" && !(c.on && c.reason !== undefined));
+      const reason = c.reason === undefined ? undefined : field(c.reason, 200);
+      p.label = {
+        of: mediaId(c.of),
+        on: c.on,
+        ...(reason === undefined ? {} : { reason }),
+      };
+      event(
+        p,
+        c.on ? "AI label on" : "AI label off" + (reason ? " · " + reason : ""),
+      );
+      break;
+    }
+    case "describe": {
+      const p = post(c.id);
+      editable(p);
+      if (c.text === "") delete p.alt;
+      else
+        p.alt = {
+          of: mediaId(c.of),
+          text: c.text === null ? null : description(c.text),
+        };
+      event(p, "Image description changed");
       break;
     }
     case "schedule":

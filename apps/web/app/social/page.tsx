@@ -717,7 +717,7 @@ export default function Social() {
               </div>
             )}
             <Queue
-              live={(p, a, media) =>
+              live={(p, a, media, notes) =>
                 void run(async () => {
                   const g = await request<{
                     nativeId?: string;
@@ -737,7 +737,10 @@ export default function Social() {
                         "\n" +
                         p.text +
                         "\n" +
-                        (media ?? ""),
+                        (media ?? "") +
+                        (notes.length
+                          ? "\n\nLook at this first:\n" + notes.join("\n")
+                          : ""),
                     )
                   )
                     return;

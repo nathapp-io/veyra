@@ -254,6 +254,12 @@ export function Composer({
               : { style }
             : undefined,
           attachment,
+          // A copy keeps the description while it keeps the image.
+          alt:
+            attachment &&
+            copy?.alt?.of === "file:" + attachment.topic + ":" + attachment.asset
+              ? copy.alt.text
+              : undefined,
           campaign: campaign.trim() || undefined,
           title,
           source,

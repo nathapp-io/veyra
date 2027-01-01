@@ -4,6 +4,7 @@ import { form, label, local, networks, value, type Save } from "./shared";
 import { dayLabel, when } from "./dates";
 import { ProductionActions, VideoProject } from "./video";
 import { Attachment } from "./library";
+import { blocked, ReadyLine, reminders, useReady } from "./ready";
 import { DeliveryEditor, type DeliveryDrafts } from "./delivery-editor";
 
 // Counts every active destination of a post, including those a filter hides.
@@ -33,7 +34,7 @@ export function Queue({
 }: {
   secret: string;
   drafts: DeliveryDrafts;
-  live: (p: Delivery, a: Account, media?: string) => void;
+  live: (p: Delivery, a: Account, media: string | undefined, notes: string[]) => void;
   filtered: Delivery[];
   save: Save;
   compose: (p: Delivery) => void;
@@ -46,6 +47,11 @@ export function Queue({
     version: b.version,
     ids: [],
   });
+  const { ready: checks, before, again } = useReady(
+    b,
+    secret,
+    filtered.some((p) => p.state !== "recorded" && p.state !== "cancelled"),
+  );
   const ids = selection.version === b.version ? selection.ids : [];
   const [retryAt, time] = useState("");
   const canRetry = (p: Delivery) =>
@@ -316,6 +322,18 @@ export function Queue({
               )}
               {posted && <span>{posted}</span>}
               <p>{p.text}</p>
+              {open && (
+                <ReadyLine
+                  post={p}
+                  account={a}
+                  ready={checks}
+                  before={before}
+                  again={again}
+                  pending={drafts.pending(p.id)}
+                  drafts={drafts}
+                  save={save}
+                />
+              )}
               <div className="line">
                 {p.source && (
                   <a
@@ -383,6 +401,7 @@ export function Queue({
                         a.network === "instagram"
                           ? value(f, "media")
                           : undefined,
+                        reminders(checks, p.id),
                       ),
                     )}
                   >
@@ -398,9 +417,21 @@ export function Queue({
                         placeholder="Approved Reel URL on configured media origin"
                       />
                     )}
-                    <button disabled={drafts.pending(p.id)}>
+                    <button
+                      aria-describedby={"held-" + p.id}
+                      disabled={drafts.pending(p.id) || blocked(checks, p.id)}
+                    >
                       Review live publishing
                     </button>
+                    {blocked(checks, p.id) && (
+                      <span id={"held-" + p.id}>
+                        {checks === null
+                          ? "Waiting for the checks."
+                          : checks === "failed"
+                            ? "The checks could not be read."
+                            : "First fix what Ready to post lists."}
+                      </span>
+                    )}
                   </form>
                 )}
               {(editable || p.dispatch?.state === "uncertain") && (
