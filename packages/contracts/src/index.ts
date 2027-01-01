@@ -1058,6 +1058,12 @@ export interface StudioWordCheck {
   repeats?: string[];
   /** The answer the creator accepted, to hold the finished copy against. */
   answer?: string;
+  /** Sentences with words such as "never" or "most" that none of their quotes supports. Absent without any. */
+  wider?: string[];
+  /** Stretches taken over from a source word for word. Absent without any. */
+  copied?: string[];
+  /** Set when many sentences of the post are longer than the brand's examples lead to expect. */
+  long?: { count: number; of: number; limit: number };
 }
 
 /** Everything the creator observes about one private run. */
