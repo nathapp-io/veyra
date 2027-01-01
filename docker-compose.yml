@@ -1,0 +1,58 @@
+# Local PostgreSQL for Veyra. Two fixed containers, whichever checkout starts them.
+#   veyra-dev   the studio's data, kept in the volume veyra-dev-data
+#   veyra-test  throwaway and in memory, gone once it stops
+# Use the scripts in package.json. They name one service each, so stopping the
+# tests never touches the studio, and none of them removes the data volume.
+name: veyra
+
+services:
+  postgres:
+    container_name: veyra-dev
+    profiles: [dev]
+    image: postgres:16
+    restart: "no"
+    environment:
+      POSTGRES_USER: veyra
+      # Read only when the volume is empty. An existing database keeps its password.
+      POSTGRES_PASSWORD: ${VEYRA_DEV_DB_PASSWORD:-synthetic-password}
+      POSTGRES_DB: veyra_dev
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - veyra-dev-data:/var/lib/postgresql/data
+    healthcheck:
+      # TCP answers only once the first start has finished its setup.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U veyra -d veyra_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  postgres-test:
+    container_name: veyra-test
+    profiles: [test]
+    image: postgres:16
+    restart: "no"
+    environment:
+      POSTGRES_USER: veyra
+      POSTGRES_PASSWORD: veyra_test
+      POSTGRES_DB: veyra_test
+    ports:
+      - "127.0.0.1:55499:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:size=1g
+    mem_limit: 1536m
+    # Throwaway data needs no crash safety, and the write-ahead log must not fill the memory disk.
+    command: >-
+      postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+      -c wal_level=minimal -c max_wal_senders=0 -c min_wal_size=32MB -c max_wal_size=128MB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U veyra -d veyra_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  veyra-dev-data:
+    name: veyra-dev-data
+    # db:up creates it once. Compose never removes an external volume.
+    external: true
