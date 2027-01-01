@@ -690,6 +690,13 @@ test("SPEC-027 R4 the consent review shows the brand it sends", async t => {
   for (const text of ["Calm.", "Shop owners", "Synthetic example <b>post</b>.", "leverage, synergy", "Politics"]) assert.ok((await sent.innerText()).includes(text), text);
 });
 
+test("the draft names sentences stronger than their source, copied words and long sentences", async (t) => {
+  const words = { typos: [], unfamiliar: [], wider: ["Nothing <b>breaks</b>."], copied: ["the more memory you have"], long: { count: 9, of: 16, limit: 12 } };
+  const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Copy" }], short: "Copy", shortBlocks: [{ kind: "plain", text: "Copy" }] };
+  const { page } = await setup(t, { current: run({ words, candidates: { brief: null, post, video: null } }) }), box = page.getByRole("region", { name: "Words to check" });
+  await box.getByText("Stronger than its source?").waitFor(); await box.getByText("“Nothing <b>breaks</b>.”").waitFor(); await box.getByText("“the more memory you have”").waitFor(); await box.getByText("9 of 16 in the post have more than 12 words.").waitFor();
+});
+
 test("SPEC-027 R5 the review lists words the brand avoids", async t => {
   const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Leverage" }], short: "Leverage", shortBlocks: [{ kind: "plain", text: "Leverage" }] };
   const { page } = await setup(t, { current: run({ words: { typos: [], unfamiliar: [], repeats: [], avoided: ["leverage"] }, candidates: { brief: null, post, video: null } }) });

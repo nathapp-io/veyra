@@ -826,3 +826,10 @@ test("an empty brief evidence list keeps the cited answer and example as evidenc
   const text = await fixture(); text.value.brief.evidence = "none";
   assert.equal((await blocked(text, "ungrounded")).detail, "brief evidence is not a list");
 });
+test("every stage that writes copy ends with the last look, and no other stage has it", async () => {
+  const { promptTemplates } = await import("../dist/modules/topics/studio-prepare.js");
+  const has = (format) => promptTemplates({ title: "Synthetic", format, style: "Simple" }, { voice: "Puck", speed: 95, style: "Simple" }, true).filter(({ template }) => template.includes("Before you return")).map(({ stage }) => stage);
+  assert.deepEqual([has("Post"), has("Both"), has("Video")], [["post"], ["post"], ["storyboard"]]);
+  const [, , post] = promptTemplates({ title: "Synthetic", format: "Post" }, {}, true); assert.match(post.template, /quoted fact\.$/); assert.match(post.template, /in fresh words of your own/); assert.match(post.template, /same hand as brand\.examples/);
+  for (const { template } of promptTemplates({ title: "Synthetic", format: "Both", style: "Simple" }, {}, false)) assert.doesNotMatch(template, /brand/i);
+});

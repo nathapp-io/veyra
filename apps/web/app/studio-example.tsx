@@ -6,7 +6,9 @@ import type { Format, StudioExampleAction, StudioExampleCheck, StudioWordCheck }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Absent or null unless the run waits for this decision; anything else must be complete. */
 export function validExample(value: unknown): boolean {
-  return value === undefined || value === null || (record(value) && typeof value.candidateId === "string" && typeof value.text === "string" &&
+  const list = (item: unknown) => item === undefined || (Array.isArray(item) && item.every(text => typeof text === "string"));
+  return value === undefined || value === null || (record(value) && list(value.wider) && list(value.copied) &&
+    (value.long === undefined || (record(value.long) && [value.long.count, value.long.of, value.long.limit].every(Number.isSafeInteger))) && typeof value.candidateId === "string" && typeof value.text === "string" &&
     (value.answer === undefined || typeof value.answer === "string") && (value.wantedAnswer === undefined || value.wantedAnswer === null || typeof value.wantedAnswer === "string") &&
     (value.corrections === undefined || (Array.isArray(value.corrections) && value.corrections.every(text => typeof text === "string"))) &&
     (value.wanted === undefined || value.wanted === null || typeof value.wanted === "string") && (value.subject === undefined || value.subject === null || typeof value.subject === "string") && (value.comparedOn === null || typeof value.comparedOn === "string") &&
@@ -24,14 +26,20 @@ export function validWords(value: unknown): boolean {
 export function StudioWords({ words }: { words: StudioWordCheck }) {
   const repeats = words.repeats ?? [];
   const avoided = words.avoided ?? [];
-  if (words.answer === undefined && words.typos.length === 0 && words.unfamiliar.length === 0 && repeats.length === 0 && avoided.length === 0) return null;
+  const wider = words.wider ?? [];
+  const copied = words.copied ?? [];
+  const found = words.typos.length + words.unfamiliar.length + repeats.length + avoided.length + wider.length + copied.length > 0 || words.long !== undefined;
+  if (words.answer === undefined && !found) return null;
   return <section aria-label="Words to check">
     {words.answer !== undefined && <><h3>The answer you approved</h3><blockquote>{words.answer}</blockquote><p>Check that both the post and the video really say this.</p></>}
-    {(words.typos.length > 0 || words.unfamiliar.length > 0 || repeats.length > 0 || avoided.length > 0) && <h3>Words to check</h3>}
+    {found && <h3>Words to check</h3>}
+    {wider.length > 0 && <><p><strong>Stronger than its source?</strong> None of the quotes behind these says it this broadly:</p><ul>{wider.map(text => <li key={text}>“{text}”</li>)}</ul></>}
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}
     {avoided.length > 0 && <p><strong>Uses words this brand avoids:</strong> {avoided.join(", ")}</p>}
     {repeats.length > 0 && <><p><strong>Said twice</strong> in the post:</p><ul>{repeats.map((text, i) => <li key={i}>“{text}”</li>)}</ul></>}
+    {copied.length > 0 && <><p><strong>Same words as a source:</strong></p><ul>{copied.map(text => <li key={text}>“{text}”</li>)}</ul></>}
+    {words.long && <p><strong>Long sentences:</strong> {words.long.count} of {words.long.of} in the post have more than {words.long.limit} words.</p>}
     {words.unfamiliar.length > 0 && <details><summary>{words.unfamiliar.length} {words.unfamiliar.length === 1 ? "word" : "words"} not in the sources the AI read</summary>
       <p>{words.unfamiliar.join(", ")}</p><p>Most are harmless. Look for a thing, name or number that nobody gave the AI.</p></details>}
   </section>;
