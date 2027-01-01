@@ -119,6 +119,13 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
     return this.capabilities[required] ? null : `Waiting for local worker ${required} readiness`;
   }
 
+  /** Steps whose last answer did not tell the approved example. A restart forgets them, which only loses the reminder. */
+  private readonly missed = new Set<string>();
+  /** Only the first answer is refused for it, and only while a second one and the script still fit the consent. */
+  private mayRefuse(run: StudioRun, step: StudioStep) {
+    return step.attempts === 1 && studioCompletions(run) + (run.topic.format === "Both" ? 3 : 2) <= 8;
+  }
+
   async tick(): Promise<void> {
     if (this.stopping || this.activePoll) return;
     this.activePoll = this.poll();
@@ -188,7 +195,9 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
       .catch(() => { if (!this.stopping) this.logger.error("Studio lease renewal unavailable"); }); }, 10_000);
     renewal.unref();
     try {
-      const result = await this.writer({ preparation: run.preparation, stage, intermediate,
+      const again = this.missed.delete(step.key);
+      const result = await this.writer({ preparation: run.preparation, stage, intermediate: again ? { ...intermediate, exampleMissed: true } : intermediate,
+        ...(stage === "post" || stage === "storyboard" ? { requireExample: this.mayRefuse(run, step) } : {}),
         claimExcerptIds: run.preparation.claimExcerptIds,
         metadata: { id: randomUUID(), runId: run.runId, version: Math.max(0, ...run.candidates.map(c => c.version)) + 1,
           inputDigest, dependencies: [...dependencies, step.key] } });
@@ -196,6 +205,7 @@ export class StudioRunner implements OnModuleInit, OnModuleDestroy {
         const reason = result.reason === "completion-unavailable" ? "Uncertain billable result; renew consent" :
           result.detail ? `${result.reason}: ${result.detail}` : result.reason;
         const blocker = { nextAction: result.nextAction, citations: result.citations };
+        if (result.reason === "example-missing") this.missed.add(step.key);
         // Asking again often fixes a badly formed answer; the consent already allows it.
         if (!NEEDS_CREATOR.has(result.reason) && await this.store.retryStudioStep(run.topicId, run.runId, step.key, step.leaseId, { reason, blocker })) return;
         await this.blockWriting(run, step, reason, blocker);

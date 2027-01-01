@@ -68,6 +68,7 @@ before(async () => {
       if (body.runId) data.change = { change: { text: "Recover against current inputs", targets: ["brief"] },
         affected: [{ output: "Video", stages: ["storyboard", "narration"], reason: "Current inputs changed; regenerate dependent outputs." }] };
       if (state.brand) data.brand = state.brand;
+      if (state.turnedDown !== undefined) data.turnedDown = state.turnedDown;
       if (state.malformedPrepare) data.prompts = [null];
       if (state.malformedStyle) data.topic.style = { unsafe: true };
     }
@@ -401,6 +402,11 @@ test("malformed preparation stays in an actionable error instead of crashing", a
   assert.equal(await button("Confirm create draft").count(), 0);
   assert.equal(requests.filter(r => r.path.endsWith("/studio/runs")).length, 0);
 });
+test("the preview names examples turned down before, and refuses an unusable list", async (t) => {
+  const { page, button } = await setup(t, { turnedDown: ["a browser <b>tab</b>", "a photo"] }); await button("Generate draft").click();
+  await region(page).getByText("Examples you turned down before, which this run leaves out: a browser <b>tab</b>; a photo").waitFor();
+  const broken = await setup(t, { turnedDown: "tab" }); await broken.button("Generate draft").click(); await region(broken.page).getByRole("alert").filter({ hasText: "Invalid preparation" }).waitFor();
+});
 test("a malformed optional style never reaches the consent renderer", async t => {
   const { page, button } = await setup(t, { malformedStyle: true });
   await button("Generate draft").click();
@@ -691,17 +697,17 @@ test("SPEC-027 R4 the consent review shows the brand it sends", async t => {
 });
 
 test("hints that are not what they should be never reach the page", async (t) => {
-  for (const bad of [{ wider: "x" }, { copied: [1] }, { long: { count: 1 } }]) {
+  for (const bad of [{ untold: 3 }, { wider: "x" }, { copied: [1] }, { long: { count: 1 } }]) {
     const errors = [], { page } = await setup(t, { current: run({ words: { typos: [], unfamiliar: ["marked"], ...bad } }), beforeOpen: (p) => p.on("pageerror", (e) => errors.push(e.message)) });
     page.on("pageerror", (e) => errors.push(e.message)); await page.getByRole("button", { name: /recheck|check again|retry/i }).first().waitFor();
     assert.equal(await page.getByText("not in the sources the AI read").count(), 0, JSON.stringify(bad)); assert.deepEqual(errors, []);
   }
 });
 test("the draft names sentences stronger than their source, copied words and long sentences", async (t) => {
-  const words = { typos: [], unfamiliar: [], wider: ["Nothing <b>breaks</b>."], copied: ["the more memory you have"], long: { count: 9, of: 16, limit: 12 } };
+  const words = { typos: [], unfamiliar: [], wider: ["Nothing <b>breaks</b>."], copied: ["the more memory you have"], untold: "a shop <i>computer</i>", long: { count: 9, of: 16, limit: 12 } };
   const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Copy" }], short: "Copy", shortBlocks: [{ kind: "plain", text: "Copy" }] };
   const { page } = await setup(t, { current: run({ words, candidates: { brief: null, post, video: null } }) }), box = page.getByRole("region", { name: "Words to check" });
-  await box.getByText("Stronger than its source?").waitFor(); await box.getByText("“Nothing <b>breaks</b>.”").waitFor(); await box.getByText("“the more memory you have”").waitFor(); await box.getByText("9 of 16 in the post have more than 12 words.").waitFor();
+  await box.getByText("no paragraph of the post tells “a shop <i>computer</i>”.").waitFor(); await box.getByText("Stronger than its source?").waitFor(); await box.getByText("“Nothing <b>breaks</b>.”").waitFor(); await box.getByText("“the more memory you have”").waitFor(); await box.getByText("9 of 16 in the post have more than 12 words.").waitFor();
 });
 
 test("SPEC-027 R5 the review lists words the brand avoids", async t => {

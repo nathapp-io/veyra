@@ -659,6 +659,7 @@ export function createStudioStore(transact: StudioTransact): Omit<StudioStore, "
           scopeDigest: state.scope?.digest ?? studioDigest({ topic: topicInput(topic), sources: [], claims: [], snapshots: [] }),
           consent: structuredClone(normalized.consent), steps: [], candidates: [],
           ...(normalized.preparation ? { preparation: structuredClone(normalized.preparation) } : {}),
+          ...(normalized.preparation?.turnedDown?.length ? { rejectedExamples: [...normalized.preparation.turnedDown] } : {}),
           ...(normalized.startKey ? { startKey: normalized.startKey } : {}),
           ...(normalized.auto ? { auto: { ...normalized.auto, inputDigest: normalized.consent.inputDigest } } : {}),
         };

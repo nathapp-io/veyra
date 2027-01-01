@@ -52,7 +52,7 @@ export class StudioPrepareService {
 
   constructor(
     private readonly ai: { options(): AiOptions },
-    private readonly store: Pick<TopicStore, "readStudioScope" | "research" | "readRun" | "readBrand">,
+    private readonly store: Pick<TopicStore, "readStudioScope" | "research" | "readRun" | "readRunMeta" | "readBrand">,
     private readonly options: StudioPrepareOptions = {},
   ) {
     this.catalog = validateCatalog(options.catalog === undefined ? [] : options.catalog);
@@ -93,6 +93,8 @@ export class StudioPrepareService {
     // A run keeps the copy it started with. Otherwise the saved topic decides,
     // and only a topic that is not saved yet may name its brand here.
     const brand = run ? run.preparation?.brand : await this.brandOf(scope ? scope.topic.brandId : input.topic.brandId);
+    // A new run would otherwise forget what the creator already turned down.
+    const turnedDown = run || topicId === null ? [] : (await this.store.readRunMeta(topicId))?.rejectedExamples ?? [];
     const evidence: StudioExcerpt[] = [];
     let hasSource = false;
     if (topicId !== null) {
@@ -118,6 +120,7 @@ export class StudioPrepareService {
       claimExcerptIds: excerpts.filter(item => claimIds.has(item.id)).map(item => item.id),
       preferences: prefs,
       ...(brand ? { brand: structuredClone(brand) } : {}),
+      ...(turnedDown.length ? { turnedDown: [...turnedDown] } : {}),
       blockers: provider ? [] : [{ code: "setup-required", message: "Configure VEYRA_AI_PAIRS on the API host, then recheck. Never enter credentials here.", nextAction: { kind: "set-up-ai", label: "Set up AI" } }],
       limits: { previewSeconds: 600, consentSeconds: 3600, excerptCount: 8, excerptChars: 2000,
         completions: 8, responseChars: 16000, boardCodePoints: 4000 },

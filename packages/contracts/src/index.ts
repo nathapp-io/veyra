@@ -809,6 +809,8 @@ export interface StudioPrepare {
   preferences: StudioPreferences;
   /** The brand as it was when prepared. The run keeps this copy. */
   brand?: BrandProfile;
+  /** Examples the creator turned down in the topic's last run. They are sent, so the new run leaves them out too. */
+  turnedDown?: string[];
   blockers: StudioBlocker[];
   limits: StudioLimits;
   disclosure: StudioDisclosure;
@@ -1060,6 +1062,8 @@ export interface StudioWordCheck {
   answer?: string;
   /** Sentences with words such as "never" or "most" that none of their quotes supports. Absent without any. */
   wider?: string[];
+  /** The approved example that no paragraph of the post tells. Absent when one does. */
+  untold?: string;
   /** Stretches taken over from a source word for word. Absent without any. */
   copied?: string[];
   /** Set when many sentences of the post are longer than the brand's examples lead to expect. */

@@ -25,6 +25,7 @@ async function fixture(options = {}) {
   const store = new Proxy({
     readStudioScope: async () => structuredClone(scope),
     research: async () => ({ sources: [], claims: [] }),
+    readRunMeta: async () => null,
   }, {
     get(target, key) {
       if (key in target) return target[key];

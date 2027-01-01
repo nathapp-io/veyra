@@ -140,6 +140,7 @@ const prepareKeys: Expect<
     | "claimExcerptIds"
     | "preferences"
     | "brand"
+    | "turnedDown"
     | "blockers"
     | "limits"
     | "disclosure"

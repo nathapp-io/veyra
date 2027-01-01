@@ -52,6 +52,7 @@ function preparation(value: unknown): StudioPrepare {
     typeof value.preferences.voice !== "string" ||
     !(value.brand === undefined || (record(value.brand) && [value.brand.name, value.brand.voice, value.brand.readers, value.brand.avoidTopics].every(s => typeof s === "string") && Number.isSafeInteger(value.brand.revision) &&
       [value.brand.examples, value.brand.avoidWords].every(list => Array.isArray(list) && list.every(s => typeof s === "string")))) ||
+    !(value.turnedDown === undefined || (Array.isArray(value.turnedDown) && value.turnedDown.every(s => typeof s === "string"))) ||
     !(value.preferences.speed === undefined || (Number.isInteger(value.preferences.speed) && Number(value.preferences.speed) >= 75 && Number(value.preferences.speed) <= 125)) ||
     !Array.isArray(value.blockers) || !value.blockers.every(b => record(b) && typeof b.code === "string" && typeof b.message === "string") ||
     !record(value.limits) || ![value.limits.completions, value.limits.responseChars, value.limits.consentSeconds].every(n => typeof n === "number" && Number.isFinite(n)) ||
@@ -352,6 +353,7 @@ export function StudioRun({ topic, input, prepareOnOpen = false, onStarted, onCa
         <p>Change targets: {preview.change.change.targets.join(", ")}</p>
         {preview.change.affected.map(item => <p key={item.output}>{item.output}: {item.reason} ({item.stages.join(", ")})</p>)}
       </section>}
+      {preview.turnedDown && preview.turnedDown.length > 0 && <p>Examples you turned down before, which this run leaves out: {preview.turnedDown.join("; ")}</p>}
       {preview.brand && <section aria-label="Brand being sent">
         <h4>Brand: {preview.brand.name}, version {preview.brand.revision}</h4>
         <p>Sent with the brief, post and script requests. This run keeps this version.</p>
