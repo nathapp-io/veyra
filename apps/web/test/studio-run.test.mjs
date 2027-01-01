@@ -690,6 +690,13 @@ test("SPEC-027 R4 the consent review shows the brand it sends", async t => {
   for (const text of ["Calm.", "Shop owners", "Synthetic example <b>post</b>.", "leverage, synergy", "Politics"]) assert.ok((await sent.innerText()).includes(text), text);
 });
 
+test("hints that are not what they should be never reach the page", async (t) => {
+  for (const bad of [{ wider: "x" }, { copied: [1] }, { long: { count: 1 } }]) {
+    const errors = [], { page } = await setup(t, { current: run({ words: { typos: [], unfamiliar: ["marked"], ...bad } }), beforeOpen: (p) => p.on("pageerror", (e) => errors.push(e.message)) });
+    page.on("pageerror", (e) => errors.push(e.message)); await page.getByRole("button", { name: /recheck|check again|retry/i }).first().waitFor();
+    assert.equal(await page.getByText("not in the sources the AI read").count(), 0, JSON.stringify(bad)); assert.deepEqual(errors, []);
+  }
+});
 test("the draft names sentences stronger than their source, copied words and long sentences", async (t) => {
   const words = { typos: [], unfamiliar: [], wider: ["Nothing <b>breaks</b>."], copied: ["the more memory you have"], long: { count: 9, of: 16, limit: 12 } };
   const post = { id: candidateId, runId, version: 1, inputDigest: "d", dependencies: [], citations: [], shape: 2, output: "Post", blocks: [{ kind: "plain", text: "Copy" }], short: "Copy", shortBlocks: [{ kind: "plain", text: "Copy" }] };

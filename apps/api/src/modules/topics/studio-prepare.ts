@@ -354,5 +354,5 @@ export function promptTemplates(topic: TopicInput, prefs: StudioPreferences, bra
   if (topic.format !== "Post") prompts.push({ stage: "storyboard", template: prefix + `Intermediate input: brief, cited assertions${topic.format === "Both" ? " and the Post short copy (reuse it unchanged)" : "; produce one short copy"}. Produce five VeyraStoryboard/1 scenes: Hook, Setup, Change, Result, Takeaway. Keep the serialized board within 4000 code points and preserve the spoken ending. Narration, visuals, alignment and render use this intermediate text locally.` });
   return prompts.map((prompt, index) => ({ number: index + 1, ...prompt,
     template: prompt.template + (branded && prompt.stage !== "evidence" ? BRAND_RULES : "") + studioWritingShape(prompt.stage, topic) +
-      (prompt.stage === "post" || (prompt.stage === "storyboard" && topic.format === "Video") ? lastLook(branded) : "") }));
+      (prompt.stage === "post" || (prompt.stage === "storyboard" && topic.format === "Video") ? lastLook(prompt.stage, branded) : "") }));
 }

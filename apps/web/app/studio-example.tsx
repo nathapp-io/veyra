@@ -6,9 +6,7 @@ import type { Format, StudioExampleAction, StudioExampleCheck, StudioWordCheck }
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 /** Absent or null unless the run waits for this decision; anything else must be complete. */
 export function validExample(value: unknown): boolean {
-  const list = (item: unknown) => item === undefined || (Array.isArray(item) && item.every(text => typeof text === "string"));
-  return value === undefined || value === null || (record(value) && list(value.wider) && list(value.copied) &&
-    (value.long === undefined || (record(value.long) && [value.long.count, value.long.of, value.long.limit].every(Number.isSafeInteger))) && typeof value.candidateId === "string" && typeof value.text === "string" &&
+  return value === undefined || value === null || (record(value) && typeof value.candidateId === "string" && typeof value.text === "string" &&
     (value.answer === undefined || typeof value.answer === "string") && (value.wantedAnswer === undefined || value.wantedAnswer === null || typeof value.wantedAnswer === "string") &&
     (value.corrections === undefined || (Array.isArray(value.corrections) && value.corrections.every(text => typeof text === "string"))) &&
     (value.wanted === undefined || value.wanted === null || typeof value.wanted === "string") && (value.subject === undefined || value.subject === null || typeof value.subject === "string") && (value.comparedOn === null || typeof value.comparedOn === "string") &&
@@ -17,7 +15,9 @@ export function validExample(value: unknown): boolean {
 }
 
 export function validWords(value: unknown): boolean {
-  return value === undefined || value === null || (record(value) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) &&
+  const list = (item: unknown) => item === undefined || (Array.isArray(item) && item.every(text => typeof text === "string"));
+  return value === undefined || value === null || (record(value) && list(value.wider) && list(value.copied) &&
+    (value.long === undefined || (record(value.long) && [value.long.count, value.long.of, value.long.limit].every(Number.isSafeInteger))) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) &&
     (value.avoided === undefined || (Array.isArray(value.avoided) && value.avoided.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
 }
