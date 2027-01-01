@@ -16,7 +16,7 @@ export function validExample(value: unknown): boolean {
 
 export function validWords(value: unknown): boolean {
   const list = (item: unknown) => item === undefined || (Array.isArray(item) && item.every(text => typeof text === "string"));
-  return value === undefined || value === null || (record(value) && list(value.wider) && list(value.copied) &&
+  return value === undefined || value === null || (record(value) && (value.untold === undefined || typeof value.untold === "string") && list(value.wider) && list(value.copied) &&
     (value.long === undefined || (record(value.long) && [value.long.count, value.long.of, value.long.limit].every(Number.isSafeInteger))) && (value.answer === undefined || typeof value.answer === "string") && (value.repeats === undefined || (Array.isArray(value.repeats) && value.repeats.every(text => typeof text === "string"))) &&
     (value.avoided === undefined || (Array.isArray(value.avoided) && value.avoided.every(text => typeof text === "string"))) && Array.isArray(value.unfamiliar) && value.unfamiliar.every(word => typeof word === "string") &&
     Array.isArray(value.typos) && value.typos.every(typo => record(typo) && typeof typo.word === "string" && typeof typo.meant === "string"));
@@ -28,11 +28,12 @@ export function StudioWords({ words }: { words: StudioWordCheck }) {
   const avoided = words.avoided ?? [];
   const wider = words.wider ?? [];
   const copied = words.copied ?? [];
-  const found = words.typos.length + words.unfamiliar.length + repeats.length + avoided.length + wider.length + copied.length > 0 || words.long !== undefined;
+  const found = words.typos.length + words.unfamiliar.length + repeats.length + avoided.length + wider.length + copied.length > 0 || words.long !== undefined || words.untold !== undefined;
   if (words.answer === undefined && !found) return null;
   return <section aria-label="Words to check">
     {words.answer !== undefined && <><h3>The answer you approved</h3><blockquote>{words.answer}</blockquote><p>Check that both the post and the video really say this.</p></>}
     {found && <h3>Words to check</h3>}
+    {words.untold !== undefined && <p><strong>Your example is missing:</strong> nothing in the draft clearly tells “{words.untold}”. It may use other words.</p>}
     {wider.length > 0 && <><p><strong>Stronger than its source?</strong> None of the quotes behind these says it this broadly:</p><ul>{wider.map(text => <li key={text}>“{text}”</li>)}</ul></>}
     {words.typos.length > 0 && <><p><strong>Possible typos</strong> in the post, script or drawings:</p>
       <ul>{words.typos.map(typo => <li key={typo.word}><strong>{typo.word}</strong>: did it mean “{typo.meant}”?</li>)}</ul></>}

@@ -1,6 +1,6 @@
 import { usedWords } from "../brands/avoided-words";
 import type { StudioCandidate, StudioExampleCheck, StudioWordCheck } from "@veyra/contracts";
-import { missingWords, nearMiss, repeatedStretches, stem, terms } from "./studio-terms";
+import { missingWords, nearMiss, repeatedStretches, stem, tellsExample, terms } from "./studio-terms";
 import { copiedFromSources, longSentences, sentenceLimit, sentences, widerThanSources, type StylePassage } from "./studio-style";
 import { studioLatestCandidate, type StudioRun } from "./studio-store";
 
@@ -27,7 +27,7 @@ export function studioExampleCheck(brief: Extract<StudioCandidate, { output: "Br
 /** More than this share of long sentences is a habit, not an exception. */
 const LONG_SHARE = 1 / 3;
 /** A run is read every few seconds, and a finished candidate never changes. */
-const styles = new Map<string, Pick<StudioWordCheck, "wider" | "copied" | "long">>();
+const styles = new Map<string, Pick<StudioWordCheck, "untold" | "wider" | "copied" | "long">>();
 function studioStyle(post: StudioCandidate | null, video: StudioCandidate | null, run: StudioRun) {
   const key = JSON.stringify([run.runId, post && [post.id, post.version], video && [video.id, video.version], studioLatestCandidate(run, "Brief")?.id, run.corrections, run.wantedAnswer]);
   const known = run.runId === undefined ? undefined : styles.get(key);
@@ -38,7 +38,7 @@ function studioStyle(post: StudioCandidate | null, video: StudioCandidate | null
   return style;
 }
 /** How the finished copy reads, next to the quotes each part names. Hints only. */
-function readStyle(post: StudioCandidate | null, video: StudioCandidate | null, run: StudioRun): Pick<StudioWordCheck, "wider" | "copied" | "long"> {
+function readStyle(post: StudioCandidate | null, video: StudioCandidate | null, run: StudioRun): Pick<StudioWordCheck, "untold" | "wider" | "copied" | "long"> {
   const quoted = (candidate: StudioCandidate, ids: readonly string[]) => (candidate.citations ?? []).filter(({ id }) => ids.includes(id)).map(({ quote }) => quote);
   const own: StylePassage[] = post?.output === "Post" ? post.blocks.map(block => ({ text: block.text, quotes: quoted(post, block.kind === "factual" ? block.citations : []) })) : [];
   const short: StylePassage[] = post?.output === "Post" && post.shape === 2 ? post.shortBlocks.map(block => ({ text: block.text, quotes: quoted(post, block.kind === "factual" ? block.citations : []) })) : [];
@@ -46,7 +46,10 @@ function readStyle(post: StudioCandidate | null, video: StudioCandidate | null, 
   const brief = studioLatestCandidate(run, "Brief"), settled = [...(brief?.output === "Brief" ? [brief.brief.answer, brief.brief.example] : []), ...(run.corrections ?? []), ...(run.wantedAnswer ? [run.wantedAnswer] : [])];
   const wider = [...new Set(widerThanSources([...own, ...short, ...spoken], settled))], copied = copiedFromSources(own);
   const texts = own.map(({ text }) => text), limit = sentenceLimit(run.preparation?.brand?.examples), of = texts.flatMap(sentences).length, { length: count } = longSentences(texts, limit);
-  return { ...(wider.length ? { wider } : {}), ...(copied.length ? { copied } : {}), ...(count > 1 && count > of * LONG_SHARE ? { long: { count, of, limit } } : {}) };
+  const told = brief?.output !== "Brief" ? undefined : brief.brief;
+  const passages = own.length > 0 ? own.map(({ text }) => text) : spoken.length > 0 ? [spoken.map(({ text }) => text).join(" ")] : null;
+  const untold = passages !== null && told?.subject !== undefined && told.comparedOn === undefined && !tellsExample(passages, told.subject, run.topic.title) ? told.subject : undefined;
+  return { ...(untold ? { untold } : {}), ...(wider.length ? { wider } : {}), ...(copied.length ? { copied } : {}), ...(count > 1 && count > of * LONG_SHARE ? { long: { count, of, limit } } : {}) };
 }
 
 /**

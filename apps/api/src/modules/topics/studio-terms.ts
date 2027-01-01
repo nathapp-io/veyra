@@ -140,3 +140,22 @@ export function unmentioned(items: readonly string[], text: string): string[] {
     return !new RegExp(`(?<![\\p{L}\\p{N}])${name}(?:s|es)?(?![\\p{L}\\p{N}])`, twin ? "u" : "iu").test(text);
   });
 }
+
+/**
+ * Whether one passage tells the example the creator approved. Its own words are
+ * those of `subject` that neither the title nor everyday language explains, and
+ * most of them have to stand together in one passage. An example without any
+ * words of its own cannot be judged, so it counts as told.
+ */
+export function tellsExample(passages: readonly string[], subject: string, title: string): boolean {
+  if (UNSPACED.test(subject)) return true;
+  const roots = (text: string) => terms(text).filter(word => !COMMON.has(word)).map(stem).filter(root => !PLAIN.has(root));
+  const known = new Set(roots(title));
+  const own = [...new Set(roots(subject))].filter(root => !known.has(root));
+  if (own.length === 0) return true;
+  const need = Math.max(1, Math.ceil(own.length * 0.6));
+  return passages.some(passage => {
+    const said = new Set(roots(passage));
+    return own.filter(root => said.has(root)).length >= need;
+  });
+}
