@@ -246,8 +246,9 @@ export function Queue({
                       (q) => q.production?.cut && !b.stale.includes(q.id),
                     ).length
                   }{" "}
-                  of {linked.length} versions reviewed · Each account needs
-                  separate approval
+                  of {linked.length}{" "}
+                  {linked.length === 1 ? "version" : "versions"} reviewed · Each
+                  account needs separate approval
                 </span>
                 <span>
                   Review the script and cut once for all linked accounts.

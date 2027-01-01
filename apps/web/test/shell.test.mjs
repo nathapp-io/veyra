@@ -19,7 +19,7 @@ const views = {
   }),
 };
 const collections = { active: [one], archived: [old], views };
-const rail = (page) => page.getByRole("navigation", { name: "Collections" });
+const rail = (page) => page.getByRole("navigation", { name: "Main" });
 const item = (page, name) => rail(page).getByText(name, { exact: true });
 const fits = (page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);

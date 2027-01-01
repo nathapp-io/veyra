@@ -97,6 +97,8 @@ export default function Social() {
   const [dirty, mark] = useState(false);
   const [receipt, announce] = useState("");
   const message = useRef<HTMLParagraphElement>(null);
+  const statusFilter = useRef<HTMLSelectElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
   const [promptOpen, openPrompt] = useState(false);
   const [use, offer] = useState<Use>();
   // The review is modal, so the caption cannot change while it is open.
@@ -142,6 +144,22 @@ export default function Social() {
       message.current?.scrollIntoView({ block: "start" });
     }
   }, [receipt, error]);
+  // Saving disables the page, which drops keyboard focus. Give it back unless
+  // a message, a dialog or the creator has moved it since.
+  useEffect(() => {
+    if (busy) {
+      // A press elsewhere, even on plain text, means the creator moved on.
+      const moved = () => {
+        returnTo.current = null;
+      };
+      window.addEventListener("pointerdown", moved, true);
+      return () => window.removeEventListener("pointerdown", moved, true);
+    }
+    const field = returnTo.current;
+    returnTo.current = null;
+    if (field?.isConnected && document.activeElement === document.body)
+      field.focus({ preventScroll: true });
+  }, [busy]);
   useEffect(() => {
     if (!board) return;
     const url = new URL(location.href);
@@ -216,6 +234,11 @@ export default function Social() {
     return () => window.removeEventListener("popstate", back);
   }, [board, draftId, dirty]);
   async function run(fn: () => Promise<void>) {
+    const focused = document.activeElement;
+    returnTo.current =
+      focused instanceof HTMLElement && focused !== document.body
+        ? focused
+        : null;
     wait(true);
     warn("");
     try {
@@ -540,6 +563,7 @@ export default function Social() {
             {(tab === "Posts" || tab === "Calendar") && (
               <select
                 aria-label="Status filter"
+                ref={statusFilter}
                 value={status}
                 onChange={(e) => limit(e.target.value)}
               >
@@ -700,7 +724,11 @@ export default function Social() {
                   <button
                     key={s}
                     aria-pressed={status === s}
-                    onClick={() => limit(status === s ? "" : s)}
+                    onClick={() => {
+                      limit(status === s ? "" : s);
+                      // Clearing a zero count removes its chip.
+                      if (status === s && !count) statusFilter.current?.focus();
+                    }}
                   >
                     {name + " · " + count}
                   </button>

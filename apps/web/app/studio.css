@@ -277,13 +277,6 @@ h2 {
   border: 1px solid #3b3c59;
   background: var(--card);
 }
-.square {
-  width: 44px;
-  padding: 5px;
-  color: var(--soft);
-  border: 1px solid #3b3c59;
-  background: var(--card);
-}
 
 /* Tools */
 .tools {

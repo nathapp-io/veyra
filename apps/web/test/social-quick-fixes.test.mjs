@@ -152,6 +152,14 @@ test("an active chip stays when its count is zero", async (t) => {
     "Drafts · 1",
     "Recorded · 0",
   ]);
+  await page.getByRole("button", { name: "Recorded · 0" }).press("Enter");
+  await page.getByRole("heading", { name: "Mint" }).waitFor();
+  assert.deepEqual(await chips(page).allTextContents(), ["Drafts · 1"]);
+  assert.equal(
+    await page.evaluate(() => document.activeElement.ariaLabel),
+    "Status filter",
+    "the chip is gone, so focus moves to the filter it changed",
+  );
 });
 test("a board without posts shows no counts", async (t) => {
   const page = await open(t, board(), "/social?section=Posts");

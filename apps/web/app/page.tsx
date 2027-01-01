@@ -738,6 +738,7 @@ export default function Studio() {
         current={collection === "active" ? "topics" : "archive"}
         exact={detail === null}
         onCollection={selectCollection}
+        disabled={pending !== null}
       />
 
       <div id="workspace" className="beside-rail">
