@@ -28,7 +28,7 @@ A finished draft run looks much like an untouched topic until its card is read. 
 | Check the example | The draft run waits for its example to be accepted | Draft run |
 | Recheck evidence | A saved Post or script uses evidence that changed | Brief |
 | Verify claims | The topic has open claims. One row with their number | Research |
-| Read a draft | The draft run finished and holds a Post or script the topic has not saved | Draft run |
+| Read a draft | The draft run finished and holds a Post or script the topic has not saved. Since [SPEC-032](SPEC-032-telegram-notices.md) also once all its text is written and the Post is not saved, while narration and video are still to come | Draft run |
 | Review a post or script | The latest saved revision is Draft or In review, and its evidence did not change | Post or Storyboard |
 | Review a cut | The latest script is approved, its evidence did not change, and its newest finished render has no decision. Before that approval a cut cannot be decided | Preview |
 | Make requested changes | The latest saved revision, or that render, has Changes requested | Post, Storyboard or Preview |

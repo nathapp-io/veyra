@@ -33,12 +33,13 @@ A draft that Veyra started by itself stops at its example until the creator acce
 | Message | When |
 |---|---|
 | `1 example to check` | A draft run waits for its example |
-| `1 draft to read` | A draft run finished with a draft that is not saved |
+| `1 draft to read` | A draft run wrote all its text and a draft can be saved, also while its narration and video still wait for the local worker |
 | `1 stopped draft` | A draft run is blocked or failed, under the same rule as on Review |
 | `1 cut to review` | The newest render of an approved script finished and has no decision |
 | `Automatic work is paused` | Veyra paused a brand by itself |
 | `Automatic work ends soon` | A consent ends within three days |
 
+- Review lists such a Post too. Until now a run that waited for the local worker counted as work in progress, so its finished Post was not listed anywhere. A script can be saved only with its render, so it follows when the run is done.
 - Runs the creator started count too, because a run takes minutes and the page may be closed.
 - Claims to verify, saved work to review and requested changes send nothing. They follow from the creator's own clicks.
 - Skipping a row on Review does not reach the server, so it does not stop a message.

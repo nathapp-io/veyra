@@ -4,8 +4,10 @@ import type { Result, Topic, TopicProgress } from "@veyra/contracts";
 import { endLabel } from "../brands/automatic-work";
 import { validProgress } from "../progress-row";
 import { stopAll, useAutomation } from "../use-automation";
+import { useNotices } from "../use-notices";
 import { useBrands } from "../use-brands";
 import { readSkips, writeSkips } from "./skips";
+import { TelegramLine } from "./telegram-line";
 import { groups, waiting, type Waiting } from "./waiting";
 
 type List = { items: Waiting[]; unread: number };
@@ -35,6 +37,7 @@ export default function ReviewPage() {
   const [attempt, setAttempt] = useState(0);
   const { automation, reload: reloadAutomation, apply } = useAutomation();
   const rowsOn = Array.isArray(automation) ? automation : [];
+  const telegram = useNotices();
   const { brands } = useBrands(rowsOn.length > 0);
   const [stopping, setStopping] = useState(false);
   const [stopNote, setStopNote] = useState("");
@@ -233,6 +236,7 @@ export default function ReviewPage() {
           )}
         </>
       )}
+      <TelegramLine {...telegram} />
     </main>
   );
 }

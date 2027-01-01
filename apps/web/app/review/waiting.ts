@@ -52,11 +52,16 @@ function asks(topic: Topic, row: TopicProgress): Ask[] {
   if (row.openClaims)
     found.push(["Verify claims", String(row.openClaims), row.openClaims === 1 ? "1 claim to check" : row.openClaims + " claims to check", "Check claims", "research"]);
 
-  const drafted = missing.filter((kind) => (kind === "Post" ? run?.post : run?.video));
-  if (run?.status === "review" && drafted.length)
+  // The server has the same rules in notice-rules.ts; one set of rows tests both.
+  const has = (kind: OutputKind) => (kind === "Post" ? run?.post : run?.video);
+  // Narration and video may wait long for the local worker. The Post needs neither.
+  const written = (run?.status === "queued" || run?.status === "running") && !run.example && kinds.every(has);
+  const drafted = missing.filter((kind) => has(kind) && (!written || kind === "Post"));
+  if (run && (run.status === "review" || written) && drafted.length)
     found.push([
       "Read a draft",
-      run.mark ?? "",
+      // The version moves with every scene, which changes nothing about the Post.
+      (written ? "written " + (run.mark ?? "").split(".")[0] : run.mark) ?? "",
       first(drafted.map((kind) => "a " + names[kind]).join(" and ")) + (drafted.length > 1 ? " are" : " is") + " drafted, not saved yet",
       "Open draft run",
       "studio",

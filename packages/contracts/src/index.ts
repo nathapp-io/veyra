@@ -89,6 +89,23 @@ export interface TopicPick {
   waits: PickWait | null;
 }
 
+/** Short Telegram messages about work that waits. They never name a topic or a brand. */
+export interface TelegramNotices {
+  /** "unset" until the server has a bot token and a chat. */
+  state: "unset" | "off" | "on";
+  /** Why the last message did not arrive. Null while all is well. */
+  problem: TelegramProblem | null;
+  /** What a message looks like. */
+  example: string;
+}
+/** "refused" needs the creator. "unreachable" is tried again. */
+export type TelegramProblem = "refused" | "unreachable";
+export interface TelegramTest {
+  sent: boolean;
+  problem: TelegramProblem | null;
+  notices: TelegramNotices;
+}
+
 export interface AiPair {
   provider: string;
   modelId: string;

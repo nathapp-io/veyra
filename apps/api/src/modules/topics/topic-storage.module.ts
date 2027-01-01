@@ -49,6 +49,8 @@ import { selectTopicStorage, topicSchemaFromUrl, type TopicsConfig } from "../..
 import { prismaOptions } from "../../config/prisma";
 import type { BrandInput, BrandProfile, BrandUpdate } from "@veyra/contracts";
 import type { AutomationStore } from "../automation/standing";
+import type { NoticeStore } from "../notices/notice-rules";
+import { MemoryNotices } from "../notices/memory-notices";
 import { MemoryAutomation } from "../automation/memory-automation";
 import { UnknownBrandError } from "../brands/brand-profile";
 import { MemoryBrands } from "../brands/memory-brands";
@@ -347,6 +349,9 @@ class MemoryTopicStore implements TopicStore, BackupStore {
   readonly setPick: AutomationStore["setPick"] = async (id, brandId) => this.automation.setPick(id, brandId);
   readonly listAutomaticRuns: AutomationStore["listAutomaticRuns"] = since => this.automation.listAutomaticRuns(since);
   readonly startAutomatic: AutomationStore["startAutomatic"] = (input, since, allowed) => this.automation.startAutomatic(input, since, allowed);
+  private readonly notices = new MemoryNotices();
+  readonly readNotices: NoticeStore["readNotices"] = () => this.notices.readNotices();
+  readonly changeNotices: NoticeStore["changeNotices"] = change => this.notices.changeNotices(change);
   readonly listBrands = () => this.brands.listBrands();
   readonly readBrand = (id: string) => this.brands.readBrand(id);
   readonly createBrand = (input: BrandInput) => this.brands.createBrand(input);

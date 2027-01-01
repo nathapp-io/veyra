@@ -39,6 +39,21 @@ brand off. Set a cost limit in your AI gateway or at the provider first, because
 Veyra limits drafts and requests, not money. Apply migration `0026_draft_only`
 on an existing PostgreSQL installation.
 
+Veyra can write to you on Telegram when an example, a draft or a cut starts to
+wait, or when automatic work stops. Messages hold numbers and kinds, never a
+title or text. Create a bot with **@BotFather**, send it any message from your
+own account, and read the number of that chat once:
+
+```sh
+read -rs VEYRA_TELEGRAM_BOT_TOKEN && export VEYRA_TELEGRAM_BOT_TOKEN
+printf 'url = "https://api.telegram.org/bot%s/getUpdates"\n' "$VEYRA_TELEGRAM_BOT_TOKEN" | curl -s -K -
+```
+
+Set that `chat` `id` as `VEYRA_TELEGRAM_CHAT_ID` beside the token for the API,
+restart it, and choose **Turn on** under **Telegram** on **Review**. Only a
+private chat with one person is accepted. Keep the token out of Git and logs.
+Apply migration `0027_telegram_notices` on an existing PostgreSQL installation.
+
 **Production tools** appears on each active topic card and near the page title. It
 checks the saved inputs without starting a worker job or contacting a model.
 For a saved storyboard, play the silent timing preview, generate a caption

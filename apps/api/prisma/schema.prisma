@@ -78,6 +78,14 @@ model TopicPick {
   @@map("topic_picks")
 }
 
+/// One row while Telegram notices are on: what was seen waiting and what was told. Never in a backup.
+model TelegramNotice {
+  id   Int  @id
+  data Json
+
+  @@map("telegram_notices")
+}
+
 model ResearchSource {
   id      String  @id @db.Uuid
   topicId String  @db.Uuid
